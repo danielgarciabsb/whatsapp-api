@@ -38,13 +38,14 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/qrcode` | 200 | Imagem PNG em data URL ou valor nulo |
 | GET | `/api/contacts` | 200 | Contactos sincronizados com nome e número |
 | GET | `/api/groups` | 200 | Grupos com permissão de envio indicada por `canSend` |
+| GET | `/api/messages/receipt` | 200 | Recibo da conta pela `Idempotency-Key` obrigatória |
 | POST | `/api/messages/send` | 202 | Identificador da mensagem submetida |
 | POST | `/api/messages/async` | 202 | Recibo com `sendId`, `status` e `total` |
 | GET | `/api/messages/async/{sendId}` | 200 | Estado, resultado e datas de um envio direto |
 | GET | `/api/queue` | 200 | Ocupação, capacidade e estado da fila e do circuito |
 | GET | `/metrics` | 200 | Métricas Prometheus em texto |
 | GET | `/health/live` | 200 | Processo operacional, sem token |
-| GET | `/health/ready` | 200 | Servidor inicializado e SQLite gravável, sem token |
+| GET | `/health/ready` | 200 | Servidor inicializado com fila e sessão SQLite graváveis, sem token |
 | POST | `/api/messages/batch/preview` | 200 | Destinos únicos e versão da seleção |
 | POST | `/api/messages/batch` | 202 | Enfileira o envio aos destinos revistos |
 | GET | `/api/messages/batch/{sendId}` | 200 | Progresso e resultado por destino |
@@ -72,7 +73,22 @@ wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
 
 Uma resposta 202 como `{"sendId":"…","status":"pending","total":1}` confirma a admissão persistente. Consulte `GET /api/messages/async/{sendId}` enquanto o estado for `pending` ou `running`. A resposta contém `sendId`, `recipient`, `status`, `messageId`, `error`, `createdAt` e `finishedAt`. Em `sent`, guarde o identificador do WhatsApp. Em `failed` ou `interrupted`, consulte o erro e confirme a conversa.
 
-O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. Se perder a resposta, repita a mesma rota e o mesmo conteúdo com a mesma chave, respeitando a quota HTTP. A ordem das listas e a versão indicada do canal ou da seleção fazem parte do conteúdo. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
+O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. A ordem das listas e a versão indicada do canal ou da seleção fazem parte do conteúdo. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
+
+Se perder a resposta, consulte o recibo sem criar outra tarefa. Use o mesmo cabeçalho com a chave original e, se disponível, o `X-WhatsApp-Session` da conta que iniciou o pedido.
+
+```bash
+wa_api "$base/api/messages/receipt" -H "Idempotency-Key: $chave"
+```
+
+| `status` | Como interpretar o recibo |
+| --- | --- |
+| `pending` | O pedido síncrono aguarda resultado. Volte a consultar o recibo. |
+| `accepted` | A API respondeu 202. Para envios assíncronos, consulte o histórico ou relatório pelo `sendId`. |
+| `not_submitted` | A tentativa terminou antes da submissão. Corrija a causa e use outra chave se desejar tentar de novo. |
+| `unknown` | O resultado é incerto. Confirme a conversa antes de outro envio. |
+
+O corpo inclui `sendId`, `messageId` (ID do WhatsApp para sucesso síncrono, nulo nos restantes casos) e `code` (código HTTP original ou nulo enquanto pendente). Uma chave ausente ou inválida devolve 400. Um recibo inexistente, de outra conta ou expirado devolve 404. Nesse caso, confirme a conversa e o histórico. Para reler o resultado original de `POST /api/messages/send`, pode incluir `Idempotency-Replay-Only: 1` com a mesma chave e corpo. Sem recibo correspondente, a API recusa o pedido com 409.
 
 O envio síncrono devolve 202 com `{"id":"…"}` e tem um prazo total de 20 segundos. Se expirar antes da submissão, é cancelado. Uma perda de resposta após a submissão pode deixar o resultado incerto. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
 
@@ -80,9 +96,9 @@ Num erro síncrono, consulte o campo opcional `submission`. O código HTTP por s
 
 - `not_submitted` indica que o envio não chegou à chamada de submissão. Depois de corrigir a causa, inicie uma nova tentativa explícita com outra chave. A chave anterior conserva o erro guardado.
 - `unknown` indica que a submissão pode ter ocorrido. Conserve a chave, consulte o histórico e confirme a conversa antes de iniciar outro envio.
-- Se o campo faltar ou perder a resposta, reutilize a mesma chave e o mesmo conteúdo para consultar o resultado sem duplicar o pedido durante a validade da chave.
+- Se o campo faltar ou perder a resposta, consulte o recibo pela chave original antes de decidir se deve iniciar outro envio.
 
-`GET /api/queue` devolve `pending` (inclui trabalho em curso), `capacity`, `active`, `oldestSeconds`, `state` (`idle`, `processing`, `paused`) e `circuit` (`closed`, `open`, `half_open`). O campo `active` conta as vagas ocupadas, incluindo submissões cujo prazo expirou e que continuam em curso no Baileys. Nessa situação pode haver trabalho ativo com `pending` igual a zero. Os circuitos de consulta e envio recuperam separadamente. A fila e as métricas continuam acessíveis quando a conta está desligada.
+`GET /api/queue` devolve `pending` (inclui trabalho em curso), `pendingReads` (consultas externas em curso), `blocked` (consultas e submissões ainda ativas após o prazo), `capacity`, `active`, `oldestSeconds`, `state` (`idle`, `processing`, `paused`) e `circuit` (`closed`, `open`, `half_open`). O campo `active` conta as vagas ocupadas, incluindo submissões cujo prazo expirou e que continuam em curso no Baileys. Nessa situação pode haver trabalho ativo com `pending` igual a zero. Os circuitos de consulta e envio recuperam separadamente. A fila e as métricas continuam acessíveis quando a conta está desligada.
 
 ## Ligação e QR Code
 
@@ -175,6 +191,7 @@ Exemplo de resposta HTTP 201. Guarde o campo `id` para as operações seguintes.
   "id":"a0ceb162-677e-4521-a974-eaff5e2a1fc0",
   "name":"Equipa",
   "total":2,
+  "revision":"e6b2c6b90721205814c462d4519af8bf596d6095dd1e82c30462f55f0ed689cf",
   "version":"0d24c763963e45f3672ad444e5d8de1469cefe719bc1835b2c5cf4ac72265dbe",
   "createdAt":"2026-01-15T09:00:00.000Z",
   "updatedAt":"2026-01-15T09:00:00.000Z",
@@ -188,11 +205,15 @@ wa_api "$base/api/channels"
 wa_api "$base/api/channels/$canal"
 ```
 
+Na criação e na edição, use um nome Unicode visível sem NUL e entre 1 e `BATCH_LIMIT` destinatários únicos (100 por omissão). Os canais antigos acima do limite permanecem acessíveis para correção.
+
+Guarde `revision` ao ler o canal. Inclua esse valor no corpo do `PUT` e no parâmetro `?revision=...` do `DELETE`. A revisão inclui o nome e os destinatários ordenados. Se mudar, a API recusa a operação com HTTP 409. Volte a consultar o canal e reveja as alterações. Para compatibilidade, o servidor aceita pedidos sem revisão e nesse caso não consegue detetar uma edição concorrente.
+
 A listagem devolve um array de resumos sem `recipients`. O detalhe e a resposta de atualização têm o formato da criação. O `PUT` exige o nome e **todos** os destinatários que devem permanecer. A edição conserva o ID e os resultados anteriores.
 
 ```bash
 wa_api -X PUT "$base/api/channels/$canal" -H 'Content-Type: application/json' \
-  -d '{"name":"Equipa comercial","recipients":["351912345678","120363012345678901@g.us"]}'
+  -d '{"revision":"SUBSTITUA_PELA_REVISAO","name":"Equipa comercial","recipients":["351912345678","120363012345678901@g.us"]}'
 ```
 
 ### Enviar e acompanhar
@@ -207,7 +228,7 @@ wa_api "$base/api/channels/$canal/send" -H 'Content-Type: application/json' \
   -d '{"message":"Reunião às 10h.","version":"SUBSTITUA_PELA_VERSAO"}'
 ```
 
-A resposta HTTP 202 indica que o servidor guardou o texto e uma cópia da lista. Alterações posteriores ao canal não mudam esse envio.
+A resposta HTTP 202 indica que o servidor guardou o texto e uma cópia da lista. O campo `name` nos relatórios e no histórico conserva o nome do canal nesse instante. Para envios antigos sem esse dado, apresenta o nome atual.
 
 ```json
 {"sendId":"3e795c66-dfb3-47b6-9a7a-fbbed457260b","status":"pending","total":2}
@@ -226,6 +247,7 @@ Exemplo com uma falha parcial. A lista de histórico devolve um array destes obj
 ```json
 {
   "sendId":"3e795c66-dfb3-47b6-9a7a-fbbed457260b",
+  "name":"Equipa comercial",
   "status":"completed_with_errors",
   "total":2,
   "message":"Reunião às 10h.",
@@ -270,7 +292,7 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 wa_api -G "$base/api/history" --data-urlencode "q=reunião" -d "mode=group" -d "offset=0"
 ```
 
-Para apagar uma entrada, use `DELETE /api/history/{sendId}` com o identificador do **registo** devolvido pela listagem. O `id` devolvido pelo envio direto é o identificador da mensagem no WhatsApp. A exclusão local devolve `{"deleted":true}`, preserva o canal e não apaga mensagens nas conversas. Envios em curso devolvem HTTP 409. Um registo inexistente ou de outra conta devolve 404.
+Para apagar uma entrada, use `DELETE /api/history/{sendId}` com o identificador do **registo** devolvido pela listagem. O `id` devolvido pelo envio direto é o identificador da mensagem no WhatsApp. A exclusão local devolve `{"deleted":true}`, preserva o canal e não apaga mensagens nas conversas. Envios em curso devolvem HTTP 409. Mesmo depois de um timeout, a exclusão do histórico e dos canais associados continua bloqueada até a submissão externa terminar ou a ligação ser invalidada. Um registo inexistente ou de outra conta devolve 404.
 
 ## Erros e limites
 
@@ -288,7 +310,7 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 404 | Verifique a rota, o número, o canal e a associação entre envio, canal e conta. |
 | 409 | Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
 | 413 / 415 | Reduza o corpo para 32 KiB ou corrija o tipo de conteúdo. |
-| 429 | Aguarde os segundos indicados por `Retry-After` e verifique o tamanho do lote. |
+| 429 | Verifique o tamanho do lote. Para falta de capacidade, `Retry-After` estima a espera em segundos com base na quota, na fila e no intervalo entre submissões. |
 | 502 | Confirme a submissão antes de repetir um pedido que possa ter chegado ao WhatsApp. |
 | 503 | Verifique a ligação, o circuito e a escrita no SQLite. Respeite `Retry-After` quando presente. |
 | 504 | Prazo esgotado. Verifique se houve submissão antes de iniciar outro envio. |

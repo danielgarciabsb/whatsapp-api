@@ -1,27 +1,35 @@
-import { SendQueue, transaction } from './queue.ts'
+import { instanceLock, transaction } from './storage.ts'
+import { SendQueue } from './queue.ts'
 import type { Settings } from './config.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
 
-export type ChannelInput = { name: string, recipients: string[] }
+export type ChannelInput = { name: string, recipients: string[], revision?: string }
 export type Selection = { recipients: string[], channelIds: string[] }
 export type HistoryQuery = { mode?: string, status?: string, q?: string, offset?: string }
 const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 const versionOf = (recipients: string[]) => createHash('sha256').update(JSON.stringify(recipients)).digest('hex')
 
+function versions(name: string, recipients: string[]) {
+  return { total: recipients.length, version: versionOf(recipients), revision: versionOf([name, ...recipients]) }
+}
+
 export class Channels {
-  private db: DatabaseSync
+  private db!: DatabaseSync
+  private lock?: DatabaseSync
   readonly queue: SendQueue
 
   constructor(private wa: WhatsApp, path: string, private config: Settings) {
-    this.db = new DatabaseSync(path)
+    this.lock = instanceLock(path)
     try {
+      this.db = new DatabaseSync(path)
       this.initialize()
       this.queue = new SendQueue(this.db, wa, config)
     } catch (error) {
-      this.db.close()
+      this.db?.close()
+      this.lock?.close()
       throw error
     }
   }
@@ -60,6 +68,9 @@ export class Channels {
     `)
     this.db.function('normalize', value => normalize(String(value)))
     const columns = this.db.prepare('PRAGMA table_info(channel_sends)').all()
+    if (!columns.some(column => column.name === 'channel_name')) {
+      this.db.exec('ALTER TABLE channel_sends ADD COLUMN channel_name TEXT')
+    }
     if (!columns.some(column => column.name === 'message')) {
       this.db.exec('ALTER TABLE channel_sends ADD COLUMN message TEXT')
     }
@@ -71,6 +82,7 @@ export class Channels {
   close() {
     this.queue.stop()
     this.db.close()
+    this.lock?.close()
   }
 
   list() {
@@ -79,7 +91,7 @@ export class Channels {
       FROM channels c WHERE owner=? AND is_batch=0 ORDER BY updated_at DESC`).all(this.wa.account().owner)
       .map(({ targets, ...row }) => {
         const recipients: string[] = JSON.parse(String(targets))
-        return { ...row, total: recipients.length, version: versionOf(recipients) }
+        return { ...row, ...versions(String(row.name), recipients) }
       })
   }
 
@@ -89,7 +101,15 @@ export class Channels {
     if (!row) throw new ApiError(404, 'Canal inexistente.')
     const recipients = this.db.prepare('SELECT recipient FROM channel_recipients WHERE channel_id=? ORDER BY rowid')
       .all(id).map(row => String(row.recipient))
-    return { ...row, total: recipients.length, recipients, version: versionOf(recipients) }
+    return { ...row, recipients, ...versions(String(row.name), recipients) }
+  }
+
+  private checkRevision(id: string, revision?: string) {
+    const current = this.get(id)
+    if (revision !== undefined && revision !== current.revision) {
+      this.queue.editConflicts++
+      throw new ApiError(409, 'O canal mudou. Atualize e reveja o canal.')
+    }
   }
 
   save(input: ChannelInput, existing?: string) {
@@ -98,7 +118,7 @@ export class Channels {
     const name = input.name.trim()
     return transaction(this.db, () => {
       if (existing) {
-        this.get(id)
+        this.checkRevision(id, input.revision)
         this.db.prepare('UPDATE channels SET name=?, updated_at=? WHERE id=?').run(name, now, id)
         this.db.prepare('DELETE FROM channel_recipients WHERE channel_id=?').run(id)
       } else {
@@ -110,10 +130,10 @@ export class Channels {
     })
   }
 
-  remove(id: string) {
+  remove(id: string, revision?: string) {
     return transaction(this.db, () => {
-      this.get(id)
-      const active = this.db.prepare(`SELECT 1 FROM channel_sends s WHERE finished_at IS NULL
+      this.checkRevision(id, revision)
+      const active = this.db.prepare(`SELECT 1 FROM channel_sends s WHERE (finished_at IS NULL OR submission_pending(s.id))
         AND (channel_id=? OR EXISTS (SELECT 1 FROM send_sources WHERE id=s.id AND channel=?))`).get(id, id)
       if (active) throw new ApiError(409, 'O canal tem envios ativos.')
       this.db.prepare('DELETE FROM channels WHERE id=?').run(id)
@@ -137,7 +157,7 @@ export class Channels {
           recipient AS target, name, message, status, 1 AS total, created_at AS createdAt,
           finished_at AS finishedAt, message_id AS messageId, error FROM direct_sends WHERE owner=?
         UNION ALL
-        SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, c.name, s.message, s.status, s.total, s.created_at,
+        SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, s.status, s.total, s.created_at,
           s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=?
       ) h
       WHERE (? IS NULL OR mode=?) AND (? IS NULL OR status=?)
@@ -157,7 +177,7 @@ export class Channels {
       const row = direct ?? this.db.prepare(`SELECT s.finished_at,c.is_batch FROM channel_sends s
         JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id)
       if (!row) throw new ApiError(404, 'Envio inexistente.')
-      if (!row.finished_at) throw new ApiError(409, 'Aguarde a conclusão do envio.')
+      if (!row.finished_at || this.queue.submitting(id)) throw new ApiError(409, 'Aguarde a conclusão do envio.')
       if (row.is_batch) this.db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?').run(id)
       else this.db.prepare(direct ? 'DELETE FROM direct_sends WHERE id=?' : 'DELETE FROM channel_sends WHERE id=?').run(id)
       return { deleted: true }
@@ -177,7 +197,8 @@ export class Channels {
   }
 
   private report(id: string, sendId?: string) {
-    const query = `SELECT id AS sendId,status,total,message,created_at AS createdAt,finished_at AS finishedAt
+    const query = `SELECT id AS sendId,status,total,message,created_at AS createdAt,finished_at AS finishedAt,
+      coalesce(channel_name,(SELECT name FROM channels WHERE id=channel_sends.channel_id)) AS name
       FROM channel_sends WHERE channel_id=?`
     if (!sendId) return this.db.prepare(query + ' ORDER BY rowid DESC').all(id)
     const send = this.db.prepare(query + ' AND id=?').get(id, sendId)

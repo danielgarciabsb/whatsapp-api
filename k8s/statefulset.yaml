@@ -69,6 +69,12 @@ spec:
                   key: API_TOKEN
             - name: CONTAINER
               value: "true"
+            - name: SEND_CONCURRENCY
+              value: "1"
+            - name: READ_CONCURRENCY
+              value: "1"
+            - name: BLOCKED_TIMEOUT_MS
+              value: "60000"
             - name: PORT
               value: "3000"
           volumeMounts:

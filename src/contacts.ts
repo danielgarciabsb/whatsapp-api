@@ -1,3 +1,4 @@
+import { transaction } from './storage.ts'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { jidNormalizedUser, type Contact, type LIDMapping } from '@whiskeysockets/baileys'
@@ -16,18 +17,26 @@ export class Contacts {
   constructor(path: string) {
     this.db = new DatabaseSync(path)
     try {
-      this.db.exec(`PRAGMA busy_timeout = 3000;
+      this.db.exec(`PRAGMA busy_timeout = 5;
+      CREATE TABLE IF NOT EXISTS session_probe (id INTEGER PRIMARY KEY, checked INTEGER);
       CREATE TABLE IF NOT EXISTS panel_session (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), owner TEXT NOT NULL, session_id TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS panel_contacts (
         owner TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, phone TEXT, lid TEXT,
         PRIMARY KEY (owner, id)
-      )`)
+      );
+      CREATE INDEX IF NOT EXISTS contacts_phone ON panel_contacts(owner,phone);
+      CREATE INDEX IF NOT EXISTS contacts_lid ON panel_contacts(owner,lid)`)
     } catch (error) {
       this.db.close()
       throw error
     }
+  }
+
+  ready() {
+    this.db.prepare('INSERT OR REPLACE INTO session_probe VALUES(1,?)').run(Date.now())
+    return true
   }
 
   forgetSession() {
@@ -43,39 +52,50 @@ export class Contacts {
   }
 
   update(owner: string, changes: Partial<Contact>[], partial: boolean) {
-    const save = this.db.prepare(`INSERT INTO panel_contacts VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(owner, id) DO UPDATE SET name = excluded.name,
-        phone = coalesce(excluded.phone, phone), lid = coalesce(excluded.lid, lid)`)
-    const remove = this.db.prepare(`DELETE FROM panel_contacts
-      WHERE owner = ? AND (id = ? OR phone = ? OR lid = ?)`)
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
+    transaction(this.db, () => {
       for (const contact of changes) {
         if (!contact.id) continue
         const id = normalize(contact.id)
         if (!phoneOf(id) && !id.endsWith('@lid')) continue
-        const phone = phoneOf(id) ?? phoneOf(contact.phoneNumber || '') ?? null
+        const oldPhone = phoneOf(id)
+        const phone = phoneOf(contact.phoneNumber || '') ?? oldPhone ?? null
         const lid = id.endsWith('@lid') ? id : normalize(contact.lid ?? '') || null
         const name = contact.name?.trim()
-        if (phone && lid && !('name' in contact)) this.resolve(owner, lid, phone)
-        if (name) save.run(owner, id, name, phone, lid)
-        else if (partial && 'name' in contact) remove.run(owner, id, phone, lid)
+        if (partial && 'name' in contact && !name) {
+          this.db.prepare('DELETE FROM panel_contacts WHERE owner=? AND (id=? OR phone=? OR lid=?)')
+            .run(owner, id, phone, lid)
+        } else if (name || (phone && lid) || (oldPhone && oldPhone !== phone)) {
+          this.resolve(owner, lid, phone, name, oldPhone)
+        }
       }
-      this.db.exec('COMMIT')
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+    })
   }
 
-  map(owner: string, { lid, pn }: LIDMapping) {
+  map(owner: string, { lid, pn }: LIDMapping, missingOnly = false) {
     const phone = phoneOf(pn)
-    if (phone) this.resolve(owner, normalize(lid), phone)
+    const id = normalize(lid)
+    if (!phone || !id.endsWith('@lid')) return
+    transaction(this.db, () => {
+      if (!missingOnly || this.db.prepare('SELECT 1 FROM panel_contacts WHERE owner=? AND lid=? AND phone IS NULL').get(owner, id)) {
+        this.resolve(owner, id, phone)
+      }
+    })
   }
 
-  private resolve(owner: string, lid: string, phone: string) {
-    this.db.prepare('UPDATE panel_contacts SET phone = ? WHERE owner = ? AND id = ? AND phone IS NULL')
-      .run(phone, owner, lid)
+  private resolve(owner: string, lid: string | null, phone: string | null, name?: string, oldPhone?: string) {
+    const previous = this.db.prepare(`SELECT name,phone,lid FROM panel_contacts
+      WHERE owner=? AND (lid=? OR id=? OR phone=? OR phone=?)
+      ORDER BY (lid=? OR id=?) DESC, phone=? DESC, id LIKE '%@s.whatsapp.net' DESC LIMIT 1`)
+      .get(owner, lid, lid, oldPhone ?? null, phone, lid, lid, oldPhone ?? null)
+    const label = name || previous?.name
+    if (!label) return
+    const number = phone ?? previous?.phone ?? null
+    const local = lid ?? previous?.lid ?? null
+    // Uma base antiga pode conter o mesmo contacto pelo número e pelo LID.
+    this.db.prepare('DELETE FROM panel_contacts WHERE owner=? AND (lid=? OR id=? OR phone=? OR phone=?)')
+      .run(owner, local, local, number, previous?.phone ?? null)
+    this.db.prepare('INSERT INTO panel_contacts VALUES (?,?,?,?,?)')
+      .run(owner, local ?? number + '@s.whatsapp.net', label, number, local)
   }
 
   missing(owner: string) {

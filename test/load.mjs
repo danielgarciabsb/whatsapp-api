@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
+import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -466,7 +467,7 @@ test('migração conserva recibos, canais e histórico do esquema anterior', asy
   await app.close()
   const db = new DatabaseSync(path)
   try {
-    db.exec('ALTER TABLE receipts DROP COLUMN submission; ALTER TABLE tasks DROP COLUMN session_id')
+    db.exec('ALTER TABLE receipts DROP COLUMN submission; ALTER TABLE tasks DROP COLUMN session_id; ALTER TABLE channel_sends DROP COLUMN channel_name')
   } finally { db.close() }
   await restart()
   assert.deepEqual((await request(base)).json().recipients, [phone])
@@ -475,6 +476,7 @@ test('migração conserva recibos, canais e histórico do esquema anterior', asy
   assert.equal(history.length, 1)
   assert.equal(history[0].status, 'completed')
   assert.equal(history[0].message, body.message)
+  assert.equal(history[0].name, 'Lista')
   assert.deepEqual(sent, [phone])
 })
 
@@ -496,4 +498,248 @@ test('invalidação da ligação liberta a vaga e a resposta antiga não afeta o
   gates[1].resolve({ id: 'ok' })
   await until(async () => (await queue()).active === 0)
   assert.equal((await request(asyncPath + '/' + first.sendId)).json().status, 'interrupted')
+})
+
+const receiptPath = '/api/messages/receipt'
+
+test('recibo • consulta autenticada, isolada por conta, sem nova admissão', async t => {
+  const { app, wa, post, request, sent } = await setup(t)
+  assert.equal((await app.inject(receiptPath)).statusCode, 401)
+  assert.equal((await request(receiptPath)).statusCode, 400)
+  const lookup = () => request(receiptPath, 'GET', undefined, 'proof')
+  assert.equal((await lookup()).statusCode, 404)
+  const gate = Promise.withResolvers()
+  wa.prepare = () => gate.promise
+  const send = post(syncPath, payload, 'proof').then(r => r.json())
+  await until(async () => (await lookup()).json().status === 'pending')
+  gate.resolve(() => wa.submit(phone))
+  const { id } = await send
+  const { sendId, ...receipt } = (await lookup()).json()
+  assert.ok(sendId)
+  assert.deepEqual(receipt, { status: 'accepted', code: 202, messageId: id })
+  assert.equal(sent.length, 1)
+  wa.change('B')
+  assert.equal((await lookup()).statusCode, 404)
+  assert.match((await request('/metrics')).body, /whatsapp_receipt_recoveries_total [1-9]/)
+})
+
+for (const stage of ['read', 'send']) {
+  test('prazos síncronos • circuito conta timeouts de ' + stage + ' sem duplicar contabilização', async t => {
+    const { wa, post, queue, sent } = await setup(t, {
+      threshold: 2, retries: 0, timeout: 500, syncTimeout: 45, cooldown: 500
+    })
+    for (let i = 0; i < 2; i++) {
+      const gate = Promise.withResolvers()
+      if (stage === 'read') wa.prepare = () => gate.promise
+      else wa.submit = () => gate.promise
+      const result = await post(syncPath, payload, 'timeout-' + i)
+      assert.equal(result.statusCode, 504)
+      assert.equal(result.json().submission, stage === 'read' ? 'not_submitted' : 'unknown')
+      gate.resolve(stage === 'read' ? () => wa.submit(phone) : { id: 'late' })
+      await until(async () => (await queue()).blocked === 0)
+      assert.equal((await queue()).circuit, i ? 'open' : 'closed')
+    }
+    assert.equal((await post(syncPath, payload)).statusCode, 503)
+    assert.deepEqual(sent, [])
+  })
+}
+
+test('consultas bloqueadas • vagas reais, uma reconexão, respostas tardias ignoradas', async t => {
+  const { wa, post, queue, request, sent } = await setup(t, {
+    timeout: 35, blockedTimeout: 100, concurrency: 3, readConcurrency: 1, queries: 1000
+  })
+  let calls = 0, reconnects = 0
+  const blocked = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const prepare = wa.prepare
+  wa.prepare = () => { calls++; return blocked.promise }
+  wa.reconnect = async () => {
+    reconnects++
+    await resume.promise
+    wa.prepare = prepare
+    wa.change('A')
+  }
+  await many(12, i => post(asyncPath, payload, undefined, i))
+  await until(async () => (await queue()).blocked === 1)
+  assert.equal((await queue()).pendingReads, 1)
+  assert.equal((await queue()).state, 'paused')
+  assert.equal((await request('/api/groups')).statusCode, 503)
+  await until(() => reconnects > 0)
+  await sleep(130)
+  assert.equal(calls, 1)
+  assert.equal(reconnects, 1)
+  assert.equal(sent.length, 0)
+  resume.resolve()
+  await until(async () => (await queue()).pending === 0)
+  blocked.resolve(() => wa.submit('late'))
+  await sleep(20)
+  assert.deepEqual(sent, Array(12).fill(phone))
+  assert.equal((await queue()).pendingReads, 0)
+  assert.equal((await queue()).blocked, 0)
+})
+
+test('submissão pendente • expiração, exclusão de canal, seleção e histórico', async t => {
+  const { wa, post, queue, request, sent } = await setup(t, { timeout: 40, retention: 10 })
+  const { id } = (await post('/api/channels', { name: 'Lista', recipients: [phone] })).json()
+  const base = '/api/channels/' + id
+  const batch = '/api/messages/batch'
+  const selection = { recipients: [], channelIds: [id] }
+  const { version } = (await post(batch + '/preview', selection)).json()
+  for (const [url, body] of [[base + '/send', { message: 'A' }], [batch, { ...selection, version, message: 'B' }], [asyncPath, payload]]) {
+    const gate = Promise.withResolvers()
+    wa.submit = to => { sent.push(to); return gate.promise }
+    const key = 'key-' + sent.length
+    const receipt = (await post(url, body, key)).json()
+    await until(async () => (await queue()).pending === 0)
+    assert.equal((await queue()).blocked, 1)
+    assert.deepEqual((await post(url, body, key)).json(), receipt)
+    assert.equal((await request(receiptPath, 'GET', undefined, key)).json().sendId, receipt.sendId)
+    if (url !== asyncPath) assert.equal((await request(base, 'DELETE')).statusCode, 409)
+    const remove = () => request('/api/history/' + receipt.sendId, 'DELETE')
+    assert.equal((await remove()).statusCode, 409)
+    gate.resolve({ id: 'tardio' })
+    await until(async () => (await queue()).active === 0)
+    assert.equal((await remove()).statusCode, 200)
+  }
+  assert.equal(sent.length, 3)
+  assert.equal((await request(base, 'DELETE')).statusCode, 200)
+})
+
+test('intervalo • Retry-After reflete a próxima vaga de submissão', async t => {
+  const { post } = await setup(t, { interval: 4500, syncTimeout: 300 })
+  assert.equal((await post(syncPath, payload)).statusCode, 202)
+  const result = await post(syncPath, payload)
+  assert.equal(result.statusCode, 429)
+  assert.equal(result.headers['retry-after'], '5')
+})
+
+test('bloqueio entre processos • arranque concorrente e recuperação após SIGKILL', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'instance-'))
+  const path = join(dir, 'temporary.sqlite')
+  const program = `
+    import { EventEmitter } from 'node:events'
+    import { buildApp } from './dist/api.js'
+    const signal = new AbortController().signal
+    const wa = {
+      session: new EventEmitter(),
+      getStatus: () => ({ status: 'connected', paired: true }),
+      account: () => ({ owner: 'A', sessionId: 'session-A', signal }),
+      prepare: async () => () => {
+        process.send('submitting')
+        return new Promise(() => {})
+      }
+    }
+    const app = await buildApp(wa, 'simulation'.repeat(4), process.argv[1])
+    await app.inject({ method: 'POST', url: '/api/messages/async',
+      headers: { authorization: 'Bearer ' + 'simulation'.repeat(4), 'idempotency-key': 'crash' },
+      payload: { to: '351911111111', message: 'teste' } })
+  `
+  const child = spawn(process.execPath, ['--input-type=module', '-e', program, path], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  t.after(() => { child.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }) })
+  const [phase] = await once(child, 'message', { signal: AbortSignal.timeout(6000) })
+  assert.equal(phase, 'submitting')
+  const wa = { session: new EventEmitter(), getStatus: () => ({ status: 'disconnected' }), account: () => ({ owner: 'A' }) }
+  await assert.rejects(buildApp(wa, token, path), /Outra instância/)
+  const db = new DatabaseSync(path, { readOnly: true })
+  assert.equal(db.prepare('SELECT phase FROM tasks').get().phase, 'submitting')
+  db.close()
+  const exit = once(child, 'exit')
+  child.kill('SIGKILL')
+  await exit
+  const recovered = await buildApp(wa, token, path)
+  try {
+    const history = await recovered.inject({ url: '/api/history', headers: { authorization: 'Bearer ' + token } })
+    assert.deepEqual(history.json().items.map(row => row.status), ['interrupted'])
+  } finally { await recovered.close() }
+})
+
+test('carga continuada • várias rondas drenam a fila com memória e operações limitadas', async t => {
+  const { wa, post, queue, sent } = await setup(t, {
+    capacity: 100, concurrency: 4, readConcurrency: 3, ipSends: 100000, accountSends: 100000, queries: 50000
+  })
+  let active = 0, peak = 0
+  const submit = wa.submit
+  wa.submit = async to => {
+    peak = Math.max(peak, ++active)
+    await sleep(8)
+    active--
+    return submit(to)
+  }
+  const samples = []
+  const rounds = Number(process.env.LOAD_ROUNDS ?? 40)
+  assert.ok(Number.isInteger(rounds) && rounds >= 40)
+  for (let i = 0; i < rounds; i++) {
+    const jobs = await many(75, j => post(asyncPath, payload, 'load-' + i + '-' + j))
+    assert.ok(jobs.every(r => r.statusCode === 202))
+    await until(async () => {
+      const state = await queue()
+      assert.ok(state.pending <= 75 && state.pendingReads <= 3 && state.active <= 4 && !state.blocked)
+      return state.state === 'idle'
+    })
+    assert.equal(sent.length, 75 * (i + 1))
+    if ((i + 1) % 10 === 0) global.gc?.()
+    samples.push(process.memoryUsage().heapUsed)
+  }
+  assert.ok(peak <= 4)
+  const steady = global.gc ? samples.filter((_, i) => (i + 1) % 10 === 0) : samples.slice(9)
+  const growth = (Math.max(...steady) - steady[0]) / 1048576
+  t.diagnostic(sent.length + ' envios, pico de ' + peak + ' submissões simultâneas, aumento máximo de heap após aquecimento ' + growth.toFixed(1) + ' MiB')
+  assert.ok(growth < 128)
+})
+
+test('submissão bloqueada • reconecta, preserva o resultado incerto e ignora a resposta antiga', async t => {
+  const { app, wa, post, request, sent, queue } = await setup(t, {
+    syncTimeout: 45, timeout: 500, blockedTimeout: 80, retention: 10, queries: 1000
+  })
+  const gate = Promise.withResolvers()
+  const submit = wa.submit
+  wa.submit = to => { sent.push(to); return gate.promise }
+  wa.reconnect = async () => { wa.submit = submit; wa.change('A') }
+  const first = await post(syncPath, payload, 'expired')
+  assert.equal(first.json().submission, 'unknown')
+  const receipt = (await request(receiptPath, 'GET', undefined, 'expired')).json()
+  assert.equal(receipt.status, 'unknown')
+  assert.equal((await post(syncPath, payload, 'expired')).statusCode, 504)
+  assert.equal((await post(asyncPath, payload, 'next')).statusCode, 202)
+  await until(async () => (await queue()).state === 'idle')
+  assert.equal((await request(receiptPath, 'GET', undefined, 'expired')).statusCode, 404)
+  const replay = await app.inject({ method: 'POST', url: syncPath, payload, headers: {
+    authorization: 'Bearer ' + token, 'Idempotency-Key': 'expired', 'Idempotency-Replay-Only': '1'
+  } })
+  assert.equal(replay.statusCode, 409)
+  gate.resolve({ id: 'late' })
+  await sleep(20)
+  const result = (await request(asyncPath + '/' + receipt.sendId)).json()
+  assert.equal(result.status, 'interrupted')
+  assert.equal(result.messageId, null)
+  assert.deepEqual(sent, [phone, phone])
+})
+
+test('invalidação voluntária durante a consulta não abre o circuito', async t => {
+  const { wa, post, queue } = await setup(t, { threshold: 1 })
+  const start = Promise.withResolvers()
+  wa.prepare = () => { start.resolve(); return new Promise(() => {}) }
+  const response = post(syncPath, payload).then(r => r.json())
+  await start.promise
+  wa.change('A')
+  assert.equal((await response).submission, 'not_submitted')
+  const state = await queue()
+  assert.equal(state.circuit, 'closed')
+  assert.equal(state.pendingReads, 0)
+})
+
+test('consulta partilhada expirada mantém a vaga até o serviço responder', async t => {
+  const { wa, request, queue } = await setup(t, { timeout: 50, readConcurrency: 1, groups: 50 })
+  let calls = 0
+  const gate = Promise.withResolvers()
+  wa.groups = () => { calls++; return gate.promise }
+  assert.equal((await request('/api/groups')).statusCode, 504)
+  const replies = await many(12, () => request('/api/groups'))
+  assert.ok(replies.every(r => r.statusCode === 503))
+  assert.equal(calls, 1)
+  assert.match((await request('/metrics')).body, /whatsapp_blocked_reads 1/)
+  gate.resolve([])
+  await until(async () => (await queue()).pendingReads === 0)
+  assert.equal((await request('/api/groups')).statusCode, 200)
+  assert.equal(calls, 2)
 })

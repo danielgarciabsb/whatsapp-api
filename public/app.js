@@ -17,6 +17,7 @@ const messageLimit = 4096
 
 const cooldown = new Map()
 let submission
+let checkingReceipt = false
 function scopeOf(path, method) {
   if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
   if (path === '/api/groups' || path === '/api/logout') return path
@@ -28,7 +29,49 @@ function remaining(scope) {
   return Math.max(0, (cooldown.get(scope) ?? 0) - Date.now())
 }
 
-async function request(path, method = 'GET', payload) {
+function pendingSlot() {
+  return 'whatsapp.pending.' + sessionId
+}
+
+function clearAttempt() {
+  checkingReceipt = false
+  sessionStorage.removeItem(pendingSlot())
+  $('#recovery').hidden = true
+  $('#recovery').textContent = ''
+}
+
+async function recoverAttempt() {
+  const current = session
+  let key
+  try { key = sessionStorage.getItem(pendingSlot()) } catch {
+    showError($('#recovery'), new Error('Ative o armazenamento do separador para proteger os envios.'))
+    return
+  }
+  if (!key) return
+  let text = 'Resultado incerto. Verifique a conversa e o histórico antes de enviar novamente.'
+  try {
+    const result = await (await request('/api/messages/receipt', 'GET', undefined, key)).json()
+    if (current !== session || key !== sessionStorage.getItem(pendingSlot())) return
+    checkingReceipt = result.status === 'pending'
+    if (result.status === 'accepted') {
+      text = result.messageId ? 'Mensagem já submetida · ID ' + result.messageId
+        : 'Envio já aceite · ID ' + result.sendId + '. Consulte o histórico.'
+    } else if (result.status === 'pending') {
+      text = 'O envio anterior ainda está em curso. Aguarde o resultado.'
+    } else if (result.status === 'not_submitted') {
+      clearAttempt()
+      text = 'O envio anterior não foi submetido.'
+    }
+  } catch {
+    if (current !== session || key !== sessionStorage.getItem(pendingSlot())) return
+  }
+  $('#recovery').textContent = text
+  $('#recovery').hidden = false
+  if ($('#composer').open) $('#receipt').textContent = text
+  return text
+}
+
+async function request(path, method = 'GET', payload, lookupKey) {
   const scope = scopeOf(path, method)
   const scoped = path.startsWith('/api/') && !['/api/status', '/api/qrcode', '/api/queue'].includes(path)
   const signal = scoped ? session.signal : null
@@ -36,14 +79,31 @@ async function request(path, method = 'GET', payload) {
   if (wait) throw Object.assign(new Error('Aguarde ' + Math.ceil(wait / 1000) + ' s.'), { status: 429 })
   const headers = { Authorization: 'Bearer ' + token }
   if (scoped && sessionId) headers['X-WhatsApp-Session'] = sessionId
+  if (lookupKey) headers['Idempotency-Key'] = lookupKey
   if (payload) headers['Content-Type'] = 'application/json'
   if (scope === 'send') {
     if (!sessionId || draftSession !== sessionId) throw new Error('Reveja a sessão antes de enviar.')
     const content = JSON.stringify([sessionId, path, payload])
+    const previous = sessionStorage.getItem(pendingSlot())
+    if (previous && previous === submission?.key && submission.content === content && submission.unknown) {
+      // A releitura do mesmo erro síncrono nunca pode criar outra tarefa, mesmo se o recibo expirou.
+      headers['Idempotency-Replay-Only'] = '1'
+    } else if (previous) {
+      const result = await recoverAttempt()
+      signal.throwIfAborted()
+      if (sessionStorage.getItem(pendingSlot())) {
+        const confirmed = await askConfirmation('Iniciar outro envio?',
+          result + ' Uma nova tentativa pode duplicar a mensagem.', 'Iniciar novo envio', true)
+        signal.throwIfAborted()
+        if (!confirmed || !online || !$('#composer').open) throw new Error('Novo envio cancelado.')
+      }
+      submission = null
+    }
     if (submission?.content !== content) {
       const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
       submission = { content, key }
     }
+    sessionStorage.setItem(pendingSlot(), submission.key)
     headers['Idempotency-Key'] = submission.key
   }
   const response = await fetch(path, {
@@ -66,7 +126,11 @@ async function request(path, method = 'GET', payload) {
       error.message += ' Aguarde ' + seconds + ' s.'
       if (scope === 'send') setTimeout(() => { if ($('#composer')?.open) updateComposer() }, seconds * 1000 + 10)
     }
+    if (scope === 'send' && body.submission === 'unknown' && path === '/api/messages/send') submission.unknown = true
+    if (scope === 'send' && !headers['Idempotency-Replay-Only'] &&
+        [400, 401, 403, 404, 409, 413, 415, 429].includes(response.status)) clearAttempt()
     if (scope === 'send' && body.submission === 'not_submitted') {
+      clearAttempt()
       submission = null
       error.safe = true
     }
@@ -312,12 +376,15 @@ function initPanel() {
   $('#contact-reload').onclick = loadContacts
   $('#new-message').onclick = () => openComposer()
   $('#cancel').onclick = () => $('#composer').close()
+  $('#composer').onclose = () => {
+    if (online && !sending && draftSession === sessionId) void recoverAttempt()
+  }
   $('#composer').oncancel = event => {
     if (sending) event.preventDefault()
   }
   $('#message-form').oninput = event => {
     $('#send-error').hidden = true
-    if (event.target === $('#phone')) $('#receipt').textContent = ''
+    if (event.target === $('#phone') && $('#recovery').hidden) $('#receipt').textContent = ''
     if (event.target === $('#message')) {
       // Tal como a API, contamos cada ponto de código Unicode uma vez.
       const chars = Array.from(event.target.value)
@@ -455,6 +522,7 @@ function openComposer(group, person, channel, batch) {
   $('#send-error').hidden = true
   updateComposer()
   $('#composer').showModal()
+  void recoverAttempt()
   $(recipient ? '#message' : '#phone').focus()
 }
 
@@ -492,6 +560,8 @@ async function sendMessage(event) {
         recipients, channelIds, version, message: $('#message').value
       })
       const result = await response.json()
+      if (!result?.sendId) throw new Error('Envio sem confirmação.')
+      if (current === session) clearAttempt()
       if (current === session && batchDraft === draft && online) {
         clearSelection()
         batchDraft = null
@@ -504,6 +574,8 @@ async function sendMessage(event) {
     if (targetChannel) {
       const channel = targetChannel
       const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value, version: channel.version })
+      if (!result?.sendId) throw new Error('Envio sem confirmação.')
+      if (current === session) clearAttempt()
       if (current === session && targetChannel === channel && online) {
         $('#message').value = ''
         $('#composer').close()
@@ -516,6 +588,7 @@ async function sendMessage(event) {
     const result = await response.json().catch(() => null)
     if (current !== session) return
     if (response.status !== 202 || !result?.id) throw new Error('Envio sem confirmação.')
+    clearAttempt()
     submission = null
     $('#receipt').textContent = 'Mensagem submetida · ID ' + result.id
     $('#message').value = ''
@@ -565,6 +638,7 @@ async function poll(current) {
       : 'Volte ao painel para associar o WhatsApp através do QR Code.'
     if (!$('#account').hidden) return
     if (state.status === 'connected') {
+      if (!sending && (!online || checkingReceipt)) void recoverAttempt()
       if (!online) {
         online = true
         $('#batch-review').disabled = false
@@ -573,15 +647,19 @@ async function poll(current) {
         if (!$('#channel-list').hidden) void loadChannels()
         $('#new-message').disabled = false
         if ($('#composer').open) updateComposer()
-        void loadGroups(current)
-      }
-      if (!$('#people').hidden && Date.now() >= nextRefresh) void loadContacts()
+        // Com uma só vaga de consulta, carregar primeiro o separador visível.
+        const initial = session
+        if ($('#people').hidden) void loadGroups(current)
+        else void loadContacts().then(() => {
+          if (online && generation === current && initial === session) return loadGroups(current)
+        })
+      } else if (!$('#people').hidden && Date.now() >= nextRefresh) void loadContacts()
     } else if (online) clearRecipients(true)
     const queue = await request('/api/queue').then(response => response.json()).catch(() => null)
     if (generation !== current) return
     const queueState = { paused: 'Em pausa', processing: 'A processar', idle: 'Disponível' }
     $('#queue').textContent = !queue ? 'Fila indisponível' : 'Fila · ' + queue.pending + ' / ' + queue.capacity + ' destinos pendentes · ' + queue.active + ' ativos · ' +
-      queueState[queue.state] + (queue.circuit === 'open' ? ' · WhatsApp temporariamente indisponível' : '')
+      queueState[queue.state] + (queue.blocked ? ' · ' + queue.blocked + ' operações bloqueadas' : '') + (queue.circuit === 'open' ? ' · WhatsApp temporariamente indisponível' : '')
     const qr = state.qrAvailable ? (await (await request('/api/qrcode')).json()).qrcode : null
     if (generation !== current) return
     if (qr && $('#qr').src !== qr) $('#qr').src = qr
@@ -611,6 +689,9 @@ function changeSession(id) {
   session.abort()
   session = new AbortController()
   sessionId = id
+  checkingReceipt = false
+  $('#recovery').hidden = true
+  $('#recovery').textContent = ''
   draftSession = submission = null
   selectedPhone = groupId = targetChannel = batchDraft = editing = null
   sending = false
@@ -795,13 +876,17 @@ function initChannels() {
     }
     $('#save-channel').disabled = true
     try {
-      await channelRequest(editing ? '/' + editing : '', editing ? 'PUT' : 'POST', { name, recipients: [...chosen] })
+      await channelRequest(editing ? '/' + editing.id : '', editing ? 'PUT' : 'POST',
+        { name, recipients: [...chosen], revision: editing?.revision })
       if (current !== session) return
       $('#editor').close()
       $('#channel-filter').value = ''
       if (online) await loadChannels()
     } catch (error) {
-      if (current === session) showError($('#edit-error'), error)
+      if (current === session) {
+        showError($('#edit-error'), error)
+        if (error.status === 409) void loadChannels()
+      }
     } finally {
       if (current === session) $('#save-channel').disabled = false
     }
@@ -854,7 +939,10 @@ function renderChannels() {
         try {
           await run(button)
         } catch (error) {
-          if (row.isConnected) showNotice(error)
+          if (row.isConnected) {
+            showNotice(error)
+            if (error.status === 409) void loadChannels()
+          }
         } finally {
           button.disabled = false
         }
@@ -879,7 +967,7 @@ function renderChannels() {
       const confirmed = await askConfirmation('Excluir canal?',
         'O canal “' + channel.name + '” e todo o histórico de envios serão apagados. Esta ação é irreversível.', 'Excluir canal', true)
       if (!confirmed || !online || !row.isConnected) return
-      await channelRequest('/' + channel.id, 'DELETE')
+      await channelRequest('/' + channel.id + '?revision=' + encodeURIComponent(channel.revision), 'DELETE')
       if (online) await loadChannels()
     })
     action('Enviar mensagem', () => openComposer(null, null, channel), 'primary')
@@ -889,7 +977,7 @@ function renderChannels() {
 }
 
 function editChannel(channel) {
-  editing = channel?.id
+  editing = channel
   chosen = new Set(channel?.recipients)
   $('#channel-form').reset()
   $('#editor-title').textContent = channel ? 'Editar canal' : 'Criar canal'
@@ -1098,13 +1186,14 @@ async function showReports(channel, sendId) {
       if (!sendId) {
         progress.textContent = data.length ? 'Histórico de envios' : 'Sem envios.'
         for (const send of data) {
-          const button = element('button', new Date(send.createdAt).toLocaleString('pt') + ' · ' + sendLabels[send.status] + ' · ' + send.total, 'plain')
+          const button = element('button', (send.name ?? channel.name) + ' · ' + new Date(send.createdAt).toLocaleString('pt') + ' · ' + sendLabels[send.status] + ' · ' + send.total, 'plain')
           button.append(messageText(send))
           button.onclick = () => showReports(channel, send.sendId)
           list.append(button)
         }
         return
       }
+      $('#report-title').textContent = data.name ?? channel.name
       remove.hidden = !data.finishedAt
       remove.onclick = async () => {
         if (await deleteHistory(data, channel.name) && current()) {

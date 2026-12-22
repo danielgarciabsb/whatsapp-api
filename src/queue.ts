@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { retryBusy, isBusy, transaction } from './storage.ts'
 import type { Settings } from './config.ts'
 import { ApiError, Gateway, isStorageError, timeoutError, unavailable, type Account } from './resilience.ts'
 import type { WhatsApp } from './whatsapp.ts'
@@ -13,7 +14,7 @@ type Result = { id: string, name?: string }
 type Receipt = { sendId: string, status: 'pending', total: number }
 type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, error?: ApiError }
 type Admission = {
-  key?: string, content: unknown[], message: string, direct?: boolean, deadline?: number,
+  key?: string, replayOnly?: boolean, content: unknown[], message: string, direct?: boolean, deadline?: number,
   expand: () => { recipients: string[], channel?: string, sources?: string[] }
 }
 const taskKey = (id: string, recipient: string) => JSON.stringify([id, recipient])
@@ -22,22 +23,16 @@ const interrupted = 'Envio interrompido antes da submissão.'
 const busy = (seconds = 1) => new ApiError(429, 'Sem capacidade para iniciar o envio.', seconds)
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
 
-export function transaction<T>(db: DatabaseSync, work: () => T) {
-  db.exec('BEGIN IMMEDIATE')
-  try {
-    const result = work()
-    db.exec('COMMIT')
-    return result
-  } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK')
-    throw error
-  }
-}
-
 export class SendQueue {
   readonly gateway: Gateway
   readonly counts = { sent: 0, failed: 0, interrupted: 0 }
   storageFailures = 0
+  editConflicts = 0
+  receiptRecoveries = 0
+  reconnects = 0
+  private recoveryTimer?: NodeJS.Timeout
+  private recovering = false
+  private recoveryAttempt = 0
   uncertain = 0
   get totalStorageFailures() { return this.storageFailures + (this.wa.storageFailures ?? 0) }
   private active = new Map<string, AbortController>()
@@ -46,14 +41,15 @@ export class SendQueue {
   private timer?: NodeJS.Timeout
   private stopped = false
   private draining = false
-  private submissions = new Map<string, Promise<Result>>()
+  private submissions = new Map<string, { id: string, promise: Promise<Result> }>()
   private preferDirect = true
   private nextSend = 0
   private resetPending = false
   private storageFault = false
 
   constructor(private db: DatabaseSync, private wa: WhatsApp, private config: Settings) {
-    this.gateway = new Gateway(config)
+    this.gateway = new Gateway(config, this.capacityChanged)
+    db.function('submission_pending', id => Number(this.submitting(String(id))))
     db.exec(`
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT NOT NULL, owner TEXT NOT NULL, recipient TEXT NOT NULL,
@@ -98,9 +94,58 @@ export class SendQueue {
     this.wake()
   }
 
+  submitting(id: string) {
+    for (const submission of this.submissions.values()) if (submission.id === id) return true
+    return false
+  }
+
+  private capacityChanged = () => {
+    this.wake()
+    if (!this.gateway.stalled) {
+      clearTimeout(this.recoveryTimer)
+      this.recoveryTimer = undefined
+    } else if (!this.recovering && !this.recoveryTimer) this.scheduleRecovery()
+  }
+
+  private scheduleRecovery() {
+    if (this.draining || this.stopped || !this.wa.reconnect) return
+    const delay = Math.min(this.config.blockedTimeout * 2 ** Math.min(this.recoveryAttempt, 4), 2147483647)
+    this.recoveryTimer = setTimeout(async () => {
+      this.recoveryTimer = undefined
+      if (this.stopped || this.draining) return
+      this.recovering = true
+      this.reconnects++
+      this.recoveryAttempt++
+      let failed = false
+      try {
+        await this.wa.reconnect()
+      } catch {
+        failed = true
+        console.error('Falha ao restabelecer a ligação bloqueada.')
+      } finally {
+        this.recovering = false
+        if (failed || this.gateway.stalled) this.scheduleRecovery()
+        this.wake()
+      }
+    }, delay)
+  }
+
+  receipt(rawKey: string) {
+    const { owner } = this.wa.account()
+    const row = this.db.prepare(`SELECT id,code,response,submission FROM receipts WHERE owner=? AND key=?
+      AND (expires>? OR EXISTS (SELECT 1 FROM tasks WHERE tasks.id=receipts.id) OR submission_pending(id))`)
+      .get(owner, digest(rawKey), Date.now())
+    if (!row) throw new ApiError(404, 'Recibo inexistente ou expirado.')
+    this.receiptRecoveries++
+    const status = !row.code ? 'pending' : row.code === 202 ? 'accepted'
+      : row.submission === 'not_submitted' ? 'not_submitted' : 'unknown'
+    const messageId = row.code === 202 ? JSON.parse(String(row.response)).id ?? null : null
+    return { sendId: row.id, status, messageId, code: row.code }
+  }
+
   ready() {
     this.db.prepare('INSERT OR REPLACE INTO readiness VALUES(1,?)').run(Date.now())
-    return !this.stopped && !this.storageFault
+    return !this.stopped && !this.storageFault && (this.wa.storageReady?.() ?? true)
   }
 
   private get occupied() {
@@ -111,13 +156,15 @@ export class SendQueue {
   status() {
     const row = this.db.prepare('SELECT count(*) AS pending,min(created) AS oldest FROM tasks').get()!
     const active = this.occupied
-    const paused = this.draining || this.stopped || this.storageFault ||
+    const pendingReads = this.gateway.pendingReads
+    const blocked = this.gateway.blocked.read + this.gateway.blocked.send
+    const paused = this.draining || this.stopped || this.storageFault || this.recovering || this.gateway.stalled ||
       this.wa.getStatus().status !== 'connected' || !!this.gateway.delay ||
       (active > this.active.size && active >= this.config.concurrency)
     return {
-      pending: Number(row.pending), capacity: this.config.capacity, active,
+      pending: Number(row.pending), capacity: this.config.capacity, active, pendingReads, blocked,
       oldestSeconds: row.oldest ? Math.max(0, (Date.now() - Number(row.oldest)) / 1000) : 0,
-      state: paused ? 'paused' : row.pending || active ? 'processing' : 'idle', circuit: this.gateway.state
+      state: paused ? 'paused' : row.pending || active || pendingReads ? 'processing' : 'idle', circuit: this.gateway.state
     }
   }
 
@@ -133,7 +180,7 @@ export class SendQueue {
     if (this.draining || this.stopped || this.storageFault || this.resetPending) throw unavailable()
     this.gateway.select(owner)
     const admission = transaction<{ id: string, recipient?: string, response?: Receipt | Result, replay?: boolean }>(db, () => {
-      db.prepare('DELETE FROM receipts WHERE expires<=? AND id NOT IN (SELECT id FROM tasks)').run(now)
+      db.prepare('DELETE FROM receipts WHERE expires<=? AND id NOT IN (SELECT id FROM tasks) AND NOT submission_pending(id)').run(now)
       if (key) {
         const old = db.prepare('SELECT * FROM receipts WHERE owner=? AND key=?').get(owner, key)
         if (old) {
@@ -147,21 +194,29 @@ export class SendQueue {
           return { id: String(old.id), response: JSON.parse(String(old.response)) }
         }
       }
+      if (input.replayOnly) throw new ApiError(409, 'Recibo indisponível. Confirme a conversa.')
       const { recipients, channel, sources } = input.expand()
       const total = recipients.length
       if (total > config.batchSize) throw new ApiError(429, `Máximo de ${config.batchSize} destinos por envio.`, 1)
       db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)
       const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
       if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
-      const size = db.prepare('SELECT count(*) AS n,sum(direct) AS singles FROM tasks WHERE owner=?').get(owner)!
-      if (Number(size.n) + total > config.capacity) throw busy()
+      const size = db.prepare(`SELECT count(*) AS n,
+        count(*) FILTER (WHERE direct=1 AND phase='queued') AS singles,
+        count(*) FILTER (WHERE direct=0 AND phase='queued') AS batches,
+        count(*) FILTER (WHERE phase='checking') AS checking FROM tasks WHERE owner=?`).get(owner)!
+      const available = Math.max(this.nextSend, now + this.gateway.delay)
+      const retryAfter = (start: number) => Math.max(1, Math.ceil((start - now) / 1000))
+      const excess = Number(size.n) + total - config.capacity
+      if (excess > 0) throw busy(retryAfter(available + (excess - 1) * config.interval))
       if (deadline) {
-        if (this.occupied >= config.concurrency && !this.active.size) throw busy()
-        if (this.gateway.delay) throw new ApiError(503, 'Circuito suspenso.', Math.ceil(this.gateway.delay / 1000))
+        if (this.gateway.delay) throw new ApiError(503, 'Circuito suspenso.', retryAfter(available))
+        if (this.gateway.stalled || this.recovering) throw busy(retryAfter(available))
         // Cada direto que aguarda pode ser intercalado com um destino de lote.
         const singles = Number(size.singles)
-        const ahead = singles + Math.min(Number(size.n) - singles, singles + Number(!this.preferDirect))
-        if (Math.max(this.nextSend, now) + ahead * config.interval >= deadline) throw busy()
+        const ahead = Number(size.checking) + singles + Math.min(Number(size.batches), singles + Number(!this.preferDirect))
+        const start = available + ahead * config.interval
+        if (start >= deadline) throw busy(retryAfter(start))
       }
       const id = randomUUID()
       const date = new Date(now).toISOString()
@@ -172,8 +227,8 @@ export class SendQueue {
       } else {
         if (!channel) db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
           VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
-        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,message)
-          VALUES (?,?,'pending',?,?,?)`).run(id, channel ?? id, total, date, message)
+        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,message,channel_name)
+          SELECT ?,id,'pending',?,?,?,name FROM channels WHERE id=?`).run(id, total, date, message, channel ?? id)
         const add = db.prepare("INSERT INTO channel_send_results VALUES (?,?,'pending',NULL,NULL)")
         for (const to of recipients) add.run(id, to)
         for (const source of new Set(sources ?? [])) db.prepare('INSERT INTO send_sources VALUES (?,?)').run(id, source)
@@ -193,7 +248,7 @@ export class SendQueue {
     if (admission.replay) return this.waiting.get(id)?.promise ?? Promise.reject(unavailable())
     const { promise, resolve, reject } = Promise.withResolvers<Result>()
     const timer = setTimeout(() => {
-      this.active.get(taskKey(id, admission.recipient!))?.abort()
+      this.active.get(taskKey(id, admission.recipient!))?.abort(timeoutError())
       try {
         transaction(db, () => this.cancelWhere('id=?', id))
       } catch { this.fault() }
@@ -250,6 +305,9 @@ export class SendQueue {
   }
 
   private reset = () => {
+    clearTimeout(this.recoveryTimer)
+    this.recoveryTimer = undefined
+    this.recoveryAttempt = 0
     this.resetPending = true
     this.gateway.clearSession()
     for (const controller of this.active.values()) controller.abort()
@@ -274,6 +332,7 @@ export class SendQueue {
     if (!this.stopped) this.timer = setTimeout(this.wake, Math.min(ms, 2147483647))
   }
 
+  private busyAttempts = 0
   private scheduled = false
   private wake = () => {
     if (this.stopped || this.scheduled || this.draining) return
@@ -281,7 +340,12 @@ export class SendQueue {
     queueMicrotask(() => {
       this.scheduled = false
       if (this.stopped) return
-      try { this.pump() } catch { this.fault() }
+      try { this.pump() } catch (error) {
+        if (isBusy(error) && this.busyAttempts++ < 5) this.schedule(10 * 2 ** this.busyAttempts)
+        else this.fault()
+        return
+      }
+      this.busyAttempts = 0
     })
   }
 
@@ -315,7 +379,7 @@ export class SendQueue {
     const first = db.prepare("SELECT min(expires) AS expiry FROM tasks WHERE phase='queued'").get()!.expiry
     if (!first) return
     const expiry = Math.max(1, Number(first) - now)
-    if (!account || this.occupied >= this.config.concurrency) return this.schedule(expiry)
+    if (!account || this.recovering || this.gateway.full || this.occupied >= this.config.concurrency) return this.schedule(expiry)
     const delay = Math.max(this.gateway.delay, this.nextSend - now)
     if (delay) return this.schedule(Math.min(expiry, delay))
     const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message FROM tasks t
@@ -346,7 +410,7 @@ export class SendQueue {
     let outcome: Outcome
     try {
       const submit = await this.gateway.call(account, 'read',
-        () => this.wa.prepare(task.recipient, task.message, account), task.expires)
+        () => this.wa.prepare(task.recipient, task.message, account), task.expires, session)
       while (this.nextSend > Date.now()) {
         await sleep(Math.min(this.nextSend, task.expires) - Date.now(), undefined, { signal })
         if (Date.now() >= task.expires) throw timeoutError()
@@ -361,7 +425,7 @@ export class SendQueue {
         if (waiter) waiter.submitted = true
         this.nextSend = Date.now() + this.config.interval
         const pending = submit()
-        this.submissions.set(key, pending)
+        this.submissions.set(key, { id: task.id, promise: pending })
         // O timeout da API não cancela uma operação já entregue ao Baileys.
         const release = () => {
           this.submissions.delete(key)
@@ -372,13 +436,16 @@ export class SendQueue {
         else session.addEventListener('abort', release, { once: true })
         void pending.then(release, release)
         return pending
-      }, task.expires)
+      }, task.expires, session)
+      this.recoveryAttempt = 0
       outcome = { status: 'sent', result }
     } catch (error) {
       if (this.stopped || this.storageFault || this.resetPending) return
-      if (isStorageError(error)) throw error
-      if (task.phase !== 'submitting' && !task.sync && Date.now() < task.expires && (this.draining || signal.aborted || this.gateway.delay)) {
-        this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=?").run(task.id, task.recipient)
+      if (isStorageError(error) && (task.sync || !isBusy(error))) throw error
+      if (task.phase !== 'submitting' && !task.sync && Date.now() < task.expires && (this.draining || signal.aborted || this.gateway.delay || this.gateway.full || isBusy(error))) {
+        await retryBusy(() => {
+          if (!this.stopped) this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=?").run(task.id, task.recipient)
+        })
         return
       }
       if (task.phase === 'submitting') {
@@ -391,7 +458,8 @@ export class SendQueue {
       }
     }
     if (this.stopped || this.storageFault || this.resetPending) return
-    if (transaction(this.db, () => this.finish(task, outcome))) {
+    if (await retryBusy(() => !this.stopped && !this.resetPending && !this.storageFault &&
+      transaction(this.db, () => this.finish(task, outcome)))) {
       if (outcome.error?.submission === 'unknown') this.uncertain++
       this.counts[outcome.status]++
       this.notify(task.id, outcome)
@@ -400,7 +468,7 @@ export class SendQueue {
 
   async drain() {
     this.draining = true
-    const pending = [...this.submissions].filter(([key]) => this.active.has(key)).map(([, promise]) => promise)
+    const pending = [...this.submissions].filter(([key]) => this.active.has(key)).map(([, entry]) => entry.promise)
     if (pending.length) {
       const controller = new AbortController()
       await Promise.race([Promise.allSettled(pending), sleep(21000, undefined, { signal: controller.signal })])
@@ -413,6 +481,7 @@ export class SendQueue {
   stop() {
     if (this.stopped) return
     this.stopped = true
+    clearTimeout(this.recoveryTimer)
     clearTimeout(this.timer)
     this.wa.session.off('online', this.wake)
     this.wa.session.off('offline', this.wake)

@@ -7,6 +7,7 @@ function integer(key: string, fallback: number, min = 1) {
 }
 
 export function settings() {
+  const concurrency = integer('SEND_CONCURRENCY', 1)
   return {
     queries: integer('HTTP_PER_MINUTE', 120),
     ipSends: integer('SEND_IP_PER_MINUTE', 10),
@@ -14,7 +15,9 @@ export function settings() {
     admin: integer('ADMIN_PER_MINUTE', 30),
     logout: integer('LOGOUT_PER_MINUTE', 5),
     groups: integer('GROUPS_PER_MINUTE', 15),
-    concurrency: integer('SEND_CONCURRENCY', 1),
+    concurrency,
+    readConcurrency: integer('READ_CONCURRENCY', concurrency),
+    blockedTimeout: integer('BLOCKED_TIMEOUT_MS', 60000),
     interval: integer('SEND_INTERVAL_MS', 1000, 0),
     batchSize: integer('BATCH_LIMIT', 100),
     capacity: integer('QUEUE_CAPACITY', 500),

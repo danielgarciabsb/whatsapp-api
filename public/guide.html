@@ -51,6 +51,7 @@
       <li>Reveja <strong>Selecionados</strong>. Desmarque itens para remover e mantenha pelo menos um destino. Escolha <strong>Guardar</strong>.</li>
       <li>Use <strong>Enviar mensagem</strong> na linha do canal. O servidor processa um destino de cada vez e continua se um deles falhar.</li>
     </ol>
+    <p>O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (<code>BATCH_LIMIT</code>). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.</p>
     <p>Se os destinatários mudarem enquanto escreve, o painel bloqueia o envio mesmo que o total seja igual. Feche a janela e reveja a lista.</p>
     <p><strong>Editar</strong> altera a lista para os próximos envios. <strong>Copiar ID</strong> permite utilizar o canal pela API. <strong>Excluir</strong> apaga o canal e o seu histórico após confirmação. Aguarde que terminem os envios ativos antes de excluir.</p>
   </details>
@@ -68,14 +69,15 @@
     <summary>Consultar o histórico, interpretar falhas e excluir envios</summary>
     <p>Em <strong>Histórico</strong>, filtre por tipo e estado ou pesquise pelo texto, nome ou número. Escolha <strong>Atualizar</strong> para carregar os envios mais recentes. Em canais e seleções múltiplas, abra <strong>Resultados</strong> para verificar cada destino.</p>
     <dl>
-      <dt>Fila</dt><dd>O painel mostra os destinos pendentes e a capacidade. Por omissão, cada lote aceita até 100 destinos únicos. Se a fila estiver cheia, aguarde o tempo indicado. Ao repetir o mesmo rascunho na janela aberta, o painel reutiliza a chave do pedido.</dd>
+      <dt>Fila</dt><dd>O painel mostra os destinos pendentes e a capacidade. Por omissão, cada lote aceita até 100 destinos únicos. Se a fila estiver cheia, aguarde o tempo indicado.</dd>
       <dt>Pendente ou Em curso</dt><dd>O envio aguarda a sua vez ou está em processamento. Pode fechar a janela e consultar o histórico mais tarde.</dd>
       <dt>Submetida ou Concluído</dt><dd>O WhatsApp devolveu um identificador por mensagem submetida.</dd>
       <dt>Falhou ou Concluído com falhas</dt><dd>Consulte o erro de cada destino. Verifique a conversa antes de tentar novamente e selecione apenas os destinos necessários.</dd>
       <dt>Interrompido</dt><dd>Confirme na conversa qualquer resultado incerto. Após uma falha, só os destinos assíncronos ainda por submeter podem ser retomados, na mesma conta e dentro de 30 minutos. Desconectar a conta cancela os pendentes. Repetir a lista inteira pode duplicar mensagens.</dd>
     </dl>
+    <p>Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em <code>sessionStorage</code> apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.</p>
     <p>Se o painel indicar que a mensagem não foi submetida, pode escolher <strong>Enviar</strong> novamente. Se o resultado for incerto, confirme a conversa antes de iniciar outro envio.</p>
-    <p>Para apagar um registo terminado, escolha <strong>Excluir</strong> no histórico ou <strong>Excluir envio</strong> no detalhe e confirme. O canal e as mensagens nas conversas do WhatsApp são preservados.</p>
+    <p>Enquanto o WhatsApp processa uma submissão, a exclusão fica bloqueada mesmo após esgotar o prazo local. Para apagar um registo terminado, escolha <strong>Excluir</strong> no histórico ou <strong>Excluir envio</strong> no detalhe e confirme. O canal e as mensagens nas conversas do WhatsApp são preservados.</p>
   </details>
   <details>
     <summary>Mudar o tema, sair ou trocar de conta</summary>

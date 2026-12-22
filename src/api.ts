@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { settings } from './config.ts'
 import { isStorageError } from './resilience.ts'
+import { retryBusy } from './storage.ts'
 import { Metrics } from './metrics.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
 import rateLimit from '@fastify/rate-limit'
@@ -30,7 +31,7 @@ const responses = (success: object, status = 200) => ({ [status]: success, defau
 
 const sendHeaders = { type: 'object', properties: {
   'X-WhatsApp-Session': { ...string, description: 'sessionId de /api/status. Se indicado, a sessão tem de coincidir.' },
-  'Idempotency-Key': { ...string, pattern: '^[!-~]{1,128}$', description: 'Chave opcional por conta. Reutilize apenas para repetir o mesmo pedido.' }
+  'Idempotency-Key': { ...string, pattern: '^[!-~]{1,128}$', description: 'Chave por conta. Utilize a mesma chave para consultar o recibo.' }
 } }
 const keyOf = (req: FastifyRequest) => req.headers['idempotency-key'] as string | undefined
 const accepted = (schema: object) => ({
@@ -130,7 +131,16 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   })
   app.setNotFoundHandler((_, reply) => reply.code(404).send({ error: 'Rota inexistente.' }))
 
-  const channels = new Channels(wa, channelsPath, config)
+  const channels = await retryBusy(() => new Channels(wa, channelsPath, config))
+  // Uma espera pelo SQLite pode atravessar uma mudança de associação.
+  const write = async <T>(work: () => T) => {
+    const { sessionId } = wa.account()
+    const { value } = await retryBusy(() => {
+      if (sessionId !== wa.account().sessionId) throw new ApiError(409, 'A sessão mudou.')
+      return { value: work() }
+    })
+    return value
+  }
   const { queue } = channels
   let ready = false
   app.addHook('onReady', async () => { ready = true })
@@ -139,7 +149,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     summary, security: [], response: responses(object({ ok: boolean }))
   } })
   app.get('/health/live', health('Verificar o processo'), async () => ({ ok: true }))
-  app.get('/health/ready', health('Verificar o servidor e a escrita no SQLite'), async (_, reply) => {
+  app.get('/health/ready', health('Verificar a escrita na fila e na sessão SQLite'), async (_, reply) => {
     if (!ready || !queue.ready()) return reply.code(503).send({ error: 'Servidor indisponível.' })
     return { ok: true }
   })
@@ -189,7 +199,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       reply.type('text/plain; version=0.0.4; charset=utf-8').send(metrics.render(queue)))
     const count = { type: 'integer' }
     protectedApp.get('/api/queue', { schema: { summary: 'Ocupação e processamento da fila',
-      response: responses(object({ pending: count, capacity: count, active: count, oldestSeconds: { type: 'number' },
+      response: responses(object({ pending: count, pendingReads: count, blocked: count, capacity: count, active: count, oldestSeconds: { type: 'number' },
         state: { ...string, enum: ['paused', 'processing', 'idle'] }, circuit: { ...string, enum: ['closed', 'open', 'half_open'] } }))
     } }, async () => queue.status())
     protectedApp.get('/api/status', {
@@ -226,30 +236,44 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const total = { type: 'integer' }
     const nullable = { ...string, nullable: true }
     const recipients = { type: 'array', minItems: 1, uniqueItems: true, items: destination }
-    const body = object({ name: { ...string, pattern: '\\S' }, recipients })
-    const channel = { id: string, name: string, total, version: string, createdAt: string, updatedAt: string }
+    const fields = { name: { ...string, pattern: message.pattern }, recipients: { ...recipients, maxItems: config.batchSize } }
+    const body = object(fields)
+    const revision = { ...string, description: 'Revisão do nome e dos destinatários. Se indicada, uma alteração concorrente devolve 409.' }
+    const conflict = { ...failure, description: 'Revisão desatualizada ou operação pendente.' }
+    const channel = { id: string, name: string, total, version: string, revision, createdAt: string, updatedAt: string }
     const detail = responses(object({ ...channel, recipients }))
     const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total }
     type Direct = { Body: { to: string, message: string } }
     const direct = { headers: sendHeaders, body: object({ to: destination, message }) }
+    protectedApp.get('/api/messages/receipt', {
+      schema: { summary: 'Recuperar o recibo da conta sem voltar a enviar',
+        headers: { ...sendHeaders, required: ['Idempotency-Key'] },
+        response: { ...responses(object({ sendId: string, messageId: nullable, code: { type: 'integer', nullable: true },
+          status: { ...string, enum: ['pending', 'accepted', 'not_submitted', 'unknown'] } })),
+          404: { ...failure, description: 'Recibo ausente ou expirado. Não garante que o envio não ocorreu.' } }
+      }
+    }, async req => queue.receipt(keyOf(req)!))
     protectedApp.post<Direct>('/api/messages/send', {
-      schema: { ...direct, summary: 'Submeter texto e aguardar o ID do WhatsApp',
+      schema: { ...direct, headers: { ...sendHeaders, properties: { ...sendHeaders.properties,
+          'Idempotency-Replay-Only': { ...string, enum: ['1'], description: 'Devolve apenas um resultado existente. Impede nova admissão.' }
+        } }, summary: 'Submeter texto e aguardar o ID do WhatsApp',
         description: 'Prazo total de 20 segundos por omissão. Um resultado incerto exige verificação manual.', response: accepted(object({ id: string })) }
     }, async (req, reply) => {
       const { to, message } = req.body
-      const result = await queue.admit({
+      const result = await write(() => queue.admit({
+        replayOnly: req.headers['idempotency-replay-only'] === '1',
         key: keyOf(req), content: ['sync', to, message], direct: true, message,
         deadline: Date.now() + config.syncTimeout - Math.floor(reply.elapsedTime), expand: () => ({ recipients: [to] })
-      })
+      }))
       return reply.code(202).send({ id: result.id })
     })
     protectedApp.post<Direct>('/api/messages/async', {
       schema: { ...direct, summary: 'Agendar texto para pessoa ou grupo', response: accepted(object(receipt)) }
     }, async (req, reply) => {
       const { to, message } = req.body
-      return reply.code(202).send(queue.admit({
+      return reply.code(202).send(await write(() => queue.admit({
         key: keyOf(req), content: ['async', to, message], direct: true, message, expand: () => ({ recipients: [to] })
-      }))
+      })))
     })
     protectedApp.get<{ Params: { sendId: string } }>('/api/messages/async/:sendId', {
       schema: { summary: 'Consultar um envio direto', params: object({ sendId: string }),
@@ -257,7 +281,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
           createdAt: string, finishedAt: nullable, status: { ...string, enum: ['pending','running','sent','failed','interrupted'] } })) }
     }, async req => channels.directHistory(req.params.sendId))
     const report = {
-      ...receipt, message: { ...nullable, description: 'Texto do envio ou null para envios antigos.' },
+      ...receipt, name: string, message: { ...nullable, description: 'Texto do envio ou null para envios antigos.' },
       createdAt: string, finishedAt: nullable,
       status: { type: 'string', enum: ['pending', 'running', 'completed', 'completed_with_errors', 'interrupted'] }
     }
@@ -277,7 +301,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.post<{ Body: Selection & { message: string, version: string } }>(batch, {
       schema: { headers: sendHeaders, summary: 'Enviar à seleção revista', body: object({ ...selection, version: string, message }),
         response: accepted(object(receipt)) }
-    }, async (req, reply) => reply.code(202).send(channels.submitBatch(req.body, req.body.message, req.body.version, keyOf(req))))
+    }, async (req, reply) => reply.code(202).send(await write(() => channels.submitBatch(req.body, req.body.message, req.body.version, keyOf(req)))))
     protectedApp.get<{ Params: { sendId: string } }>(batch + '/:sendId', {
       schema: { summary: 'Consultar resultados da seleção múltipla', params: object({ sendId: string }),
         response: responses(object({ ...report, results })) }
@@ -299,30 +323,31 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     }, async req => channels.allHistory(req.query))
     protectedApp.delete<{ Params: { sendId: string } }>('/api/history/:sendId', {
       schema: { tags: ['Histórico'], summary: 'Excluir um envio terminado e os respetivos resultados locais',
-        params: object({ sendId: string }), response: responses(object({ deleted: boolean })) }
-    }, async req => channels.deleteSend(req.params.sendId))
+        params: object({ sendId: string }), response: { ...responses(object({ deleted: boolean })), 409: conflict } }
+    }, async req => write(() => channels.deleteSend(req.params.sendId)))
     type Route = { Params: { id: string } }
     protectedApp.get(base, {
       schema: { tags, summary: 'Listar canais da conta', response: responses({ type: 'array', items: object(channel) }) }
     }, async () => channels.list())
     protectedApp.post<{ Body: ChannelInput }>(base, {
       schema: { tags, summary: 'Criar canal', body, response: responses(object({ ...channel, recipients }), 201) }
-    }, async (req, reply) => reply.code(201).send(channels.save(req.body)))
+    }, async (req, reply) => reply.code(201).send(await write(() => channels.save(req.body))))
     protectedApp.get<Route>(item, {
       schema: { tags, summary: 'Consultar canal e destinatários', params, response: detail }
     }, async req => channels.get(req.params.id))
     protectedApp.put<Route & { Body: ChannelInput }>(item, {
-      schema: { tags, summary: 'Substituir nome e destinatários', params, body, response: detail }
-    }, async req => channels.save(req.body, req.params.id))
-    protectedApp.delete<Route>(item, {
+      schema: { tags, summary: 'Substituir nome e destinatários', params,
+        body: { ...body, properties: { ...fields, revision } }, response: { ...detail, 409: conflict } }
+    }, async req => write(() => channels.save(req.body, req.params.id)))
+    protectedApp.delete<Route & { Querystring: { revision?: string } }>(item, {
       schema: { tags, summary: 'Excluir canal e histórico', params,
-        response: { ...responses(object({ deleted: boolean })), 409: { ...failure, description: 'Canal com envios ativos.' } } }
-    }, async req => channels.remove(req.params.id))
+        querystring: { type: 'object', properties: { revision } }, response: { ...responses(object({ deleted: boolean })), 409: conflict } }
+    }, async req => write(() => channels.remove(req.params.id, req.query.revision)))
     protectedApp.post<Route & { Body: { message: string, version?: string } }>(item + '/send', {
       schema: { tags, headers: sendHeaders, summary: 'Agendar envio sequencial', params,
         body: { ...object({ message }), properties: { message, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' } } },
         response: accepted(object(receipt)) }
-    }, async (req, reply) => reply.code(202).send(channels.submit(req.params.id, req.body.message, keyOf(req), req.body.version)))
+    }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body.message, keyOf(req), req.body.version))))
     protectedApp.get<Route>(item + '/sends', {
       schema: { tags, summary: 'Listar envios do canal', params, response: responses({ type: 'array', items: object(report) }) }
     }, async req => channels.history(req.params.id))

@@ -81,7 +81,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 22)
+  assert.equal(Object.keys(spec.paths).length, 23)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -595,4 +595,118 @@ test('logout com fila SQLite bloqueada e reinício na mesma conta não retomam t
     assert.equal(report.json().status, 'interrupted')
     assert.deepEqual(sent, [])
   } finally { await restarted.close() }
+})
+
+test('Canal • revisão cobre nome e lista, mantém o nome histórico e recusa edições antigas', async t => {
+  const { app, socket, get } = await setup(t)
+  socket.open()
+  const original = (await call(app, 'POST', '', channel)).json()
+  const path = '/' + original.id
+  assert.equal((await call(app, 'GET', '')).json()[0].revision, original.revision)
+  const { sendId } = (await call(app, 'POST', path + '/send', { message })).json()
+  const one = { name: channel.name, recipients: [phone], revision: original.revision }
+  const both = await Promise.all([one, { ...channel, name: 'Novo', revision: original.revision }]
+    .map(body => call(app, 'PUT', path, body)))
+  assert.deepEqual(both.map(r => r.statusCode).sort(), [200, 409])
+  const updated = both.find(r => r.statusCode === 200).json()
+  assert.notEqual(updated.revision, original.revision)
+  assert.equal((await call(app, 'DELETE', path + '?revision=' + original.revision)).statusCode, 409)
+  const renamed = (await call(app, 'PUT', path, {
+    name: 'Final', recipients: updated.recipients, revision: updated.revision
+  })).json()
+  assert.notEqual(renamed.revision, updated.revision)
+  assert.equal(renamed.version, updated.version)
+  await setImmediate()
+  assert.equal((await get('/api/history?q=equipa')).json().items[0].name, channel.name)
+  assert.equal((await call(app, 'GET', path + '/sends/' + sendId)).json().name, channel.name)
+  assert.match((await get('/metrics')).body, /whatsapp_channel_conflicts_total 2/)
+  assert.equal((await call(app, 'DELETE', path + '?revision=' + renamed.revision)).statusCode, 200)
+})
+
+test('Canal • rejeita Unicode inválido, texto invisível e excesso de destinos, permite corrigir legado', async t => {
+  const { app, socket, path } = await setup(t, { batchSize: 1 })
+  socket.open()
+  const valid = { name: 'Equipa 😀', recipients: [phone] }
+  const id = '/' + (await call(app, 'POST', '', valid)).json().id
+  for (const body of [channel, ...['a\0b', 'x\ud800', '\u200b\u2800\ufe0f'].map(name => ({ ...valid, name }))]) {
+    assert.equal((await call(app, 'POST', '', body)).statusCode, 400)
+    assert.equal((await call(app, 'PUT', id, body)).statusCode, 400)
+  }
+  const db = new DatabaseSync(path)
+  db.prepare("INSERT INTO channel_recipients VALUES (?,'group',?,NULL)").run(id.slice(1), groupId)
+  db.close()
+  const old = (await call(app, 'GET', id)).json()
+  assert.equal(old.total, 2)
+  assert.equal((await call(app, 'PUT', id, { ...valid, revision: old.revision })).json().total, 1)
+})
+
+test('Contactos • troca de número reconcilia duplicados e ignora uma consulta anterior', async t => {
+  const { socket, get } = await setup(t)
+  socket.open()
+  const lid = '555@lid'
+  const pn = '351922222222@s.whatsapp.net'
+  const gate = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  socket.signalRepository = { lidMapping: { getPNsForLIDs() { started.resolve(); return gate.promise } } }
+  socket.ev.emit('contacts.upsert', [{ id: lid, name: 'Ana' }, { id: phone + '@s.whatsapp.net', name: 'Ana' }])
+  const pending = get('/api/contacts').then(r => r.json())
+  await started.promise
+  socket.ev.emit('lid-mapping.update', { lid, pn: phone + '@s.whatsapp.net' })
+  socket.ev.emit('lid-mapping.update', { lid: '555:2@lid', pn })
+  await setImmediate()
+  gate.resolve([{ lid, pn: phone + '@s.whatsapp.net' }])
+  assert.deepEqual(await pending, [{ name: 'Ana', phone: '351922222222' }])
+  socket.ev.emit('contacts.update', [{ id: lid, phoneNumber: '351933333333@s.whatsapp.net' }])
+  assert.deepEqual((await get('/api/contacts')).json(), [{ name: 'Ana', phone: '351933333333' }])
+})
+
+test('SQLite da sessão • sondas rápidas e retoma após bloqueio durante sincronização, envio e logout', async t => {
+  const { socket, sockets, path, get, send, wa, sent } = await setup(t)
+  socket.open()
+  const file = join(path, '..', 'session.sqlite')
+  const lock = new DatabaseSync(file)
+  lock.exec('BEGIN IMMEDIATE')
+  const start = Date.now()
+  socket.ev.emit('contacts.upsert', [{ id: phone + '@s.whatsapp.net', name: 'Ana' }])
+  socket.ev.emit('creds.update', {})
+  const keyWrite = socket.options.auth.keys.set({ session: { test: Buffer.from([1]) } })
+  assert.equal((await get('/health/ready')).statusCode, 503)
+  assert.equal((await get('/health/live')).statusCode, 200)
+  assert.ok(Date.now() - start < 500)
+  assert.equal((await send({ to: phone, message })).statusCode, 202)
+  lock.exec('ROLLBACK')
+  await keyWrite
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(sent.length, 1)
+  assert.deepEqual((await get('/api/contacts')).json(), [{ name: 'Ana', phone }])
+  assert.equal((await get('/health/ready')).statusCode, 200)
+  lock.exec('BEGIN IMMEDIATE')
+  await assert.rejects(wa.logout(), { errcode: 5 })
+  assert.equal((await get('/health/ready')).statusCode, 503)
+  const restart = wa.start()
+  setTimeout(() => { lock.exec('ROLLBACK'); lock.close() }, 40)
+  await restart
+  assert.equal(sockets.at(-1).user, undefined)
+  sockets.at(-1).open()
+  assert.deepEqual((await get('/api/contacts')).json(), [])
+})
+
+test('Recuperação • socket bloqueado mantém a associação e só repete a consulta', async t => {
+  const { socket, sockets, wa, sent, app, get } = await setup(t, { timeout: 30, blockedTimeout: 45 })
+  socket.open()
+  const id = wa.account().sessionId
+  const gate = Promise.withResolvers()
+  socket.onWhatsApp = () => gate.promise
+  const response = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message } })
+  assert.equal(response.statusCode, 202)
+  for (let i = 0; i < 100 && sockets.length === 1; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(sockets.length, 2)
+  assert.equal(socket.destroyed, true)
+  assert.deepEqual(sockets[1].user, me)
+  sockets[1].open()
+  gate.resolve([{ exists: true, jid: phone + '@s.whatsapp.net' }])
+  await setImmediate()
+  assert.equal(wa.account().sessionId, id)
+  assert.equal(sent.length, 1)
+  assert.match((await get('/metrics')).body, /whatsapp_automatic_reconnects_total 1/)
 })

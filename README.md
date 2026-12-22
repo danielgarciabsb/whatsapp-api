@@ -8,7 +8,7 @@ Aplicação local para associar **uma conta** por QR Code e enviar texto para n�
 
 | Guia | Conteúdo |
 | --- | --- |
-| [API REST](docs/api-rest.md) | 25 operações, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
+| [API REST](docs/api-rest.md) | 26 operações, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
 | [Sistema](docs/sistema.md) | Instalação, painel, arquitetura, SQLite, cópias de segurança, Docker e Kubernetes |
 | [OpenAPI 3.0.3](docs/openapi.json) | Ficheiro para importar no Postman ou noutra ferramenta de integração |
 | [Swagger local](http://localhost:3000/docs#swagger) | Especificação interativa do serviço em execução |
@@ -46,6 +46,8 @@ A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o h
 
 Escreva até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
+Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em `sessionStorage` apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.
+
 Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
 
 O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi submetida, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
@@ -80,6 +82,7 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/qrcode` | `qrcode` em data URL PNG ou `null` |
 | GET | `/api/contacts` | Lista de contactos com `name` e `phone` (indicativo e número sem `+`) |
 | GET | `/api/groups` | Lista com `id`, `name` e `canSend` |
+| GET | `/api/messages/receipt` | Consulta o resultado pela `Idempotency-Key` sem enviar |
 | POST | `/api/messages/send` | HTTP 202 com `{"id":"…"}` |
 | POST | `/api/messages/async` | Recibo com `sendId`, `status` e `total` |
 | GET | `/api/messages/async/{sendId}` | Estado, resultado e datas de um envio direto |
@@ -129,6 +132,8 @@ Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X PO
 
 ### Canais
 
+O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
+
 Em **Canal**, escolha **Criar canal**. Indique um nome, selecione contactos e grupos ou adicione números internacionais. Os grupos têm uma etiqueta verde **Grupo** à direita. Pesquise por nome ou número e desmarque itens em **Selecionados** para os remover. Guarde a lista e use **Enviar mensagem**. O painel atualiza o progresso a cada dois segundos. **Histórico** mostra os resultados de cada envio. Use **Copiar ID** para obter o identificador para a API.
 
 Com a conta ligada e o mesmo Bearer token dos exemplos anteriores, crie um canal com pelo menos um destinatário único. Substitua os exemplos por destinatários autorizados.
@@ -160,13 +165,15 @@ Cada envio conserva a lista original. A fila processa um destinatário de cada v
 
 O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. Para apagar os dados locais da conta, exclua os canais e os registos de envios diretos antes de desconectar.
 
+A instância mantém um bloqueio exclusivo em `data/channels.sqlite.instance.sqlite`. Uma segunda instância no mesmo volume falha antes de recuperar a fila ou ligar o WhatsApp. A prontidão verifica a escrita na fila e na sessão. Todas as vagas de consulta ou submissão bloqueadas durante 60 segundos provocam uma reconexão automática com a mesma associação.
+
 ### Falhas e limites
 
 Os erros seguem o formato `{"error":"…"}`. Por minuto e por IP, há 120 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
 
 Para verificar a sessão, envie o `sessionId` de `GET /api/status` no cabeçalho `X-WhatsApp-Session`. Para enviar a um canal, inclua no corpo a `version` da lista revista. O painel usa as duas verificações. A API REST aceita pedidos sem estes campos por compatibilidade. Uma divergência devolve HTTP 409.
 
-Envie uma `Idempotency-Key` por operação para recuperar o mesmo resultado ou recibo durante 24 horas. O envio síncrono tem um prazo de 20 segundos. Para acompanhar um envio em segundo plano, [consulte o exemplo assíncrono](docs/api-rest.md#envio-assíncrono-e-idempotência).
+Envie uma `Idempotency-Key` por operação. Se perder a resposta, consulte `GET /api/messages/receipt` com essa chave. O recibo mantém-se durante 24 horas por omissão e enquanto houver tarefas ou submissões em curso. Um 404 exige verificação manual. O envio síncrono tem um prazo de 20 segundos. Para acompanhar um envio em segundo plano, [consulte o exemplo assíncrono](docs/api-rest.md#envio-assíncrono-e-idempotência).
 
 A fila comum alterna envios diretos e lotes. Por omissão, aceita 100 destinos únicos por lote e 500 pendentes por conta, com uma submissão de cada vez e um intervalo mínimo de um segundo. Os [limites configuráveis](docs/sistema.md#configuração) são parâmetros de engenharia. O WhatsApp pode aplicar outras restrições ou bloquear a conta.
 
@@ -185,6 +192,6 @@ A fila comum alterna envios diretos e lotes. Por omissão, aceita 100 destinos �
 
 - `npm run dev` executa o TypeScript com recarregamento automático.
 - `npm test` compila e executa testes com Fastify, sockets simulados e SQLite temporário. Os testes não contactam destinatários.
-- `npm run test:load` usa Fastify com pedidos simulados, SQLite temporário em disco e WhatsApp simulado. Mede o p95 de admissão de 100 pedidos e testa uma rajada de 1.000, concorrência, recuperação, expiração e indisponibilidade. Apenas o ensaio de saturação aumenta as quotas para atingir a capacidade da fila.
+- `npm run test:load` usa Fastify com pedidos simulados, SQLite temporário em disco e WhatsApp simulado. Mede o p95 de admissão de 100 pedidos e testa uma rajada de 1.000, duas instâncias, encerramento abrupto, expiração e indisponibilidade. O ensaio continuado acompanha a memória, as operações pendentes e a drenagem de 40 rondas de 75 envios. Para prolongá-lo, execute `LOAD_ROUNDS=300 npm run test:load` em Bash. Os ensaios de carga usam quotas próprias.
 - Para testar o painel, instale o Chromium com `npx playwright install chromium` e execute `npm run test:panel`. Os testes usam um servidor local isolado e simulam o WhatsApp em janelas de computador e telemóvel. Não usam a sessão em `data/`.
 - Para validar com uma conta de teste, leia o QR, consulte os grupos, reinicie o mesmo serviço e confirme que volta a ligar sem novo QR. Envie uma mensagem individual e outra para um grupo com autorização prévia. Confirme a receção nos dispositivos de teste. Por fim, desconecte a conta e verifique se aparece um novo QR.

@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { Contacts } from './contacts.ts'
-import { rmSync } from 'node:fs'
+import { rmSync, existsSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { retryBusy, isBusy } from './storage.ts'
 import {
   DisconnectReason, jidNormalizedUser, makeWASocket, useSqliteAuthState,
   type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket
@@ -95,12 +97,33 @@ export class WhatsApp {
   private image?: Promise<string>
   private resetting?: Promise<boolean>
   private retiring?: Promise<void>
+  private reconnecting?: Promise<void>
+  private saving?: Promise<void>
+
+  storageReady() {
+    return this.people?.ready() ?? false
+  }
+
+  reconnect() {
+    if (this.reconnecting) return this.reconnecting
+    if (this.resetting) return Promise.resolve()
+    this.reconnecting = this.restartConnection().finally(() => { this.reconnecting = undefined })
+    return this.reconnecting
+  }
+
+  private async restartConnection() {
+    this.status = 'reconnecting'
+    this.invalidate()
+    await this.release()
+    await this.start()
+  }
 
   constructor(private dbPath: string, private makeSocket = makeWASocket) {}
 
   async start() {
     try {
       await this.retiring
+      if (existsSync(this.dbPath + '.logout')) await this.removeSession()
       await this.openSession()
     } catch (error) {
       this.status = 'disconnected'
@@ -110,7 +133,24 @@ export class WhatsApp {
   }
 
   private async openSession() {
-    const store = await useSqliteAuthState({ dbPath: this.dbPath, driver: 'node:sqlite' })
+    const store = await retryBusy(async () => {
+      const database = new DatabaseSync(this.dbPath)
+      try {
+        database.exec('PRAGMA busy_timeout=5')
+        return await useSqliteAuthState({ dbPath: this.dbPath, database })
+      } catch (error) {
+        database.close()
+        throw error
+      }
+    })
+    const keys = store.state.keys
+    const set = keys.set.bind(keys)
+    let writes = Promise.resolve()
+    keys.set = data => {
+      const result = writes.then(() => retryBusy(() => set(data)))
+      writes = result.catch(() => {})
+      return result
+    }
     this.store = store
     const socket = this.makeSocket({
       auth: store.state,
@@ -124,30 +164,23 @@ export class WhatsApp {
       connectTimeoutMs: this.timeout
     })
     this.socket = socket
-    const people = this.people = new Contacts(this.dbPath)
+    const people = this.people = await retryBusy(() => new Contacts(this.dbPath))
     const owner = () => this.socket === socket && socket.user?.id && jidNormalizedUser(socket.user.id)
-    const update = (changes: Partial<Contact>[], partial: boolean) => {
+    const save = (work: (account: string) => void) => {
       const account = owner()
       if (!account) return
-      try {
-        people.update(account, changes, partial)
-      } catch {
-        this.storageFailures++
-        console.error('Não foi possível guardar os contactos.')
-      }
+      const run = () => { if (account === owner()) work(account) }
+      const previous = this.saving
+      const pending = (previous ? previous.then(() => retryBusy(run)) : retryBusy(run))
+        .catch(() => {
+          this.storageFailures++
+          console.error('Não foi possível guardar os contactos.')
+        }).finally(() => { if (this.saving === pending) this.saving = undefined })
+      this.saving = pending
     }
-    socket.ev.on('contacts.upsert', contacts => update(contacts, false))
-    socket.ev.on('contacts.update', contacts => update(contacts, true))
-    socket.ev.on('lid-mapping.update', mapping => {
-      const account = owner()
-      if (!account) return
-      try {
-        people.map(account, mapping)
-      } catch {
-        this.storageFailures++
-        console.error('Não foi possível guardar o número do contacto.')
-      }
-    })
+    socket.ev.on('contacts.upsert', contacts => save(account => people.update(account, contacts, false)))
+    socket.ev.on('contacts.update', contacts => save(account => people.update(account, contacts, true)))
+    socket.ev.on('lid-mapping.update', mapping => save(account => people.map(account, mapping)))
     const syncContacts = () => {
       if (this.status === 'connected' && store.state.creds.myAppStateKeyId) {
         void socket.resyncAppState(['critical_unblock_low'], true)
@@ -158,7 +191,7 @@ export class WhatsApp {
     socket.ev.on('creds.update', changes => {
       if (this.socket !== socket) return
       if (changes.myAppStateKeyId) syncContacts()
-      void store.saveCreds().catch(() => {
+      void retryBusy(() => this.socket === socket ? store.saveCreds() : undefined).catch(() => {
         if (this.socket !== socket) return
         this.sessionFailure()
       })
@@ -177,8 +210,20 @@ export class WhatsApp {
         this.status = 'connected'
         try {
           this.account()
-        } catch {
-          this.sessionFailure()
+        } catch (error) {
+          if (!isBusy(error)) return this.sessionFailure()
+          this.status = 'connecting'
+          const signal = this.connection.signal
+          void retryBusy(() => {
+            if (signal.aborted || this.socket !== socket) return
+            this.status = 'connected'
+            try { this.account() } catch (error) {
+              this.status = 'connecting'
+              throw error
+            }
+            this.session.emit('online')
+            syncContacts()
+          }).catch(() => this.sessionFailure())
           return
         }
         this.session.emit('online')
@@ -235,11 +280,16 @@ export class WhatsApp {
     if (!socket.user || !people) return []
     const owner = jidNormalizedUser(socket.user.id)
     const signal = this.connection.signal
+    await this.saving
+    if (signal.aborted) throw new ApiError(409, 'A conta mudou.')
     const missing = people.missing(owner)
     if (missing.length) {
       const mappings = await socket.signalRepository.lidMapping.getPNsForLIDs(missing)
       if (signal.aborted || this.account().owner !== owner) throw new ApiError(409, 'A conta mudou. Tente novamente.')
-      for (const mapping of mappings ?? []) people.map(owner, mapping)
+      for (const mapping of mappings ?? []) await retryBusy(() => {
+        if (!signal.aborted) people.map(owner, mapping, true)
+      })
+      if (signal.aborted) throw new ApiError(409, 'A conta mudou.')
     }
     return people.list(owner)
   }
@@ -292,6 +342,7 @@ export class WhatsApp {
   }
 
   async logout() {
+    await this.reconnecting
     if (this.resetting) throw new ApiError(409, 'Desconexão em curso.')
     const remoteLogoutRequested = await this.reset(this.status === 'connected')
     return { remoteLogoutRequested }
@@ -303,6 +354,7 @@ export class WhatsApp {
   }
 
   private async replaceSession(remote: boolean) {
+    writeFileSync(this.dbPath + '.logout', '', { mode: 0o600 })
     const old = this.socket
     this.invalidate(true)
     this.socket = undefined
@@ -315,16 +367,24 @@ export class WhatsApp {
     }
     await this.retiring
     await this.release(old)
-    for (const suffix of ['', '-wal', '-shm', '-journal']) {
-      rmSync(this.dbPath + suffix, { force: true })
-    }
     await this.start()
     return requested
   }
 
+  private async removeSession() {
+    // Se outro escritor bloquear a limpeza, o marcador impede reabrir a sessão antiga.
+    if (existsSync(this.dbPath)) await retryBusy(() => {
+      const db = new DatabaseSync(this.dbPath)
+      try { db.exec('BEGIN EXCLUSIVE; ROLLBACK') } finally { db.close() }
+    })
+    for (const suffix of ['', '-wal', '-shm', '-journal', '.logout']) {
+      rmSync(this.dbPath + suffix, { force: true })
+    }
+  }
+
   private async release(socket = this.socket) {
     const { people, store } = this
-    this.socket = this.people = this.store = undefined
+    this.socket = this.people = this.store = this.saving = undefined
     try {
       if (socket) await bounded(() => socket.destroy(), this.timeout, new AbortController().signal)
     } catch {
@@ -343,6 +403,7 @@ export class WhatsApp {
 
   async stop() {
     try {
+      await this.reconnecting
       await this.resetting
       await this.retiring
     } finally {

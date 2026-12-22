@@ -43,11 +43,15 @@ A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o h
 
 Escreva até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
+Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em `sessionStorage` apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.
+
 Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
 
 O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi submetida, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
 
 ### Canais e relatórios
+
+O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
 
 1. Abra **Canal** e escolha **Criar canal**. Dê um nome à lista e escolha pelo menos um destinatário.
 2. Pesquise por nome ou número. Os grupos aparecem primeiro, identificados pela etiqueta verde **Grupo**. As pessoas aparecem depois. Cada categoria está ordenada alfabeticamente. Para um número manual, introduza o indicativo e escolha **Adicionar**.
@@ -117,9 +121,11 @@ O envio direto devolve o identificador de submissão. Para um canal, o servidor 
 | `data/session.sqlite` | Credenciais, chaves, identificador da associação em `panel_session` e contactos em `panel_contacts` | A sessão anterior e os contactos são removidos. O serviço prepara uma nova sessão. |
 | `data/channels.sqlite` | Envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results`, fila em `tasks`, origens em `send_sources`, quotas em `admissions` e idempotência em `receipts` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
 
+Antes de recuperar a fila ou iniciar o WhatsApp, o processo abre uma transação exclusiva em `data/channels.sqlite.instance.sqlite`. A segunda instância recusa o arranque. O SQLite liberta o bloqueio quando o processo termina, incluindo após uma falha abrupta. Nunca apague o ficheiro enquanto o serviço estiver ativo.
+
 O serviço cria e atualiza as tabelas no arranque. A fila guarda o identificador da associação em cada tarefa nova. Assim, mesmo que o SQLite da fila esteja bloqueado durante a desconexão, um novo vínculo da mesma conta não retoma essas tarefas. As tarefas anteriores à atualização conservam a verificação por conta. Os recibos antigos continuam válidos.
 
-Na sincronização de contactos, o serviço remove os sufixos de dispositivo, como `:0`, dos identificadores de telefone e dos identificadores locais (LID). Ao listar contactos, procura novamente os números em falta e guarda os que o Baileys conseguir resolver.
+Na sincronização de contactos, o serviço remove os sufixos de dispositivo, como `:0`, dos identificadores de telefone e dos identificadores locais (LID). Uma alteração comunicada pelo Baileys substitui a associação anterior e reúne duplicados. As respostas tardias da pesquisa de números só preenchem associações ainda em falta. Ao listar contactos, procura novamente os números em falta e guarda os que o Baileys conseguir resolver.
 
 Os canais são associados ao identificador normalizado da conta. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
 
@@ -138,6 +144,8 @@ Os canais são associados ao identificador normalizado da conta. O token dá ace
 | `ADMIN_PER_MINUTE`, `LOGOUT_PER_MINUTE` | 30 alterações administrativas e 5 desconexões por IP. |
 | `SEND_IP_PER_MINUTE`, `SEND_ACCOUNT_PER_MINUTE` | 10 pedidos por IP e 30 admissões por conta entre todas as rotas de envio. |
 | `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 1000 ms entre submissões. |
+| `READ_CONCURRENCY` | Consultas externas simultâneas, por omissão o valor de `SEND_CONCURRENCY`. |
+| `BLOCKED_TIMEOUT_MS` | 60000 ms com todas as vagas de consulta ou de submissão bloqueadas após os respetivos prazos. |
 | `BATCH_LIMIT`, `QUEUE_CAPACITY` | 100 destinos únicos por lote e 500 pendentes por conta. |
 | `QUEUE_TTL_MS`, `IDEMPOTENCY_TTL_MS` | 1800000 ms (30 min) para assíncronos e 86400000 ms (24 h) para chaves. |
 | `SYNC_TIMEOUT_MS`, `EXTERNAL_TIMEOUT_MS` | 20000 ms de prazo síncrono e 20000 ms por operação externa. |
@@ -145,6 +153,8 @@ Os canais são associados ao identificador normalizado da conta. O token dá ace
 | `READ_RETRIES`, `RETRY_BASE_MS` | Até 3 repetições e espera inicial de 1000 ms. |
 
 A conta tem circuitos independentes para consultas e submissões. A fila aguarda enquanto algum deles estiver em pausa. Após a espera, cada circuito permite uma operação de teste do mesmo tipo. Consultar contactos não recupera o circuito de envio. O estado agregado dá prioridade a uma pausa, seguida de um teste de recuperação. Uma nova falha transitória prolonga a pausa. As consultas seguras usam esperas de 1, 2 e 4 segundos com variação aleatória dentro do prazo disponível. Uma indicação de espera externa suspende as chamadas. Erros de validação e permissão terminam a tentativa. O servidor inicia os destinos de cada lote pela ordem original. Cada par de envio e destinatário ocupa uma vaga. Após expirar o prazo, a vaga continua ocupada até o Baileys terminar ou a ligação ser invalidada. Uma resposta tardia não altera o resultado guardado.
+
+Um prazo síncrono esgotado durante uma chamada conta como falha do circuito correspondente. Cancelamentos por desconexão ou encerramento ficam excluídos. Se todas as vagas de um tipo continuarem bloqueadas, o servidor recria a ligação preservando a associação. Executa uma reconexão de cada vez e duplica a espera até 16 vezes o intervalo inicial. Uma submissão bem-sucedida repõe o intervalo inicial. Apenas destinos assíncronos ainda por submeter podem ser retomados.
 
 Os valores iniciais são parâmetros de engenharia. O WhatsApp pode impor outras restrições e bloquear a conta. Valide o desempenho do SQLite no volume de destino antes de ajustar a capacidade ou adotar uma fila distribuída.
 
@@ -154,10 +164,17 @@ O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui cred
 
 ## Monitorização e encerramento
 
+`GET /health/live` verifica o processo. `GET /health/ready` verifica a escrita tanto na fila como na base da sessão, mesmo sem associação ao WhatsApp. As operações locais sujeitas a bloqueios transitórios usam esperas SQLite de até 5 ms e até cinco novas tentativas com pausas assíncronas. Se o logout ficar bloqueado, o marcador `data/session.sqlite.logout` impede reutilizar as credenciais anteriores. Liberte o armazenamento e reinicie para concluir a limpeza.
+
 Configure o Prometheus para consultar `GET /metrics` com o token Bearer. Observe o histograma `whatsapp_http_duration_seconds`, ocupação, idade e capacidade em `whatsapp_queue_*`, contadores `whatsapp_sends_*_total`, `whatsapp_retries_total` e `whatsapp_http_rejected_total` (429). Em `whatsapp_circuit_state`, 0 indica funcionamento normal, 1 pausa e 2 teste de recuperação. Os contadores reiniciam com o processo.
 
-| Contador | O que mede |
+| Métrica | O que mede |
 | --- | --- |
+| `whatsapp_pending_reads` | Consultas em curso, incluindo as que ultrapassaram o prazo |
+| `whatsapp_blocked_reads`, `whatsapp_blocked_submissions` | Operações ainda pendentes após o prazo local |
+| `whatsapp_automatic_reconnects_total` | Tentativas de recuperação de vagas bloqueadas |
+| `whatsapp_channel_conflicts_total` | Alterações e exclusões recusadas por revisão desatualizada |
+| `whatsapp_receipt_recoveries_total` | Consultas que encontraram um recibo |
 | `whatsapp_submissions_uncertain_total` | Submissões interrompidas sem resultado confirmado |
 | `whatsapp_storage_failures_total` | Falhas de armazenamento detetadas pela API, fila ou gestão da sessão e dos contactos |
 | `whatsapp_circuit_transitions_total` | Mudanças de estado por tipo de operação, com `kind="read"` ou `kind="send"` |
@@ -223,6 +240,6 @@ Abra [o painel local](http://localhost:3000) enquanto o encaminhamento estiver a
 
 - `npm run dev` executa o TypeScript com recarregamento automático.
 - `npm test` compila e executa testes com Fastify, sockets simulados e SQLite temporário. Os testes não contactam destinatários.
-- `npm run test:load` usa Fastify com pedidos simulados, SQLite temporário em disco e WhatsApp simulado. Mede o p95 de admissão de 100 pedidos e testa uma rajada de 1.000, concorrência, recuperação, expiração e indisponibilidade. Apenas o ensaio de saturação aumenta as quotas para atingir a capacidade da fila.
+- `npm run test:load` usa Fastify com pedidos simulados, SQLite temporário em disco e WhatsApp simulado. Mede o p95 de admissão de 100 pedidos e testa uma rajada de 1.000, duas instâncias, encerramento abrupto, expiração e indisponibilidade. O ensaio continuado acompanha a memória, as operações pendentes e a drenagem de 40 rondas de 75 envios. Para prolongá-lo, execute `LOAD_ROUNDS=300 npm run test:load` em Bash. Os ensaios de carga usam quotas próprias.
 - Para testar o painel, instale o Chromium com `npx playwright install chromium` e execute `npm run test:panel`. Os testes usam um servidor local isolado e simulam o WhatsApp em janelas de computador e telemóvel. Não usam a sessão em `data/`.
 - Para validar com uma conta de teste, leia o QR, consulte os grupos, reinicie o mesmo serviço e confirme que volta a ligar sem novo QR. Envie uma mensagem individual e outra para um grupo com autorização prévia. Confirme a receção nos dispositivos de teste. Por fim, desconecte a conta e verifique se aparece um novo QR.

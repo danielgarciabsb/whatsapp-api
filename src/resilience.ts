@@ -18,7 +18,7 @@ export function bounded<T>(work: () => Promise<T>, ms: number, signal: AbortSign
   if (signal.aborted) return Promise.reject(unavailable())
   let cleanup: () => void
   return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(unavailable())
+    const abort = () => reject(signal.reason instanceof ApiError ? signal.reason : unavailable())
     const timer = setTimeout(() => reject(timeoutError()), ms)
     signal.addEventListener('abort', abort, { once: true })
     try { Promise.resolve(work()).then(resolve, reject) } catch (error) { reject(error) }
@@ -76,7 +76,47 @@ export class Gateway {
   private reads = new WeakMap<AbortSignal, Map<string, Promise<unknown>>>()
   retries = 0
 
-  constructor(private config: Settings) {}
+  pendingReads = 0
+  blocked = { read: 0, send: 0 }
+
+  constructor(private config: Settings, private changed: () => void) {}
+
+  get full() { return this.pendingReads >= this.config.readConcurrency }
+  get stalled() {
+    return this.blocked.read >= this.config.readConcurrency || this.blocked.send >= this.config.concurrency
+  }
+
+  // O prazo limita a espera local. Só o socket pode libertar a operação externa.
+  private async observe<T>(kind: 'read' | 'send', work: () => Promise<T>, ms: number,
+    signal: AbortSignal, connection: AbortSignal) {
+    let pending = false
+    let blocked = false
+    const release = () => {
+      if (!pending) return
+      pending = false
+      connection.removeEventListener('abort', release)
+      if (kind === 'read') this.pendingReads--
+      if (blocked) this.blocked[kind]--
+      if (blocked || kind === 'read') this.changed()
+    }
+    try {
+      return await bounded(() => {
+        const operation = Promise.resolve(work())
+        pending = true
+        if (kind === 'read') this.pendingReads++
+        if (connection.aborted) release()
+        else connection.addEventListener('abort', release, { once: true })
+        void operation.then(release, release)
+        return operation
+      }, ms, signal)
+    } finally {
+      if (pending) {
+        blocked = true
+        this.blocked[kind]++
+        this.changed()
+      }
+    }
+  }
 
   select(owner: string) {
     if (owner === this.owner) return
@@ -111,7 +151,7 @@ export class Gateway {
     return call
   }
 
-  async call<T>(account: Account, kind: 'read' | 'send', work: () => Promise<T>, deadline = Infinity): Promise<T> {
+  async call<T>(account: Account, kind: 'read' | 'send', work: () => Promise<T>, deadline = Infinity, connection = account.signal): Promise<T> {
     const { signal } = account
     if (signal.aborted) throw unavailable()
     this.select(account.owner)
@@ -121,11 +161,12 @@ export class Gateway {
       if (signal.aborted || this.owner !== account.owner) throw unavailable()
       if (Date.now() >= deadline) throw timeoutError()
       if (circuit.delay) throw new ApiError(503, 'Circuito suspenso.', Math.ceil(circuit.delay / 1000))
+      if (kind === 'read' && this.full) throw new ApiError(503, 'Consultas ocupadas.', 1)
       const probe = circuit.state === 'half_open'
       circuit.probing = probe
       const epoch = circuit.epoch
       try {
-        const result = await bounded(work, Math.min(config.timeout, deadline - Date.now()), signal)
+        const result = await this.observe(kind, work, Math.min(config.timeout, deadline - Date.now()), signal, connection)
         if (signal.aborted) throw unavailable()
         if (epoch === circuit.epoch) {
           if (probe) circuit.reset()
@@ -134,7 +175,8 @@ export class Gateway {
         return result
       } catch (error) {
         const { transient, wait } = classify(error)
-        if (epoch !== circuit.epoch || signal.aborted || isStorageError(error)) {
+        const expired = signal.aborted && signal.reason instanceof ApiError && signal.reason.statusCode === 504
+        if (epoch !== circuit.epoch || (signal.aborted && !expired) || isStorageError(error)) {
           if (epoch === circuit.epoch) circuit.probing = false
           throw error
         }
@@ -149,7 +191,7 @@ export class Gateway {
           if (wait && kind === 'read') throw new ApiError(503, 'Serviço em pausa.', Math.ceil(circuit.delay / 1000))
           throw error
         }
-        if (kind === 'send' || attempt >= config.retries) throw error
+        if (kind === 'send' || expired || this.full || attempt >= config.retries) throw error
         const delay = Math.min(config.backoff * 2 ** attempt * (1 + Math.random() / 4), 2147483647)
         if (Date.now() + delay >= deadline) throw timeoutError()
         await sleep(delay, undefined, { signal }).catch(() => { throw unavailable() })
