@@ -1,0 +1,12 @@
+services:
+  whatsapp:
+    build: .
+    init: true
+    environment:
+      API_TOKEN: ${API_TOKEN:?Execute npm run setup ou configure .env}
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    volumes:
+      - session:/app/data
+volumes:
+  session:

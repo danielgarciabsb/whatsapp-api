@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WhatsApp API</title>
+  <link rel="icon" href="data:,">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><path d="M10 12a6 6 0 1 1 3 3l-2 2H8v3H5v2H2v-3z"/><circle cx="16.5" cy="7.5" r=".8"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12 -4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4q0-2-2-2H4Q2 2 2 4v10q0 2 2 2h1"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 9a8.6 8.6 0 1 0 0 6M20 3v6h-6"/></symbol>
+  </svg>
+  <header><nav>
+    <a class="brand" href="/">
+      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <rect width="40" height="40" rx="12" fill="#008457"/>
+        <path d="M10 30l1-6a11 11 0 1 1 5 5zM17 16l-4 4 4 4m6-8 4 4-4 4" stroke="white" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      WhatsApp <span>API</span>
+    </a>
+    <button type="button" class="plain" id="theme-toggle" aria-label="Mudar tema">
+      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+      </svg>
+    </button>
+    <a href="/settings" id="settings" class="plain" aria-label="Configurações" title="Configurações" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M10.4 2h3.2l.6 2.4 1.8.8 2.2-1.3 2 2-1.3 2.2.8 1.8 2.3.5v3.2l-2.3.5-.8 1.8 1.3 2.2-2 2-2.2-1.3-1.8.8-.6 2.4h-3.2l-.6-2.4-1.8-.8-2.2 1.3-2-2 1.3-2.2-.8-1.8-2.3-.5v-3.2l2.3-.5.8-1.8-1.3-2.2 2-2L8 5.2l1.8-.8Z"/>
+        <circle cx="12" cy="12" r="3.5"/>
+      </svg>
+      <span>Configurações</span>
+    </a>
+    <a href="/docs" id="docs-link" aria-label="Documentação"><svg><use href="#book"/></svg><span>Documentação</span></a>
+    <button class="plain" id="exit" hidden>Sair</button>
+  </nav></header>
+  <main>
+    <section id="login">
+      <div class="card welcome">
+        <form id="access" novalidate>
+          <div class="badge"><svg><use href="#lock"/></svg>Acesso protegido</div>
+          <h1>Aceder ao painel</h1>
+          <p id="intro">Introduza o token da API para gerir a ligação ao WhatsApp e enviar mensagens.</p>
+          <label for="token">Token da API</label>
+          <div class="field">
+            <svg><use href="#key"/></svg>
+            <input id="token" type="password" placeholder="Cole o seu token" required maxlength="256" autocomplete="off" spellcheck="false">
+            <button type="button" class="plain" id="reveal" aria-label="Mostrar token" aria-pressed="false"><svg><use href="#eye"/></svg></button>
+          </div>
+          <button class="primary" type="submit"><span>Entrar no painel</span><svg><use href="#arrow"/></svg></button>
+          <small>Encontra o token no ficheiro <code>.env</code> do projeto.</small>
+        </form>
+        <div class="art"><img src="/phone.svg" alt=""></div>
+      </div>
+    </section>
+    <section id="panel" hidden></section>
+    <section id="docs" hidden>
+      <button class="plain" id="back">← Voltar ao painel</button>
+      <div class="tabs" role="tablist" aria-label="Documentação">
+        <button role="tab" id="system-tab" aria-controls="system-docs" aria-selected="true">Sistema</button>
+        <button role="tab" id="api-tab" aria-controls="api-docs" aria-selected="false" tabindex="-1">API REST (Swagger)</button>
+      </div>
+      <div id="system-docs" role="tabpanel" aria-labelledby="system-tab"></div>
+      <div id="api-docs" role="tabpanel" aria-labelledby="api-tab" hidden><div id="swagger"></div></div>
+    </section>
+  </main>
+  <dialog id="notice" aria-labelledby="notice-title" aria-describedby="error">
+    <h2 id="notice-title">Aviso</h2>
+    <p id="error"></p>
+    <form method="dialog" class="actions"><button class="outline" autofocus>Fechar</button></form>
+  </dialog>
+</body>
+</html>

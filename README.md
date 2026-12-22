@@ -1,0 +1,176 @@
+# WhatsApp API
+
+Aplicação local para associar **uma conta** por QR Code e enviar texto para números individuais, grupos ou canais. Usa Node.js, TypeScript, Fastify, Baileys e SQLite. A interface e o Swagger estão em português.
+
+**Integração não oficial.** O funcionamento pode mudar e a conta pode ser bloqueada. Use uma conta de teste e envie apenas para destinatários que autorizaram o contacto. Consulte as [orientações do WhatsApp](https://faq.whatsapp.com/361005896189245/?eea=0&locale=pt_BR).
+
+## Documentação
+
+| Guia | Conteúdo |
+| --- | --- |
+| [API REST](docs/api-rest.md) | 19 operações, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
+| [Sistema](docs/sistema.md) | Instalação, painel, arquitetura, SQLite, cópias de segurança, Docker e Kubernetes |
+| [OpenAPI 3.0.3](docs/openapi.json) | Ficheiro para importar no Postman ou noutra ferramenta de integração |
+| [Swagger local](http://localhost:3000/docs#swagger) | Especificação interativa do serviço em execução |
+
+## Início rápido
+
+Use Node.js 22.18 ou superior com npm. Execute os comandos na raiz do projeto.
+
+```sh
+npm ci --ignore-scripts
+npm run setup
+npm run build
+npm start
+```
+
+1. Abra [o painel local](http://localhost:3000). Copie o valor de `API_TOKEN` do ficheiro local `.env` para o campo de acesso. O comando de configuração cria um token aleatório e preserva um ficheiro existente.
+2. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
+3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canal**.
+4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
+
+No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
+
+**Sair** encerra o acesso ao painel. O token fica na memória da página e terá de ser introduzido ao recarregar. Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
+
+### Enviar pelo painel
+
+Pode enviar texto a uma pessoa, a um grupo ou a uma [lista de destinatários](#canais).
+
+- Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem** e introduza o número com indicativo internacional. Use 8 a 15 dígitos, sem `+`, espaços ou zero inicial.
+- Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
+
+A lista mostra os contactos sincronizados pelo WhatsApp com nome e número disponíveis. Pode ser parcial. O painel atualiza a lista automaticamente enquanto o separador **Pessoas** estiver ativo. Use **Atualizar contactos** para consultar a cópia local de imediato.
+
+A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
+
+Escreva até 4096 caracteres e escolha **Enviar** ou **Cancelar**. O envio fica bloqueado se a mensagem estiver vazia, se faltar ligação ou permissão, ou enquanto o pedido estiver em curso.
+
+O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se a comunicação falhar, verifique a conversa antes de tentar novamente para evitar duplicados.
+
+### Enviar a vários destinos
+
+Marque as caixas nas abas **Pessoas**, **Grupos** e **Canal**. A seleção mantém-se ao pesquisar e trocar de aba. Remova um item pelo × ou escolha **Limpar seleção**. Os botões de envio individual continuam a enviar apenas para a respetiva linha.
+
+Escolha **Enviar aos selecionados** para rever os destinos antes de escrever e enviar. Cada número ou ID de grupo aparece uma única vez, mesmo que pertença a vários canais. Um grupo e o número de um participante são conversas distintas. Se os destinatários de um canal mudarem depois da prévia, volte a rever a seleção.
+
+O envio fica em **Histórico → Seleção múltipla** com um resultado por destino. A seleção não cria um canal reutilizável. A aba **Histórico** permite consultar o progresso mesmo depois de fechar o modal.
+
+### Histórico de envios
+
+Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Em canais, **Resultados** abre o detalhe por destinatário.
+
+**Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
+
+O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos novos envios diretos, incluindo falhas. Os envios anteriores para pessoas e grupos não foram guardados. O histórico de canais existente continua disponível. Desconectar a conta preserva o histórico local.
+
+### Configuração e instalação
+
+Consulte o [guia do sistema](docs/sistema.md) para [variáveis de ambiente](docs/sistema.md#configuração), [Docker Compose](docs/sistema.md#docker-compose), [Kubernetes](docs/sistema.md#kubernetes), [persistência](docs/sistema.md#dados-e-continuidade) e [diagnóstico](docs/sistema.md#diagnóstico).
+
+## API REST
+
+Todos os pedidos abaixo exigem `Authorization: Bearer <token>`. O formulário de acesso, os estilos, a ilustração e os scripts são públicos. O conteúdo do painel, o QR Code e a especificação OpenAPI exigem autenticação. Ao abrir `/docs` no navegador sem token, a resposta HTTP 401 apresenta o formulário de acesso.
+
+| Método | Caminho | Resposta |
+| --- | --- | --- |
+| GET | `/api/status` | `status`, `paired` e `qrAvailable` |
+| GET | `/api/qrcode` | `qrcode` em data URL PNG ou `null` |
+| GET | `/api/contacts` | Lista de contactos com `name` e `phone` (indicativo e número sem `+`) |
+| GET | `/api/groups` | Lista com `id`, `name` e `canSend` |
+| POST | `/api/messages/send` | HTTP 202 com `{"id":"…"}` |
+| GET | `/api/history` | Histórico filtrado de pessoas, grupos e canais |
+| DELETE | `/api/history/{sendId}` | Exclui um registo terminado |
+| POST | `/api/logout` | `remoteLogoutRequested` indica se houve pedido remoto |
+| GET | `/docs` | Guia do sistema e Swagger UI |
+| GET | `/docs/json` | Especificação OpenAPI |
+
+A ligação passa pelos estados `connecting`, `disconnected`, `connected` e `reconnecting`. Quando `qrAvailable` for verdadeiro, leia o QR atual. Falhas temporárias provocam novas tentativas com intervalos crescentes até 30 segundos. A revogação no telemóvel inicia uma nova associação. Em caso de conflito entre sessões, verifique os dispositivos associados antes de reiniciar.
+
+### Exemplos com Bash e curl
+
+Na pasta do projeto, carregue o ficheiro gerado localmente. A função fornece o cabeçalho ao curl pela entrada padrão para evitar expor o token nos argumentos do processo.
+
+```bash
+source .env
+base="http://127.0.0.1:${PORT:-3000}"
+whatsapp_api() {
+  printf 'Authorization: Bearer %s\n' "$API_TOKEN" | curl -sS -H @- "$@"
+}
+whatsapp_api "$base/api/status"
+whatsapp_api "$base/api/groups"
+```
+
+Substitua os exemplos por destinatários de teste autorizados. Para um número individual, inclua o indicativo internacional e use de 8 a 15 dígitos, sem espaços nem sinal de mais.
+
+```bash
+whatsapp_api "$base/api/messages/send" \
+  -H 'Content-Type: application/json' \
+  -d '{"to":"351912345678","message":"Olá! Esta é uma mensagem de teste."}'
+```
+
+Para um grupo, copie o identificador completo. A aplicação volta a verificar a participação e as permissões de envio antes de submeter a mensagem.
+
+```bash
+whatsapp_api "$base/api/messages/send" \
+  -H 'Content-Type: application/json' \
+  -d '{"to":"120363012345678901@g.us","message":"Bom dia, pessoal!"}'
+```
+
+O campo `message` aceita até 4096 caracteres e deve conter texto visível. O identificador devolvido confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar. Se houver erro ou timeout, verifique a conversa antes de repetir para evitar duplicados.
+
+Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X POST "$base/api/logout"`.
+
+### Canais
+
+Em **Canal**, escolha **Criar canal**. Indique um nome, selecione contactos e grupos ou adicione números internacionais. Os grupos têm uma etiqueta verde **Grupo** à direita. Pesquise por nome ou número e desmarque itens em **Selecionados** para os remover. Guarde a lista e use **Enviar mensagem**. O painel atualiza o progresso a cada dois segundos. **Histórico** mostra os resultados de cada envio. Use **Copiar ID** para obter o identificador para a API.
+
+Com a conta ligada e o mesmo Bearer token dos exemplos anteriores, crie um canal com pelo menos um destinatário único. Substitua os exemplos por destinatários autorizados.
+
+```bash
+whatsapp_api "$base/api/channels" -H 'Content-Type: application/json' \
+  -d '{"name":"Equipa Comercial","recipients":["351912345678","120363012345678901@g.us"]}'
+
+canal='ID_DEVOLVIDO_NA_CRIACAO'
+whatsapp_api "$base/api/channels/$canal/send" -H 'Content-Type: application/json' \
+  -d '{"message":"Bom dia! Reunião às 10h."}'
+
+envio='SEND_ID_DEVOLVIDO_NO_ENVIO'
+whatsapp_api "$base/api/channels/$canal/sends/$envio"
+```
+
+| Método e caminho | Resultado |
+| --- | --- |
+| `GET /api/channels` | Canais da conta ligada, com número de destinatários |
+| `POST /api/channels` | Canal criado (201) |
+| `GET /api/channels/{id}` | Canal com a lista de destinatários |
+| `PUT /api/channels/{id}` | Substitui o nome e a lista com o mesmo formato da criação |
+| `DELETE /api/channels/{id}` | Elimina o canal e o histórico. Um envio já submetido ao WhatsApp pode ser concluído |
+| `POST /api/channels/{id}/send` | Aceita o pedido (202) com `sendId`, `status: pending` e `total` |
+| `GET /api/channels/{id}/sends` | Histórico do mais recente para o mais antigo |
+| `GET /api/channels/{id}/sends/{sendId}` | Estado e resultados por destinatário, com `messageId` ou `error` quando disponível |
+
+Cada envio conserva a lista original. A fila processa um destinatário de cada vez, valida números e permissões no momento do envio e continua após falhas. O estado passa de `pending` para `running` e termina em `completed` ou `completed_with_errors`. O resultado `sent` confirma a submissão. Se a ligação cair, a conta mudar ou o serviço reiniciar, os envios incompletos ficam `interrupted`, sem repetição automática. Verifique a conversa antes de repetir um envio interrompido.
+
+O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. Para apagar os dados locais da conta, exclua os canais e os registos de envios diretos antes de desconectar.
+
+### Falhas e limites
+
+Os erros seguem o formato `{"error":"…"}`. O limite por IP e rota é de 120 pedidos por minuto, com limites próprios de 15 para grupos, 10 para envios e 5 para desconexões. Pedidos inválidos também contam.
+
+| HTTP | Significado |
+| --- | --- |
+| 400, 413, 415 | Dados inválidos, corpo acima de 32 KiB ou conteúdo incompatível |
+| 401 | Token ausente ou inválido |
+| 403 | Grupo inacessível ou sem permissão de envio |
+| 404 | Número sem registo, canal, envio ou rota inexistente |
+| 409 | Conta alterada ou desconexão em curso |
+| 429 | Limite de pedidos atingido |
+| 502, 503 | Falha de comunicação ou WhatsApp desconectado |
+
+## Desenvolvimento e validação
+
+- `npm run dev` executa o TypeScript com recarregamento automático.
+- `npm test` compila e executa testes com Fastify, sockets simulados e SQLite temporário. Os testes não contactam destinatários.
+- Para testar o painel, instale o Chromium com `npx playwright install chromium` e execute `npm run test:panel`. Os testes usam um servidor local isolado e simulam o WhatsApp em janelas de computador e telemóvel. Não usam a sessão em `data/`.
+- Para validar com uma conta de teste, leia o QR, consulte os grupos, reinicie o mesmo serviço e confirme que volta a ligar sem novo QR. Envie uma mensagem individual e outra para um grupo com autorização prévia. Confirme a receção nos dispositivos de teste. Por fim, desconecte a conta e verifique se aparece um novo QR.

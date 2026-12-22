@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: whatsapp-headless
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: whatsapp-teste
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: whatsapp
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: whatsapp-teste
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: whatsapp
+spec:
+  serviceName: whatsapp-headless
+  # Uma única instância para a conta e a base de dados SQLite.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: whatsapp-teste
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: whatsapp-teste
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: whatsapp
+          image: whatsapp-teste:1.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: whatsapp-api
+                  key: API_TOKEN
+            - name: CONTAINER
+              value: "true"
+            - name: PORT
+              value: "3000"
+          volumeMounts:
+            - name: session
+              mountPath: /app/data
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 3
+  volumeClaimTemplates:
+    - metadata:
+        name: session
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi

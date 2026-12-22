@@ -1,0 +1,192 @@
+# Guia do sistema WhatsApp API
+
+[Início](../README.md) · [API REST](api-rest.md) · [Instalação local](#instalação-local) · [Docker Compose](#docker-compose) · [Kubernetes](#kubernetes) · [Diagnóstico](#diagnóstico)
+
+O serviço associa uma conta WhatsApp a uma instância e permite enviar mensagens de texto pelo painel ou pela API. A integração usa Baileys e é independente da API oficial do WhatsApp. Use uma conta de teste e destinatários que autorizaram o contacto. O funcionamento pode mudar e a conta pode ser bloqueada.
+
+## Instalação local
+
+Use Node.js 22.18 ou superior com npm. Execute os comandos na raiz do projeto.
+
+```sh
+npm ci --ignore-scripts
+npm run setup
+npm run build
+npm start
+```
+
+1. Abra [o painel local](http://localhost:3000). Copie o valor de `API_TOKEN` do ficheiro local `.env` para o campo de acesso. O comando de configuração cria um token aleatório e preserva um ficheiro existente.
+2. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
+3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canal**.
+4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
+
+No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
+
+**Sair** encerra o acesso ao painel. O token fica na memória da página e terá de ser introduzido ao recarregar. Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
+
+## Usar o painel
+
+| Página | Acesso | O que fazer |
+| --- | --- | --- |
+| [Painel](http://localhost:3000/) | Após introduzir o token | Associar a conta, consultar o estado e enviar mensagens. |
+| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Consultar a associação e desconectar a conta. O botão de desconexão fica nesta página. |
+| [Documentação](http://localhost:3000/docs) | Cabeçalho do painel | Pesquisar o guia do sistema ou executar pedidos autenticados no Swagger. |
+
+### Pessoas e grupos
+
+- Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem** e introduza o número com indicativo internacional. Use 8 a 15 dígitos, sem `+`, espaços ou zero inicial.
+- Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
+
+A lista mostra os contactos sincronizados pelo WhatsApp com nome e número disponíveis. Pode ser parcial. O painel atualiza a lista automaticamente enquanto o separador **Pessoas** estiver ativo. Use **Atualizar contactos** para consultar a cópia local de imediato.
+
+A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
+
+Escreva até 4096 caracteres e escolha **Enviar** ou **Cancelar**. O envio fica bloqueado se a mensagem estiver vazia, se faltar ligação ou permissão, ou enquanto o pedido estiver em curso.
+
+O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se a comunicação falhar, verifique a conversa antes de tentar novamente para evitar duplicados.
+
+### Canais e relatórios
+
+1. Abra **Canal** e escolha **Criar canal**. Dê um nome à lista e escolha pelo menos um destinatário.
+2. Pesquise por nome ou número. Os grupos aparecem primeiro, identificados pela etiqueta verde **Grupo**. As pessoas aparecem depois. Cada categoria está ordenada alfabeticamente. Para um número manual, introduza o indicativo e escolha **Adicionar**.
+3. Reveja a contagem em **Selecionados**. Desmarque um item para o remover. Escolha **Guardar**. A lista fica disponível para a conta atual.
+4. Use **Copiar ID** para integrar o canal pela API. **Editar** permite substituir o nome e os destinatários para envios futuros.
+5. Escolha **Enviar mensagem**. Confirme o canal e a quantidade de destinatários antes de enviar. O detalhe atualiza o progresso a cada dois segundos. Fechar a janela permite continuar a usar o painel enquanto o servidor processa o envio.
+6. Abra **Histórico** para consultar as prévias das mensagens. Selecione uma entrada para ler o texto completo, o estado de cada destinatário e o identificador ou erro. Os envios antigos sem texto guardado apresentam uma indicação de indisponibilidade.
+
+**Excluir** pede confirmação e remove o canal e o respetivo histórico. **Cancelar** ou Esc conserva os dados. O sistema não consegue retirar mensagens já submetidas ao WhatsApp.
+
+### Enviar a vários destinos
+
+Marque as caixas nas abas **Pessoas**, **Grupos** e **Canal**. A seleção mantém-se ao pesquisar e trocar de aba. Remova um item pelo × ou escolha **Limpar seleção**. Os botões de envio individual continuam a enviar apenas para a respetiva linha.
+
+Escolha **Enviar aos selecionados** para rever os destinos antes de escrever e enviar. Cada número ou ID de grupo aparece uma única vez, mesmo que pertença a vários canais. Um grupo e o número de um participante são conversas distintas. Se os destinatários de um canal mudarem depois da prévia, volte a rever a seleção.
+
+O envio fica em **Histórico → Seleção múltipla** com um resultado por destino. A seleção não cria um canal reutilizável. A aba **Histórico** permite consultar o progresso mesmo depois de fechar o modal.
+
+### Histórico de envios
+
+Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Em canais, **Resultados** abre o detalhe por destinatário.
+
+**Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
+
+O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos novos envios diretos, incluindo falhas. Os envios anteriores para pessoas e grupos não foram guardados. O histórico de canais existente continua disponível. Desconectar a conta preserva o histórico local.
+
+## Arquitetura
+
+```mermaid
+flowchart TD
+  Painel["Painel e Swagger"] -->|HTTP com Bearer| API["Fastify"]
+  Cliente["Integração externa"] -->|HTTP com Bearer| API
+  API -->|Mensagem direta| WA["WhatsApp / Baileys"]
+  API -->|Gestão e envio| Canais["Canais e fila sequencial"]
+  Canais -->|Um destino de cada vez| WA
+  Canais --> Relatorios[("channels.sqlite")]
+  API -->|Histórico direto| Relatorios
+  WA --> Sessao[("session.sqlite")]
+  WA --> Rede["WhatsApp"]
+```
+
+| Componente | Responsabilidade |
+| --- | --- |
+| [Entrada do servidor](../src/server.ts) | Carrega configuração, prepara o diretório de dados, inicia a ligação e fecha os recursos ao terminar. |
+| [API](../src/api.ts) | Autentica o token, valida pedidos, limita frequência, serve o painel e gera o OpenAPI. |
+| [WhatsApp](../src/whatsapp.ts) | Gere associação, QR, reconexão, contactos, grupos e validação de cada envio. |
+| [Contactos](../src/contacts.ts) | Associa identificadores a números e mantém a cópia local de contactos por conta. |
+| [Canais](../src/channels.ts) | Guarda listas, cria uma cópia dos destinos por envio e regista os resultados em transações SQLite. |
+| [Interface](../public/app.js) | Controla acesso, navegação, pesquisa, modais e atualização de estado e progresso. |
+
+O painel consulta o estado aproximadamente a cada três segundos. Em **Pessoas**, volta a consultar a cópia dos contactos a cada dez segundos. Os grupos são carregados ao ligar e podem ser atualizados manualmente. Os ficheiros da interface são lidos pelo servidor no arranque. Reinicie o processo depois de alterar esses ficheiros.
+
+### Ciclo de um envio
+
+A API verifica o número ou consulta os metadados atuais do grupo antes de submeter cada mensagem. Um grupo suspenso, uma comunidade ou um grupo onde a conta não participa impede o envio. Num grupo reservado a administradores, a conta precisa dessa permissão.
+
+O envio direto devolve o identificador de submissão. Para um canal, o servidor guarda o texto e os destinatários originais e devolve um identificador de envio. A fila em memória processa os destinos sequencialmente por ligação. Uma falha individual fica registada e o processamento continua. Os [estados do envio](api-rest.md#enviar-e-acompanhar) distinguem falhas individuais de interrupções.
+
+## Dados e continuidade
+
+| Ficheiro | Conteúdo | Ao desconectar |
+| --- | --- | --- |
+| `data/session.sqlite` | Credenciais, chaves da sessão e contactos em `panel_contacts` | A sessão anterior e os contactos são removidos. O serviço prepara uma nova sessão. |
+| `data/channels.sqlite` | Envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
+
+O serviço cria as tabelas e índices no arranque. Os canais são associados ao identificador normalizado da conta. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
+
+- **Antes de reiniciar**, aguarde a conclusão dos envios em curso. Ao perder a ligação ou mudar de conta, o serviço interrompe o processamento. No arranque, marca como interrompidos os envios incompletos. Não os reenvia automaticamente.
+- **Para fazer uma cópia**, pare a instância e copie o diretório de dados completo do ambiente em uso, incluindo os ficheiros auxiliares SQLite existentes. Proteja a cópia como protegeria as credenciais e as mensagens.
+- **Para restaurar**, pare a instância de destino e preserve uma cópia dos dados atuais. Reponha o conjunto de ficheiros no volume correto, com permissões para o utilizador do serviço. Inicie uma única instância. Verifique a ligação, a conta associada e o histórico antes de enviar. Uma sessão revogada exige nova associação.
+- **Para remover um envio**, escolha Excluir no histórico enquanto a respetiva conta estiver ligada. A exclusão não modifica cópias de segurança existentes.
+
+## Configuração
+
+| Variável | Valor |
+| --- | --- |
+| `API_TOKEN` | Obrigatório. Use o gerador ou 32 a 256 caracteres aleatórios entre letras ASCII, dígitos, ponto, hífen, sublinhado e til. |
+| `PORT` | Porta HTTP local, por omissão `3000`. |
+
+As variáveis do processo têm precedência sobre `.env`. Reinicie após editar a configuração. Para trocar o token, altere `API_TOKEN` e reinicie. Isso preserva a associação ao WhatsApp.
+
+O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui credenciais e chaves sensíveis. Restrinja o acesso a `.env` e `data/`. Não partilhe o QR Code, o token nem o banco de dados. A aplicação desativa os registos de pedidos e do Baileys. O SQLite integrado pode emitir um aviso experimental no Node.js 22.
+
+## Docker Compose
+
+Escolha apenas um modo de execução por conta. Prepare o `.env` com `npm run setup` ou, sem Node.js, copie `.env.example` para `.env` e defina um token forte.
+
+```sh
+docker compose config --quiet
+docker compose up --build -d
+docker compose logs -f whatsapp
+```
+
+O Compose publica a porta apenas em `127.0.0.1`. A imagem escuta em todas as interfaces dentro do contentor. O volume `session` guarda a sessão separadamente de `data/` do anfitrião. Use `docker compose down` para parar preservando o volume. Evite executar duas instâncias sobre a mesma sessão.
+
+## Kubernetes
+
+O ficheiro [k8s/statefulset.yaml](../k8s/statefulset.yaml) cria o StatefulSet `whatsapp`, o serviço headless `whatsapp-headless` e o serviço interno `whatsapp` na porta 3000. Mantenha uma réplica por conta. As sondas HTTP consultam o formulário de acesso em `/`, que fica disponível mesmo quando o WhatsApp aguarda o QR Code.
+
+O pod usa o PVC `session-whatsapp-0` de 1 GiB em `/app/data`. Use uma StorageClass predefinida com suporte a `ReadWriteOnce`, bloqueios de ficheiros do SQLite e escrita pelo grupo 1000. Em alternativa, indique `storageClassName` em `volumeClaimTemplates[].spec` antes da primeira instalação. O volume é independente da sessão local e do Docker Compose. Com um volume novo, pare a instância anterior e associe a conta pelo QR Code. O PVC é reutilizado ao recriar o pod.
+
+Construa a imagem na raiz do projeto e disponibilize-a nos nós do cluster. O exemplo usa um cluster local com kind.
+
+```sh
+docker build -t whatsapp-teste:1.0.0 .
+kind load docker-image whatsapp-teste:1.0.0
+```
+
+Para um cluster remoto, publique a imagem num registo acessível aos nós e ajuste `image` no manifesto. Use uma nova etiqueta a cada versão.
+
+Confirme o contexto e o namespace de destino. Na primeira instalação, crie o Secret `whatsapp-api` no mesmo namespace, usando apenas o valor de `API_TOKEN` do ambiente ou de `.env`. Os comandos seguintes usam Bash e Node.js 22.
+
+```bash
+kubectl config current-context
+set -o pipefail
+node --env-file=.env -e 'process.stdout.write(process.env.API_TOKEN)' |
+  kubectl create secret generic whatsapp-api --from-file=API_TOKEN=/dev/stdin
+kubectl apply -f k8s/statefulset.yaml
+kubectl rollout status statefulset/whatsapp
+kubectl port-forward service/whatsapp 3000:3000
+```
+
+Abra [o painel local](http://localhost:3000) enquanto o encaminhamento estiver ativo. Depois de atualizar o Secret, execute `kubectl rollout restart statefulset/whatsapp` para carregar o novo token. A remoção do StatefulSet mantém o PVC por omissão. O volume contém credenciais, contactos, canais e relatórios.
+
+## Diagnóstico
+
+| Sintoma | Como verificar e resolver |
+| --- | --- |
+| Serviço não inicia | Confira a versão do Node.js, a disponibilidade da porta, o formato do token e as permissões de escrita em `data/`. |
+| O painel abre mas os envios estão bloqueados | Consulte `GET /api/status`. As sondas do Kubernetes verificam o servidor HTTP. A ligação ao WhatsApp precisa de estar em `connected`. |
+| O QR desaparece ou expira | Aguarde o próximo ciclo de atualização do painel. Se já estiver ligado, o QR deixa de ser necessário. |
+| A ligação permanece interrompida | Verifique a rede, os dispositivos associados e se há outra instância a usar a conta. Em falhas transitórias o intervalo de nova tentativa aumenta até 30 segundos. |
+| Contacto em falta | Atualize a lista. A sincronização pode omitir contactos sem nome ou número. Use **Nova mensagem** com o número internacional. |
+| Grupo sem permissão | Atualize **Grupos** e confirme participação e permissões de administrador. |
+| Canais ausentes após mudar de ambiente | Confirme que se ligou à mesma conta e montou o volume correto. O diretório local, o volume Compose e o PVC são independentes. |
+| Envio com falhas ou interrompido | Abra o detalhe do histórico. Confirme as conversas sem resultado antes de repetir para evitar mensagens duplicadas. |
+| Token recusado | Confirme a variável efetiva do processo. Reinicie após alterar o token e volte a entrar no painel. |
+
+## Desenvolvimento e validação
+
+- `npm run dev` executa o TypeScript com recarregamento automático.
+- `npm test` compila e executa testes com Fastify, sockets simulados e SQLite temporário. Os testes não contactam destinatários.
+- Para testar o painel, instale o Chromium com `npx playwright install chromium` e execute `npm run test:panel`. Os testes usam um servidor local isolado e simulam o WhatsApp em janelas de computador e telemóvel. Não usam a sessão em `data/`.
+- Para validar com uma conta de teste, leia o QR, consulte os grupos, reinicie o mesmo serviço e confirme que volta a ligar sem novo QR. Envie uma mensagem individual e outra para um grupo com autorização prévia. Confirme a receção nos dispositivos de teste. Por fim, desconecte a conta e verifique se aparece um novo QR.

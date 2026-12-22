@@ -1,0 +1,33 @@
+{
+  "name": "whatsapp-teste",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "node --watch --experimental-transform-types src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:panel": "npm run build && node --test test/panel.mjs"
+  },
+  "dependencies": {
+    "@fastify/rate-limit": "^11.3.1",
+    "@fastify/swagger": "^9.10.0",
+    "@whiskeysockets/baileys": "^7.3.0",
+    "fastify": "^5.12.10",
+    "pino": "^9.14.0",
+    "qrcode": "^1.5.4",
+    "swagger-ui-dist": "^5.36.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/qrcode": "^1.5.6",
+    "@types/swagger-ui-dist": "^3.30.6",
+    "playwright": "1.60.0",
+    "typescript": "^5.9.3"
+  }
+}

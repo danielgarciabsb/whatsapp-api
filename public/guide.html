@@ -1,0 +1,96 @@
+<div class="guide-heading">
+  <div>
+    <h1>Guia do sistema</h1>
+    <p>Associe uma conta, envie mensagens e acompanhe os resultados.</p>
+  </div>
+  <div class="field">
+    <svg aria-hidden="true"><use href="#search"/></svg>
+    <input id="guide-search" type="search" placeholder="Pesquisar no guia" aria-label="Pesquisar no guia">
+  </div>
+</div>
+<p id="guide-status" role="status" hidden></p>
+<div class="card guide-topics">
+  <details open>
+    <summary>Como funciona o sistema?</summary>
+    <p>O painel e a API REST usam a mesma conta WhatsApp e as mesmas listas de destinatários. O servidor recebe o pedido, verifica os destinos e submete o texto pelo WhatsApp. Pode acompanhar no painel os envios feitos pela API.</p>
+    <p>Uma <strong>pessoa</strong> recebe uma mensagem privada. Um <strong>grupo</strong> recebe uma mensagem na conversa partilhada. Um <strong>canal</strong> é uma lista guardada nesta aplicação. Cada número ou grupo da lista recebe a mensagem na respetiva conversa.</p>
+    <p>Esta integração é não oficial. Use apenas destinatários que autorizaram o contacto. Os envios e a desconexão executados pelo Swagger têm efeito real.</p>
+  </details>
+  <details>
+    <summary>Instalar e iniciar noutro computador</summary>
+    <ol>
+      <li>Instale Node.js 22.18 ou superior com npm. Extraia o ZIP para uma pasta com permissão de escrita.</li>
+      <li>No Windows, abra <code>iniciar.cmd</code>. No Linux ou macOS, abra um terminal na pasta e execute <code>sh iniciar.sh</code>. O primeiro arranque precisa de Internet para instalar as dependências.</li>
+      <li>Se tiver apenas o código-fonte, execute na raiz do projeto, por ordem, <code>npm ci --include=dev --ignore-scripts</code>, <code>npm run setup</code>, <code>npm run build</code> e <code>npm start</code>.</li>
+      <li>Mantenha o terminal aberto. Aceda ao endereço indicado, normalmente <code>http://localhost:3000</code>. Se a porta estiver ocupada, altere <code>PORT</code> no ficheiro <code>.env</code> e reinicie.</li>
+    </ol>
+    <p>Para parar, aguarde o fim dos envios e prima <kbd>Ctrl</kbd> + <kbd>C</kbd>. Para instalações com Docker ou Kubernetes, consulte <code>docs/sistema.md</code> no projeto.</p>
+  </details>
+  <details>
+    <summary>Entrar e associar o WhatsApp pelo QR Code</summary>
+    <ol>
+      <li>Copie o valor de <code>API_TOKEN</code> do ficheiro <code>.env</code> ou solicite-o ao responsável pela instalação. Introduza apenas o valor no formulário de acesso.</li>
+      <li>Escolha <strong>Voltar ao painel</strong>. Se a conta já estiver ligada, verá o estado <strong>Conectado</strong>.</li>
+      <li>Se aparecer o QR Code, abra o WhatsApp no telemóvel. Em <strong>Dispositivos associados</strong>, toque em <strong>Associar um dispositivo</strong> e leia o código.</li>
+      <li>Aguarde <strong>Conectado</strong>. Se o código expirar, use o novo código apresentado automaticamente.</li>
+    </ol>
+    <p>Guarde o token e o QR Code em privado. O token permite consultar o histórico, enviar mensagens e desconectar a conta.</p>
+  </details>
+  <details>
+    <summary>Enviar uma mensagem a uma pessoa ou grupo</summary>
+    <p>Em <strong>Pessoas</strong>, pesquise pelo nome ou número e escolha <strong>Enviar mensagem</strong>. Se o contacto não aparecer, use <strong>Nova mensagem</strong>. Introduza o número internacional com 8 a 15 dígitos, sem espaços, sinal de mais ou zero inicial.</p>
+    <p>Em <strong>Grupos</strong>, procure o nome, confirme o identificador e escolha <strong>Enviar mensagem</strong>. Se o grupo permitir apenas publicações de administradores, confirme que a conta tem essa permissão.</p>
+    <p>Confira o destino, escreva até 4096 caracteres e escolha <strong>Enviar</strong>. O identificador confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar.</p>
+  </details>
+  <details>
+    <summary>Criar, editar e utilizar canais</summary>
+    <ol>
+      <li>Abra <strong>Canal</strong> e escolha <strong>Criar canal</strong>. Indique um nome, por exemplo, Equipa comercial.</li>
+      <li>Pesquise por nome ou número. Marque os destinatários ou introduza um número internacional e escolha <strong>Adicionar</strong>. Os grupos aparecem primeiro, com a etiqueta verde <strong>Grupo</strong>.</li>
+      <li>Reveja <strong>Selecionados</strong>. Desmarque itens para remover e mantenha pelo menos um destino. Escolha <strong>Guardar</strong>.</li>
+      <li>Use <strong>Enviar mensagem</strong> na linha do canal. O servidor processa um destino de cada vez e continua se um deles falhar.</li>
+    </ol>
+    <p><strong>Editar</strong> altera a lista para os próximos envios. <strong>Copiar ID</strong> permite utilizar o canal pela API. <strong>Excluir</strong> apaga o canal e o seu histórico após confirmação.</p>
+  </details>
+  <details>
+    <summary>Envio múltiplo para pessoas, grupos e canais</summary>
+    <ol>
+      <li>Marque as caixas nas abas <strong>Pessoas</strong>, <strong>Grupos</strong> e <strong>Canal</strong>. Pode pesquisar e mudar de aba sem perder a seleção.</li>
+      <li>Remova um item pelo × ou escolha <strong>Limpar seleção</strong> para recomeçar.</li>
+      <li>Escolha <strong>Enviar aos selecionados</strong>. Confira os destinos únicos, escreva o texto e escolha <strong>Enviar</strong>.</li>
+      <li>Consulte o progresso na janela ou abra <strong>Histórico</strong> e filtre por <strong>Seleção múltipla</strong>.</li>
+    </ol>
+    <p>Se o mesmo número estiver em dois canais, recebe uma única mensagem nesse envio. Um grupo e o número de um participante são destinos distintos. Se a lista mudar após a prévia, feche a janela e reveja os destinos.</p>
+  </details>
+  <details>
+    <summary>Consultar o histórico, interpretar falhas e excluir envios</summary>
+    <p>Em <strong>Histórico</strong>, filtre por tipo e estado ou pesquise pelo texto, nome ou número. Escolha <strong>Atualizar</strong> para carregar os envios mais recentes. Em canais e seleções múltiplas, abra <strong>Resultados</strong> para verificar cada destino.</p>
+    <dl>
+      <dt>Pendente ou Em curso</dt><dd>O envio aguarda a sua vez ou está em processamento. Pode fechar a janela e consultar o histórico mais tarde.</dd>
+      <dt>Submetida ou Concluído</dt><dd>O WhatsApp devolveu um identificador por mensagem submetida.</dd>
+      <dt>Falhou ou Concluído com falhas</dt><dd>Consulte o erro de cada destino. Verifique a conversa antes de tentar novamente e selecione apenas os destinos necessários.</dd>
+      <dt>Interrompido</dt><dd>A ligação ou o processo foi interrompido. Não há reenvio automático. Repetir a lista inteira pode duplicar mensagens.</dd>
+    </dl>
+    <p>Para apagar um registo terminado, escolha <strong>Excluir</strong> no histórico ou <strong>Excluir envio</strong> no detalhe e confirme. O canal e as mensagens nas conversas do WhatsApp são preservados.</p>
+  </details>
+  <details>
+    <summary>Mudar o tema, sair ou trocar de conta</summary>
+    <p>Use a lua no cabeçalho para ativar o tema escuro ou o sol para voltar ao tema claro. Na primeira visita, o painel segue o tema do sistema. O navegador guarda a sua escolha.</p>
+    <p><strong>Sair</strong> encerra o acesso ao painel e mantém a conta ligada. Ao recarregar a página, volte a introduzir o token.</p>
+    <p>Para trocar de conta, regresse ao painel, abra a engrenagem de <strong>Configurações</strong>, escolha <strong>Desconectar</strong> e confirme. A sessão e os contactos locais serão removidos. Associe a nova conta pelo QR Code.</p>
+  </details>
+  <details>
+    <summary>Onde ficam os dados e como fazer uma cópia de segurança?</summary>
+    <p>O ficheiro <code>data/session.sqlite</code> contém a sessão e os contactos. O ficheiro <code>data/channels.sqlite</code> guarda canais, textos enviados e resultados por conta. Estes dados permanecem após desconectar e voltam a estar acessíveis quando a mesma conta se liga.</p>
+    <p>Aguarde o fim dos envios, pare a aplicação e copie a pasta <code>data</code> completa do ambiente em uso. Proteja a cópia e o ficheiro <code>.env</code>. Para restaurar, pare a instância de destino, preserve os seus dados atuais e reponha a pasta no volume correto. Inicie apenas uma instância por conta.</p>
+  </details>
+  <details>
+    <summary>Resolver problemas de ligação, contactos e permissões</summary>
+    <dl>
+      <dt>Token recusado</dt><dd>Confirme o valor de <code>API_TOKEN</code> no ambiente do servidor. Após uma alteração, reinicie o serviço e volte a entrar.</dd>
+      <dt>Ligação interrompida</dt><dd>Verifique a rede e os dispositivos associados no telemóvel. Aguarde a tentativa automática de reconexão. Confirme se há outra instância a utilizar a conta.</dd>
+      <dt>Contacto em falta</dt><dd>Atualize a lista de pessoas. A sincronização pode ser parcial. Use <strong>Nova mensagem</strong> para enviar pelo número.</dd>
+      <dt>Grupo sem permissão</dt><dd>Confirme a participação e as permissões no WhatsApp. Atualize a lista de grupos no painel.</dd>
+    </dl>
+  </details>
+</div>

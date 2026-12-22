@@ -1,0 +1,1030 @@
+const $ = selector => document.querySelector(selector)
+let token = ''
+let timer
+let groups = []
+let contacts = []
+let contactRequest = 0
+let nextRefresh = 0
+let selectedPhone = null
+let online = false
+let generation = 0
+let groupId = null
+let sending = false
+const messageLimit = 4096
+
+async function request(path, method = 'GET', payload) {
+  const headers = { Authorization: 'Bearer ' + token }
+  if (payload) headers['Content-Type'] = 'application/json'
+  const response = await fetch(path, {
+    method, headers, body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(25000)
+  })
+  if (!response.ok) {
+    if (response.status === 401 && $('#login').hidden && !$('#composer')?.open) location.replace('/')
+    const body = await response.json().catch(() => ({}))
+    const error = new Error(body.error || 'Não foi possível concluir o pedido.')
+    error.status = response.status
+    throw error
+  }
+  return response
+}
+
+function showError(element, error) {
+  element.hidden = false
+  element.textContent = error instanceof TypeError || error.name === 'TimeoutError'
+    ? 'Não foi possível contactar o servidor.' : error.message
+}
+
+function showNotice(error) {
+  showError($('#error'), error)
+  $('#notice').showModal()
+}
+
+function askConfirmation(title, description, action, requiresConnection = false) {
+  const dialog = $('#confirmation')
+  $('#confirmation-title').textContent = title
+  $('#confirmation-description').textContent = description
+  dialog.querySelector('[value=confirm]').textContent = action
+  dialog.toggleAttribute('data-requires-connection', requiresConnection)
+  dialog.returnValue = 'cancel'
+  dialog.showModal()
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true })
+  })
+}
+
+function loginView() {
+  const docs = location.pathname === '/docs'
+  const settings = location.pathname === '/settings'
+  $('#access h1').textContent = docs ? 'Documentação' : settings ? 'Configurações' : 'Aceder ao painel'
+  $('#intro').textContent = docs
+    ? 'Introduza o token da API para consultar o guia do sistema e o Swagger.'
+    : settings ? 'Introduza o token da API para gerir a conta WhatsApp.'
+    : 'Introduza o token da API para gerir a ligação ao WhatsApp e enviar mensagens.'
+  $('.primary span').textContent = docs ? 'Abrir documentação' : settings ? 'Abrir configurações' : 'Entrar no painel'
+}
+
+$('#reveal').onclick = () => {
+  const show = $('#token').type === 'password'
+  $('#token').type = show ? 'text' : 'password'
+  $('#reveal').setAttribute('aria-pressed', String(show))
+  $('#reveal').setAttribute('aria-label', show ? 'Ocultar token' : 'Mostrar token')
+}
+$('#exit').onclick = () => location.replace('/')
+$('#access').onsubmit = async event => {
+  event.preventDefault()
+  if (!$('#token').value.trim()) return showNotice(new Error('Introduza o token da API.'))
+  $('#access .primary').disabled = true
+  token = $('#token').value.trim()
+  try {
+    $('#panel').innerHTML = await (await request('/panel')).text()
+    $('#token').value = ''
+    $('#login').hidden = true
+    $('#exit').hidden = false
+    initPanel()
+    await render()
+  } catch (error) {
+    token = ''
+    showNotice(error)
+  } finally {
+    $('#access .primary').disabled = false
+  }
+}
+
+function navigate(path) {
+  if (location.pathname === path) return
+  history.pushState(null, '', path)
+  void render()
+}
+$('#docs-link').onclick = event => {
+  event.preventDefault()
+  navigate('/docs')
+}
+$('.brand').onclick = event => {
+  event.preventDefault()
+  navigate('/')
+}
+$('#back').onclick = () => navigate('/')
+window.onpopstate = render
+
+async function render() {
+  const current = ++generation
+  clearTimeout(timer)
+  const docs = location.pathname === '/docs'
+  $('#docs-link').hidden = docs
+  if (!$('#login').hidden) return loginView()
+  const settings = location.pathname === '/settings'
+  $('#settings').hidden = docs || settings
+  $('#settings-back').hidden = !settings
+  $('#account').hidden = !settings
+  $('#dashboard').hidden = settings
+  $('#panel h1').textContent = settings ? 'Configurações' : 'Painel de ligação'
+  document.title = docs ? 'Documentação • WhatsApp API' : settings ? 'Configurações • WhatsApp API' : 'WhatsApp API'
+  for (const dialog of document.querySelectorAll('#panel dialog[open]')) dialog.close('cancel')
+  $('#panel').hidden = docs
+  $('#docs').hidden = !docs
+  if (!docs && !settings) {
+    if (online && $('#reload').disabled) clearRecipients()
+    void poll(current)
+    return
+  }
+  clearRecipients()
+  $('#qr').removeAttribute('src')
+  $('#qr').hidden = true
+  $('#waiting').hidden = false
+  if (settings) {
+    void poll(current)
+    return
+  }
+  const tab = location.hash === '#swagger' ? $('#api-tab') : $('#system-tab')
+  selectTab(tab)
+  showDocumentation(tab)
+}
+
+function selectTab(tab) {
+  for (const item of tab.parentElement.children) {
+    const active = item === tab
+    item.setAttribute('aria-selected', String(active))
+    item.tabIndex = active ? 0 : -1
+    document.getElementById(item.getAttribute('aria-controls')).hidden = !active
+  }
+}
+
+function initTabs(tabs, onSelect) {
+  for (const tab of tabs.children) {
+    tab.onclick = () => {
+      selectTab(tab)
+      onSelect(tab)
+    }
+    tab.onkeydown = event => {
+      const target = {
+        ArrowLeft: tab.previousElementSibling || tabs.lastElementChild,
+        ArrowRight: tab.nextElementSibling || tabs.firstElementChild,
+        Home: tabs.firstElementChild, End: tabs.lastElementChild
+      }[event.key]
+      if (!target) return
+      event.preventDefault()
+      target.focus()
+      target.click()
+    }
+  }
+}
+
+let guideLoading = false
+let swaggerLoading = false
+
+initTabs($('#docs .tabs'), tab => {
+  history.replaceState(null, '', tab.id === 'system-tab' ? '/docs#sistema' : '/docs#swagger')
+  showDocumentation(tab)
+})
+
+function showDocumentation(tab) {
+  if (tab.id === 'system-tab') void loadGuide()
+  else void loadSwagger()
+}
+
+async function loadGuide() {
+  const panel = $('#system-docs')
+  if (guideLoading || $('#guide-search')) return
+  guideLoading = true
+  panel.textContent = 'A carregar o guia…'
+  try {
+    panel.innerHTML = await (await request('/docs/guide')).text()
+    const search = $('#guide-search')
+    const status = $('#guide-status')
+    const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    const topics = [...panel.querySelectorAll('details')].map(topic => ({
+      topic, text: normalize(topic.textContent)
+    }))
+    search.oninput = () => {
+      const query = normalize(search.value.trim())
+      let matches = 0
+      for (const { topic, text } of topics) {
+        topic.hidden = !text.includes(query)
+        topic.open = query ? !topic.hidden : topic === topics[0].topic
+        if (!topic.hidden) matches++
+      }
+      status.hidden = !query
+      status.textContent = matches ? 'Tópicos encontrados: ' + matches : 'Nenhum tópico encontrado. Experimente outra pesquisa.'
+      $('.guide-topics').hidden = !matches
+    }
+  } catch (error) {
+    showError(panel, error)
+  } finally {
+    guideLoading = false
+  }
+}
+
+async function loadSwagger() {
+  if (swaggerLoading || $('#swagger .swagger-ui')) return
+  swaggerLoading = true
+  try {
+    if (!window.SwaggerUIBundle) {
+      const css = document.createElement('link')
+      css.rel = 'stylesheet'
+      css.href = '/swagger.css'
+      document.head.append(css)
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = '/swagger.js'
+        script.onload = resolve
+        script.onerror = () => reject(new Error('Não foi possível carregar o Swagger.'))
+        document.head.append(script)
+      })
+    }
+    const spec = await (await request('/docs/json')).json()
+    window.SwaggerUIBundle({
+      dom_id: '#swagger', spec, validatorUrl: null, queryConfigEnabled: false,
+      requestInterceptor: req => {
+        const url = new URL(req.url, location.href)
+        if (url.origin === location.origin && url.pathname.startsWith('/api/')) {
+          req.headers.Authorization = 'Bearer ' + token
+        }
+        return req
+      },
+      showMutatedRequest: false
+    })
+  } catch (error) {
+    showError($('#swagger'), error)
+  } finally {
+    swaggerLoading = false
+  }
+}
+
+function initPanel() {
+  initChannels()
+  initHistory()
+  $('#batch-clear').onclick = clearSelection
+  $('#batch-review').onclick = reviewSelection
+  initTabs($('#panel .tabs'), tab => {
+    if (tab.id === 'channels-tab' && online) void loadChannels()
+    if (tab.id === 'history-tab') void loadHistory()
+    else stopHistory()
+  })
+  $('#contact-filter').oninput = renderContacts
+  $('#contact-reload').onclick = loadContacts
+  $('#new-message').onclick = () => openComposer()
+  $('#cancel').onclick = () => $('#composer').close()
+  $('#composer').oncancel = event => {
+    if (sending) event.preventDefault()
+  }
+  $('#message-form').oninput = event => {
+    $('#send-error').hidden = true
+    if (event.target === $('#phone')) $('#receipt').textContent = ''
+    if (event.target === $('#message')) {
+      // Tal como a API, contamos cada ponto de código Unicode uma vez.
+      const chars = Array.from(event.target.value)
+      if (chars.length > messageLimit) {
+        event.target.value = chars.slice(0, messageLimit).join('')
+        showError($('#send-error'), new Error('O texto foi limitado a 4096 caracteres. Reveja a mensagem antes de enviar.'))
+      }
+    }
+    updateComposer()
+  }
+  $('#message-form').onsubmit = sendMessage
+  $('#filter').oninput = renderGroups
+  $('#reload').onclick = () => loadGroups(generation)
+  $('#settings').onclick = event => {
+    event.preventDefault()
+    navigate('/settings')
+  }
+  $('#settings-back').onclick = () => navigate('/')
+  $('#logout').onclick = async () => {
+    const confirmed = await askConfirmation('Desconectar esta conta?',
+      'A sessão local será apagada. Para voltar a ligar, será necessário ler um novo QR Code.', 'Desconectar')
+    if (!confirmed || $('#account').hidden || $('#logout').hidden) return
+    clearTimeout(timer)
+    ++generation
+    $('#logout').disabled = true
+    clearRecipients()
+    try {
+      const result = await (await request('/api/logout', 'POST')).json()
+      if (location.pathname === '/settings') history.replaceState(null, '', '/')
+      if (!result.remoteLogoutRequested) {
+        showNotice(new Error('Sessão removida localmente. Verifique os dispositivos associados no telemóvel.'))
+      }
+    } catch (error) {
+      showNotice(error)
+    } finally {
+      $('#logout').disabled = false
+      void render()
+    }
+  }
+}
+
+const selection = new Map()
+let batchDraft
+let selectionVersion = 0
+
+function addSelection(info, mode, id, name, disabled = false) {
+  const box = document.createElement('input')
+  box.className = 'select-target'
+  box.type = 'checkbox'
+  box.value = id
+  box.checked = selection.has(id)
+  box.disabled = disabled && !box.checked
+  box.setAttribute('aria-label', 'Selecionar ' + name + ' · ' + id)
+  box.onchange = () => {
+    if (box.checked) selection.set(id, { mode, name })
+    else selection.delete(id)
+    box.disabled = disabled && !box.checked
+    renderSelection()
+  }
+  info.classList.add('selectable')
+  info.prepend(box)
+}
+
+function renderSelection() {
+  ++selectionVersion
+  $('#selection-bar').hidden = !selection.size
+  $('#batch-count').textContent = 'Selecionados (' + selection.size + ')'
+  $('#batch-list').replaceChildren()
+  for (const [id, item] of selection) {
+    const chip = element('button', historyModes[item.mode] + ' · ' + item.name + ' ×', 'plain')
+    chip.setAttribute('aria-label', 'Remover ' + item.name + ' da seleção')
+    chip.onclick = () => {
+      selection.delete(id)
+      for (const box of document.querySelectorAll('.select-target:checked')) {
+        if (box.value === id) box.checked = false
+      }
+      renderSelection()
+    }
+    $('#batch-list').append(chip)
+  }
+}
+
+function clearSelection() {
+  selection.clear()
+  for (const box of document.querySelectorAll('.select-target:checked')) box.checked = false
+  renderSelection()
+}
+
+async function reviewSelection() {
+  const version = selectionVersion
+  const payload = { recipients: [], channelIds: [] }
+  for (const [id, item] of selection) {
+    if (item.mode === 'channel') payload.channelIds.push(id)
+    else payload.recipients.push(id)
+  }
+  $('#batch-review').disabled = true
+  try {
+    const preview = await (await request('/api/messages/batch/preview', 'POST', payload)).json()
+    if (version !== selectionVersion || !online || document.querySelector('dialog[open]')) return
+    const names = new Map(contacts.map(person => [person.phone, person.name]))
+    for (const group of groups) names.set(group.id, group.name)
+    const targets = preview.recipients.map(to => element('li', names.has(to) ? names.get(to) + ' · ' + to : to))
+    $('#batch-targets').replaceChildren(...targets)
+    openComposer(null, null, null, { ...payload, version: preview.version, total: targets.length })
+  } catch (error) {
+    if (version === selectionVersion) showNotice(error)
+  } finally {
+    $('#batch-review').disabled = false
+  }
+}
+
+function openComposer(group, person, channel, batch) {
+  if (!online || sending || (group && !group.canSend)) return
+  groupId = group?.id ?? null
+  selectedPhone = person?.phone ?? null
+  targetChannel = channel
+  batchDraft = batch
+  $('#batch-targets').hidden = !batch
+  const recipient = group || person || channel || batch
+  $('#message-title').textContent = recipient ? 'Enviar mensagem' : 'Nova mensagem'
+  $('#recipient').hidden = !recipient
+  $('#recipient strong').textContent = batch ? 'Seleção múltipla' : recipient?.name ?? ''
+  $('#recipient code').textContent = batch ? batch.total + ' destinos únicos' : channel ? channel.total + ' destinatários' : groupId ?? selectedPhone ?? ''
+  $('#individual').hidden = $('#phone').disabled = !!recipient
+  $('#message-form').reset()
+  $('#receipt').textContent = ''
+  $('#send-error').hidden = true
+  updateComposer()
+  $('#composer').showModal()
+  $(recipient ? '#message' : '#phone').focus()
+}
+
+function updateComposer() {
+  const field = $('#message')
+  const length = Array.from(field.value).length
+  $('#counter').textContent = length + ' / ' + messageLimit
+  const allowed = !groupId || groups.some(group => group.id === groupId && group.canSend)
+  const reason = !online ? 'Aguarde a ligação ao WhatsApp para enviar.'
+    : !allowed ? 'Grupo indisponível ou sem permissão de envio.' : ''
+  $('#send-unavailable').textContent = reason
+  $('#send-unavailable').hidden = !reason || sending || (online && !$('#send-error').hidden)
+  $('#phone').readOnly = field.readOnly = $('#cancel').disabled = sending
+  $('#send').disabled = sending || !!reason || !$('#phone').validity.valid
+    || !field.value.trim() || length > messageLimit
+  $('#send').textContent = sending ? 'A enviar…' : 'Enviar'
+}
+
+async function sendMessage(event) {
+  event.preventDefault()
+  updateComposer()
+  if ($('#send').disabled || !$('#composer').open) return
+  sending = true
+  $('#receipt').textContent = ''
+  $('#send-error').hidden = true
+  updateComposer()
+  try {
+    if (batchDraft) {
+      const draft = batchDraft
+      const { recipients, channelIds, version } = draft
+      const response = await request('/api/messages/batch', 'POST', {
+        recipients, channelIds, version, message: $('#message').value
+      })
+      const result = await response.json()
+      if (batchDraft === draft && online) {
+        clearSelection()
+        batchDraft = null
+        $('#message').value = ''
+        $('#composer').close()
+        showReports({ batch: true, name: 'Seleção múltipla' }, result.sendId)
+      }
+      return
+    }
+    if (targetChannel) {
+      const channel = targetChannel
+      const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value })
+      if (targetChannel === channel && online) {
+        $('#message').value = ''
+        $('#composer').close()
+        showReports(channel, result.sendId)
+      }
+      return
+    }
+    const payload = { to: groupId ?? selectedPhone ?? $('#phone').value, message: $('#message').value }
+    const response = await request('/api/messages/send', 'POST', payload)
+    const result = await response.json().catch(() => null)
+    if (response.status !== 202 || !result?.id) throw new Error('Envio sem confirmação.')
+    $('#receipt').textContent = 'Mensagem submetida · ID ' + result.id
+    $('#message').value = ''
+  } catch (error) {
+    if (error.status === 503) clearRecipients()
+    if (error.status === 403 && groupId) {
+      const group = groups.find(item => item.id === groupId)
+      if (group) group.canSend = false
+      renderGroups()
+    }
+    showError($('#send-error'), error)
+    if (!error.status) $('#send-error').textContent += ' Verifique a conversa antes de tentar novamente.'
+  } finally {
+    sending = false
+    updateComposer()
+    if ($('#composer').open) $('#message').focus()
+  }
+}
+
+const labels = {
+  connected: 'Conectado', disconnected: 'Desconectado',
+  reconnecting: 'A reconectar…', connecting: 'A ligar…'
+}
+async function poll(current) {
+  try {
+    const state = await (await request('/api/status')).json()
+    if (generation !== current) return
+    $('#status').textContent = labels[state.status]
+    $('#status').classList.toggle('connected', state.status === 'connected')
+    const canDisconnect = state.paired || (state.status === 'disconnected' && !state.qrAvailable)
+    $('#pairing').hidden = canDisconnect
+    $('#logout').hidden = !canDisconnect
+    $('#account h2').textContent = state.paired ? 'Conta associada'
+      : canDisconnect ? 'Ligação interrompida' : 'Sem conta associada'
+    $('#account p').textContent = state.paired
+      ? 'Para mudar de conta, desconecte o dispositivo atual.'
+      : canDisconnect ? 'Desconecte para iniciar uma nova ligação.'
+      : 'Volte ao painel para associar o WhatsApp através do QR Code.'
+    if (!$('#account').hidden) return
+    if (state.status === 'connected') {
+      if (!online) {
+        online = true
+        if (!$('#history').hidden) void loadHistory()
+        $('#new-channel').disabled = false
+        if (!$('#channel-list').hidden) void loadChannels()
+        $('#new-message').disabled = false
+        if ($('#composer').open) updateComposer()
+        void loadGroups(current)
+      }
+      if (!$('#people').hidden && Date.now() >= nextRefresh) void loadContacts()
+    } else if (online) clearRecipients()
+    const qr = state.qrAvailable ? (await (await request('/api/qrcode')).json()).qrcode : null
+    if (generation !== current) return
+    if (qr && $('#qr').src !== qr) $('#qr').src = qr
+    if (!qr) $('#qr').removeAttribute('src')
+    $('#qr').hidden = !qr
+    $('#waiting').hidden = !!qr
+  } catch {
+    if (generation !== current) return
+    $('#status').classList.remove('connected')
+    $('#status').textContent = 'Servidor indisponível'
+    $('#qr').hidden = true
+    $('#waiting').hidden = false
+    clearRecipients()
+  } finally {
+    if (generation === current) timer = setTimeout(() => poll(current), 3000)
+  }
+}
+
+function clearRecipients() {
+  online = false
+  resetChannels()
+  resetHistory()
+  ++contactRequest
+  nextRefresh = 0
+  contacts = []
+  $('#contact-filter').value = ''
+  $('#contact-filter').disabled = $('#contact-reload').disabled = true
+  renderContacts()
+  $('#new-message').disabled = true
+  groups = []
+  $('#filter').value = ''
+  $('#filter').disabled = $('#reload').disabled = true
+  renderGroups()
+}
+async function loadContacts() {
+  const requestId = ++contactRequest
+  nextRefresh = Infinity
+  $('#contact-reload').disabled = true
+  if (!contacts.length) $('#contact-empty').textContent = 'A consultar contactos…'
+  try {
+    const result = await (await request('/api/contacts')).json()
+    if (requestId !== contactRequest) return
+    $('#contact-filter').disabled = false
+    if (!$('#contact-empty').hidden || JSON.stringify(result) !== JSON.stringify(contacts)) {
+      contacts = result
+      renderContacts()
+    }
+  } catch (error) {
+    if (requestId === contactRequest) showError($('#contact-empty'), error)
+  } finally {
+    if (requestId === contactRequest) {
+      nextRefresh = Date.now() + 10000
+      $('#contact-reload').disabled = false
+    }
+  }
+}
+
+function renderContacts() {
+  renderChoices()
+  const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const query = normalize($('#contact-filter').value.trim())
+  const digits = query.replace(/[+ ()-]/g, '')
+  const matches = contacts.filter(person => normalize(person.name).includes(query)
+    || (digits && person.phone.includes(digits)))
+  $('#contact-count').textContent = online ? '(' + matches.length + ')' : ''
+  $('#contact-empty').hidden = matches.length > 0
+  $('#contact-empty').textContent = !online ? 'Associe o WhatsApp para consultar os contactos.'
+    : contacts.length ? 'Nenhum contacto encontrado.'
+    : 'Ainda não há contactos sincronizados com número. Use Nova mensagem para enviar pelo número.'
+  const list = document.createDocumentFragment()
+  for (const person of matches) {
+    const row = $('#contact').content.cloneNode(true)
+    addSelection(row.querySelector('li > div'), 'person', person.phone, person.name)
+    row.querySelector('strong').textContent = person.name
+    row.querySelector('code').textContent = '+' + person.phone
+    row.querySelector('button').onclick = () => openComposer(null, person)
+    list.append(row)
+  }
+  $('#contacts').replaceChildren(list)
+}
+
+async function loadGroups(current) {
+  $('#reload').disabled = true
+  $('#empty').hidden = false
+  $('#empty').textContent = 'A consultar grupos…'
+  try {
+    const result = await (await request('/api/groups')).json()
+    if (!online || generation !== current) return
+    groups = result
+    $('#filter').disabled = false
+    renderGroups()
+  } catch (error) {
+    if (online && generation === current) showError($('#empty'), error)
+  } finally {
+    if (online && generation === current) $('#reload').disabled = false
+  }
+}
+
+function renderGroups() {
+  renderChoices()
+  if ($('#composer').open) updateComposer()
+  const query = $('#filter').value.toLocaleLowerCase('pt').trim()
+  const matches = groups.filter(group => group.name.toLocaleLowerCase('pt').includes(query))
+  $('#count').textContent = online ? '(' + matches.length + ')' : ''
+  $('#empty').hidden = matches.length > 0
+  $('#empty').textContent = online ? 'Nenhum grupo encontrado.' : 'Associe o WhatsApp para consultar os grupos.'
+  $('#groups').replaceChildren()
+  for (const group of matches) {
+    const row = $('#group').content.cloneNode(true)
+    addSelection(row.querySelector('li > div'), 'group', group.id, group.name, !group.canSend)
+    row.querySelector('strong').textContent = group.name
+    row.querySelector('code').textContent = group.id
+    const send = row.querySelector('.primary')
+    if (!group.canSend) send.textContent = 'Sem permissão'
+    send.disabled = !online || !group.canSend
+    send.onclick = () => openComposer(group)
+    const button = row.querySelector('.plain')
+    button.onclick = async () => {
+      const label = button.querySelector('span')
+      try {
+        await navigator.clipboard.writeText(group.id)
+        label.textContent = 'Copiado!'
+      } catch {
+        label.textContent = 'Copie manualmente'
+      }
+      setTimeout(() => { label.textContent = 'Copiar ID' }, 2000)
+    }
+    $('#groups').append(row)
+  }
+}
+
+let channels = []
+let targetChannel
+let editing
+let chosen = new Set()
+let listVersion = 0
+let reportVersion = 0
+let reportTimer
+
+async function channelRequest(path, method, data) {
+  return (await request('/api/channels' + path, method, data)).json()
+}
+
+function resetChannels() {
+  ++listVersion
+  ++reportVersion
+  clearTimeout(reportTimer)
+  $('#new-channel').disabled = true
+  $('#channel-filter').value = ''
+  $('#confirmation[data-requires-connection]')?.close('cancel')
+  $('#editor').close()
+  $('#reports').close()
+  $('#channel-form').reset()
+  for (const id of ['#chosen', '#choices', '#results', '#report-title', '#progress']) $(id).replaceChildren()
+  clearSelection()
+  $('#batch-targets').replaceChildren()
+  if (targetChannel || batchDraft) {
+    batchDraft = null
+    $('#composer').close()
+    $('#message').value = ''
+    $('#recipient strong').textContent = $('#recipient code').textContent = ''
+    targetChannel = null
+  }
+  chosen.clear()
+  channels = []
+  renderChannels()
+}
+
+function initChannels() {
+  $('#new-channel').onclick = () => editChannel()
+  $('#channel-filter').oninput = renderChannels
+  $('#search-target').oninput = renderChoices
+  $('#cancel-edit').onclick = () => $('#editor').close()
+  $('#close-report').onclick = () => $('#reports').close()
+  $('#reports').onclose = () => clearTimeout(reportTimer)
+  $('#add-phone').onclick = addPhone
+  $('#manual').onkeydown = event => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      addPhone()
+    }
+  }
+  $('#channel-form').onsubmit = async event => {
+    event.preventDefault()
+    const name = $('#channel-name').value.trim()
+    if ($('#manual').value.trim() && !addPhone()) return
+    if (!name || !chosen.size) {
+      return showError($('#edit-error'), new Error('Indique um nome e pelo menos um destinatário.'))
+    }
+    $('#save-channel').disabled = true
+    try {
+      await channelRequest(editing ? '/' + editing : '', editing ? 'PUT' : 'POST', { name, recipients: [...chosen] })
+      $('#editor').close()
+      $('#channel-filter').value = ''
+      if (online) await loadChannels()
+    } catch (error) {
+      showError($('#edit-error'), error)
+    } finally {
+      $('#save-channel').disabled = false
+    }
+  }
+}
+
+async function loadChannels() {
+  const version = ++listVersion
+  try {
+    const data = await channelRequest('')
+    if (version !== listVersion) return
+    channels = data
+    for (const [id, item] of selection) {
+      if (item.mode !== 'channel') continue
+      const updated = channels.find(channel => channel.id === id)
+      if (updated) item.name = updated.name
+      else selection.delete(id)
+    }
+    renderSelection()
+    renderChannels()
+  } catch (error) {
+    if (version === listVersion) showError($('#channel-info'), error)
+  }
+}
+
+function element(tag, text, className = '') {
+  const node = document.createElement(tag)
+  node.className = className
+  node.textContent = text
+  return node
+}
+
+function renderChannels() {
+  const query = $('#channel-filter').value.trim().toLowerCase()
+  const matches = channels.filter(channel => channel.name.toLowerCase().includes(query) || channel.id.includes(query))
+  $('#channel-info').hidden = !!matches.length
+  $('#channel-info').textContent = !online ? 'Associe o WhatsApp para consultar os canais.'
+    : channels.length ? 'Nenhum canal encontrado.' : 'Crie um canal para reunir pessoas e grupos.'
+  $('#channels').replaceChildren()
+  for (const channel of matches) {
+    const row = element('li', '', 'row')
+    const info = element('div', '')
+    info.append(element('strong', channel.name), element('code', channel.id), element('small', channel.total + ' destinatários'))
+    addSelection(info, 'channel', channel.id, channel.name)
+    const actions = element('div', '', 'group-actions')
+    function action(label, run, style = 'plain') {
+      const button = element('button', label, style)
+      button.onclick = async () => {
+        button.disabled = true
+        try {
+          await run(button)
+        } catch (error) {
+          if (row.isConnected) showNotice(error)
+        } finally {
+          button.disabled = false
+        }
+      }
+      actions.append(button)
+    }
+    action('Copiar ID', async button => {
+      try {
+        await navigator.clipboard.writeText(channel.id)
+        button.textContent = 'Copiado!'
+      } catch {
+        button.textContent = 'Copie manualmente'
+      }
+      setTimeout(() => { button.textContent = 'Copiar ID' }, 2000)
+    })
+    action('Editar', async () => {
+      const data = await channelRequest('/' + channel.id)
+      if (row.isConnected) editChannel(data)
+    })
+    action('Histórico', () => showReports(channel))
+    action('Excluir', async () => {
+      const confirmed = await askConfirmation('Excluir canal?',
+        'O canal “' + channel.name + '” e todo o histórico de envios serão apagados. Esta ação é irreversível.', 'Excluir canal', true)
+      if (!confirmed || !online || !row.isConnected) return
+      await channelRequest('/' + channel.id, 'DELETE')
+      if (online) await loadChannels()
+    })
+    action('Enviar mensagem', () => openComposer(null, null, channel), 'primary')
+    row.append(info, actions)
+    $('#channels').append(row)
+  }
+}
+
+function editChannel(channel) {
+  editing = channel?.id
+  chosen = new Set(channel?.recipients)
+  $('#channel-form').reset()
+  $('#editor-title').textContent = channel ? 'Editar canal' : 'Criar canal'
+  $('#channel-name').value = channel?.name ?? ''
+  $('#edit-error').hidden = true
+  $('#editor').showModal()
+  renderChoices()
+  if (Date.now() >= nextRefresh) void loadContacts()
+}
+
+function addPhone() {
+  const phone = $('#manual').value.trim()
+  if (!/^[1-9][0-9]{7,14}$/.test(phone)) {
+    showError($('#edit-error'), new Error('Número internacional inválido.'))
+    return false
+  }
+  chosen.add(phone)
+  $('#manual').value = ''
+  $('#edit-error').hidden = true
+  renderChoices()
+  return true
+}
+
+const recipientOrder = new Intl.Collator('pt-PT', { sensitivity: 'base', numeric: true })
+
+function renderChoices() {
+  if (!$('#editor').open) return
+  const options = new Map(contacts.map(person => [person.phone, person.name]))
+  for (const group of groups) options.set(group.id, group.name)
+  const blocked = new Set(groups.filter(group => !group.canSend).map(group => group.id))
+  const query = $('#search-target').value.toLowerCase().trim()
+  $('#selection').textContent = 'Selecionados (' + chosen.size + ')'
+  $('#chosen').replaceChildren()
+  $('#choices').replaceChildren()
+  const recipients = [...new Set([...chosen, ...options.keys()])]
+  recipients.sort((a, b) => {
+    const groupFirst = Number(b.endsWith('@g.us')) - Number(a.endsWith('@g.us'))
+    return groupFirst || recipientOrder.compare(options.get(a) || a, options.get(b) || b)
+      || recipientOrder.compare(a, b)
+  })
+  for (const to of recipients) {
+    const selected = chosen.has(to)
+    const name = options.get(to)
+    const text = (name ? name + ' · ' : '') + to
+    if (!selected && !text.toLowerCase().includes(query)) continue
+    const label = element('label', text + (blocked.has(to) ? ' · Sem permissão' : ''))
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    checkbox.checked = selected
+    checkbox.disabled = !selected && blocked.has(to)
+    checkbox.onchange = () => {
+      if (checkbox.checked) chosen.add(to)
+      else chosen.delete(to)
+      renderChoices()
+    }
+    label.prepend(checkbox)
+    if (to.endsWith('@g.us')) label.append(element('span', 'Grupo', 'recipient-type'))
+    $(selected ? '#chosen' : '#choices').append(label)
+  }
+}
+
+const sendLabels = {
+  pending: 'Pendente', running: 'Em curso', completed: 'Concluído', completed_with_errors: 'Concluído com falhas',
+  interrupted: 'Interrompido', failed: 'Falhou', sent: 'Submetida'
+}
+
+const historyModes = { person: 'Pessoa', group: 'Grupo', channel: 'Canal', batch: 'Seleção múltipla' }
+let historyVersion = 0
+let historyOffset = 0
+let historyTimer
+
+function initHistory() {
+  for (const [status, label] of Object.entries(sendLabels)) {
+    $('#history-status').add(new Option(label, status))
+  }
+  $('#history-search').oninput = () => {
+    stopHistory()
+    historyTimer = setTimeout(() => loadHistory(), 300)
+  }
+  $('#history-mode').onchange = $('#history-status').onchange = () => loadHistory()
+  $('#history-refresh').onclick = () => loadHistory()
+  $('#history-prev').onclick = () => loadHistory(historyOffset - 30)
+  $('#history-next').onclick = () => loadHistory(historyOffset + 30)
+}
+
+function stopHistory() {
+  ++historyVersion
+  clearTimeout(historyTimer)
+}
+
+function resetHistory() {
+  stopHistory()
+  $('#history-search').value = $('#history-mode').value = $('#history-status').value = ''
+  $('#history-items').replaceChildren()
+  $('#history-pages').hidden = true
+  $('#history-info').hidden = false
+  $('#history-info').textContent = 'Associe o WhatsApp para consultar o histórico.'
+}
+
+async function deleteHistory(send, label) {
+  const confirmed = await askConfirmation('Excluir este envio?',
+    label + ' · ' + new Date(send.createdAt).toLocaleString('pt') +
+    (send.message ? ' · “' + Array.from(send.message).slice(0, 100).join('') + '”' : '') +
+    '. O registo e os resultados serão removidos do histórico local. As mensagens no WhatsApp serão mantidas.',
+    'Excluir envio', true)
+  if (!confirmed || !online) return false
+  try {
+    await request('/api/history/' + send.sendId, 'DELETE')
+    if (online && !$('#history').hidden) void loadHistory(historyOffset)
+    return true
+  } catch (error) {
+    showNotice(error)
+    return false
+  }
+}
+
+function historyRow(send) {
+  const row = element('li', '', 'row')
+  const info = element('div', '')
+  const batch = send.mode === 'batch'
+  const multiple = send.mode === 'channel' || batch
+  const label = batch ? historyModes.batch : historyModes[send.mode] + ' · ' + (send.name || send.target)
+  info.append(element('strong', label))
+  if (send.name && !multiple) info.append(element('code', send.target))
+  const total = multiple ? ' · ' + send.total + ' destinatários' : ''
+  info.append(element('small', new Date(send.createdAt).toLocaleString('pt') + ' · ' + sendLabels[send.status] + total))
+  info.append(element('span', send.message ?? 'Texto indisponível para este envio antigo.', 'report-message'))
+  if (send.error) info.append(element('small', send.error, 'history-error'))
+  if (send.messageId) info.append(element('code', 'ID ' + send.messageId))
+  const actions = element('div', '', 'group-actions')
+  if (multiple) {
+    const details = element('button', 'Resultados', 'plain')
+    details.onclick = () => showReports({ id: send.target, name: send.name, batch }, send.sendId)
+    actions.append(details)
+  }
+  const remove = element('button', 'Excluir', 'outline')
+  remove.disabled = !send.finishedAt
+  remove.onclick = () => deleteHistory(send, label)
+  actions.append(remove)
+  row.append(info, actions)
+  return row
+}
+
+async function loadHistory(offset = 0) {
+  stopHistory()
+  if (!online || $('#history').hidden) return
+  const version = historyVersion
+  const query = new URLSearchParams({ offset })
+  const info = $('#history-info')
+  const list = $('#history-items')
+  const mode = $('#history-mode').value
+  const status = $('#history-status').value
+  const q = $('#history-search').value.trim()
+  if (mode) query.set('mode', mode)
+  if (status) query.set('status', status)
+  if (q) query.set('q', q)
+  try {
+    const { items, hasMore } = await (await request('/api/history?' + query)).json()
+    if (version !== historyVersion) return
+    if (!items.length && offset) return loadHistory(0)
+    historyOffset = offset
+    info.hidden = !!items.length
+    info.textContent = mode || status || q ? 'Nenhum envio corresponde aos filtros.' : 'Ainda não há envios.'
+    list.replaceChildren(...items.map(historyRow))
+    $('#history-pages').hidden = !offset && !hasMore
+    $('#history-prev').disabled = !offset
+    $('#history-next').disabled = !hasMore
+    $('#history-page').textContent = 'Página ' + (offset / 30 + 1)
+    if (items.some(item => !item.finishedAt)) historyTimer = setTimeout(() => loadHistory(offset), 2000)
+  } catch (error) {
+    if (version !== historyVersion) return
+    list.replaceChildren()
+    $('#history-pages').hidden = true
+    showError(info, error)
+  }
+}
+
+async function showReports(channel, sendId) {
+  const version = ++reportVersion
+  clearTimeout(reportTimer)
+  const dialog = $('#reports')
+  const remove = $('#delete-report')
+  remove.hidden = true
+  remove.onclick = null
+  $('#report-title').textContent = channel.name
+  $('#all-sends').hidden = !sendId || !!channel.batch
+  $('#all-sends').onclick = () => showReports(channel)
+  if (!dialog.open) dialog.showModal()
+  const list = $('#results')
+  const progress = $('#progress')
+  list.replaceChildren()
+  progress.textContent = 'A consultar…'
+  const current = () => dialog.open && version === reportVersion
+  function messageText(send) {
+    return element('span', send.message ?? 'Texto indisponível para este envio antigo.', 'report-message')
+  }
+  async function refresh() {
+    try {
+      const data = channel.batch
+        ? await (await request('/api/messages/batch/' + sendId)).json()
+        : await channelRequest('/' + channel.id + '/sends' + (sendId ? '/' + sendId : ''))
+      if (!current()) return
+      list.replaceChildren()
+      if (!sendId) {
+        progress.textContent = data.length ? 'Histórico de envios' : 'Sem envios.'
+        for (const send of data) {
+          const button = element('button', new Date(send.createdAt).toLocaleString('pt') + ' · ' + sendLabels[send.status] + ' · ' + send.total, 'plain')
+          button.append(messageText(send))
+          button.onclick = () => showReports(channel, send.sendId)
+          list.append(button)
+        }
+        return
+      }
+      remove.hidden = !data.finishedAt
+      remove.onclick = async () => {
+        if (await deleteHistory(data, channel.name) && current()) {
+          if (!channel.batch && $('#history').hidden) await showReports(channel)
+          else dialog.close()
+        }
+      }
+      const done = data.results.filter(result => ['sent', 'failed'].includes(result.status)).length
+      progress.textContent = sendLabels[data.status] + ' · ' + done + ' / ' + data.total
+      list.append(messageText(data))
+      for (const result of data.results) {
+        const row = element('div', result.recipient + ' · ' + sendLabels[result.status])
+        row.append(element('small', result.error || result.messageId || ''))
+        list.append(row)
+      }
+      if (!data.finishedAt) reportTimer = setTimeout(refresh, 2000)
+    } catch (error) {
+      if (current()) showError(progress, error)
+    }
+  }
+  await refresh()
+}
+void render()

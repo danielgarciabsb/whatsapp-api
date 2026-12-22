@@ -1,0 +1,26 @@
+import { existsSync, mkdirSync } from 'node:fs'
+import { buildApp } from './api.ts'
+import { WhatsApp } from './whatsapp.ts'
+
+process.umask(0o077)
+if (existsSync('.env')) process.loadEnvFile()
+const port = Number(process.env.PORT ?? 3000)
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT inválido.')
+const host = process.env.CONTAINER === 'true' ? '0.0.0.0' : '127.0.0.1'
+mkdirSync('data', { recursive: true, mode: 0o700 })
+const wa = new WhatsApp('data/session.sqlite')
+const app = await buildApp(wa, process.env.API_TOKEN ?? '', 'data/channels.sqlite')
+app.addHook('onClose', async () => wa.stop())
+
+try {
+  await wa.start()
+  await app.listen({ port, host })
+  console.log(`Painel disponível em http://localhost:${port}`)
+} catch {
+  console.error('Falha ao iniciar. Verifique a porta e as permissões de data/.')
+  await app.close()
+  process.exitCode = 1
+}
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => { void app.close() })
+}
