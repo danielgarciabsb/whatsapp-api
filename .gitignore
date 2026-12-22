@@ -7,3 +7,5 @@ data/
 *.db*
 *.log
 coverage/
+__pycache__/
+*.pyc
