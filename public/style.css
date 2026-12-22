@@ -140,12 +140,36 @@ ol li::marker { font-weight: 700; color: var(--green) }
 #groups .plain { color: var(--green); min-height: 44px }
 #groups .primary:disabled { background: #e5e5e5; color: #525252; opacity: 1; box-shadow: none }
 .group-actions { display: flex; gap: 16px; flex-wrap: wrap }
-dialog { width: min(92%,420px); color: inherit; overflow: auto }
+dialog { width: min(92%,420px); color: inherit; overflow: auto; position: relative }
+dialog h2 { padding-right: 40px }
+.modal-close {
+  position: absolute; top: 12px; right: 12px; z-index: 1;
+  width: 40px; height: 40px; padding: 0; border-radius: 50%; color: var(--muted);
+}
+.modal-close:enabled:hover { background: var(--subtle); color: var(--text) }
 dialog::backdrop { background: #12392e55 }
 dialog p { margin: 12px 0 20px }
 #confirmation, #notice { overflow-wrap: anywhere }
 .actions { display: flex; gap: 22px; justify-content: flex-end }
 #composer { width: min(92%,500px); overflow-wrap: anywhere }
+#composer h2 { padding-right: 92px }
+.composer-tools {
+  position: absolute; top: 12px; right: 12px; z-index: 1;
+  display: flex; align-items: center; gap: 8px;
+}
+.composer-tools .modal-close { position: static }
+#composer-expand { border-radius: 10px }
+#compose-back { position: absolute; top: 16px; left: clamp(20px, 6vw, 96px); z-index: 1; color: var(--green) }
+#composer[data-fullpage][open] {
+  inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; border: 0; border-radius: 0; padding: 64px clamp(20px, 6vw, 96px) 36px;
+  display: flex; flex-direction: column; overflow-x: hidden;
+}
+#composer[data-fullpage]::backdrop { background: var(--page) }
+#composer[data-fullpage] h2 { width: 100%; max-width: 980px; margin: 0 auto; }
+#composer[data-fullpage] #message-form { display: flex; flex-direction: column; flex: 1; width: 100%; max-width: 980px; margin: 0 auto; }
+#composer[data-fullpage] .editor { display: flex; flex-direction: column; flex: 1; }
+#composer[data-fullpage] #message { flex: 1; min-height: 40vh; resize: vertical; }
 #composer label { display: block; font-size: 14px; font-weight: 650 }
 #composer .field { margin: 6px 0 }
 #composer .field:has(input:user-invalid) { border-color: var(--danger) }
@@ -158,6 +182,53 @@ dialog p { margin: 12px 0 20px }
   padding: 12px 15px; color: inherit; font: inherit; border: 1px solid var(--border); border-radius: 10px;
 }
 #message:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px #0084571a }
+.editor { margin-top: 6px; }
+.editor #message { margin-top: 0; }
+.editor-tools { display: flex; align-items: center; gap: 2px; margin-bottom: 6px; }
+.editor-tools button {
+  width: 38px; height: 38px; padding: 0; border-radius: 9px;
+  color: var(--action); font-size: 15px;
+}
+.editor-tools button:hover:enabled { background: var(--subtle); color: var(--green); }
+.editor-tools button > * { pointer-events: none; }
+#emoji-toggle { font-size: 19px; margin-left: auto; }
+#emoji-toggle[aria-expanded=true] { background: var(--subtle); }
+.emoji-panel {
+  margin-top: 6px; padding: 10px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--surface);
+}
+.emoji-tabs {
+  display: flex; gap: 2px; overflow-x: auto; margin-bottom: 8px;
+  padding-bottom: 2px; scrollbar-width: thin;
+}
+.emoji-tabs button {
+  flex: none; min-width: 36px; height: 36px; padding: 0 4px;
+  border-radius: 8px; font-size: 18px; line-height: 1;
+}
+.emoji-tabs button:hover { background: var(--subtle); }
+.emoji-tabs button[aria-selected=true] { background: var(--tint); }
+.emoji-panel input {
+  width: 100%; height: 38px; padding: 0 10px; font: inherit; font-size: 14px;
+  color: inherit; background: var(--field); border: 1px solid var(--border); border-radius: 9px;
+}
+.emoji-panel input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px #0084571a; }
+#emoji-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 2px;
+  max-height: 216px; overflow: auto; margin-top: 8px;
+}
+#emoji-list button { min-height: 38px; padding: 0; font-size: 21px; line-height: 1; border-radius: 8px; }
+#emoji-list button:hover { background: var(--subtle); }
+.emoji-panel small { display: block; margin-top: 8px; text-align: center; }
+.message-preview {
+  margin-top: 8px; padding: 10px 12px; border: 1px dashed var(--border);
+  border-radius: 10px; background: var(--field);
+}
+.message-preview small { display: block; font-size: 12px; font-weight: 650; margin-bottom: 4px; }
+#preview-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font-weight: 400; }
+#preview-content code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--subtle); padding: 1px 4px; border-radius: 4px;
+}
 #send-unavailable { color: var(--warning); font-size: 14px }
 #receipt:not(:empty) { display: block; margin-top: 12px; color: var(--accent) }
 #back, #settings-back { color: var(--green) }

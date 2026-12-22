@@ -175,6 +175,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     ['/theme.js', js, asset('theme.js')],
     ['/app.js', js, asset('app.js')],
     ['/datepicker.js', js, asset('datepicker.js')],
+    ['/emojis.js', js, asset('emojis.js')],
     ['/phone.svg', 'image/svg+xml', asset('phone.svg')],
     ['/swagger.css', css, readFileSync(require.resolve('swagger-ui-dist/swagger-ui.css'))],
     ['/swagger.js', js, readFileSync(require.resolve('swagger-ui-dist/swagger-ui-bundle.js'))]
@@ -182,7 +183,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   for (const [url, type, content] of assets) {
     app.get(url, { schema: hidden }, async (_, reply) => reply.type(type).send(content))
   }
-  for (const url of ['/', '/settings']) {
+  for (const url of ['/', '/settings', '/compose']) {
     app.get(url, { schema: hidden }, async (_, reply) => reply.type(html).send(login))
   }
 
