@@ -38,6 +38,8 @@
 * { box-sizing: border-box }
 body, h1, h2, p, ul { margin: 0 }
 [hidden] { display: none !important }
+/* Foco de teclado visível e consistente nos dois temas. */
+:is(a, button, summary):focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 4px }
 header { background: var(--surface); border-bottom: 1px solid var(--line) }
 nav, .brand, #settings, #docs-link, .row, .controls, .field, .badge, #panel button, #login button, #exit {
   display: flex; align-items: center; gap: 10px;
@@ -84,6 +86,13 @@ p, li, small { color: var(--muted) }
 .field input::placeholder { color: var(--muted) }
 button { border: none; font: inherit; cursor: pointer; justify-content: center; background: transparent }
 button:disabled { opacity: .55; cursor: default }
+/* Transições suaves em estados de interação, respeitando a preferência de movimento. */
+:is(a, button, summary, input, textarea, select, .field) {
+  transition: color .16s ease, background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important }
+}
 .plain { padding: 7px 4px }
 #docs-link:hover, .plain:enabled:hover { color: var(--green) }
 #reveal { color: inherit; position: relative }
@@ -254,7 +263,6 @@ dialog p { margin: 12px 0 20px }
 [data-theme=dark] .outline:hover { background: #482d2c }
 [data-theme=dark] #status:not(.connected) { background: #45351c }
 [data-theme=dark] #groups .primary:disabled { background: var(--subtle); color: var(--muted) }
-[data-theme=dark] :focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
 [data-theme=dark] .field input:focus-visible { outline: none }
 
 /* O Swagger carrega a sua própria folha de estilos ao abrir a documentação. */
