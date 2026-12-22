@@ -140,6 +140,7 @@ Os canais são associados ao identificador normalizado da conta. O token dá ace
 | --- | --- |
 | `API_TOKEN` | Obrigatório. Use o gerador ou 32 a 256 caracteres aleatórios entre letras ASCII, dígitos, ponto, hífen, sublinhado e til. |
 | `PORT` | Porta HTTP local, por omissão `3000`. |
+| `LOG_HTTP` | `true` mostra os registos HTTP estruturados por pedido; por omissão ocultos. Também se ativa com `--http-log`. |
 | `HTTP_PER_MINUTE`, `GROUPS_PER_MINUTE` | 120 pedidos gerais e 15 consultas de grupos por IP. |
 | `ADMIN_PER_MINUTE`, `LOGOUT_PER_MINUTE` | 30 alterações administrativas e 5 desconexões por IP. |
 | `SEND_IP_PER_MINUTE`, `SEND_ACCOUNT_PER_MINUTE` | 10 pedidos por IP e 30 admissões por conta entre todas as rotas de envio. |
@@ -160,7 +161,7 @@ Os valores iniciais são parâmetros de engenharia. O WhatsApp pode impor outras
 
 As variáveis do processo têm precedência sobre `.env`. Reinicie após editar a configuração. Para trocar o token, altere `API_TOKEN` e reinicie. Isso preserva a associação ao WhatsApp.
 
-O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui credenciais e chaves sensíveis. Restrinja o acesso a `.env` e `data/`. Não partilhe o QR Code, o token nem o banco de dados. Os registos HTTP estruturados incluem ID do pedido, rota parametrizada, duração, estado e categoria. O servidor omite cabeçalhos, parâmetros, corpo e dados do destinatário. Os registos do Baileys estão desativados. O SQLite integrado pode emitir um aviso experimental no Node.js 22.
+O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui credenciais e chaves sensíveis. Restrinja o acesso a `.env` e `data/`. Não partilhe o QR Code, o token nem o banco de dados. Os registos HTTP estruturados estão ocultos por omissão. Ative com `LOG_HTTP=true` ou `--http-log` para ver ID do pedido, rota parametrizada, duração, estado e categoria. O servidor omite cabeçalhos, parâmetros, corpo e dados do destinatário. Os registos do Baileys estão desativados. O SQLite integrado pode emitir um aviso experimental no Node.js 22.
 
 ## Monitorização e encerramento
 

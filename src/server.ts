@@ -9,7 +9,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT i
 const host = process.env.CONTAINER === 'true' ? '0.0.0.0' : '127.0.0.1'
 mkdirSync('data', { recursive: true, mode: 0o700 })
 const wa = new WhatsApp('data/session.sqlite')
-const app = await buildApp(wa, process.env.API_TOKEN ?? '', 'data/channels.sqlite', undefined, true)
+const logging = process.env.LOG_HTTP === 'true' || process.argv.includes('--http-log')
+const app = await buildApp(wa, process.env.API_TOKEN ?? '', 'data/channels.sqlite', undefined, logging)
 app.addHook('onClose', async () => wa.stop())
 
 try {
