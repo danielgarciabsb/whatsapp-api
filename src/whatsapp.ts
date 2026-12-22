@@ -54,13 +54,34 @@ export class WhatsApp {
   private timeout = settings().timeout
   private connection = new AbortController()
 
+  private identity?: { owner: string, sessionId: string }
+  private renewSession = false
+  storageFailures = 0
+
   account() {
     const id = this.connected().user?.id
     if (!id) throw new ApiError(503, 'Conta indisponível.')
-    return { owner: jidNormalizedUser(id), signal: this.connection.signal }
+    const owner = jidNormalizedUser(id)
+    if (this.identity?.owner !== owner) {
+      if (this.identity) this.invalidate(true)
+      const sessionId = this.people!.sessionId(owner, this.renewSession)
+      this.identity = { owner, sessionId }
+      this.renewSession = false
+    }
+    return { ...this.identity, signal: this.connection.signal }
   }
 
   private invalidate(reset = false) {
+    if (reset) {
+      this.identity = undefined
+      this.renewSession = true
+      try {
+        this.people?.forgetSession()
+      } catch {
+        this.storageFailures++
+        console.error('Não foi possível invalidar a associação guardada.')
+      }
+    }
     this.connection.abort()
     this.connection = new AbortController()
     this.session.emit(reset ? 'reset' : 'offline')
@@ -73,10 +94,22 @@ export class WhatsApp {
   private qr?: string
   private image?: Promise<string>
   private resetting?: Promise<boolean>
+  private retiring?: Promise<void>
 
   constructor(private dbPath: string, private makeSocket = makeWASocket) {}
 
   async start() {
+    try {
+      await this.retiring
+      await this.openSession()
+    } catch (error) {
+      this.status = 'disconnected'
+      await this.release()
+      throw error
+    }
+  }
+
+  private async openSession() {
     const store = await useSqliteAuthState({ dbPath: this.dbPath, driver: 'node:sqlite' })
     this.store = store
     const socket = this.makeSocket({
@@ -99,6 +132,7 @@ export class WhatsApp {
       try {
         people.update(account, changes, partial)
       } catch {
+        this.storageFailures++
         console.error('Não foi possível guardar os contactos.')
       }
     }
@@ -106,7 +140,13 @@ export class WhatsApp {
     socket.ev.on('contacts.update', contacts => update(contacts, true))
     socket.ev.on('lid-mapping.update', mapping => {
       const account = owner()
-      if (account) people.map(account, mapping)
+      if (!account) return
+      try {
+        people.map(account, mapping)
+      } catch {
+        this.storageFailures++
+        console.error('Não foi possível guardar o número do contacto.')
+      }
     })
     const syncContacts = () => {
       if (this.status === 'connected' && store.state.creds.myAppStateKeyId) {
@@ -120,10 +160,7 @@ export class WhatsApp {
       if (changes.myAppStateKeyId) syncContacts()
       void store.saveCreds().catch(() => {
         if (this.socket !== socket) return
-        console.error('Não foi possível guardar a sessão.')
-        this.invalidate()
-        this.status = 'disconnected'
-        void socket.disconnect()
+        this.sessionFailure()
       })
     })
     socket.ev.on('connection.update', update => {
@@ -132,10 +169,18 @@ export class WhatsApp {
         this.qr = update.qr
         this.image = undefined
       }
-      if (update.qr || update.connection === 'close') this.invalidate(!!update.qr)
-      if (update.qr) this.status = 'disconnected'
+      if (update.qr) {
+        this.status = 'disconnected'
+        this.invalidate(true)
+      }
       if (update.connection === 'open') {
         this.status = 'connected'
+        try {
+          this.account()
+        } catch {
+          this.sessionFailure()
+          return
+        }
         this.session.emit('online')
         syncContacts()
       }
@@ -144,18 +189,29 @@ export class WhatsApp {
         this.status = 'reconnecting'
         if (code === DisconnectReason.loggedOut) {
           void this.reset(false).catch(() => console.error('Falha ao renovar a sessão.'))
-        } else if (retryDelay(code, 1) === false) {
-          this.status = 'disconnected'
+        } else {
+          const terminal = retryDelay(code, 1) === false
+          if (terminal) this.status = 'disconnected'
+          this.invalidate(terminal)
         }
       }
     })
     void socket.connect().catch(() => {
-      if (this.socket === socket) this.status = 'disconnected'
+      if (this.socket === socket && this.status === 'connecting') this.status = 'disconnected'
     })
   }
 
+  private sessionFailure() {
+    this.storageFailures++
+    console.error('Não foi possível guardar a sessão.')
+    this.status = 'disconnected'
+    this.invalidate(true)
+    this.retiring = this.release()
+  }
+
   getStatus() {
-    return { status: this.status, qrAvailable: !!this.qr, paired: !!this.socket?.user }
+    const sessionId = this.status === 'connected' ? this.account().sessionId : this.identity?.sessionId ?? null
+    return { status: this.status, sessionId, qrAvailable: !!this.qr, paired: !!this.socket?.user }
   }
 
   async qrcode() {
@@ -257,11 +313,8 @@ export class WhatsApp {
       // A falha do pedido remoto não impede a remoção local solicitada.
       requested = await bounded(() => old.logout(), this.timeout, this.connection.signal).then(() => true, () => false)
     }
-    await old?.destroy()
-    this.people?.close()
-    this.people = undefined
-    this.store?.close()
-    this.store = undefined
+    await this.retiring
+    await this.release(old)
     for (const suffix of ['', '-wal', '-shm', '-journal']) {
       rmSync(this.dbPath + suffix, { force: true })
     }
@@ -269,17 +322,35 @@ export class WhatsApp {
     return requested
   }
 
+  private async release(socket = this.socket) {
+    const { people, store } = this
+    this.socket = this.people = this.store = undefined
+    try {
+      if (socket) await bounded(() => socket.destroy(), this.timeout, new AbortController().signal)
+    } catch {
+      console.error('Falha ao encerrar a ligação.')
+    } finally {
+      for (const resource of [people, store]) {
+        try {
+          resource?.close()
+        } catch {
+          this.storageFailures++
+          console.error('Falha ao fechar o armazenamento da sessão.')
+        }
+      }
+    }
+  }
+
   async stop() {
-    await this.resetting
-    const socket = this.socket
-    this.status = 'disconnected'
-    this.invalidate()
-    this.socket = undefined
-    await socket?.destroy()
-    this.people?.close()
-    this.people = undefined
-    this.store?.close()
-    this.store = undefined
-    this.qr = this.image = undefined
+    try {
+      await this.resetting
+      await this.retiring
+    } finally {
+      this.status = 'disconnected'
+      this.invalidate()
+      this.identity = undefined
+      this.qr = this.image = undefined
+      await this.release()
+    }
   }
 }

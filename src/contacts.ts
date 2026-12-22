@@ -1,8 +1,13 @@
+import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { jidNormalizedUser, type Contact, type LIDMapping } from '@whiskeysockets/baileys'
 
+function normalize(id: string) {
+  return jidNormalizedUser(id).replace(/@hosted$/, '@s.whatsapp.net').replace(/@hosted\.lid$/, '@lid')
+}
+
 function phoneOf(id: string) {
-  return /^([1-9][0-9]{7,14})@s\.whatsapp\.net$/.exec(id)?.[1]
+  return /^([1-9][0-9]{7,14})@s\.whatsapp\.net$/.exec(normalize(id))?.[1]
 }
 
 export class Contacts {
@@ -10,11 +15,31 @@ export class Contacts {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path)
-    this.db.exec(`PRAGMA busy_timeout = 3000;
+    try {
+      this.db.exec(`PRAGMA busy_timeout = 3000;
+      CREATE TABLE IF NOT EXISTS panel_session (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), owner TEXT NOT NULL, session_id TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS panel_contacts (
         owner TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, phone TEXT, lid TEXT,
         PRIMARY KEY (owner, id)
       )`)
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
+  }
+
+  forgetSession() {
+    this.db.exec('DELETE FROM panel_session')
+  }
+
+  sessionId(owner: string, renew: boolean) {
+    const current = this.db.prepare('SELECT session_id FROM panel_session WHERE owner=?').get(owner)
+    if (current && !renew) return String(current.session_id)
+    const id = randomUUID()
+    this.db.prepare('INSERT OR REPLACE INTO panel_session VALUES (1,?,?)').run(owner, id)
+    return id
   }
 
   update(owner: string, changes: Partial<Contact>[], partial: boolean) {
@@ -27,11 +52,12 @@ export class Contacts {
     try {
       for (const contact of changes) {
         if (!contact.id) continue
-        const id = jidNormalizedUser(contact.id)
+        const id = normalize(contact.id)
         if (!phoneOf(id) && !id.endsWith('@lid')) continue
         const phone = phoneOf(id) ?? phoneOf(contact.phoneNumber || '') ?? null
-        const lid = id.endsWith('@lid') ? id : contact.lid ?? null
+        const lid = id.endsWith('@lid') ? id : normalize(contact.lid ?? '') || null
         const name = contact.name?.trim()
+        if (phone && lid && !('name' in contact)) this.resolve(owner, lid, phone)
         if (name) save.run(owner, id, name, phone, lid)
         else if (partial && 'name' in contact) remove.run(owner, id, phone, lid)
       }
@@ -44,13 +70,17 @@ export class Contacts {
 
   map(owner: string, { lid, pn }: LIDMapping) {
     const phone = phoneOf(pn)
-    if (phone) this.db.prepare('UPDATE panel_contacts SET phone = ? WHERE owner = ? AND id = ? AND phone IS NULL')
+    if (phone) this.resolve(owner, normalize(lid), phone)
+  }
+
+  private resolve(owner: string, lid: string, phone: string) {
+    this.db.prepare('UPDATE panel_contacts SET phone = ? WHERE owner = ? AND id = ? AND phone IS NULL')
       .run(phone, owner, lid)
   }
 
   missing(owner: string) {
     return this.db.prepare('SELECT lid FROM panel_contacts WHERE owner = ? AND phone IS NULL AND lid IS NOT NULL')
-      .all(owner).map(row => String(row.lid))
+      .all(owner).map(row => normalize(String(row.lid)))
   }
 
   name(owner: string, phone: string) {

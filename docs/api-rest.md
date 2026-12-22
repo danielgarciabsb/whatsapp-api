@@ -21,8 +21,10 @@ wa_api "$base/api/status"
 ```
 
 ```json
-{"status":"connected","paired":true,"qrAvailable":false}
+{"status":"connected","paired":true,"qrAvailable":false,"sessionId":"efa0fce8-df45-4e16-b90d-4c439511099d"}
 ```
+
+Guarde o `sessionId` ao escolher os destinatários. Envie esse valor no cabeçalho opcional `X-WhatsApp-Session` nas consultas e nos envios da conta. O identificador é opaco, mantém-se numa reconexão transitória e muda ao trocar de conta ou associar novamente o dispositivo. Pode ser `null` quando não há sessão ativa. Se o servidor responder com HTTP 409 e `X-Session-Changed: 1`, descarte os dados da sessão anterior e volte a escolher os destinatários.
 
 Para importar no Postman, selecione [openapi.json](openapi.json), defina o endereço base da instância e configure Bearer Token com o valor de `API_TOKEN`. A cópia no projeto reflete a versão documentada. Para obter a especificação da instância em execução, use `wa_api "$base/docs/json"`. O Swagger em `/docs#swagger` executa pedidos reais.
 
@@ -70,11 +72,17 @@ wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
 
 Uma resposta 202 como `{"sendId":"…","status":"pending","total":1}` confirma a admissão persistente. Consulte `GET /api/messages/async/{sendId}` enquanto o estado for `pending` ou `running`. A resposta contém `sendId`, `recipient`, `status`, `messageId`, `error`, `createdAt` e `finishedAt`. Em `sent`, guarde o identificador do WhatsApp. Em `failed` ou `interrupted`, consulte o erro e confirme a conversa.
 
-O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. Se perder a resposta, repita a mesma rota e o mesmo conteúdo com a mesma chave, respeitando a quota HTTP. A ordem das listas e a versão da seleção fazem parte do conteúdo. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
+O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. Se perder a resposta, repita a mesma rota e o mesmo conteúdo com a mesma chave, respeitando a quota HTTP. A ordem das listas e a versão indicada do canal ou da seleção fazem parte do conteúdo. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
 
-O envio síncrono devolve 202 com `{"id":"…"}` e tem um prazo total de 20 segundos. Se expirar antes da submissão, é cancelado. Uma perda de resposta após a submissão pode deixar o resultado incerto. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma conta e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
+O envio síncrono devolve 202 com `{"id":"…"}` e tem um prazo total de 20 segundos. Se expirar antes da submissão, é cancelado. Uma perda de resposta após a submissão pode deixar o resultado incerto. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
 
-`GET /api/queue` devolve `pending` (inclui trabalho em curso), `capacity`, `active`, `oldestSeconds`, `state` (`idle`, `processing`, `paused`) e `circuit` (`closed`, `open`, `half_open`). A fila e as métricas continuam acessíveis quando a conta está desligada.
+Num erro síncrono, consulte o campo opcional `submission`. O código HTTP por si só é insuficiente para decidir se é seguro repetir.
+
+- `not_submitted` indica que o envio não chegou à chamada de submissão. Depois de corrigir a causa, inicie uma nova tentativa explícita com outra chave. A chave anterior conserva o erro guardado.
+- `unknown` indica que a submissão pode ter ocorrido. Conserve a chave, consulte o histórico e confirme a conversa antes de iniciar outro envio.
+- Se o campo faltar ou perder a resposta, reutilize a mesma chave e o mesmo conteúdo para consultar o resultado sem duplicar o pedido durante a validade da chave.
+
+`GET /api/queue` devolve `pending` (inclui trabalho em curso), `capacity`, `active`, `oldestSeconds`, `state` (`idle`, `processing`, `paused`) e `circuit` (`closed`, `open`, `half_open`). O campo `active` conta as vagas ocupadas, incluindo submissões cujo prazo expirou e que continuam em curso no Baileys. Nessa situação pode haver trabalho ativo com `pending` igual a zero. Os circuitos de consulta e envio recuperam separadamente. A fila e as métricas continuam acessíveis quando a conta está desligada.
 
 ## Ligação e QR Code
 
@@ -114,7 +122,7 @@ Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os camp
 | Campo | Validação |
 | --- | --- |
 | `to` | String de 8 a 15 dígitos com indicativo internacional, sem zero inicial, espaços ou sinal de mais. Para grupos, copie o `id` completo terminado em `@g.us`. |
-| `message` | String de até 4096 caracteres com pelo menos um carácter diferente de espaço em branco. |
+| `message` | Até 4096 pontos de código Unicode, com conteúdo visível. Aceita acentos, emojis e quebras de linha. Rejeita NUL, UTF-8 inválido, substitutos UTF-16 isolados e texto composto apenas por caracteres invisíveis. |
 
 **Substitua todos os destinatários dos exemplos por números e grupos autorizados antes de enviar.** A aplicação verifica o registo do número ou as permissões atuais do grupo antes de submeter o texto.
 
@@ -167,6 +175,7 @@ Exemplo de resposta HTTP 201. Guarde o campo `id` para as operações seguintes.
   "id":"a0ceb162-677e-4521-a974-eaff5e2a1fc0",
   "name":"Equipa",
   "total":2,
+  "version":"0d24c763963e45f3672ad444e5d8de1469cefe719bc1835b2c5cf4ac72265dbe",
   "createdAt":"2026-01-15T09:00:00.000Z",
   "updatedAt":"2026-01-15T09:00:00.000Z",
   "recipients":["351912345678","120363012345678901@g.us"]
@@ -188,9 +197,14 @@ wa_api -X PUT "$base/api/channels/$canal" -H 'Content-Type: application/json' \
 
 ### Enviar e acompanhar
 
+A listagem, o detalhe e as respostas de criação e edição incluem `version`. Guarde a versão dos destinatários que reviu. A ordem faz parte da versão. Alterar apenas o nome mantém a versão. O campo é opcional no envio de canal e obrigatório na seleção múltipla. O painel envia sempre a versão e o identificador da sessão.
+
+Substitua os dois valores pelos que guardou ao rever o canal. Se a lista mudar antes da admissão, o servidor devolve HTTP 409 sem agendar o envio. Reveja os destinos antes de tentar novamente.
+
 ```bash
 wa_api "$base/api/channels/$canal/send" -H 'Content-Type: application/json' \
-  -d '{"message":"Reunião às 10h."}'
+  -H 'X-WhatsApp-Session: SUBSTITUA_PELA_SESSAO' \
+  -d '{"message":"Reunião às 10h.","version":"SUBSTITUA_PELA_VERSAO"}'
 ```
 
 A resposta HTTP 202 indica que o servidor guardou o texto e uma cópia da lista. Alterações posteriores ao canal não mudam esse envio.
@@ -272,7 +286,7 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 401 | Verifique o token e o prefixo `Bearer`. |
 | 403 | Confirme participação no grupo e autorização de envio. |
 | 404 | Verifique a rota, o número, o canal e a associação entre envio, canal e conta. |
-| 409 | Confirme a conta, a chave e a versão da seleção. Aguarde o fim de envios ativos antes de excluir. |
+| 409 | Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
 | 413 / 415 | Reduza o corpo para 32 KiB ou corrija o tipo de conteúdo. |
 | 429 | Aguarde os segundos indicados por `Retry-After` e verifique o tamanho do lote. |
 | 502 | Confirme a submissão antes de repetir um pedido que possa ter chegado ao WhatsApp. |

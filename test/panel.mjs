@@ -10,15 +10,15 @@ import { ApiError } from '../dist/whatsapp.js'
 const phone = '351912345678'
 const group = { id: '120363012345678901@g.us', name: 'Projeto <teste>', canSend: true }
 
-async function setup(t, mobile = false) {
+async function setup(t, mobile = false, config = {}) {
   const token = randomBytes(32).toString('hex')
   const sent = []
   const wa = {
     session: new EventEmitter(),
-    status: 'connected',
+    status: 'connected', sessionId: 'session-A', owner: 'A',
     async prepare(to, text) { return () => this.send(to, text) },
-    account() { return { owner: 'test', signal: new AbortController().signal } },
-    getStatus() { return { status: this.status, paired: true, qrAvailable: false } },
+    account() { return { owner: this.owner, sessionId: this.sessionId, signal: new AbortController().signal } },
+    getStatus() { return { status: this.status, sessionId: this.sessionId, paired: true, qrAvailable: false } },
     contacts() { return [{ name: 'João <Teste>', phone }, { name: 'Ana', phone: '351900000000' }] },
     groups() { return [group, { id: '12345@g.us', name: 'Avisos', canSend: false }] },
     async send(to, message) {
@@ -26,7 +26,7 @@ async function setup(t, mobile = false) {
       return { id: 'msg-' + sent.length }
     }
   }
-  const app = await buildApp(wa, token, ':memory:', { ...settings(), interval: 0 })
+  const app = await buildApp(wa, token, ':memory:', { ...settings(), interval: 0, ...config })
   const url = await app.listen({ port: 0, host: '127.0.0.1' })
   t.after(() => app.close())
   const browser = await chromium.launch()
@@ -288,7 +288,7 @@ test('acesso • token em falta abre um aviso modal', async t => {
 test('configurações • acesso direto, autenticação e regresso ao painel após desconectar', async t => {
   const { page, wa, token } = await setup(t)
   wa.logout = () => {
-    wa.getStatus = () => ({ status: 'connecting', paired: false, qrAvailable: false })
+    wa.getStatus = () => ({ status: 'connecting', sessionId: null, paired: false, qrAvailable: false })
     return { remoteLogoutRequested: true }
   }
   await page.goto(new URL('/settings', page.url()).href)
@@ -464,5 +464,114 @@ test('fila • mostra ocupação, aguarda Retry-After e preserva a chave do rasc
   await page.waitForSelector('#receipt:text("msg-1")')
   assert.ok(keys[0])
   assert.equal(keys[0], keys[1])
+  assert.equal(sent.length, 1)
+})
+
+async function compose(page, message = 'Rascunho') {
+  await page.click('#new-message')
+  await page.fill('#phone', phone)
+  await page.fill('#message', message)
+}
+
+test('troca de sessão entre consultas bloqueia o formulário anterior no servidor', async t => {
+  const { page, wa, sent } = await setup(t)
+  await page.check('#contacts li:first-child input')
+  await compose(page)
+  wa.owner = 'B'
+  wa.sessionId = 'session-B'
+  const response = page.waitForResponse('**/api/messages/send')
+  await page.click('#send')
+  assert.equal((await response).status(), 409)
+  await page.waitForSelector('#composer', { state: 'hidden' })
+  assert.ok(await page.isVisible('#session-notice'))
+  assert.equal(await page.inputValue('#message'), '')
+  assert.equal(await page.inputValue('#phone'), '')
+  assert.ok(await page.isHidden('#selection-bar'))
+  assert.deepEqual(sent, [])
+})
+
+test('mudança de sessão observada limpa a seleção e ignora uma resposta de envio pendente', async t => {
+  const { page, wa } = await setup(t)
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  const pending = Promise.withResolvers()
+  await page.route('**/api/messages/send', async route => {
+    pending.resolve()
+    await gate.promise
+    await route.fulfill({ status: 202, json: { id: 'old' } }).catch(() => {})
+  })
+  await page.check('#contacts li:first-child input')
+  await compose(page)
+  await page.click('#send')
+  await pending.promise
+  wa.status = 'disconnected'
+  wa.sessionId = null
+  await page.waitForSelector('#status:text("Desconectado")')
+  assert.ok(await page.isHidden('#composer'))
+  assert.ok(await page.isHidden('#selection-bar'))
+  assert.equal(await page.inputValue('#message'), '')
+  wa.owner = 'B'
+  wa.sessionId = 'session-B'
+  wa.status = 'connected'
+  await compose(page, 'Conta B')
+  gate.resolve()
+  await page.waitForTimeout(100)
+  assert.equal(await page.inputValue('#message'), 'Conta B')
+  assert.equal(await page.textContent('#receipt'), '')
+  assert.ok(await page.isEnabled('#send'))
+})
+
+test('canal editado durante a composição exige rever destinatários mesmo com total igual', async t => {
+  const { page, sent, token } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, { headers, data: { name: 'Lista', recipients: [phone] } })).json()
+  await page.click('#channels-tab')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Rascunho')
+  const update = await page.request.put(url + '/' + channel.id, { headers, data: { name: 'Lista', recipients: [group.id] } })
+  assert.equal(update.status(), 200)
+  await page.click('#send')
+  await page.waitForSelector('#send-error:text("destinatários mudaram")')
+  assert.deepEqual(sent, [])
+  assert.equal(await page.inputValue('#message'), 'Rascunho')
+})
+
+for (const status of [503, 504]) {
+  test('erro ' + status + ' antes de submeter permite nova tentativa explícita', async t => {
+    const { page, wa, sent } = await setup(t, false, { retries: 0 })
+    const prepare = wa.prepare.bind(wa)
+    wa.prepare = async () => { throw new ApiError(status, 'Falha temporária.') }
+    const keys = []
+    page.on('request', req => {
+      if (req.url().endsWith('/api/messages/send')) keys.push(req.headers()['idempotency-key'])
+    })
+    await compose(page)
+    await page.click('#send')
+    await page.waitForSelector('#send-error:text("Pode tentar novamente")')
+    assert.deepEqual(sent, [])
+    wa.prepare = prepare
+    await page.click('#send')
+    await page.waitForSelector('#receipt:text("msg-1")')
+    assert.notEqual(keys[0], keys[1])
+    assert.equal(sent.length, 1)
+  })
+}
+
+test('timeout após submeter conserva a chave e impede duplicação', async t => {
+  const { page, wa, sent } = await setup(t, false, { timeout: 60 })
+  const gate = Promise.withResolvers()
+  wa.send = async (to, message) => {
+    sent.push({ to, message })
+    await gate.promise
+    return { id: 'tardio' }
+  }
+  await compose(page)
+  await page.click('#send')
+  await page.waitForSelector('#send-error:text("Resultado incerto")')
+  gate.resolve()
+  const response = page.waitForResponse('**/api/messages/send')
+  await page.click('#send')
+  assert.equal((await response).status(), 504)
   assert.equal(sent.length, 1)
 })

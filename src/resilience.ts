@@ -3,6 +3,7 @@ import type { Settings } from './config.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
 export class ApiError extends Error {
+  submission?: 'not_submitted' | 'unknown'
   constructor(public statusCode: number, message: string, public retryAfter?: number) {
     super(message)
   }
@@ -39,12 +40,39 @@ function classify(error: unknown) {
   return { transient: !code || code >= 500 || code === 408 || code === 429, wait: Math.max(0, wait || 0) }
 }
 
+export function isStorageError(error: unknown) {
+  return (error as NodeJS.ErrnoException)?.code?.startsWith('ERR_SQLITE')
+}
+
+class Circuit {
+  failures = 0
+  probing = false
+  epoch = 0
+  transitions = 0
+  private until = 0
+  private previous = 'closed'
+
+  get state() {
+    const current = !this.until ? 'closed' : this.until > Date.now() ? 'open' : 'half_open'
+    if (this.previous !== current) this.transitions++
+    this.previous = current
+    return current
+  }
+
+  get delay() { return this.probing ? 100 : Math.max(0, this.until - Date.now()) }
+
+  reset(until = 0) {
+    this.epoch++
+    this.failures = 0
+    this.probing = false
+    this.until = until
+    void this.state
+  }
+}
+
 export class Gateway {
   private owner?: string
-  private failures = { read: 0, send: 0 }
-  private until = 0
-  private probing = false
-  private epoch = 0
+  readonly circuits = { read: new Circuit(), send: new Circuit() }
   private reads = new WeakMap<AbortSignal, Map<string, Promise<unknown>>>()
   retries = 0
 
@@ -62,14 +90,16 @@ export class Gateway {
   }
 
   private reset() {
-    this.epoch++
-    this.failures = { read: 0, send: 0 }
-    this.until = 0
-    this.probing = false
+    this.circuits.read.reset()
+    this.circuits.send.reset()
   }
 
-  get state() { return !this.until ? 'closed' : this.until > Date.now() ? 'open' : 'half_open' }
-  get delay() { return this.probing ? 100 : Math.max(0, this.until - Date.now()) }
+  get state() {
+    const states = [this.circuits.read.state, this.circuits.send.state]
+    return states.includes('open') ? 'open' : states.includes('half_open') ? 'half_open' : 'closed'
+  }
+
+  get delay() { return Math.max(this.circuits.read.delay, this.circuits.send.delay) }
 
   shared<T>(account: Account, key: string, work: () => Promise<T>) {
     let calls = this.reads.get(account.signal)
@@ -86,38 +116,37 @@ export class Gateway {
     if (signal.aborted) throw unavailable()
     this.select(account.owner)
     const config = this.config
+    const circuit = this.circuits[kind]
     for (let attempt = 0; ; attempt++) {
       if (signal.aborted || this.owner !== account.owner) throw unavailable()
       if (Date.now() >= deadline) throw timeoutError()
-      if (this.delay) throw new ApiError(503, 'Circuito suspenso.', Math.ceil(this.delay / 1000))
-      const probe = this.state === 'half_open'
-      this.probing = probe
-      const epoch = this.epoch
+      if (circuit.delay) throw new ApiError(503, 'Circuito suspenso.', Math.ceil(circuit.delay / 1000))
+      const probe = circuit.state === 'half_open'
+      circuit.probing = probe
+      const epoch = circuit.epoch
       try {
         const result = await bounded(work, Math.min(config.timeout, deadline - Date.now()), signal)
         if (signal.aborted) throw unavailable()
-        if (epoch === this.epoch) {
-          if (probe) this.reset()
-          else this.failures[kind] = 0
+        if (epoch === circuit.epoch) {
+          if (probe) circuit.reset()
+          else circuit.failures = 0
         }
         return result
       } catch (error) {
         const { transient, wait } = classify(error)
-        if (epoch !== this.epoch || signal.aborted) {
-          if (epoch === this.epoch) this.probing = false
+        if (epoch !== circuit.epoch || signal.aborted || isStorageError(error)) {
+          if (epoch === circuit.epoch) circuit.probing = false
           throw error
         }
         if (!transient) {
-          if (probe) this.reset()
-          else this.failures[kind] = 0
+          if (probe) circuit.reset()
+          else circuit.failures = 0
           throw error
         }
-        const open = ++this.failures[kind] >= config.threshold || probe
+        const open = ++circuit.failures >= config.threshold || probe
         if (open || wait) {
-          this.until = Date.now() + Math.max(wait, open ? config.cooldown : 0)
-          this.epoch++
-          this.probing = false
-          if (wait && kind === 'read') throw new ApiError(503, 'Serviço em pausa.', Math.ceil(this.delay / 1000))
+          circuit.reset(Date.now() + Math.max(wait, open ? config.cooldown : 0))
+          if (wait && kind === 'read') throw new ApiError(503, 'Serviço em pausa.', Math.ceil(circuit.delay / 1000))
           throw error
         }
         if (kind === 'send' || attempt >= config.retries) throw error

@@ -100,9 +100,9 @@ test('renova o QR, limpa a imagem ao ligar e recusa envio offline', async t => {
   assert.notEqual(await qr(), image)
   socket.open()
   assert.equal(await qr(), null)
-  assert.deepEqual((await get('/api/status')).json(), {
-    status: 'connected', paired: true, qrAvailable: false
-  })
+  const { sessionId, ...status } = (await get('/api/status')).json()
+  assert.match(sessionId, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(status, { status: 'connected', paired: true, qrAvailable: false })
 })
 
 test('valida número, confirma registo e devolve apenas o ID submetido', async t => {
@@ -451,4 +451,148 @@ test('Seleção múltipla • valida conta e versão, elimina repetições e pre
   assert.equal((await app.inject({ method: 'DELETE', url: '/api/history/' + sendId, headers })).statusCode, 200)
   assert.equal((await get(base + '/' + sendId)).statusCode, 404)
   assert.equal((await call(app, 'GET', '')).json().length, 2)
+})
+
+test('sessão acompanha a associação e bloqueia pedidos antigos em todas as rotas de envio', async t => {
+  const { socket, sockets, wa, get, sent, app } = await setup(t)
+  const session = async () => (await get('/api/status')).json().sessionId
+  socket.open()
+  const first = await session()
+  socket.close(408)
+  assert.equal(await session(), first)
+  socket.open()
+  assert.equal(await session(), first)
+  await wa.stop()
+  await wa.start()
+  sockets[1].open()
+  assert.equal(await session(), first)
+  sockets[1].close(440)
+  assert.equal(await session(), null)
+  sockets[1].open()
+  const second = await session()
+  assert.notEqual(second, first)
+  sockets[1].options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
+  const stale = { ...headers, 'X-WhatsApp-Session': second }
+  for (const [url, payload] of [
+    ['/api/messages/send', { to: phone, message }],
+    ['/api/messages/async', { to: phone, message }],
+    ['/api/channels/abc/send', { message }],
+    ['/api/messages/batch', { recipients: [phone], channelIds: [], version: 'test', message }]
+  ]) {
+    const response = await app.inject({ method: 'POST', url, headers: stale, payload })
+    assert.equal(response.statusCode, 409)
+    assert.equal(response.headers['x-session-changed'], '1')
+  }
+  assert.notEqual(await session(), second)
+  assert.deepEqual(sent, [])
+  assert.deepEqual((await get('/api/history')).json().items, [])
+})
+
+test('versão do canal verifica os destinos na admissão e mantém o recibo aceite', async t => {
+  const { socket, app, sent } = await setup(t)
+  socket.open()
+  const create = (await call(app, 'POST', '', { name: 'Lista', recipients: [phone] })).json()
+  const path = '/' + create.id
+  const send = key => app.inject({ method: 'POST', url: '/api/channels' + path + '/send',
+    headers: { ...headers, 'Idempotency-Key': key }, payload: { message, version: create.version } })
+  assert.equal((await call(app, 'GET', '')).json()[0].version, create.version)
+  await call(app, 'PUT', path, { name: 'Outro nome', recipients: [phone] })
+  const receipt = await send('first')
+  assert.equal(receipt.statusCode, 202)
+  const updated = (await call(app, 'PUT', path, { name: 'Outro nome', recipients: [groupId] })).json()
+  assert.equal(updated.total, create.total)
+  assert.notEqual(updated.version, create.version)
+  assert.equal((await send('second')).statusCode, 409)
+  assert.deepEqual((await send('first')).json(), receipt.json())
+  await setImmediate()
+  assert.equal((await call(app, 'GET', path + '/sends')).json().length, 1)
+  assert.deepEqual(sent.map(row => row.jid), [phone + '@s.whatsapp.net'])
+})
+
+test('texto válido chega intacto ao histórico e ao WhatsApp, incluindo 4096 pontos de código', async t => {
+  const { socket, app, get, send, sent } = await setup(t, { ipSends: 30 })
+  socket.open()
+  for (const text of ['antes\0depois', 'abc\ud800', '\udfff', '\n\u200b\u200d\u2060\ufeff', '\u2800\ufe0f\u034f', '😀'.repeat(4097)]) {
+    assert.equal((await send({ to: phone, message: text })).statusCode, 400)
+  }
+  const invalid = Buffer.from(JSON.stringify({ to: phone, message: 'Z' }))
+  invalid[invalid.indexOf('Z')] = 255
+  assert.equal((await app.inject({ method: 'POST', url: '/api/messages/send',
+    headers: { ...headers, 'content-type': 'application/json' }, payload: invalid })).statusCode, 400)
+  const text = 'Olá!\n👩‍💻' + '😀'.repeat(4088)
+  assert.equal(Array.from(text).length, 4096)
+  assert.equal((await send({ to: phone, message: text })).statusCode, 202)
+  assert.deepEqual(sent.map(row => row.content.text), [text])
+  assert.deepEqual((await get('/api/history')).json().items.map(row => row.message), [text])
+})
+
+test('contactos • recupera LIDs guardados e normaliza telefones e dispositivos do Baileys', async t => {
+  const { socket, get } = await setup(t)
+  socket.open()
+  socket.ev.emit('contacts.upsert', [
+    { id: '111:3@lid', name: 'Ana' },
+    { id: '222@lid', name: 'Bia', phoneNumber: '351911111111:0@s.whatsapp.net' },
+    { id: '333@lid', name: 'Carla' },
+    { id: '351933333333:2@c.us', name: 'Dora' },
+    { id: '444:2@lid', name: 'Eva' }
+  ])
+  socket.ev.emit('lid-mapping.update', { lid: '333:0@lid', pn: '351922222222:4@s.whatsapp.net' })
+  socket.ev.emit('contacts.update', [{ id: '444@lid', phoneNumber: '351944444444:0@s.whatsapp.net' }])
+  const lookups = []
+  socket.signalRepository = { lidMapping: { async getPNsForLIDs(ids) {
+    lookups.push(ids)
+    return [{ lid: '111:2@lid', pn: phone + ':0@s.whatsapp.net' }]
+  } } }
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual((await get('/api/contacts')).json(), [
+      { name: 'Ana', phone }, { name: 'Bia', phone: '351911111111' },
+      { name: 'Carla', phone: '351922222222' }, { name: 'Dora', phone: '351933333333' },
+      { name: 'Eva', phone: '351944444444' }
+    ])
+  }
+  assert.deepEqual(lookups, [['111@lid']])
+})
+
+test('SQLite • erros no mapeamento e na destruição do socket não impedem logout e reinício', async t => {
+  const { wa, sockets, socket, get, path } = await setup(t)
+  socket.open()
+  const db = new DatabaseSync(join(path, '..', 'session.sqlite'))
+  db.exec('DROP TABLE panel_contacts')
+  db.close()
+  assert.doesNotThrow(() => socket.ev.emit('lid-mapping.update', { lid: '123@lid', pn: phone + ':0@s.whatsapp.net' }))
+  assert.match((await get('/metrics')).body, /whatsapp_storage_failures_total 1/)
+  socket.destroy = async () => { throw new Error('socket') }
+  await wa.logout()
+  assert.equal(sockets[1].user, undefined)
+  sockets[1].open()
+  sockets[1].destroy = socket.destroy
+  await wa.stop()
+  await wa.start()
+  sockets[2].open()
+  assert.deepEqual((await get('/api/contacts')).json(), [])
+})
+
+test('logout com fila SQLite bloqueada e reinício na mesma conta não retomam tarefas da sessão antiga', async t => {
+  const { wa, sockets, socket, app, path, sent } = await setup(t)
+  socket.open()
+  const original = wa.getStatus().sessionId
+  socket.onWhatsApp = () => new Promise(() => {})
+  const url = '/api/messages/async'
+  const response = await app.inject({ method: 'POST', url, headers, payload: { to: phone, message } })
+  assert.equal(response.statusCode, 202)
+  const db = new DatabaseSync(path)
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    await wa.logout()
+    await app.close()
+    await assert.rejects(buildApp(wa, token, path), { code: 'ERR_SQLITE_ERROR' })
+  } finally { db.exec('ROLLBACK'); db.close() }
+  sockets[1].open()
+  assert.notEqual(wa.getStatus().sessionId, original)
+  const restarted = await buildApp(wa, token, path)
+  try {
+    const report = await restarted.inject({ url: url + '/' + response.json().sendId, headers })
+    assert.equal(report.json().status, 'interrupted')
+    assert.deepEqual(sent, [])
+  } finally { await restarted.close() }
 })

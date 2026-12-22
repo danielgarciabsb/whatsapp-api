@@ -32,6 +32,12 @@ export class Metrics {
     metric('queue_active', active)
     metric('queue_oldest_seconds', oldestSeconds)
     metric('http_rejected_total', this.rejected)
+    metric('submissions_uncertain_total', queue.uncertain)
+    metric('storage_failures_total', queue.totalStorageFailures)
+    lines.push('# TYPE whatsapp_circuit_transitions_total counter')
+    for (const [kind, circuit] of Object.entries(queue.gateway.circuits)) {
+      lines.push(`whatsapp_circuit_transitions_total{kind="${kind}"} ${circuit.transitions}`)
+    }
     metric('retries_total', queue.gateway.retries)
     metric('circuit_state', circuit === 'open' ? 1 : circuit === 'half_open' ? 2 : 0)
     for (const [key, count] of Object.entries(queue.counts)) metric('sends_' + key + '_total', count)

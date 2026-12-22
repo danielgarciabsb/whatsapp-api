@@ -7,6 +7,9 @@ let contactRequest = 0
 let nextRefresh = 0
 let selectedPhone = null
 let online = false
+let sessionId = null
+let session = new AbortController()
+let draftSession
 let generation = 0
 let groupId = null
 let sending = false
@@ -27,12 +30,16 @@ function remaining(scope) {
 
 async function request(path, method = 'GET', payload) {
   const scope = scopeOf(path, method)
+  const scoped = path.startsWith('/api/') && !['/api/status', '/api/qrcode', '/api/queue'].includes(path)
+  const signal = scoped ? session.signal : null
   const wait = remaining(scope)
   if (wait) throw Object.assign(new Error('Aguarde ' + Math.ceil(wait / 1000) + ' s.'), { status: 429 })
   const headers = { Authorization: 'Bearer ' + token }
+  if (scoped && sessionId) headers['X-WhatsApp-Session'] = sessionId
   if (payload) headers['Content-Type'] = 'application/json'
   if (scope === 'send') {
-    const content = JSON.stringify([path, payload])
+    if (!sessionId || draftSession !== sessionId) throw new Error('Reveja a sessão antes de enviar.')
+    const content = JSON.stringify([sessionId, path, payload])
     if (submission?.content !== content) {
       const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
       submission = { content, key }
@@ -41,11 +48,17 @@ async function request(path, method = 'GET', payload) {
   }
   const response = await fetch(path, {
     method, headers, body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(25000)
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000)
   })
+  signal?.throwIfAborted()
   if (!response.ok) {
+    if (response.headers.get('X-Session-Changed')) {
+      changeSession(null)
+      throw new Error('A sessão mudou. Reveja os destinatários.')
+    }
     if (response.status === 401 && $('#login').hidden && !$('#composer')?.open) location.replace('/')
     const body = await response.json().catch(() => ({}))
+    signal?.throwIfAborted()
     const error = new Error(body.error || 'Não foi possível concluir o pedido.')
     const seconds = Number(response.headers.get('Retry-After'))
     if (seconds > 0) {
@@ -53,7 +66,10 @@ async function request(path, method = 'GET', payload) {
       error.message += ' Aguarde ' + seconds + ' s.'
       if (scope === 'send') setTimeout(() => { if ($('#composer')?.open) updateComposer() }, seconds * 1000 + 10)
     }
-    if (scope === 'send' && [400, 403, 404].includes(response.status)) submission = null
+    if (scope === 'send' && body.submission === 'not_submitted') {
+      submission = null
+      error.safe = true
+    }
     error.status = response.status
     throw error
   }
@@ -321,9 +337,10 @@ function initPanel() {
   }
   $('#settings-back').onclick = () => navigate('/')
   $('#logout').onclick = async () => {
+    const current = session
     const confirmed = await askConfirmation('Desconectar esta conta?',
       'A sessão local será apagada. Para voltar a ligar, será necessário ler um novo QR Code.', 'Desconectar')
-    if (!confirmed || $('#account').hidden || $('#logout').hidden) return
+    if (!confirmed || current !== session || $('#account').hidden || $('#logout').hidden) return
     clearTimeout(timer)
     ++generation
     $('#logout').disabled = true
@@ -391,6 +408,7 @@ function clearSelection() {
 }
 
 async function reviewSelection() {
+  const current = session
   const version = selectionVersion
   const payload = { recipients: [], channelIds: [] }
   for (const [id, item] of selection) {
@@ -409,12 +427,17 @@ async function reviewSelection() {
   } catch (error) {
     if (version === selectionVersion) showNotice(error)
   } finally {
-    $('#batch-review').disabled = false
+    if (session === current) $('#batch-review').disabled = false
   }
 }
 
 function openComposer(group, person, channel, batch) {
   if (!online || sending || (group && !group.canSend)) return
+  if (!sessionId || (channel && !channel.version) || (batch && !batch.version)) {
+    return showNotice(new Error('Atualize os destinatários antes de enviar.'))
+  }
+  $('#session-notice').hidden = true
+  draftSession = sessionId
   submission = null
   groupId = group?.id ?? null
   selectedPhone = person?.phone ?? null
@@ -440,14 +463,15 @@ function updateComposer() {
   const length = Array.from(field.value).length
   $('#counter').textContent = length + ' / ' + messageLimit
   const allowed = !groupId || groups.some(group => group.id === groupId && group.canSend)
-  const reason = !online ? 'Aguarde a ligação ao WhatsApp para enviar.'
+  const reason = !online || draftSession !== sessionId ? 'Aguarde a ligação ao WhatsApp para enviar.'
     : remaining('send') ? 'Aguarde o fim do intervalo de envio.'
     : !allowed ? 'Grupo indisponível ou sem permissão de envio.' : ''
   $('#send-unavailable').textContent = reason
   $('#send-unavailable').hidden = !reason || sending || (online && !$('#send-error').hidden)
   $('#phone').readOnly = field.readOnly = $('#cancel').disabled = sending
   $('#send').disabled = sending || remaining('send') > 0 || !!reason || !$('#phone').validity.valid
-    || !field.value.trim() || length > messageLimit
+    || /[\u0000\p{Cs}]/u.test(field.value) || length > messageLimit
+    || !/[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(field.value)
   $('#send').textContent = sending ? 'A enviar…' : 'Enviar'
 }
 
@@ -455,6 +479,7 @@ async function sendMessage(event) {
   event.preventDefault()
   updateComposer()
   if ($('#send').disabled || !$('#composer').open) return
+  const current = session
   sending = true
   $('#receipt').textContent = ''
   $('#send-error').hidden = true
@@ -467,7 +492,7 @@ async function sendMessage(event) {
         recipients, channelIds, version, message: $('#message').value
       })
       const result = await response.json()
-      if (batchDraft === draft && online) {
+      if (current === session && batchDraft === draft && online) {
         clearSelection()
         batchDraft = null
         $('#message').value = ''
@@ -478,8 +503,8 @@ async function sendMessage(event) {
     }
     if (targetChannel) {
       const channel = targetChannel
-      const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value })
-      if (targetChannel === channel && online) {
+      const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value, version: channel.version })
+      if (current === session && targetChannel === channel && online) {
         $('#message').value = ''
         $('#composer').close()
         showReports(channel, result.sendId)
@@ -489,24 +514,31 @@ async function sendMessage(event) {
     const payload = { to: groupId ?? selectedPhone ?? $('#phone').value, message: $('#message').value }
     const response = await request('/api/messages/send', 'POST', payload)
     const result = await response.json().catch(() => null)
+    if (current !== session) return
     if (response.status !== 202 || !result?.id) throw new Error('Envio sem confirmação.')
     submission = null
     $('#receipt').textContent = 'Mensagem submetida · ID ' + result.id
     $('#message').value = ''
   } catch (error) {
+    if (current !== session) return
+    if (error.status === 409 && targetChannel) void loadChannels()
     if (error.status === 403 && groupId) {
       const group = groups.find(item => item.id === groupId)
       if (group) group.canSend = false
       renderGroups()
     }
     showError($('#send-error'), error)
-    if (!error.status || [502, 504].includes(error.status)) {
+    if (error.safe && [502, 503, 504].includes(error.status)) {
+      $('#send-error').textContent += ' A mensagem não foi submetida. Pode tentar novamente.'
+    } else if (!error.status || [502, 503, 504].includes(error.status)) {
       $('#send-error').textContent += ' Consulte o histórico e confirme a conversa antes de iniciar outro envio.'
     }
   } finally {
-    sending = false
-    updateComposer()
-    if ($('#composer').open) $('#message').focus()
+    if (current === session) {
+      sending = false
+      updateComposer()
+      if ($('#composer').open) $('#message').focus()
+    }
   }
 }
 
@@ -518,6 +550,8 @@ async function poll(current) {
   try {
     const state = await (await request('/api/status')).json()
     if (generation !== current) return
+    changeSession(state.sessionId ?? null)
+    if (state.status === 'connected' && !sessionId) throw new Error('Sessão indisponível.')
     $('#status').textContent = labels[state.status]
     $('#status').classList.toggle('connected', state.status === 'connected')
     const canDisconnect = state.paired || (state.status === 'disconnected' && !state.qrAvailable)
@@ -533,6 +567,7 @@ async function poll(current) {
     if (state.status === 'connected') {
       if (!online) {
         online = true
+        $('#batch-review').disabled = false
         if (!$('#history').hidden) void loadHistory()
         $('#new-channel').disabled = false
         if (!$('#channel-list').hidden) void loadChannels()
@@ -541,11 +576,11 @@ async function poll(current) {
         void loadGroups(current)
       }
       if (!$('#people').hidden && Date.now() >= nextRefresh) void loadContacts()
-    } else if (online) clearRecipients()
+    } else if (online) clearRecipients(true)
     const queue = await request('/api/queue').then(response => response.json()).catch(() => null)
     if (generation !== current) return
     const queueState = { paused: 'Em pausa', processing: 'A processar', idle: 'Disponível' }
-    $('#queue').textContent = !queue ? 'Fila indisponível' : 'Fila · ' + queue.pending + ' / ' + queue.capacity + ' destinos pendentes · ' +
+    $('#queue').textContent = !queue ? 'Fila indisponível' : 'Fila · ' + queue.pending + ' / ' + queue.capacity + ' destinos pendentes · ' + queue.active + ' ativos · ' +
       queueState[queue.state] + (queue.circuit === 'open' ? ' · WhatsApp temporariamente indisponível' : '')
     const qr = state.qrAvailable ? (await (await request('/api/qrcode')).json()).qrcode : null
     if (generation !== current) return
@@ -564,15 +599,33 @@ async function poll(current) {
     $('#status').textContent = 'Servidor indisponível'
     $('#qr').hidden = true
     $('#waiting').hidden = false
-    clearRecipients()
+    clearRecipients(true)
   } finally {
     if (generation === current) timer = setTimeout(() => poll(current), Math.max(3000, remaining('query')))
   }
 }
 
-function clearRecipients() {
+function changeSession(id) {
+  if (sessionId === id) return
+  if ($('#composer').open || $('#editor').open || selection.size) $('#session-notice').hidden = false
+  session.abort()
+  session = new AbortController()
+  sessionId = id
+  draftSession = submission = null
+  selectedPhone = groupId = targetChannel = batchDraft = editing = null
+  sending = false
+  $('#composer').close()
+  $('#confirmation').close('cancel')
+  $('#message-form').reset()
+  $('#save-channel').disabled = false
+  for (const selector of ['#recipient strong', '#recipient code', '#receipt', '#send-error',
+    '#confirmation-description', '#edit-error']) $(selector).textContent = ''
+  clearRecipients()
+}
+
+function clearRecipients(temporary = false) {
   online = false
-  resetChannels()
+  resetChannels(temporary)
   resetHistory()
   ++contactRequest
   nextRefresh = 0
@@ -634,19 +687,20 @@ function renderContacts() {
 }
 
 async function loadGroups(current) {
+  const previous = session
   $('#reload').disabled = true
   $('#empty').hidden = false
   $('#empty').textContent = 'A consultar grupos…'
   try {
     const result = await (await request('/api/groups')).json()
-    if (!online || generation !== current) return
+    if (!online || generation !== current || previous !== session) return
     groups = result
     $('#filter').disabled = false
     renderGroups()
   } catch (error) {
-    if (online && generation === current) showError($('#empty'), error)
+    if (online && generation === current && previous === session) showError($('#empty'), error)
   } finally {
-    if (online && generation === current) $('#reload').disabled = false
+    if (online && generation === current && previous === session) $('#reload').disabled = false
   }
 }
 
@@ -695,7 +749,7 @@ async function channelRequest(path, method, data) {
   return (await request('/api/channels' + path, method, data)).json()
 }
 
-function resetChannels() {
+function resetChannels(temporary) {
   ++listVersion
   ++reportVersion
   clearTimeout(reportTimer)
@@ -706,15 +760,12 @@ function resetChannels() {
   $('#reports').close()
   $('#channel-form').reset()
   for (const id of ['#chosen', '#choices', '#results', '#report-title', '#progress']) $(id).replaceChildren()
-  clearSelection()
-  $('#batch-targets').replaceChildren()
-  if (targetChannel || batchDraft) {
-    batchDraft = null
-    $('#composer').close()
-    $('#message').value = ''
-    $('#recipient strong').textContent = $('#recipient code').textContent = ''
-    targetChannel = null
+  if (!temporary) {
+    clearSelection()
+    $('#batch-targets').replaceChildren()
+    targetChannel = batchDraft = null
   }
+  $('#batch-review').disabled = temporary
   chosen.clear()
   channels = []
   renderChannels()
@@ -736,6 +787,7 @@ function initChannels() {
   }
   $('#channel-form').onsubmit = async event => {
     event.preventDefault()
+    const current = session
     const name = $('#channel-name').value.trim()
     if ($('#manual').value.trim() && !addPhone()) return
     if (!name || !chosen.size) {
@@ -744,13 +796,14 @@ function initChannels() {
     $('#save-channel').disabled = true
     try {
       await channelRequest(editing ? '/' + editing : '', editing ? 'PUT' : 'POST', { name, recipients: [...chosen] })
+      if (current !== session) return
       $('#editor').close()
       $('#channel-filter').value = ''
       if (online) await loadChannels()
     } catch (error) {
-      showError($('#edit-error'), error)
+      if (current === session) showError($('#edit-error'), error)
     } finally {
-      $('#save-channel').disabled = false
+      if (current === session) $('#save-channel').disabled = false
     }
   }
 }
@@ -937,18 +990,19 @@ function resetHistory() {
 }
 
 async function deleteHistory(send, label) {
+  const current = session
   const confirmed = await askConfirmation('Excluir este envio?',
     label + ' · ' + new Date(send.createdAt).toLocaleString('pt') +
     (send.message ? ' · “' + Array.from(send.message).slice(0, 100).join('') + '”' : '') +
     '. O registo e os resultados serão removidos do histórico local. As mensagens no WhatsApp serão mantidas.',
     'Excluir envio', true)
-  if (!confirmed || !online) return false
+  if (!confirmed || !online || session !== current) return false
   try {
     await request('/api/history/' + send.sendId, 'DELETE')
-    if (online && !$('#history').hidden) void loadHistory(historyOffset)
+    if (session === current && online && !$('#history').hidden) void loadHistory(historyOffset)
     return true
   } catch (error) {
-    showNotice(error)
+    if (session === current) showNotice(error)
     return false
   }
 }

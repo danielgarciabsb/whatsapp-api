@@ -232,7 +232,8 @@
                   "required": [
                     "status",
                     "paired",
-                    "qrAvailable"
+                    "qrAvailable",
+                    "sessionId"
                   ],
                   "properties": {
                     "status": {
@@ -249,6 +250,11 @@
                     },
                     "qrAvailable": {
                       "type": "boolean"
+                    },
+                    "sessionId": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Identificador opaco da associação. Mantém-se durante a reconexão."
                     }
                   }
                 }
@@ -456,7 +462,8 @@
                   "message": {
                     "type": "string",
                     "maxLength": 4096,
-                    "pattern": "\\S",
+                    "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
                     "example": "Olá!"
                   }
                 }
@@ -465,6 +472,15 @@
           }
         },
         "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
+          },
           {
             "schema": {
               "type": "string",
@@ -497,7 +513,15 @@
             }
           },
           "409": {
-            "description": "Conflito de chave ou versão.",
+            "description": "Conflito de sessão, chave ou versão.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada deixou de corresponder à conta."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -509,9 +533,17 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de chave ou versão."
+                  "description": "Conflito de sessão, chave ou versão."
                 }
               }
             }
@@ -537,6 +569,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Limite de pedidos ou capacidade."
@@ -557,6 +597,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Falha externa. Verifique a conversa."
@@ -577,6 +625,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Armazenamento, ligação ou circuito indisponível."
@@ -597,6 +653,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Prazo esgotado. O resultado pode ser incerto."
@@ -617,6 +681,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   }
                 }
@@ -650,7 +722,8 @@
                   "message": {
                     "type": "string",
                     "maxLength": 4096,
-                    "pattern": "\\S",
+                    "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
                     "example": "Olá!"
                   }
                 }
@@ -659,6 +732,15 @@
           }
         },
         "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
+          },
           {
             "schema": {
               "type": "string",
@@ -702,7 +784,15 @@
             }
           },
           "409": {
-            "description": "Conflito de chave ou versão.",
+            "description": "Conflito de sessão, chave ou versão.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada deixou de corresponder à conta."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -714,9 +804,17 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de chave ou versão."
+                  "description": "Conflito de sessão, chave ou versão."
                 }
               }
             }
@@ -742,6 +840,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Limite de pedidos ou capacidade."
@@ -762,6 +868,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Falha externa. Verifique a conversa."
@@ -782,6 +896,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Armazenamento, ligação ou circuito indisponível."
@@ -802,6 +924,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Prazo esgotado. O resultado pode ser incerto."
@@ -822,6 +952,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   }
                 }
@@ -1049,7 +1187,8 @@
                   "message": {
                     "type": "string",
                     "maxLength": 4096,
-                    "pattern": "\\S",
+                    "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
                     "example": "Olá!"
                   }
                 }
@@ -1058,6 +1197,15 @@
           }
         },
         "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
+          },
           {
             "schema": {
               "type": "string",
@@ -1101,7 +1249,15 @@
             }
           },
           "409": {
-            "description": "Conflito de chave ou versão.",
+            "description": "Conflito de sessão, chave ou versão.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada deixou de corresponder à conta."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1113,9 +1269,17 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de chave ou versão."
+                  "description": "Conflito de sessão, chave ou versão."
                 }
               }
             }
@@ -1141,6 +1305,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Limite de pedidos ou capacidade."
@@ -1161,6 +1333,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Falha externa. Verifique a conversa."
@@ -1181,6 +1361,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Armazenamento, ligação ou circuito indisponível."
@@ -1201,6 +1389,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Prazo esgotado. O resultado pode ser incerto."
@@ -1221,6 +1417,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   }
                 }
@@ -1605,6 +1809,7 @@
                       "id",
                       "name",
                       "total",
+                      "version",
                       "createdAt",
                       "updatedAt"
                     ],
@@ -1617,6 +1822,9 @@
                       },
                       "total": {
                         "type": "integer"
+                      },
+                      "version": {
+                        "type": "string"
                       },
                       "createdAt": {
                         "type": "string"
@@ -1700,6 +1908,7 @@
                     "id",
                     "name",
                     "total",
+                    "version",
                     "createdAt",
                     "updatedAt",
                     "recipients"
@@ -1713,6 +1922,9 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "version": {
+                      "type": "string"
                     },
                     "createdAt": {
                       "type": "string"
@@ -1786,6 +1998,7 @@
                     "id",
                     "name",
                     "total",
+                    "version",
                     "createdAt",
                     "updatedAt",
                     "recipients"
@@ -1799,6 +2012,9 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "version": {
+                      "type": "string"
                     },
                     "createdAt": {
                       "type": "string"
@@ -1902,6 +2118,7 @@
                     "id",
                     "name",
                     "total",
+                    "version",
                     "createdAt",
                     "updatedAt",
                     "recipients"
@@ -1915,6 +2132,9 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "version": {
+                      "type": "string"
                     },
                     "createdAt": {
                       "type": "string"
@@ -2056,8 +2276,13 @@
                   "message": {
                     "type": "string",
                     "maxLength": 4096,
-                    "pattern": "\\S",
+                    "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
                     "example": "Olá!"
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "Versão opcional dos destinatários devolvida pelo canal."
                   }
                 }
               }
@@ -2072,6 +2297,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
           },
           {
             "schema": {
@@ -2116,7 +2350,15 @@
             }
           },
           "409": {
-            "description": "Conflito de chave ou versão.",
+            "description": "Conflito de sessão, chave ou versão.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada deixou de corresponder à conta."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2128,9 +2370,17 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de chave ou versão."
+                  "description": "Conflito de sessão, chave ou versão."
                 }
               }
             }
@@ -2156,6 +2406,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Limite de pedidos ou capacidade."
@@ -2176,6 +2434,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Falha externa. Verifique a conversa."
@@ -2196,6 +2462,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Armazenamento, ligação ou circuito indisponível."
@@ -2216,6 +2490,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
                   "description": "Prazo esgotado. O resultado pode ser incerto."
@@ -2236,6 +2518,14 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   }
                 }

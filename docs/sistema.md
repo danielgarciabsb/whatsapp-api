@@ -41,9 +41,11 @@ A lista mostra os contactos sincronizados pelo WhatsApp com nome e número dispo
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
-Escreva até 4096 caracteres e escolha **Enviar** ou **Cancelar**. O envio fica bloqueado se a mensagem estiver vazia, se faltar ligação ou permissão, ou enquanto o pedido estiver em curso.
+Escreva até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
-O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se a comunicação falhar, verifique a conversa antes de tentar novamente para evitar duplicados.
+Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
+
+O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi submetida, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
 
 ### Canais e relatórios
 
@@ -112,12 +114,16 @@ O envio direto devolve o identificador de submissão. Para um canal, o servidor 
 
 | Ficheiro | Conteúdo | Ao desconectar |
 | --- | --- | --- |
-| `data/session.sqlite` | Credenciais, chaves da sessão e contactos em `panel_contacts` | A sessão anterior e os contactos são removidos. O serviço prepara uma nova sessão. |
+| `data/session.sqlite` | Credenciais, chaves, identificador da associação em `panel_session` e contactos em `panel_contacts` | A sessão anterior e os contactos são removidos. O serviço prepara uma nova sessão. |
 | `data/channels.sqlite` | Envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results`, fila em `tasks`, origens em `send_sources`, quotas em `admissions` e idempotência em `receipts` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
 
-O serviço cria as tabelas e índices no arranque. Os canais são associados ao identificador normalizado da conta. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
+O serviço cria e atualiza as tabelas no arranque. A fila guarda o identificador da associação em cada tarefa nova. Assim, mesmo que o SQLite da fila esteja bloqueado durante a desconexão, um novo vínculo da mesma conta não retoma essas tarefas. As tarefas anteriores à atualização conservam a verificação por conta. Os recibos antigos continuam válidos.
 
-- Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma conta e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual. As fases `queued` e `checking` antecedem a chamada de envio. O serviço grava `submitting` antes de a iniciar. No arranque, interrompe submissões incertas, envios síncronos incompletos, trabalhos expirados e históricos antigos sem fase registada.
+Na sincronização de contactos, o serviço remove os sufixos de dispositivo, como `:0`, dos identificadores de telefone e dos identificadores locais (LID). Ao listar contactos, procura novamente os números em falta e guarda os que o Baileys conseguir resolver.
+
+Os canais são associados ao identificador normalizado da conta. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
+
+- Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual. As fases `queued` e `checking` antecedem a chamada de envio. O serviço grava `submitting` antes de a iniciar. No arranque, interrompe submissões incertas, envios síncronos incompletos, trabalhos expirados e históricos antigos sem fase registada.
 - **Para fazer uma cópia**, pare a instância e copie o diretório de dados completo do ambiente em uso, incluindo os ficheiros auxiliares SQLite existentes. Proteja a cópia como protegeria as credenciais e as mensagens.
 - **Para restaurar**, considere que uma cópia antiga pode conter pendentes já enviados depois da cópia. Pare a instância de destino, preserve uma cópia dos dados atuais e aguarde até expirar a validade desses trabalhos. Reponha o conjunto de ficheiros no volume correto, com permissões para o utilizador do serviço. Inicie uma única instância. Verifique a ligação, a conta associada e o histórico antes de enviar. Uma sessão revogada exige nova associação.
 - **Para remover um envio**, escolha Excluir no histórico enquanto a respetiva conta estiver ligada. A exclusão não modifica cópias de segurança existentes.
@@ -138,7 +144,7 @@ O serviço cria as tabelas e índices no arranque. Os canais são associados ao 
 | `CIRCUIT_FAILURES`, `CIRCUIT_COOLDOWN_MS` | 5 falhas transitórias consecutivas e 30000 ms de pausa. |
 | `READ_RETRIES`, `RETRY_BASE_MS` | Até 3 repetições e espera inicial de 1000 ms. |
 
-O circuito da conta acompanha falhas de consulta e de submissão separadamente. Ao atingir o limite, suspende ambas. Após a espera, permite uma operação de teste. Uma nova falha transitória prolonga a pausa. As consultas seguras usam esperas de 1, 2 e 4 segundos com variação aleatória dentro do prazo disponível. Uma indicação de espera externa suspende as chamadas. Erros de validação e permissão terminam a tentativa. Uma submissão expirada continua a ocupar a vaga até o Baileys terminar ou a ligação ser invalidada.
+A conta tem circuitos independentes para consultas e submissões. A fila aguarda enquanto algum deles estiver em pausa. Após a espera, cada circuito permite uma operação de teste do mesmo tipo. Consultar contactos não recupera o circuito de envio. O estado agregado dá prioridade a uma pausa, seguida de um teste de recuperação. Uma nova falha transitória prolonga a pausa. As consultas seguras usam esperas de 1, 2 e 4 segundos com variação aleatória dentro do prazo disponível. Uma indicação de espera externa suspende as chamadas. Erros de validação e permissão terminam a tentativa. O servidor inicia os destinos de cada lote pela ordem original. Cada par de envio e destinatário ocupa uma vaga. Após expirar o prazo, a vaga continua ocupada até o Baileys terminar ou a ligação ser invalidada. Uma resposta tardia não altera o resultado guardado.
 
 Os valores iniciais são parâmetros de engenharia. O WhatsApp pode impor outras restrições e bloquear a conta. Valide o desempenho do SQLite no volume de destino antes de ajustar a capacidade ou adotar uma fila distribuída.
 
@@ -149,6 +155,12 @@ O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui cred
 ## Monitorização e encerramento
 
 Configure o Prometheus para consultar `GET /metrics` com o token Bearer. Observe o histograma `whatsapp_http_duration_seconds`, ocupação, idade e capacidade em `whatsapp_queue_*`, contadores `whatsapp_sends_*_total`, `whatsapp_retries_total` e `whatsapp_http_rejected_total` (429). Em `whatsapp_circuit_state`, 0 indica funcionamento normal, 1 pausa e 2 teste de recuperação. Os contadores reiniciam com o processo.
+
+| Contador | O que mede |
+| --- | --- |
+| `whatsapp_submissions_uncertain_total` | Submissões interrompidas sem resultado confirmado |
+| `whatsapp_storage_failures_total` | Falhas de armazenamento detetadas pela API, fila ou gestão da sessão e dos contactos |
+| `whatsapp_circuit_transitions_total` | Mudanças de estado por tipo de operação, com `kind="read"` ou `kind="send"` |
 
 O servidor limita a receção do pedido a 25 s, a inatividade da ligação a 30 s e o keep-alive a 5 s. Ao receber SIGTERM ou SIGINT, suspende novas submissões, aguarda as que estão em curso e fecha as bases de dados. O prazo máximo é de 25 s. Compose e Kubernetes concedem 30 s.
 

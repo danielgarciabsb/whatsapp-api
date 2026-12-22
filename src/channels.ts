@@ -9,12 +9,24 @@ export type Selection = { recipients: string[], channelIds: string[] }
 export type HistoryQuery = { mode?: string, status?: string, q?: string, offset?: string }
 const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
+const versionOf = (recipients: string[]) => createHash('sha256').update(JSON.stringify(recipients)).digest('hex')
+
 export class Channels {
   private db: DatabaseSync
   readonly queue: SendQueue
 
   constructor(private wa: WhatsApp, path: string, private config: Settings) {
     this.db = new DatabaseSync(path)
+    try {
+      this.initialize()
+      this.queue = new SendQueue(this.db, wa, config)
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
+  }
+
+  private initialize() {
     this.db.exec(`
       PRAGMA journal_mode=WAL;
       PRAGMA synchronous=FULL;
@@ -54,7 +66,6 @@ export class Channels {
     if (!this.db.prepare('PRAGMA table_info(channels)').all().some(column => column.name === 'is_batch')) {
       this.db.exec('ALTER TABLE channels ADD COLUMN is_batch INTEGER NOT NULL DEFAULT 0')
     }
-    this.queue = new SendQueue(this.db, wa, config)
   }
 
   close() {
@@ -64,8 +75,12 @@ export class Channels {
 
   list() {
     return this.db.prepare(`SELECT c.id, c.name, c.created_at AS createdAt, c.updated_at AS updatedAt,
-      (SELECT count(*) FROM channel_recipients WHERE channel_id=c.id) AS total
+      (SELECT json_group_array(recipient ORDER BY rowid) FROM channel_recipients WHERE channel_id=c.id) AS targets
       FROM channels c WHERE owner=? AND is_batch=0 ORDER BY updated_at DESC`).all(this.wa.account().owner)
+      .map(({ targets, ...row }) => {
+        const recipients: string[] = JSON.parse(String(targets))
+        return { ...row, total: recipients.length, version: versionOf(recipients) }
+      })
   }
 
   get(id: string) {
@@ -74,7 +89,7 @@ export class Channels {
     if (!row) throw new ApiError(404, 'Canal inexistente.')
     const recipients = this.db.prepare('SELECT recipient FROM channel_recipients WHERE channel_id=? ORDER BY rowid')
       .all(id).map(row => String(row.recipient))
-    return { ...row, total: recipients.length, recipients }
+    return { ...row, total: recipients.length, recipients, version: versionOf(recipients) }
   }
 
   save(input: ChannelInput, existing?: string) {
@@ -199,10 +214,16 @@ export class Channels {
     })
   }
 
-  submit(id: string, message: string, key?: string) {
+  submit(id: string, message: string, key?: string, version?: string) {
     return this.queue.admit({
-      key, content: ['channel', id, message], message,
-      expand: () => ({ recipients: this.get(id).recipients, channel: id })
+      key, content: version === undefined ? ['channel', id, message] : ['channel', id, message, version], message,
+      expand: () => {
+        const channel = this.get(id)
+        if (version !== undefined && version !== channel.version) {
+          throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja o canal.')
+        }
+        return { recipients: channel.recipients, channel: id }
+      }
     })
   }
 }

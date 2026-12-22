@@ -34,9 +34,9 @@ async function setup(t, overrides = {}) {
     session: new EventEmitter(), owner: 'A', connection: new AbortController(), online: true,
     account() {
       if (!this.online) throw new ApiError(503, 'Offline')
-      return { owner: this.owner, signal: this.connection.signal }
+      return { owner: this.owner, sessionId: 'session-' + this.owner, signal: this.connection.signal }
     },
-    getStatus() { return { status: this.online ? 'connected' : 'disconnected', paired: true, qrAvailable: false } },
+    getStatus() { return { status: this.online ? 'connected' : 'disconnected', sessionId: 'session-' + this.owner, paired: true, qrAvailable: false } },
     change(owner) {
       this.connection.abort()
       this.connection = new AbortController()
@@ -346,4 +346,154 @@ test('encerramento gracioso aguarda a submissão e preserva o trabalho ainda em 
     assert.equal(db.prepare('SELECT status FROM direct_sends WHERE id=?').get(first.sendId).status, 'sent')
     assert.equal(db.prepare('SELECT phase FROM tasks WHERE id=?').get(second.sendId).phase, 'queued')
   } finally { db.close() }
+})
+
+for (const concurrency of [1, 2, 5]) {
+  test('lote • timeouts sucessivos e respostas fora de ordem com concorrência ' + concurrency, async t => {
+    const { wa, post, request, queue, sent } = await setup(t, { concurrency, timeout: 35, threshold: 20 })
+    const recipients = Array.from({ length: concurrency + 2 }, (_, i) => String(Number(phone) + i))
+    const gates = recipients.map(() => Promise.withResolvers())
+    let active = 0, peak = 0
+    wa.submit = async to => {
+      peak = Math.max(peak, ++active)
+      sent.push(to)
+      await gates[recipients.indexOf(to)].promise
+      active--
+      return { id: to }
+    }
+    const base = '/api/messages/batch'
+    const selection = { recipients, channelIds: [] }
+    const { version } = (await post(base + '/preview', selection)).json()
+    const { sendId } = (await post(base, { ...selection, version, message: 'lote' })).json()
+    await until(async () => (await queue()).pending === 2)
+    assert.equal((await queue()).active, concurrency)
+    assert.deepEqual(sent, recipients.slice(0, concurrency))
+    for (let i = concurrency - 1; i <= concurrency; i++) {
+      gates[i].resolve()
+      await until(async () => (await queue()).pending === concurrency - i)
+      assert.equal((await queue()).active, concurrency)
+    }
+    assert.notEqual((await queue()).state, 'idle')
+    assert.match((await request('/metrics')).body, new RegExp('whatsapp_queue_active ' + concurrency))
+    assert.deepEqual(sent, recipients)
+    assert.equal(peak, concurrency)
+    for (const gate of gates.reverse()) gate.resolve()
+    await until(async () => (await queue()).active === 0)
+    assert.equal((await queue()).state, 'idle')
+    const report = (await request(base + '/' + sendId)).json()
+    assert.ok(report.results.every(result => result.status === 'interrupted' && !result.messageId))
+    assert.match((await request('/metrics')).body, new RegExp('whatsapp_submissions_uncertain_total ' + recipients.length))
+  })
+}
+
+test('circuito de envio exige uma submissão de teste mesmo após consultas locais bem-sucedidas', async t => {
+  const { wa, queue, post, request } = await setup(t, { threshold: 1, cooldown: 60, concurrency: 2 })
+  wa.contacts = async () => []
+  const send = wa.submit
+  wa.submit = async () => { throw new Error('offline') }
+  const failure = await post(syncPath, payload, 'unknown')
+  assert.equal(failure.json().submission, 'unknown')
+  assert.equal((await queue()).circuit, 'open')
+  await until(async () => (await queue()).circuit === 'half_open')
+  assert.equal((await request('/api/contacts')).statusCode, 200)
+  assert.equal((await queue()).circuit, 'half_open')
+  const gate = Promise.withResolvers()
+  let calls = 0
+  wa.submit = async to => {
+    calls++
+    await gate.promise
+    return send(to)
+  }
+  await many(2, () => post(asyncPath, payload))
+  await until(() => calls > 0)
+  assert.equal((await request('/api/contacts')).statusCode, 200)
+  assert.equal((await queue()).circuit, 'half_open')
+  assert.equal(calls, 1)
+  gate.resolve()
+  await until(async () => (await queue()).pending === 0)
+  assert.equal(calls, 2)
+  assert.equal((await queue()).circuit, 'closed')
+  assert.match((await request('/metrics')).body, /whatsapp_circuit_transitions_total\{kind="send"\} 3/)
+})
+
+test('recibos distinguem falhas anteriores e posteriores à submissão após reinício', async t => {
+  const { wa, post, sent, restart } = await setup(t, { retries: 0, timeout: 40 })
+  const prepare = wa.prepare
+  wa.prepare = async () => { throw new ApiError(503, 'Falha temporária.') }
+  const first = await post(syncPath, payload, 'before')
+  assert.equal(first.statusCode, 503)
+  assert.equal(first.json().submission, 'not_submitted')
+  wa.prepare = prepare
+  const send = wa.submit
+  const gate = Promise.withResolvers()
+  wa.submit = async to => { await send(to); return gate.promise }
+  const second = await post(syncPath, payload, 'after')
+  assert.equal(second.statusCode, 504)
+  assert.equal(second.json().submission, 'unknown')
+  gate.resolve({ id: 'late' })
+  await restart()
+  assert.equal((await post(syncPath, payload, 'before')).body, first.body)
+  assert.equal((await post(syncPath, payload, 'after')).body, second.body)
+  assert.deepEqual(sent, [phone])
+})
+
+test('SQLite indisponível após submissão • reinício interrompe o envio sem repetir', async t => {
+  const { wa, post, request, sent, restart, path } = await setup(t)
+  const db = new DatabaseSync(path)
+  wa.submit = async to => {
+    sent.push(to)
+    db.exec('BEGIN IMMEDIATE')
+    return { id: 'sent' }
+  }
+  try {
+    assert.equal((await post(syncPath, payload, 'storage')).statusCode, 503)
+    assert.match((await request('/metrics')).body, /whatsapp_storage_failures_total [1-9]/)
+  } finally { db.exec('ROLLBACK'); db.close() }
+  await restart()
+  const receipt = await post(syncPath, payload, 'storage')
+  assert.equal(receipt.statusCode, 504)
+  assert.equal(receipt.json().submission, 'unknown')
+  assert.deepEqual(sent, [phone])
+})
+
+test('migração conserva recibos, canais e histórico do esquema anterior', async t => {
+  const { app, post, request, restart, path, sent, queue } = await setup(t)
+  const { id } = (await post('/api/channels', { name: 'Lista', recipients: [phone] })).json()
+  const base = '/api/channels/' + id
+  const body = { message: 'anterior' }
+  const receipt = (await post(base + '/send', body, 'original')).json()
+  await until(async () => (await queue()).pending === 0)
+  await app.close()
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('ALTER TABLE receipts DROP COLUMN submission; ALTER TABLE tasks DROP COLUMN session_id')
+  } finally { db.close() }
+  await restart()
+  assert.deepEqual((await request(base)).json().recipients, [phone])
+  assert.deepEqual((await post(base + '/send', body, 'original')).json(), receipt)
+  const history = (await request(base + '/sends')).json()
+  assert.equal(history.length, 1)
+  assert.equal(history[0].status, 'completed')
+  assert.equal(history[0].message, body.message)
+  assert.deepEqual(sent, [phone])
+})
+
+test('invalidação da ligação liberta a vaga e a resposta antiga não afeta o envio seguinte', async t => {
+  const { wa, post, request, queue } = await setup(t, { timeout: 100 })
+  const gates = [Promise.withResolvers(), Promise.withResolvers()]
+  let calls = 0
+  wa.submit = () => gates[calls++].promise
+  const first = (await post(asyncPath, payload)).json()
+  await until(async () => (await queue()).pending === 0)
+  assert.equal((await queue()).active, 1)
+  await post(asyncPath, payload)
+  assert.equal(calls, 1)
+  wa.change('A')
+  await until(() => calls === 2)
+  gates[0].resolve({ id: 'late' })
+  await sleep(5)
+  assert.equal((await queue()).active, 1)
+  gates[1].resolve({ id: 'ok' })
+  await until(async () => (await queue()).active === 0)
+  assert.equal((await request(asyncPath + '/' + first.sendId)).json().status, 'interrupted')
 })

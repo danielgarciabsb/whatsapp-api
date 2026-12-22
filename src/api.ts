@@ -1,8 +1,10 @@
 import { Channels, type ChannelInput, type Selection, type HistoryQuery } from './channels.ts'
+import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { settings } from './config.ts'
+import { isStorageError } from './resilience.ts'
 import { Metrics } from './metrics.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
 import rateLimit from '@fastify/rate-limit'
@@ -21,21 +23,27 @@ const object = (properties: Record<string, unknown>) => ({
   type: 'object', additionalProperties: false, required: Object.keys(properties), properties
 })
 const failure = object({ error: string })
+const sendFailure = { ...failure, properties: { error: string,
+  submission: { ...string, enum: ['not_submitted', 'unknown'], description: 'Só not_submitted permite nova tentativa com outra chave sem risco de duplicação.' }
+} }
 const responses = (success: object, status = 200) => ({ [status]: success, default: failure })
 
 const sendHeaders = { type: 'object', properties: {
+  'X-WhatsApp-Session': { ...string, description: 'sessionId de /api/status. Se indicado, a sessão tem de coincidir.' },
   'Idempotency-Key': { ...string, pattern: '^[!-~]{1,128}$', description: 'Chave opcional por conta. Reutilize apenas para repetir o mesmo pedido.' }
 } }
 const keyOf = (req: FastifyRequest) => req.headers['idempotency-key'] as string | undefined
 const accepted = (schema: object) => ({
-  ...responses(schema, 202),
-  409: { ...failure, description: 'Conflito de chave ou versão.' },
-  429: { ...failure, description: 'Limite de pedidos ou capacidade.', headers: {
+  202: schema, default: sendFailure,
+  409: { ...sendFailure, description: 'Conflito de sessão, chave ou versão.', headers: {
+    'X-Session-Changed': { ...string, description: 'Vale 1 quando a sessão indicada deixou de corresponder à conta.' }
+  } },
+  429: { ...sendFailure, description: 'Limite de pedidos ou capacidade.', headers: {
     'Retry-After': { type: 'integer', description: 'Espera em segundos.' }
   } },
-  502: { ...failure, description: 'Falha externa. Verifique a conversa.' },
-  503: { ...failure, description: 'Armazenamento, ligação ou circuito indisponível.' },
-  504: { ...failure, description: 'Prazo esgotado. O resultado pode ser incerto.' }
+  502: { ...sendFailure, description: 'Falha externa. Verifique a conversa.' },
+  503: { ...sendFailure, description: 'Armazenamento, ligação ou circuito indisponível.' },
+  504: { ...sendFailure, description: 'Prazo esgotado. O resultado pode ser incerto.' }
 })
 const sendRoutes = new Set(['/api/messages/send', '/api/messages/async', '/api/messages/batch', '/api/channels/:id/send'])
 function quota(req: FastifyRequest) {
@@ -52,7 +60,9 @@ const destination = {
   pattern: '^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$',
   examples: ['351912345678']
 }
-const message = { type: 'string', maxLength: 4096, pattern: '\\S', examples: ['Olá!'] }
+const message = { type: 'string', maxLength: 4096,
+  description: 'Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.',
+  pattern: String.raw`^(?![\s\S]*[\u0000\p{Cs}])[\s\S]*[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]`, examples: ['Olá!'] }
 
 export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':memory:', config = settings(), logging = false) {
   if (!/^[\w.~-]{32,256}$/.test(token)) {
@@ -64,6 +74,12 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     requestIdHeader: false, bodyLimit: 32768,
     requestTimeout: 25000, connectionTimeout: 30000, keepAliveTimeout: 5000,
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } }
+  })
+  const parseJson = app.getDefaultJsonParser('error', 'error')
+  app.removeContentTypeParser('application/json')
+  app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
+    if (typeof body !== 'string' && !isUtf8(body)) return done(new ApiError(400, 'UTF-8 inválido.'))
+    parseJson(request, body.toString(), done)
   })
   app.addHook('onRequest', async (_, reply) => {
     reply.header('Cache-Control', 'no-store')
@@ -97,9 +113,10 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.setErrorHandler((error: Error & { statusCode?: number, code?: string }, _, reply) => {
     if (error instanceof ApiError) {
       if (error.retryAfter) reply.header('Retry-After', error.retryAfter)
-      return reply.code(error.statusCode).send({ error: error.message })
+      return reply.code(error.statusCode).send({ error: error.message, submission: error.submission })
     }
-    if (error.code?.startsWith('ERR_SQLITE')) {
+    if (isStorageError(error)) {
+      queue.storageFailures++
       return reply.code(503).send({ error: 'Armazenamento indisponível.' })
     }
     switch (error.statusCode) {
@@ -155,6 +172,14 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       }
       return reply.send({ error: 'Token ausente ou inválido.' })
     })
+    protectedApp.addHook('preHandler', (req, reply, done) => {
+      const expected = req.headers['x-whatsapp-session']
+      if (expected !== undefined && expected !== wa.getStatus().sessionId) {
+        reply.header('X-Session-Changed', '1')
+        return done(new ApiError(409, 'A sessão mudou. Reveja os destinatários.'))
+      }
+      done()
+    })
     protectedApp.get('/panel', { schema: hidden }, async (_, reply) => reply.type(html).send(panel))
     protectedApp.get('/docs', { schema: hidden }, async (_, reply) => reply.type(html).send(login))
     protectedApp.get('/docs/guide', { schema: hidden }, async (_, reply) => reply.type(html).send(guide))
@@ -172,7 +197,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         summary: 'Consultar ligação',
         response: responses(object({
           status: { type: 'string', enum: ['connecting', 'connected', 'disconnected', 'reconnecting'] },
-          paired: boolean, qrAvailable: boolean
+          paired: boolean, qrAvailable: boolean, sessionId: { ...string, nullable: true, description: 'Identificador opaco da associação. Mantém-se durante a reconexão.' }
         }))
       }
     }, async () => wa.getStatus())
@@ -202,7 +227,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const nullable = { ...string, nullable: true }
     const recipients = { type: 'array', minItems: 1, uniqueItems: true, items: destination }
     const body = object({ name: { ...string, pattern: '\\S' }, recipients })
-    const channel = { id: string, name: string, total, createdAt: string, updatedAt: string }
+    const channel = { id: string, name: string, total, version: string, createdAt: string, updatedAt: string }
     const detail = responses(object({ ...channel, recipients }))
     const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total }
     type Direct = { Body: { to: string, message: string } }
@@ -293,10 +318,11 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { tags, summary: 'Excluir canal e histórico', params,
         response: { ...responses(object({ deleted: boolean })), 409: { ...failure, description: 'Canal com envios ativos.' } } }
     }, async req => channels.remove(req.params.id))
-    protectedApp.post<Route & { Body: { message: string } }>(item + '/send', {
-      schema: { tags, headers: sendHeaders, summary: 'Agendar envio sequencial', params, body: object({ message }),
+    protectedApp.post<Route & { Body: { message: string, version?: string } }>(item + '/send', {
+      schema: { tags, headers: sendHeaders, summary: 'Agendar envio sequencial', params,
+        body: { ...object({ message }), properties: { message, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' } } },
         response: accepted(object(receipt)) }
-    }, async (req, reply) => reply.code(202).send(channels.submit(req.params.id, req.body.message, keyOf(req))))
+    }, async (req, reply) => reply.code(202).send(channels.submit(req.params.id, req.body.message, keyOf(req), req.body.version)))
     protectedApp.get<Route>(item + '/sends', {
       schema: { tags, summary: 'Listar envios do canal', params, response: responses({ type: 'array', items: object(report) }) }
     }, async req => channels.history(req.params.id))

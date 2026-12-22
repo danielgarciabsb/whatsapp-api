@@ -44,9 +44,11 @@ A lista mostra os contactos sincronizados pelo WhatsApp com nome e número dispo
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
-Escreva até 4096 caracteres e escolha **Enviar** ou **Cancelar**. O envio fica bloqueado se a mensagem estiver vazia, se faltar ligação ou permissão, ou enquanto o pedido estiver em curso.
+Escreva até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
-O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se a comunicação falhar, verifique a conversa antes de tentar novamente para evitar duplicados.
+Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
+
+O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi submetida, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
 
 ### Enviar a vários destinos
 
@@ -74,7 +76,7 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 
 | Método | Caminho | Resposta |
 | --- | --- | --- |
-| GET | `/api/status` | `status`, `paired` e `qrAvailable` |
+| GET | `/api/status` | `status`, `paired`, `qrAvailable` e `sessionId` |
 | GET | `/api/qrcode` | `qrcode` em data URL PNG ou `null` |
 | GET | `/api/contacts` | Lista de contactos com `name` e `phone` (indicativo e número sem `+`) |
 | GET | `/api/groups` | Lista com `id`, `name` e `canSend` |
@@ -154,13 +156,15 @@ whatsapp_api "$base/api/channels/$canal/sends/$envio"
 | `GET /api/channels/{id}/sends` | Histórico do mais recente para o mais antigo |
 | `GET /api/channels/{id}/sends/{sendId}` | Estado e resultados por destinatário, com `messageId` ou `error` quando disponível |
 
-Cada envio conserva a lista original. A fila processa um destinatário de cada vez, valida números e permissões no momento do envio e continua após falhas. O estado passa de `pending` para `running` e termina em `completed` ou `completed_with_errors`. O resultado `sent` confirma a submissão. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma conta e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
+Cada envio conserva a lista original. A fila processa um destinatário de cada vez, valida números e permissões no momento do envio e continua após falhas. O estado passa de `pending` para `running` e termina em `completed` ou `completed_with_errors`. O resultado `sent` confirma a submissão. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
 
 O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. Para apagar os dados locais da conta, exclua os canais e os registos de envios diretos antes de desconectar.
 
 ### Falhas e limites
 
 Os erros seguem o formato `{"error":"…"}`. Por minuto e por IP, há 120 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
+
+Para verificar a sessão, envie o `sessionId` de `GET /api/status` no cabeçalho `X-WhatsApp-Session`. Para enviar a um canal, inclua no corpo a `version` da lista revista. O painel usa as duas verificações. A API REST aceita pedidos sem estes campos por compatibilidade. Uma divergência devolve HTTP 409.
 
 Envie uma `Idempotency-Key` por operação para recuperar o mesmo resultado ou recibo durante 24 horas. O envio síncrono tem um prazo de 20 segundos. Para acompanhar um envio em segundo plano, [consulte o exemplo assíncrono](docs/api-rest.md#envio-assíncrono-e-idempotência).
 
