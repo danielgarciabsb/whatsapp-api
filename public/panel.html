@@ -53,6 +53,11 @@
       <small id="counter"></small>
     </div>
     <textarea id="message" rows="5" placeholder="Escreva a sua mensagem…" required aria-describedby="counter"></textarea>
+    <div class="row">
+      <label for="schedule">Agendar para</label>
+      <small id="schedule-help">Em branco, o envio é imediato.</small>
+    </div>
+    <schedule-picker id="schedule"></schedule-picker>
     <p id="send-unavailable" role="status" hidden></p>
     <p id="send-error" role="alert" hidden></p>
     <div class="actions">
@@ -65,7 +70,8 @@
 <div class="tabs" role="tablist" aria-label="Destinatários">
   <button role="tab" id="people-tab" aria-controls="people" aria-selected="true">Pessoas</button>
   <button role="tab" id="groups-tab" aria-controls="group-list" aria-selected="false" tabindex="-1">Grupos</button>
-  <button role="tab" id="channels-tab" aria-controls="channel-list" aria-selected="false" tabindex="-1">Canal</button>
+  <button role="tab" id="channels-tab" aria-controls="channel-list" aria-selected="false" tabindex="-1">Canais</button>
+  <button role="tab" id="schedules-tab" aria-controls="schedules" aria-selected="false" tabindex="-1">Agendamentos</button>
   <button role="tab" id="history-tab" aria-controls="history" aria-selected="false" tabindex="-1">Histórico</button>
 </div>
 <section class="card" id="selection-bar" hidden>
@@ -122,6 +128,14 @@
   <div class="field"><svg><use href="#search"/></svg><input type="search" id="channel-filter" placeholder="Pesquisar canais" aria-label="Pesquisar canais"></div>
   <p id="channel-info" role="status">Associe o WhatsApp para consultar os canais.</p>
   <ul id="channels"></ul>
+</section>
+<section id="schedules" class="card directory" role="tabpanel" aria-labelledby="schedules-tab" hidden>
+  <div class="row">
+    <h2>Agendamentos <span id="schedule-count"></span></h2>
+    <button class="plain" id="schedule-refresh"><svg><use href="#refresh"/></svg>Atualizar</button>
+  </div>
+  <p id="schedule-info" role="status">Associe o WhatsApp para consultar os agendamentos.</p>
+  <ul id="schedule-items"></ul>
 </section>
 <section id="history" class="card directory" role="tabpanel" aria-labelledby="history-tab" hidden>
   <div class="row">

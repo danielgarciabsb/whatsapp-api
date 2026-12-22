@@ -710,3 +710,77 @@ test('Recuperação • socket bloqueado mantém a associação e só repete a c
   assert.equal(sent.length, 1)
   assert.match((await get('/metrics')).body, /whatsapp_automatic_reconnects_total 1/)
 })
+
+test('agendamento • rejeita datas inválidas e instantes no passado', async t => {
+  const { app, socket } = await setup(t)
+  socket.open()
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers, payload })
+  assert.equal((await post('/api/messages/async', { to: phone, message, scheduledAt: 'amanhã' })).statusCode, 400)
+  assert.equal((await post('/api/messages/async', { to: phone, message, scheduledAt: 42 })).statusCode, 400)
+  assert.equal((await post('/api/messages/async', { to: phone, message, scheduledAt: new Date(Date.now() - 5000).toISOString() })).statusCode, 400)
+  const id = '/' + (await call(app, 'POST', '', channel)).json().id
+  assert.equal((await call(app, 'POST', id + '/send', { message, scheduledAt: 'x' })).statusCode, 400)
+  assert.equal((await post('/api/messages/batch/preview', { recipients: [phone], channelIds: [] })).statusCode, 200)
+})
+
+test('agendamento • agenda, lista como agendado e cancela antes do envio', async t => {
+  const { app, socket, sent, get } = await setup(t)
+  socket.open()
+  const when = new Date(Date.now() + 60000).toISOString()
+  const response = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message, scheduledAt: when } })
+  assert.equal(response.statusCode, 202)
+  const { sendId, scheduledAt, status, total } = response.json()
+  assert.equal(status, 'pending')
+  assert.equal(total, 1)
+  assert.equal(scheduledAt, when)
+  await setImmediate()
+  assert.deepEqual(sent, [])
+  const item = (await get('/api/history?status=scheduled')).json().items[0]
+  assert.equal(item.sendId, sendId)
+  assert.equal(item.status, 'pending')
+  assert.equal(item.scheduledAt, when)
+  assert.equal(item.finishedAt, null)
+  // O envio direto só mostra a data agendada enquanto não termina.
+  assert.equal((await get('/api/messages/async/' + sendId)).json().scheduledAt, when)
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/history/' + sendId, headers })).statusCode, 200)
+  assert.equal((await get('/api/history?status=scheduled')).json().items.length, 0)
+})
+
+test('agendamento • envia após a data agendada', async t => {
+  const { app, socket, sent } = await setup(t)
+  socket.open()
+  const when = new Date(Date.now() + 150).toISOString()
+  const response = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message, scheduledAt: when } })
+  assert.equal(response.statusCode, 202)
+  assert.deepEqual(sent, [])
+  for (let i = 0; i < 60 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].jid, phone + '@s.whatsapp.net')
+})
+
+test('agendamento • canal e seleção múltipla também agendam e persistem após reinício', async t => {
+  const { app, wa, socket, sent, get, path } = await setup(t)
+  socket.open()
+  const when = new Date(Date.now() + 60000).toISOString()
+  const id = '/' + (await call(app, 'POST', '', channel)).json().id
+  const channelResponse = await call(app, 'POST', id + '/send', { message, scheduledAt: when })
+  assert.equal(channelResponse.statusCode, 202)
+  assert.equal(channelResponse.json().scheduledAt, when)
+  const preview = (await app.inject({ method: 'POST', url: '/api/messages/batch/preview', headers, payload: { recipients: [phone], channelIds: [] } })).json()
+  const batchResponse = await app.inject({ method: 'POST', url: '/api/messages/batch', headers,
+    payload: { recipients: [phone], channelIds: [], version: preview.version, message, scheduledAt: when } })
+  assert.equal(batchResponse.statusCode, 202)
+  assert.equal(batchResponse.json().scheduledAt, when)
+  await setImmediate()
+  assert.deepEqual(sent, [])
+  assert.equal((await get('/api/history?status=scheduled')).json().items.length, 2)
+  // A reinicialização preserva o agendamento sem enviar imediatamente.
+  await app.close()
+  const restored = await buildApp(wa, token, path)
+  try {
+    assert.equal((await restored.inject({ url: '/api/history?status=scheduled', headers })).json().items.length, 2)
+    assert.deepEqual(sent, [])
+  } finally {
+    await restored.close()
+  }
+})

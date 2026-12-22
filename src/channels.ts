@@ -42,7 +42,7 @@ export class Channels {
       CREATE TABLE IF NOT EXISTS direct_sends (
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, recipient TEXT NOT NULL, name TEXT,
         message TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
-        finished_at TEXT, message_id TEXT, error TEXT
+        scheduled_at TEXT, finished_at TEXT, message_id TEXT, error TEXT
       );
       CREATE INDEX IF NOT EXISTS direct_owner ON direct_sends(owner, created_at);
       CREATE TABLE IF NOT EXISTS channels (
@@ -57,7 +57,7 @@ export class Channels {
       );
       CREATE TABLE IF NOT EXISTS channel_sends (
         id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES channels ON DELETE CASCADE,
-        status TEXT NOT NULL, total INTEGER NOT NULL, created_at TEXT NOT NULL, finished_at TEXT, message TEXT
+        status TEXT NOT NULL, total INTEGER NOT NULL, created_at TEXT NOT NULL, scheduled_at TEXT, finished_at TEXT, message TEXT
       );
       CREATE INDEX IF NOT EXISTS sends_channel ON channel_sends(channel_id, created_at);
       CREATE TABLE IF NOT EXISTS channel_send_results (
@@ -73,6 +73,12 @@ export class Channels {
     }
     if (!columns.some(column => column.name === 'message')) {
       this.db.exec('ALTER TABLE channel_sends ADD COLUMN message TEXT')
+    }
+    if (!columns.some(column => column.name === 'scheduled_at')) {
+      this.db.exec('ALTER TABLE channel_sends ADD COLUMN scheduled_at TEXT')
+    }
+    if (!this.db.prepare('PRAGMA table_info(direct_sends)').all().some(column => column.name === 'scheduled_at')) {
+      this.db.exec('ALTER TABLE direct_sends ADD COLUMN scheduled_at TEXT')
     }
     if (!this.db.prepare('PRAGMA table_info(channels)').all().some(column => column.name === 'is_batch')) {
       this.db.exec('ALTER TABLE channels ADD COLUMN is_batch INTEGER NOT NULL DEFAULT 0')
@@ -143,7 +149,7 @@ export class Channels {
 
   directHistory(id: string) {
     const row = this.db.prepare(`SELECT id AS sendId,recipient,status,message_id AS messageId,error,
-      created_at AS createdAt,finished_at AS finishedAt FROM direct_sends WHERE owner=? AND id=?`)
+      scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt FROM direct_sends WHERE owner=? AND id=?`)
       .get(this.wa.account().owner, id)
     if (!row) throw new ApiError(404, 'Envio inexistente.')
     return row
@@ -151,21 +157,24 @@ export class Channels {
 
   allHistory({ mode, status, q, offset }: HistoryQuery) {
     const owner = this.wa.account().owner
+    const scheduledOnly = status === 'scheduled'
+    const statusValue = scheduledOnly ? null : (status ?? null)
     const rows = this.db.prepare(`
       SELECT * FROM (
         SELECT id AS sendId, CASE WHEN recipient LIKE '%@g.us' THEN 'group' ELSE 'person' END AS mode,
           recipient AS target, name, message, status, 1 AS total, created_at AS createdAt,
-          finished_at AS finishedAt, message_id AS messageId, error FROM direct_sends WHERE owner=?
+          scheduled_at AS scheduledAt, finished_at AS finishedAt, message_id AS messageId, error FROM direct_sends WHERE owner=?
         UNION ALL
         SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, s.status, s.total, s.created_at,
-          s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=?
+          s.scheduled_at, s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=?
       ) h
       WHERE (? IS NULL OR mode=?) AND (? IS NULL OR status=?)
+        AND (NOT ? OR (status='pending' AND scheduledAt IS NOT NULL))
         AND (? IS NULL OR instr(normalize(coalesce(name,'') || ' ' || target || ' ' || coalesce(message,'')), ?)
           OR (mode IN ('channel','batch') AND EXISTS (SELECT 1 FROM channel_send_results r
             WHERE r.send_id=h.sendId AND instr(r.recipient, ?))))
       ORDER BY createdAt DESC, sendId DESC LIMIT 31 OFFSET ?
-    `).all(owner, owner, mode ?? null, mode ?? null, status ?? null, status ?? null,
+    `).all(owner, owner, mode ?? null, mode ?? null, statusValue, statusValue, +scheduledOnly,
       q || null, normalize(q ?? ''), q ?? '', Number(offset ?? 0))
     return { items: rows.slice(0, 30), hasMore: rows.length > 30 }
   }
@@ -173,11 +182,14 @@ export class Channels {
   deleteSend(id: string) {
     const owner = this.wa.account().owner
     return transaction(this.db, () => {
-      const direct = this.db.prepare('SELECT finished_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
-      const row = direct ?? this.db.prepare(`SELECT s.finished_at,c.is_batch FROM channel_sends s
+      const direct = this.db.prepare('SELECT finished_at,scheduled_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
+      const row = direct ?? this.db.prepare(`SELECT s.finished_at,s.scheduled_at,c.is_batch FROM channel_sends s
         JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id)
       if (!row) throw new ApiError(404, 'Envio inexistente.')
-      if (!row.finished_at || this.queue.submitting(id)) throw new ApiError(409, 'Aguarde a conclusão do envio.')
+      if (this.queue.submitting(id)) throw new ApiError(409, 'Aguarde a conclusão do envio.')
+      if (!row.finished_at && !(row.scheduled_at && this.queue.cancel(id))) {
+        throw new ApiError(409, row.scheduled_at ? 'O envio já está a ser processado.' : 'Aguarde a conclusão do envio.')
+      }
       if (row.is_batch) this.db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?').run(id)
       else this.db.prepare(direct ? 'DELETE FROM direct_sends WHERE id=?' : 'DELETE FROM channel_sends WHERE id=?').run(id)
       return { deleted: true }
@@ -197,7 +209,7 @@ export class Channels {
   }
 
   private report(id: string, sendId?: string) {
-    const query = `SELECT id AS sendId,status,total,message,created_at AS createdAt,finished_at AS finishedAt,
+    const query = `SELECT id AS sendId,status,total,message,scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt,
       coalesce(channel_name,(SELECT name FROM channels WHERE id=channel_sends.channel_id)) AS name
       FROM channel_sends WHERE channel_id=?`
     if (!sendId) return this.db.prepare(query + ' ORDER BY rowid DESC').all(id)
@@ -223,10 +235,10 @@ export class Channels {
     return { recipients: list, version }
   }
 
-  submitBatch(selection: Selection, message: string, version: string, key?: string) {
+  submitBatch(selection: Selection, message: string, version: string, key?: string, scheduledAt?: number) {
     const { recipients, channelIds } = selection
     return this.queue.admit({
-      key, content: ['batch', recipients, channelIds, version, message], message,
+      key, content: ['batch', recipients, channelIds, version, message, scheduledAt], message, scheduledAt,
       expand: () => {
         const preview = this.preview(selection)
         if (preview.version !== version) throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja a seleção.')
@@ -235,9 +247,10 @@ export class Channels {
     })
   }
 
-  submit(id: string, message: string, key?: string, version?: string) {
+  submit(id: string, message: string, key?: string, version?: string, scheduledAt?: number) {
     return this.queue.admit({
-      key, content: version === undefined ? ['channel', id, message] : ['channel', id, message, version], message,
+      key, content: version === undefined ? ['channel', id, message, scheduledAt] : ['channel', id, message, version, scheduledAt],
+      message, scheduledAt,
       expand: () => {
         const channel = this.get(id)
         if (version !== undefined && version !== channel.version) {

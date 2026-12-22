@@ -329,3 +329,89 @@ dialog p { margin: 12px 0 20px }
   .guide-topics details { padding-inline: 16px }
 }
 #queue { font-size: 0.9rem; margin-bottom: 16px; overflow-wrap: anywhere }
+
+/* Seletor de data e hora (Material Design 3) */
+schedule-picker { display: block; margin-top: 8px; }
+schedule-picker .sp-field {
+  display: flex; align-items: center; gap: 2px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--field);
+  min-height: 56px; padding: 0 8px 0 12px; cursor: pointer;
+}
+schedule-picker .sp-field:hover { border-color: var(--action); }
+schedule-picker .sp-field:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px #0084571a; }
+schedule-picker .sp-trigger {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px;
+  flex: 1; min-width: 0; text-align: left; padding: 0 4px; height: 50px; color: inherit;
+}
+schedule-picker .sp-icon {
+  width: 22px; height: 22px; stroke: currentColor; fill: none;
+  stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; flex: none; color: var(--muted);
+}
+schedule-picker .sp-caret { flex: none; margin-left: auto; color: var(--muted); }
+schedule-picker .sp-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+schedule-picker .sp-value[data-empty] { color: var(--muted); }
+schedule-picker .sp-clear {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%;
+  color: var(--muted);
+}
+schedule-picker .sp-clear:hover { background: var(--subtle); color: var(--text); }
+
+schedule-picker .sp-popover {
+  position: fixed; z-index: 1000; width: min(384px, calc(100vw - 20px));
+  max-height: calc(100dvh - 16px); overflow: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+  box-shadow: 0 20px 56px #083a2430, 0 6px 16px #083a2418; padding: 20px;
+}
+schedule-picker .sp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+schedule-picker .sp-month { font-weight: 700; font-size: 17px; color: var(--text); }
+schedule-picker .sp-year { color: var(--muted); font-weight: 500; margin-left: 6px; }
+schedule-picker .sp-nav { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--action); }
+schedule-picker .sp-nav:hover { background: var(--subtle); }
+schedule-picker .sp-weekdays, schedule-picker .sp-days { display: grid; grid-template-columns: repeat(7, 1fr); }
+schedule-picker .sp-weekdays { color: var(--muted); font-size: 13px; font-weight: 650; margin-bottom: 6px; }
+schedule-picker .sp-weekdays span { text-align: center; padding: 6px 0; }
+schedule-picker .sp-days { gap: 4px; }
+schedule-picker .sp-day {
+  display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 50%;
+  font-size: 15px; color: var(--text); min-height: 44px;
+}
+schedule-picker .sp-day:hover:not(:disabled):not(.selected) { background: var(--subtle); }
+schedule-picker .sp-day:disabled { color: var(--muted); opacity: .35; cursor: default; }
+schedule-picker .sp-day.today { box-shadow: inset 0 0 0 1px var(--green); }
+schedule-picker .sp-day.selected { background: var(--green); color: white; font-weight: 650; }
+[data-theme=dark] schedule-picker .sp-day.selected { color: #08251d; }
+
+schedule-picker .sp-presets { display: flex; gap: 8px; margin-top: 16px; }
+schedule-picker .sp-preset {
+  flex: 1; min-height: 40px; border-radius: 10px; background: var(--subtle);
+  color: var(--action); font-weight: 600; font-size: 14px; padding: 6px 10px;
+}
+schedule-picker .sp-preset:hover { background: var(--line); color: var(--green); }
+
+schedule-picker .sp-time {
+  display: flex; align-items: flex-end; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line);
+}
+schedule-picker .sp-time-col { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+schedule-picker .sp-time-col span { font-size: 12px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+schedule-picker .sp-time select {
+  font: inherit; font-size: 16px; color: inherit; background: var(--field);
+  border: 1px solid var(--border); border-radius: 10px; padding: 10px 8px; min-height: 44px; text-align: center; width: 100%;
+}
+schedule-picker .sp-colon { font-weight: 700; color: var(--muted); font-size: 18px; padding-bottom: 14px; }
+schedule-picker .sp-error { color: var(--danger); font-size: 14px; margin-top: 12px; }
+schedule-picker .sp-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 16px; }
+schedule-picker .sp-clear-all { color: var(--action); font-weight: 600; padding: 10px 16px; border-radius: 10px; min-height: 46px; }
+schedule-picker .sp-clear-all:hover { background: var(--subtle); }
+schedule-picker .sp-confirm { background: var(--green); color: white; font-weight: 700; padding: 10px 24px; border-radius: 12px; min-height: 46px; font-size: 15px; }
+schedule-picker .sp-confirm:disabled { opacity: .55; cursor: default; }
+[data-theme=dark] schedule-picker .sp-confirm { color: #08251d; }
+[data-theme=dark] schedule-picker .sp-popover { box-shadow: 0 20px 56px #000a, 0 6px 16px #0008; }
+
+/* Telemóvel: folha fixa em baixo, largura total */
+@media (max-width: 520px) {
+  schedule-picker .sp-popover {
+    left: 0; right: 0; bottom: 0; top: auto; width: 100%;
+    border-radius: 20px 20px 0 0; border-bottom: none;
+    max-height: min(90dvh, 620px); overflow: auto; padding: 24px 20px;
+  }
+}

@@ -156,6 +156,7 @@
                   "additionalProperties": false,
                   "required": [
                     "pending",
+                    "scheduled",
                     "pendingReads",
                     "blocked",
                     "capacity",
@@ -166,6 +167,9 @@
                   ],
                   "properties": {
                     "pending": {
+                      "type": "integer"
+                    },
+                    "scheduled": {
                       "type": "integer"
                     },
                     "pendingReads": {
@@ -851,6 +855,10 @@
                     "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
                     "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
                     "example": "Olá!"
+                  },
+                  "scheduledAt": {
+                    "type": "string",
+                    "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
                   }
                 }
               }
@@ -903,6 +911,10 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "scheduledAt": {
+                      "type": "string",
+                      "nullable": true
                     }
                   }
                 }
@@ -1121,6 +1133,7 @@
                     "recipient",
                     "messageId",
                     "error",
+                    "scheduledAt",
                     "createdAt",
                     "finishedAt",
                     "status"
@@ -1137,6 +1150,10 @@
                       "nullable": true
                     },
                     "error": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "scheduledAt": {
                       "type": "string",
                       "nullable": true
                     },
@@ -1316,6 +1333,10 @@
                     "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
                     "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
                     "example": "Olá!"
+                  },
+                  "scheduledAt": {
+                    "type": "string",
+                    "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
                   }
                 }
               }
@@ -1368,6 +1389,10 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "scheduledAt": {
+                      "type": "string",
+                      "nullable": true
                     }
                   }
                 }
@@ -1585,6 +1610,7 @@
                     "sendId",
                     "status",
                     "total",
+                    "scheduledAt",
                     "name",
                     "message",
                     "createdAt",
@@ -1607,6 +1633,10 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "scheduledAt": {
+                      "type": "string",
+                      "nullable": true
                     },
                     "name": {
                       "type": "string"
@@ -1716,7 +1746,8 @@
                 "completed_with_errors",
                 "interrupted",
                 "sent",
-                "failed"
+                "failed",
+                "scheduled"
               ]
             },
             "in": "query",
@@ -1764,6 +1795,7 @@
                           "sendId",
                           "status",
                           "total",
+                          "scheduledAt",
                           "name",
                           "message",
                           "createdAt",
@@ -1786,11 +1818,16 @@
                               "completed_with_errors",
                               "interrupted",
                               "sent",
-                              "failed"
+                              "failed",
+                              "scheduled"
                             ]
                           },
                           "total": {
                             "type": "integer"
+                          },
+                          "scheduledAt": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "name": {
                             "type": "string",
@@ -2463,7 +2500,7 @@
     },
     "/api/channels/{id}/send": {
       "post": {
-        "summary": "Agendar envio sequencial",
+        "summary": "Enviar de forma assíncrona ao canal",
         "tags": [
           "Canal"
         ],
@@ -2488,6 +2525,10 @@
                   "version": {
                     "type": "string",
                     "description": "Versão opcional dos destinatários devolvida pelo canal."
+                  },
+                  "scheduledAt": {
+                    "type": "string",
+                    "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
                   }
                 }
               }
@@ -2548,6 +2589,10 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "scheduledAt": {
+                      "type": "string",
+                      "nullable": true
                     }
                   }
                 }
@@ -2770,6 +2815,7 @@
                       "sendId",
                       "status",
                       "total",
+                      "scheduledAt",
                       "name",
                       "message",
                       "createdAt",
@@ -2791,6 +2837,10 @@
                       },
                       "total": {
                         "type": "integer"
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "nullable": true
                       },
                       "name": {
                         "type": "string"
@@ -2871,6 +2921,7 @@
                     "sendId",
                     "status",
                     "total",
+                    "scheduledAt",
                     "name",
                     "message",
                     "createdAt",
@@ -2893,6 +2944,10 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "scheduledAt": {
+                      "type": "string",
+                      "nullable": true
                     },
                     "name": {
                       "type": "string"

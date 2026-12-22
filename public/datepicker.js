@@ -1,0 +1,355 @@
+// Seletor de data e hora em estilo Material Design (M3), sem dependências.
+// Expõe um elemento <schedule-picker> com as propriedades:
+//   value — string "YYYY-MM-DDTHH:mm" (hora local) ou "" para envio imediato
+//   min   — string no mesmo formato; os dias anteriores ficam desativados
+// Integra-se com o painel: `$('#schedule').value` e `$('#schedule').min` continuam a funcionar.
+;(() => {
+  const WEEKDAYS = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D']
+  const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho',
+    'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
+
+  const pad = n => String(n).padStart(2, '0')
+  const toLocal = d =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const sameDay = (a, b) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+
+  // Hora por omissão: hoje -> próximo múltiplo de 5 min; noutro dia -> 09:00.
+  const defaultTime = d => {
+    const now = new Date()
+    if (!sameDay(d, now)) return { hh: 9, mm: 0 }
+    const t = new Date(now.getTime() + 5 * 60000)
+    if (!sameDay(t, now)) return { hh: 23, mm: 55 }
+    const m = Math.ceil(t.getMinutes() / 5) * 5
+    if (m === 60) { t.setHours(t.getHours() + 1); t.setMinutes(0) } else t.setMinutes(m)
+    return { hh: t.getHours(), mm: t.getMinutes() }
+  }
+
+  const fmt = value => new Date(value).toLocaleString('pt-PT',
+    { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+  class SchedulePicker extends HTMLElement {
+    constructor() {
+      super()
+      this._value = ''
+      this._min = ''
+      this._view = new Date()
+      this._sel = null
+      this._pendingTime = { hh: 9, mm: 0 }
+      this._open = false
+    }
+
+    get value() { return this._value }
+    set value(v) {
+      this._value = v ? String(v) : ''
+      if (this._value) {
+        const d = new Date(this._value)
+        if (!Number.isNaN(d.getTime())) {
+          this._sel = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), hh: d.getHours(), mm: d.getMinutes() }
+          this._pendingTime = { hh: d.getHours(), mm: d.getMinutes() }
+        } else this._sel = null
+      } else this._sel = null
+      if (this._field) this._refresh()
+    }
+
+    get min() { return this._min }
+    set min(v) { this._min = v ? String(v) : '' }
+
+    connectedCallback() {
+      if (this._built) return
+      this._built = true
+      this.innerHTML = this._template()
+      this._field = this.querySelector('.sp-field')
+      this._trigger = this.querySelector('.sp-trigger')
+      this._valueEl = this.querySelector('.sp-value')
+      this._clear = this.querySelector('.sp-clear')
+      this._pop = this.querySelector('.sp-popover')
+      this._monthName = this.querySelector('.sp-month-name')
+      this._year = this.querySelector('.sp-year')
+      this._days = this.querySelector('.sp-days')
+      this._hour = this.querySelector('.sp-hour')
+      this._minute = this.querySelector('.sp-minute')
+      this._error = this.querySelector('.sp-error')
+      this._confirm = this.querySelector('.sp-confirm')
+      this._wire()
+      this._refresh()
+    }
+
+    disconnectedCallback() {
+      if (this._open) this._close()
+    }
+
+    _template() {
+      const hours = Array.from({ length: 24 }, (_, i) => `<option value="${i}">${pad(i)}</option>`).join('')
+      const minutes = Array.from({ length: 60 }, (_, i) => `<option value="${i}">${pad(i)}</option>`).join('')
+      return `
+        <div class="sp-field">
+          <button type="button" class="sp-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="Escolher data e hora">
+            <svg class="sp-icon" aria-hidden="true"><use href="#calendar"/></svg>
+            <span class="sp-value" data-empty>Imediato</span>
+            <svg class="sp-caret" aria-hidden="true"><use href="#chevron-down"/></svg>
+          </button>
+          <button type="button" class="sp-clear" aria-label="Limpar agendamento" title="Limpar agendamento" hidden>
+            <svg aria-hidden="true"><use href="#x"/></svg>
+          </button>
+        </div>
+        <div class="sp-popover" role="dialog" aria-label="Escolher data e hora" hidden>
+          <div class="sp-head">
+            <button type="button" class="sp-nav sp-prev" aria-label="Mês anterior"><svg aria-hidden="true"><use href="#chevron-left"/></svg></button>
+            <div class="sp-month" aria-live="polite"><span class="sp-month-name"></span><span class="sp-year"></span></div>
+            <button type="button" class="sp-nav sp-next" aria-label="Mês seguinte"><svg aria-hidden="true"><use href="#chevron-right"/></svg></button>
+          </div>
+          <div class="sp-weekdays">${WEEKDAYS.map(w => `<span>${w}</span>`).join('')}</div>
+          <div class="sp-days" role="grid" aria-label="Calendário"></div>
+          <div class="sp-presets" role="group" aria-label="Atalhos de agendamento">
+            <button type="button" class="sp-preset" data-preset="0">Hoje</button>
+            <button type="button" class="sp-preset" data-preset="1">Amanhã</button>
+            <button type="button" class="sp-preset" data-preset="7">Em 1 semana</button>
+          </div>
+          <div class="sp-time">
+            <div class="sp-time-col"><span>Hora</span><select class="sp-hour" aria-label="Hora">${hours}</select></div>
+            <span class="sp-colon">:</span>
+            <div class="sp-time-col"><span>Minuto</span><select class="sp-minute" aria-label="Minuto">${minutes}</select></div>
+          </div>
+          <p class="sp-error" role="alert" hidden>Escolha uma data e hora no futuro.</p>
+          <div class="sp-actions">
+            <button type="button" class="sp-clear-all">Limpar</button>
+            <button type="button" class="sp-confirm">Agendar</button>
+          </div>
+        </div>`
+    }
+
+    _wire() {
+      this._trigger.addEventListener('click', () => this._toggle())
+      this._clear.addEventListener('click', () => { this._clearAll(); this._refresh() })
+      this.querySelector('.sp-prev').addEventListener('click', () => this._shift(-1))
+      this.querySelector('.sp-next').addEventListener('click', () => this._shift(1))
+      this._days.addEventListener('keydown', e => this._gridKey(e))
+      this._hour.addEventListener('change', () => this._timeChanged())
+      this._minute.addEventListener('change', () => this._timeChanged())
+      this.querySelector('.sp-clear-all').addEventListener('click', () => this._clearAll())
+      this.querySelectorAll('.sp-preset').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
+      this._confirm.addEventListener('click', () => { this._commit(); this._close() })
+      this._onDocDown = e => { if (!this.contains(e.target)) this._close() }
+      this._onDocKey = e => { if (e.key === 'Escape') { e.preventDefault(); this._close() } }
+      this._onScroll = () => this._close()
+    }
+
+    _invalidSelection() {
+      if (!this._sel) return false
+      const c = new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm)
+      const min = this._min ? new Date(this._min) : null
+      return !!(min && c <= min)
+    }
+
+    _commit() {
+      if (this._sel && !this._invalidSelection()) {
+        this._value = toLocal(new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
+      }
+      this._refresh()
+    }
+
+    _refresh() {
+      if (this._value) {
+        this._valueEl.textContent = fmt(this._value)
+        this._valueEl.removeAttribute('data-empty')
+        this._clear.hidden = false
+      } else {
+        this._valueEl.textContent = 'Imediato'
+        this._valueEl.setAttribute('data-empty', '')
+        this._clear.hidden = true
+      }
+      if (!this._pop.hidden) {
+        const invalid = this._invalidSelection()
+        this._error.hidden = !invalid
+        this._confirm.disabled = !this._sel || invalid
+      }
+      this._trigger.setAttribute('aria-expanded', String(this._open))
+    }
+
+    _toggle() { this._open ? this._close() : this._openPick() }
+
+    _openPick() {
+      if (this._value) {
+        const d = new Date(this._value)
+        this._view = new Date(d.getFullYear(), d.getMonth(), 1)
+        this._pendingTime = { hh: d.getHours(), mm: d.getMinutes() }
+      } else {
+        this._view = new Date(this._view.getFullYear(), this._view.getMonth(), 1)
+        this._sel = null
+        this._pendingTime = defaultTime(new Date())
+      }
+      this._hour.value = String(this._pendingTime.hh)
+      this._minute.value = String(this._pendingTime.mm)
+      this._buildDays()
+      this._open = true
+      this._pop.hidden = false
+      this._refresh()
+      this._position()
+      const target = this._focusable()
+      if (target) target.focus()
+      else this._hour.focus()
+      document.addEventListener('pointerdown', this._onDocDown)
+      document.addEventListener('keydown', this._onDocKey)
+      document.addEventListener('scroll', this._onScroll, true)
+    }
+
+    _close() {
+      if (!this._open) return
+      this._open = false
+      this._pop.hidden = true
+      document.removeEventListener('pointerdown', this._onDocDown)
+      document.removeEventListener('keydown', this._onDocKey)
+      document.removeEventListener('scroll', this._onScroll, true)
+      this._trigger.setAttribute('aria-expanded', 'false')
+      this._trigger.focus()
+    }
+
+    _clearAll() {
+      this._value = ''
+      this._sel = null
+      if (this._open) this._close()
+    }
+
+    _preset(days) {
+      const d = new Date()
+      d.setDate(d.getDate() + days)
+      const t = days === 0 ? defaultTime(d) : { hh: 9, mm: 0 }
+      this._pendingTime = t
+      this._hour.value = String(t.hh)
+      this._minute.value = String(t.mm)
+      this._sel = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), hh: t.hh, mm: t.mm }
+      this._view = new Date(d.getFullYear(), d.getMonth(), 1)
+      this._commit()
+      this._buildDays()
+      this._refresh()
+    }
+
+    _shift(delta) {
+      this._view = new Date(this._view.getFullYear(), this._view.getMonth() + delta, 1)
+      this._buildDays()
+    }
+
+    _buildDays() {
+      const y = this._view.getFullYear()
+      const m = this._view.getMonth()
+      const first = new Date(y, m, 1)
+      const offset = (first.getDay() + 6) % 7 // semana a começar à segunda
+      const total = new Date(y, m + 1, 0).getDate()
+      const today = new Date()
+      const min = this._min ? new Date(this._min) : null
+      const minDay = min ? new Date(min.getFullYear(), min.getMonth(), min.getDate()) : null
+      this._monthName.textContent = MONTHS[m]
+      this._year.textContent = String(y)
+      const frag = document.createDocumentFragment()
+      for (let i = 0; i < offset; i++) frag.appendChild(document.createElement('span'))
+      for (let d = 1; d <= total; d++) frag.appendChild(this._day(y, m, d, today, minDay))
+      this._days.replaceChildren(frag)
+      this._days.querySelectorAll('.sp-day').forEach(b => { b.tabIndex = -1 })
+      const target = this._focusable()
+      if (target) target.tabIndex = 0
+    }
+
+    _day(y, m, d, today, minDay) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'sp-day'
+      btn.textContent = String(d)
+      btn.dataset.y = String(y)
+      btn.dataset.m = String(m)
+      btn.dataset.d = String(d)
+      const date = new Date(y, m, d)
+      btn.disabled = !!(minDay && date < minDay)
+      if (sameDay(date, today)) btn.classList.add('today')
+      if (this._sel && this._sel.y === y && this._sel.m === m && this._sel.d === d) btn.classList.add('selected')
+      btn.setAttribute('aria-label', date.toLocaleDateString('pt-PT', { day: 'numeric', month: 'long', year: 'numeric' }))
+      btn.setAttribute('aria-pressed', btn.classList.contains('selected') ? 'true' : 'false')
+      if (!btn.disabled) btn.addEventListener('click', () => this._pickDay(y, m, d))
+      return btn
+    }
+
+    _focusable() {
+      return this._days.querySelector('.sp-day.selected:not(:disabled)')
+        || this._days.querySelector('.sp-day.today:not(:disabled)')
+        || this._days.querySelector('.sp-day:not(:disabled)')
+    }
+
+    _pickDay(y, m, d) {
+      const t = this._sel ? this._pendingTime : defaultTime(new Date(y, m, d))
+      this._pendingTime = t
+      this._hour.value = String(t.hh)
+      this._minute.value = String(t.mm)
+      this._sel = { y, m, d, hh: t.hh, mm: t.mm }
+      this._commit()
+      this._buildDays()
+    }
+
+    _timeChanged() {
+      this._pendingTime = { hh: +this._hour.value, mm: +this._minute.value }
+      if (this._sel) {
+        this._sel.hh = this._pendingTime.hh
+        this._sel.mm = this._pendingTime.mm
+        this._commit()
+      }
+    }
+
+    _gridKey(e) {
+      const btn = e.target.closest('.sp-day')
+      if (!btn) return
+      let days = null
+      switch (e.key) {
+        case 'ArrowLeft': days = -1; break
+        case 'ArrowRight': days = 1; break
+        case 'ArrowUp': days = -7; break
+        case 'ArrowDown': days = 7; break
+        case 'PageUp': e.preventDefault(); this._shift(-1); return
+        case 'PageDown': e.preventDefault(); this._shift(1); return
+        case 'Home': e.preventDefault(); this._jumpDay(true); return
+        case 'End': e.preventDefault(); this._jumpDay(false); return
+        default: return
+      }
+      e.preventDefault()
+      this._move(btn, days)
+    }
+
+    _move(btn, days) {
+      const y = +btn.dataset.y, m = +btn.dataset.m, d = +btn.dataset.d
+      const t = new Date(y, m, d + days)
+      const ty = t.getFullYear(), tm = t.getMonth(), td = t.getDate()
+      if (ty !== y || tm !== m) {
+        this._view = new Date(ty, tm, 1)
+        this._buildDays()
+      }
+      const target = this._days.querySelector(`.sp-day[data-y="${ty}"][data-m="${tm}"][data-d="${td}"]`)
+      if (target && !target.disabled) {
+        this._days.querySelectorAll('.sp-day').forEach(b => { b.tabIndex = -1 })
+        target.tabIndex = 0
+        target.focus()
+      }
+    }
+
+    _jumpDay(first) {
+      const days = [...this._days.querySelectorAll('.sp-day:not(:disabled)')]
+      if (!days.length) return
+      const target = first ? days[0] : days[days.length - 1]
+      this._days.querySelectorAll('.sp-day').forEach(b => { b.tabIndex = -1 })
+      target.tabIndex = 0
+      target.focus()
+    }
+
+    _position() {
+      const pop = this._pop
+      if (matchMedia('(max-width: 520px)').matches) { pop.style.left = ''; pop.style.top = ''; return }
+      const r = this._field.getBoundingClientRect()
+      const w = pop.offsetWidth
+      const h = pop.offsetHeight
+      const left = Math.min(r.left, innerWidth - w - 8)
+      let top = r.bottom + 8
+      if (top + h > innerHeight - 8) top = r.top - h - 8
+      pop.style.left = Math.round(Math.max(8, left)) + 'px'
+      pop.style.top = Math.round(Math.max(8, Math.min(top, innerHeight - h - 8))) + 'px'
+    }
+  }
+
+  customElements.define('schedule-picker', SchedulePicker)
+})()
