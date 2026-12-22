@@ -8,13 +8,14 @@ import type { WhatsApp } from './whatsapp.ts'
 
 type Task = {
   id: string, owner: string, recipient: string, direct: number, sync: number,
-  expires: number, phase: string, message: string
+  expires: number, scheduled: number | null, phase: string, message: string
 }
 type Result = { id: string, name?: string }
-type Receipt = { sendId: string, status: 'pending', total: number }
+type Receipt = { sendId: string, status: 'pending', total: number, scheduledAt?: string }
 type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, error?: ApiError }
 type Admission = {
   key?: string, replayOnly?: boolean, content: unknown[], message: string, direct?: boolean, deadline?: number,
+  scheduledAt?: number,
   expand: () => { recipients: string[], channel?: string, sources?: string[] }
 }
 const taskKey = (id: string, recipient: string) => JSON.stringify([id, recipient])
@@ -54,7 +55,7 @@ export class SendQueue {
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT NOT NULL, owner TEXT NOT NULL, recipient TEXT NOT NULL,
         direct INTEGER NOT NULL, sync INTEGER NOT NULL, created INTEGER NOT NULL,
-        expires INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'queued',
+        expires INTEGER NOT NULL, scheduled INTEGER, phase TEXT NOT NULL DEFAULT 'queued',
         PRIMARY KEY(id,recipient)
       );
       CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner,created);
@@ -74,6 +75,9 @@ export class SendQueue {
     transaction(db, () => {
       if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'session_id')) {
         db.exec('ALTER TABLE tasks ADD COLUMN session_id TEXT')
+      }
+      if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'scheduled')) {
+        db.exec('ALTER TABLE tasks ADD COLUMN scheduled INTEGER')
       }
       if (!db.prepare('PRAGMA table_info(receipts)').all().some(column => column.name === 'submission')) {
         db.exec('ALTER TABLE receipts ADD COLUMN submission TEXT')
@@ -154,7 +158,9 @@ export class SendQueue {
   }
 
   status() {
-    const row = this.db.prepare('SELECT count(*) AS pending,min(created) AS oldest FROM tasks').get()!
+    const row = this.db.prepare(`SELECT count(*) AS pending,
+      count(*) FILTER (WHERE scheduled IS NOT NULL AND scheduled>?) AS scheduled,
+      min(created) AS oldest FROM tasks`).get(Date.now())!
     const active = this.occupied
     const pendingReads = this.gateway.pendingReads
     const blocked = this.gateway.blocked.read + this.gateway.blocked.send
@@ -162,20 +168,29 @@ export class SendQueue {
       this.wa.getStatus().status !== 'connected' || !!this.gateway.delay ||
       (active > this.active.size && active >= this.config.concurrency)
     return {
-      pending: Number(row.pending), capacity: this.config.capacity, active, pendingReads, blocked,
+      pending: Number(row.pending), scheduled: Number(row.scheduled), capacity: this.config.capacity, active, pendingReads, blocked,
       oldestSeconds: row.oldest ? Math.max(0, (Date.now() - Number(row.oldest)) / 1000) : 0,
       state: paused ? 'paused' : row.pending || active || pendingReads ? 'processing' : 'idle', circuit: this.gateway.state
     }
+  }
+
+  // Remove uma mensagem agendada ainda não recolhida pela fila. Devolve false se já em processamento.
+  cancel(id: string) {
+    if (this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND phase<>'queued'").get(id)) return false
+    const changed = this.db.prepare('DELETE FROM tasks WHERE id=?').run(id).changes > 0
+    this.db.prepare('DELETE FROM receipts WHERE id=?').run(id)
+    return changed
   }
 
   admit(input: Admission & { deadline: number }): Promise<Result>
   admit(input: Admission): Receipt
   admit(input: Admission): Receipt | Promise<Result> {
     const { owner, sessionId } = this.wa.account()
-    const { content, message, direct = false, deadline } = input
+    const { content, message, direct = false, deadline, scheduledAt } = input
     const key = input.key && digest(input.key)
     const config = this.config
     const now = Date.now()
+    const schedule = scheduledAt && scheduledAt > now ? scheduledAt : undefined
     const db = this.db
     if (this.draining || this.stopped || this.storageFault || this.resetPending) throw unavailable()
     this.gateway.select(owner)
@@ -220,22 +235,25 @@ export class SendQueue {
       }
       const id = randomUUID()
       const date = new Date(now).toISOString()
+      const scheduledDate = schedule ? new Date(schedule).toISOString() : null
       db.prepare('INSERT INTO admissions VALUES (?,?)').run(owner, now)
       if (direct) {
-        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at)
-          VALUES (?,?,?,?,'pending',?)`).run(id, owner, recipients[0], message, date)
+        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at)
+          VALUES (?,?,?,?,'pending',?,?)`).run(id, owner, recipients[0], message, date, scheduledDate)
       } else {
         if (!channel) db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
           VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
-        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,message,channel_name)
-          SELECT ?,id,'pending',?,?,?,name FROM channels WHERE id=?`).run(id, total, date, message, channel ?? id)
+        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,channel_name)
+          SELECT ?,id,'pending',?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, channel ?? id)
         const add = db.prepare("INSERT INTO channel_send_results VALUES (?,?,'pending',NULL,NULL)")
         for (const to of recipients) add.run(id, to)
         for (const source of new Set(sources ?? [])) db.prepare('INSERT INTO send_sources VALUES (?,?)').run(id, source)
       }
-      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,session_id) VALUES (?,?,?,?,?,?,?,?)')
-      for (const to of recipients) insert.run(id, owner, to, +direct, Number(!!deadline), now, deadline ?? now + config.ttl, sessionId)
-      const response: Receipt | undefined = deadline ? undefined : { sendId: id, status: 'pending', total }
+      const expires = schedule ? schedule + config.ttl : (deadline ?? now + config.ttl)
+      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id) VALUES (?,?,?,?,?,?,?,?,?)')
+      for (const to of recipients) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId)
+      const response: Receipt | undefined = deadline ? undefined
+        : { sendId: id, status: 'pending', total, ...(schedule ? { scheduledAt: new Date(schedule).toISOString() } : {}) }
       if (key) db.prepare('INSERT INTO receipts(owner,key,hash,id,expires,response,code) VALUES (?,?,?,?,?,?,?)').run(owner, key, digest(content), id,
         now + config.retention, response ? JSON.stringify(response) : null, response ? 202 : null)
       return { id, recipient: recipients[0], response }
@@ -376,18 +394,21 @@ export class SendQueue {
     if (db.prepare("SELECT 1 FROM tasks WHERE phase='queued' AND expires<=?").get(now)) {
       transaction(db, () => this.cancelWhere("phase='queued' AND expires<=?", now))
     }
-    const first = db.prepare("SELECT min(expires) AS expiry FROM tasks WHERE phase='queued'").get()!.expiry
-    if (!first) return
-    const expiry = Math.max(1, Number(first) - now)
-    if (!account || this.recovering || this.gateway.full || this.occupied >= this.config.concurrency) return this.schedule(expiry)
+    const next = db.prepare(`SELECT min(expires) AS expiry,
+        min(CASE WHEN scheduled IS NOT NULL AND scheduled>? THEN scheduled END) AS due
+      FROM tasks WHERE phase='queued'`).get(now)!
+    if (next.expiry == null) return
+    const expiry = Math.max(1, Number(next.expiry) - now)
+    const due = next.due == null ? Infinity : Math.max(1, Number(next.due) - now)
+    if (!account || this.recovering || this.gateway.full || this.occupied >= this.config.concurrency) return this.schedule(Math.min(expiry, due))
     const delay = Math.max(this.gateway.delay, this.nextSend - now)
-    if (delay) return this.schedule(Math.min(expiry, delay))
+    if (delay) return this.schedule(Math.min(expiry, due, delay))
     const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message FROM tasks t
       LEFT JOIN direct_sends d ON d.id=t.id LEFT JOIN channel_sends s ON s.id=t.id
-      WHERE t.phase='queued' AND t.owner=? AND NOT EXISTS
+      WHERE t.phase='queued' AND t.owner=? AND (t.scheduled IS NULL OR t.scheduled<=?) AND NOT EXISTS
         (SELECT 1 FROM tasks a WHERE a.id=t.id AND a.phase<>'queued')
-      ORDER BY (t.direct=?) DESC,t.rowid LIMIT 1`).get(account.owner, +this.preferDirect) as Task | undefined
-    if (!task) return this.schedule(expiry)
+      ORDER BY (t.direct=?) DESC,t.rowid LIMIT 1`).get(account.owner, now, +this.preferDirect) as Task | undefined
+    if (!task) return this.schedule(Math.min(expiry, due))
     this.preferDirect = !task.direct
     transaction(db, () => {
       db.prepare("UPDATE tasks SET phase='checking' WHERE id=? AND recipient=?").run(task.id, task.recipient)

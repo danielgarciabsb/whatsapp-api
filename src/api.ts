@@ -23,6 +23,10 @@ const boolean = { type: 'boolean' }
 const object = (properties: Record<string, unknown>) => ({
   type: 'object', additionalProperties: false, required: Object.keys(properties), properties
 })
+const optional = (properties: Record<string, unknown>, keys: string[]) => ({
+  type: 'object', additionalProperties: false,
+  required: Object.keys(properties).filter(key => !keys.includes(key)), properties
+})
 const failure = object({ error: string })
 const sendFailure = { ...failure, properties: { error: string,
   submission: { ...string, enum: ['not_submitted', 'unknown'], description: 'Só not_submitted permite nova tentativa com outra chave sem risco de duplicação.' }
@@ -64,6 +68,15 @@ const destination = {
 const message = { type: 'string', maxLength: 4096,
   description: 'Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.',
   pattern: String.raw`^(?![\s\S]*[\u0000\p{Cs}])[\s\S]*[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]`, examples: ['Olá!'] }
+const scheduledAt = { type: 'string', description: 'Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato.' }
+const parseScheduledAt = (value: unknown): number | undefined => {
+  if (value === undefined || value === null || value === '') return undefined
+  if (typeof value !== 'string') throw new ApiError(400, 'Data de agendamento inválida.')
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) throw new ApiError(400, 'Data de agendamento inválida.')
+  if (ms <= Date.now()) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
+  return ms
+}
 
 export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':memory:', config = settings(), logging = false) {
   if (!/^[\w.~-]{32,256}$/.test(token)) {
@@ -161,6 +174,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     ['/style.css', css, asset('style.css')],
     ['/theme.js', js, asset('theme.js')],
     ['/app.js', js, asset('app.js')],
+    ['/datepicker.js', js, asset('datepicker.js')],
     ['/phone.svg', 'image/svg+xml', asset('phone.svg')],
     ['/swagger.css', css, readFileSync(require.resolve('swagger-ui-dist/swagger-ui.css'))],
     ['/swagger.js', js, readFileSync(require.resolve('swagger-ui-dist/swagger-ui-bundle.js'))]
@@ -199,7 +213,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       reply.type('text/plain; version=0.0.4; charset=utf-8').send(metrics.render(queue)))
     const count = { type: 'integer' }
     protectedApp.get('/api/queue', { schema: { summary: 'Ocupação e processamento da fila',
-      response: responses(object({ pending: count, pendingReads: count, blocked: count, capacity: count, active: count, oldestSeconds: { type: 'number' },
+      response: responses(object({ pending: count, scheduled: count, pendingReads: count, blocked: count, capacity: count, active: count, oldestSeconds: { type: 'number' },
         state: { ...string, enum: ['paused', 'processing', 'idle'] }, circuit: { ...string, enum: ['closed', 'open', 'half_open'] } }))
     } }, async () => queue.status())
     protectedApp.get('/api/status', {
@@ -242,7 +256,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const conflict = { ...failure, description: 'Revisão desatualizada ou operação pendente.' }
     const channel = { id: string, name: string, total, version: string, revision, createdAt: string, updatedAt: string }
     const detail = responses(object({ ...channel, recipients }))
-    const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total }
+    const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total, scheduledAt: nullable }
     type Direct = { Body: { to: string, message: string } }
     const direct = { headers: sendHeaders, body: object({ to: destination, message }) }
     protectedApp.get('/api/messages/receipt', {
@@ -267,18 +281,22 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       }))
       return reply.code(202).send({ id: result.id })
     })
-    protectedApp.post<Direct>('/api/messages/async', {
-      schema: { ...direct, summary: 'Agendar texto para pessoa ou grupo', response: accepted(object(receipt)) }
+    protectedApp.post<Direct & { Body: { to: string, message: string, scheduledAt?: string } }>('/api/messages/async', {
+      schema: { ...direct, body: { ...direct.body, properties: { ...direct.body.properties, scheduledAt } },
+        summary: 'Agendar texto para pessoa ou grupo', response: accepted(optional(receipt, ['scheduledAt'])) }
     }, async (req, reply) => {
       const { to, message } = req.body
+      const scheduledAtMs = parseScheduledAt(req.body.scheduledAt)
       return reply.code(202).send(await write(() => queue.admit({
-        key: keyOf(req), content: ['async', to, message], direct: true, message, expand: () => ({ recipients: [to] })
+        key: keyOf(req), content: ['async', to, message, scheduledAtMs], direct: true, message, scheduledAt: scheduledAtMs,
+        expand: () => ({ recipients: [to] })
       })))
     })
     protectedApp.get<{ Params: { sendId: string } }>('/api/messages/async/:sendId', {
       schema: { summary: 'Consultar um envio direto', params: object({ sendId: string }),
         response: responses(object({ sendId: string, recipient: string, messageId: nullable, error: nullable,
-          createdAt: string, finishedAt: nullable, status: { ...string, enum: ['pending','running','sent','failed','interrupted'] } })) }
+          scheduledAt: nullable, createdAt: string, finishedAt: nullable,
+          status: { ...string, enum: ['pending','running','sent','failed','interrupted'] } })) }
     }, async req => channels.directHistory(req.params.sendId))
     const report = {
       ...receipt, name: string, message: { ...nullable, description: 'Texto do envio ou null para envios antigos.' },
@@ -298,16 +316,17 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { summary: 'Rever destinos únicos de uma seleção múltipla', body: object(selection),
         response: responses(object({ recipients, version: string })) }
     }, async req => channels.preview(req.body))
-    protectedApp.post<{ Body: Selection & { message: string, version: string } }>(batch, {
-      schema: { headers: sendHeaders, summary: 'Enviar à seleção revista', body: object({ ...selection, version: string, message }),
-        response: accepted(object(receipt)) }
-    }, async (req, reply) => reply.code(202).send(await write(() => channels.submitBatch(req.body, req.body.message, req.body.version, keyOf(req)))))
+    protectedApp.post<{ Body: Selection & { message: string, version: string, scheduledAt?: string } }>(batch, {
+      schema: { headers: sendHeaders, summary: 'Enviar à seleção revista',
+        body: { ...object({ ...selection, version: string, message }), properties: { ...selection, version: string, message, scheduledAt } },
+        response: accepted(optional(receipt, ['scheduledAt'])) }
+    }, async (req, reply) => reply.code(202).send(await write(() => channels.submitBatch(req.body, req.body.message, req.body.version, keyOf(req), parseScheduledAt(req.body.scheduledAt)))))
     protectedApp.get<{ Params: { sendId: string } }>(batch + '/:sendId', {
       schema: { summary: 'Consultar resultados da seleção múltipla', params: object({ sendId: string }),
         response: responses(object({ ...report, results })) }
     }, async req => channels.batchHistory(req.params.sendId))
     const mode = { type: 'string', enum: ['person', 'group', 'channel', 'batch'] }
-    const historyStatus = { type: 'string', enum: [...report.status.enum, 'sent', 'failed'] }
+    const historyStatus = { type: 'string', enum: [...report.status.enum, 'sent', 'failed', 'scheduled'] }
     const historyItem = object({
       ...report, status: historyStatus, mode, target: string, name: nullable, messageId: nullable, error: nullable
     })
@@ -343,11 +362,11 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { tags, summary: 'Excluir canal e histórico', params,
         querystring: { type: 'object', properties: { revision } }, response: { ...responses(object({ deleted: boolean })), 409: conflict } }
     }, async req => write(() => channels.remove(req.params.id, req.query.revision)))
-    protectedApp.post<Route & { Body: { message: string, version?: string } }>(item + '/send', {
-      schema: { tags, headers: sendHeaders, summary: 'Agendar envio sequencial', params,
-        body: { ...object({ message }), properties: { message, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' } } },
-        response: accepted(object(receipt)) }
-    }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body.message, keyOf(req), req.body.version))))
+    protectedApp.post<Route & { Body: { message: string, version?: string, scheduledAt?: string } }>(item + '/send', {
+      schema: { tags, headers: sendHeaders, summary: 'Enviar de forma assíncrona ao canal', params,
+        body: { ...object({ message }), properties: { message, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' }, scheduledAt } },
+        response: accepted(optional(receipt, ['scheduledAt'])) }
+    }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body.message, keyOf(req), req.body.version, parseScheduledAt(req.body.scheduledAt)))))
     protectedApp.get<Route>(item + '/sends', {
       schema: { tags, summary: 'Listar envios do canal', params, response: responses({ type: 'array', items: object(report) }) }
     }, async req => channels.history(req.params.id))

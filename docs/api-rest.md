@@ -92,6 +92,17 @@ O corpo inclui `sendId`, `messageId` (ID do WhatsApp para sucesso síncrono, nul
 
 O envio síncrono devolve 202 com `{"id":"…"}` e tem um prazo total de 20 segundos. Se expirar antes da submissão, é cancelado. Uma perda de resposta após a submissão pode deixar o resultado incerto. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
 
+## Agendamento
+
+Os envios assíncronos aceitam o campo opcional `scheduledAt` no corpo: uma data e hora ISO 8601 no futuro. `POST /api/messages/async`, `POST /api/channels/{id}/send` e `POST /api/messages/batch` agendam o envio para esse instante. Sem o campo, o envio é imediato.
+
+```bash
+wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
+  -d '{"to":"351912345678","message":"Lembrete","scheduledAt":"2026-12-25T09:00:00Z"}'
+```
+
+O recibo devolve `scheduledAt` quando agendado. Enquanto a data não chega, o envio fica `pending` no histórico, com o campo `scheduledAt`. O filtro `status=scheduled` em `GET /api/history` lista os agendamentos pendentes. Para cancelar antes do envio, use `DELETE /api/history/{sendId}`. Uma data no passado ou inválida devolve 400. O agendamento persiste entre reinícios e só é cancelado ao desconectar ou mudar de conta.
+
 Num erro síncrono, consulte o campo opcional `submission`. O código HTTP por si só é insuficiente para decidir se é seguro repetir.
 
 - `not_submitted` indica que o envio não chegou à chamada de submissão. Depois de corrigir a causa, inicie uma nova tentativa explícita com outra chave. A chave anterior conserva o erro guardado.
@@ -279,12 +290,12 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 
 ## Histórico de envios
 
-`GET /api/history` devolve `items` por data decrescente, em páginas de 30, e `hasMore`. Cada item contém `sendId`, `mode`, `target` (telefone, ID do grupo, ID do canal ou ID do envio múltiplo), `name` quando disponível, `message`, `status`, `total`, `createdAt`, `finishedAt`, `messageId` e `error`. Campos sem valor são nulos. Para um canal, consulte os resultados por destinatário em `/api/channels/{target}/sends/{sendId}`.
+`GET /api/history` devolve `items` por data decrescente, em páginas de 30, e `hasMore`. Cada item contém `sendId`, `mode`, `target` (telefone, ID do grupo, ID do canal ou ID do envio múltiplo), `name` quando disponível, `message`, `status`, `total`, `createdAt`, `scheduledAt`, `finishedAt`, `messageId` e `error`. Campos sem valor são nulos. Para um canal, consulte os resultados por destinatário em `/api/channels/{target}/sends/{sendId}`.
 
 | Parâmetro opcional | Valores |
 | --- | --- |
 | `mode` | `person`, `group`, `channel` ou `batch` |
-| `status` | `pending`, `running`, `sent`, `failed`, `completed`, `completed_with_errors` ou `interrupted` |
+| `status` | `pending`, `running`, `sent`, `failed`, `completed`, `completed_with_errors`, `interrupted` ou `scheduled` (apenas agendamentos pendentes) |
 | `q` | Até 256 caracteres para pesquisar a mensagem, o nome ou o destino, incluindo destinatários de canais |
 | `offset` | Número de registos a saltar. Comece em 0 e avance 30 enquanto `hasMore` for verdadeiro. |
 
@@ -292,7 +303,7 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 wa_api -G "$base/api/history" --data-urlencode "q=reunião" -d "mode=group" -d "offset=0"
 ```
 
-Para apagar uma entrada, use `DELETE /api/history/{sendId}` com o identificador do **registo** devolvido pela listagem. O `id` devolvido pelo envio direto é o identificador da mensagem no WhatsApp. A exclusão local devolve `{"deleted":true}`, preserva o canal e não apaga mensagens nas conversas. Envios em curso devolvem HTTP 409. Mesmo depois de um timeout, a exclusão do histórico e dos canais associados continua bloqueada até a submissão externa terminar ou a ligação ser invalidada. Um registo inexistente ou de outra conta devolve 404.
+Para apagar uma entrada, use `DELETE /api/history/{sendId}` com o identificador do **registo** devolvido pela listagem. O `id` devolvido pelo envio direto é o identificador da mensagem no WhatsApp. A exclusão local devolve `{"deleted":true}`, preserva o canal e não apaga mensagens nas conversas. Para um agendamento ainda pendente, a mesma rota cancela o envio. Envios em curso devolvem HTTP 409. Mesmo depois de um timeout, a exclusão do histórico e dos canais associados continua bloqueada até a submissão externa terminar ou a ligação ser invalidada. Um registo inexistente ou de outra conta devolve 404.
 
 ## Erros e limites
 
