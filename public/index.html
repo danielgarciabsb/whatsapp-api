@@ -8,6 +8,7 @@
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/datepicker.js"></script>
+  <script defer src="/emojis.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
@@ -26,6 +27,7 @@
     <symbol id="chevron-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
     <symbol id="chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M15 4h5v5M20 4l-9 9M10 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></symbol>
   </svg>
   <header><nav>
     <a class="brand" href="/">
@@ -85,7 +87,10 @@
   <dialog id="notice" aria-labelledby="notice-title" aria-describedby="error">
     <h2 id="notice-title">Aviso</h2>
     <p id="error"></p>
-    <form method="dialog" class="actions"><button class="outline" autofocus>Fechar</button></form>
+    <form method="dialog" class="actions">
+      <button class="modal-close" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+      <button class="outline" autofocus>Fechar</button>
+    </form>
   </dialog>
 </body>
 </html>

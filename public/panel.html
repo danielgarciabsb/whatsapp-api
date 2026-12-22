@@ -15,6 +15,7 @@
   <h2 id="confirmation-title"></h2>
   <p id="confirmation-description"></p>
   <form method="dialog" class="actions">
+    <button class="modal-close" value="cancel" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
     <button class="plain" value="cancel" autofocus>Cancelar</button>
     <button class="outline" value="confirm"></button>
   </form>
@@ -36,6 +37,11 @@
   </div>
 </section>
 <dialog id="composer" aria-labelledby="message-title">
+  <button type="button" class="plain" id="compose-back" hidden>← Voltar ao painel</button>
+  <div class="composer-tools">
+    <button type="button" class="modal-close" id="composer-expand" aria-label="Abrir em página inteira" title="Abrir em página inteira"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#expand"/></svg></button>
+    <button type="button" class="modal-close" id="composer-close" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+  </div>
   <h2 id="message-title">Nova mensagem</h2>
   <form id="message-form" novalidate>
     <div id="recipient" hidden><strong></strong><code></code></div>
@@ -52,7 +58,26 @@
       <label for="message">Mensagem</label>
       <small id="counter"></small>
     </div>
-    <textarea id="message" rows="5" placeholder="Escreva a sua mensagem…" required aria-describedby="counter"></textarea>
+    <div class="editor">
+      <div class="editor-tools" role="toolbar" aria-label="Formatação da mensagem">
+        <button type="button" class="plain" data-format="bold" aria-label="Negrito" title="Negrito (*texto*)"><b aria-hidden="true">B</b></button>
+        <button type="button" class="plain" data-format="italic" aria-label="Itálico" title="Itálico (_texto_)"><i aria-hidden="true">I</i></button>
+        <button type="button" class="plain" data-format="strike" aria-label="Riscado" title="Riscado (~texto~)"><s aria-hidden="true">T</s></button>
+        <button type="button" class="plain" data-format="mono" aria-label="Monoespaçado" title="Monoespaçado (```texto```)"><span aria-hidden="true">{ }</span></button>
+        <button type="button" class="plain" id="emoji-toggle" aria-label="Inserir emoji" aria-haspopup="true" aria-expanded="false" title="Emoji"><span aria-hidden="true">😀</span></button>
+      </div>
+      <textarea id="message" rows="5" placeholder="Escreva a sua mensagem…" required aria-describedby="counter"></textarea>
+      <div id="emoji-panel" class="emoji-panel" role="dialog" aria-label="Escolher emoji" hidden>
+        <div id="emoji-tabs" class="emoji-tabs" role="tablist" aria-label="Categorias de emojis"></div>
+        <input type="search" id="emoji-search" placeholder="Pesquisar emoji" aria-label="Pesquisar emoji" autocomplete="off">
+        <div id="emoji-list" role="group" aria-label="Emojis"></div>
+        <small id="emoji-empty" hidden>Sem emojis encontrados.</small>
+      </div>
+      <div id="message-preview" class="message-preview" hidden>
+        <small>Pré-visualização</small>
+        <p id="preview-content"></p>
+      </div>
+    </div>
     <div class="row">
       <label for="schedule">Agendar para</label>
       <small id="schedule-help">Em branco, o envio é imediato.</small>
@@ -166,6 +191,7 @@
   </div>
 </section>
 <dialog id="editor" aria-labelledby="editor-title">
+  <button type="button" class="modal-close" id="editor-close" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
   <h2 id="editor-title">Criar canal</h2>
   <form id="channel-form" novalidate>
     <label>Nome do canal<span class="field"><input id="channel-name" required></span></label>
@@ -184,7 +210,8 @@
   </form>
 </dialog>
 <dialog id="reports" aria-labelledby="report-title">
-  <div class="row"><h2 id="report-title"></h2><button class="plain" id="close-report">Fechar</button></div>
+  <button type="button" class="modal-close" id="close-report" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+  <div class="row"><h2 id="report-title"></h2></div>
   <button class="plain" id="all-sends">← Histórico</button>
   <p role="status" id="progress"></p>
   <div id="results"></div>

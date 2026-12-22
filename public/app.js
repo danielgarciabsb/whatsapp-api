@@ -223,6 +223,7 @@ async function render() {
   const current = ++generation
   clearTimeout(timer)
   const docs = location.pathname === '/docs'
+  const compose = location.pathname === '/compose'
   $('#docs-link').hidden = docs
   if (!$('#login').hidden) return loginView()
   const settings = location.pathname === '/settings'
@@ -231,10 +232,21 @@ async function render() {
   $('#account').hidden = !settings
   $('#dashboard').hidden = settings
   $('#panel h1').textContent = settings ? 'Configurações' : 'Painel de ligação'
-  document.title = docs ? 'Documentação • WhatsApp API' : settings ? 'Configurações • WhatsApp API' : 'WhatsApp API'
-  for (const dialog of document.querySelectorAll('#panel dialog[open]')) dialog.close('cancel')
+  document.title = compose ? 'Nova mensagem • WhatsApp API' : docs ? 'Documentação • WhatsApp API' : settings ? 'Configurações • WhatsApp API' : 'WhatsApp API'
+  for (const dialog of document.querySelectorAll('#panel dialog[open]')) {
+    if (!(compose && dialog.id === 'composer')) dialog.close('cancel')
+  }
   $('#panel').hidden = docs
   $('#docs').hidden = !docs
+  if (compose) {
+    setComposerFullpage(true)
+    if (online && $('#reload').disabled) clearRecipients()
+    if (online && !$('#composer').open) openComposer()
+    else if ($('#composer').open) updateComposer()
+    void poll(current)
+    return
+  }
+  setComposerFullpage(false)
   if (!docs && !settings) {
     if (online && $('#reload').disabled) clearRecipients()
     void poll(current)
@@ -367,6 +379,7 @@ function initPanel() {
   initChannels()
   initHistory()
   initSchedules()
+  initEditor()
   $('#batch-clear').onclick = clearSelection
   $('#batch-review').onclick = reviewSelection
   initTabs($('#panel .tabs'), tab => {
@@ -378,12 +391,23 @@ function initPanel() {
   $('#contact-filter').oninput = renderContacts
   $('#contact-reload').onclick = loadContacts
   $('#new-message').onclick = () => openComposer()
-  $('#cancel').onclick = () => $('#composer').close()
+  $('#cancel').onclick = () => closeComposer()
+  $('#composer-close').onclick = () => { if (!sending) closeComposer() }
+  $('#composer-expand').onclick = () => {
+    if (sending || !$('#composer').open) return
+    closeEmojiPicker()
+    navigate('/compose')
+  }
+  $('#compose-back').onclick = () => { if (!sending) closeComposer() }
   $('#composer').onclose = () => {
     if (online && !sending && draftSession === sessionId) void recoverAttempt()
   }
   $('#composer').oncancel = event => {
-    if (sending) event.preventDefault()
+    if (sending) return event.preventDefault()
+    if (location.pathname === '/compose') {
+      event.preventDefault()
+      closeComposer()
+    }
   }
   $('#message-form').oninput = event => {
     $('#send-error').hidden = true
@@ -501,6 +525,24 @@ async function reviewSelection() {
   }
 }
 
+function setComposerFullpage(full) {
+  const composer = $('#composer')
+  composer.toggleAttribute('data-fullpage', full)
+  $('#composer-expand').hidden = full
+  $('#compose-back').hidden = !full
+}
+
+function closeComposer() {
+  const composer = $('#composer')
+  if (!composer.open) return
+  if (location.pathname === '/compose') {
+    history.replaceState(null, '', '/')
+    setComposerFullpage(false)
+    document.title = 'WhatsApp API'
+  }
+  composer.close()
+}
+
 function openComposer(group, person, channel, batch) {
   if (!online || sending || (group && !group.canSend)) return
   if (!sessionId || (channel && !channel.version) || (batch && !batch.version)) {
@@ -521,10 +563,15 @@ function openComposer(group, person, channel, batch) {
   $('#recipient code').textContent = batch ? batch.total + ' destinos únicos' : channel ? channel.total + ' destinatários' : groupId ?? selectedPhone ?? ''
   $('#individual').hidden = $('#phone').disabled = !!recipient
   $('#message-form').reset()
+  closeEmojiPicker()
+  $('#emoji-search').value = ''
+  renderEmojiTabs()
+  renderEmojiList('')
   $('#schedule').value = ''
   $('#schedule').min = localInput(new Date(Date.now() + 60000))
   $('#receipt').textContent = ''
   $('#send-error').hidden = true
+  setComposerFullpage(location.pathname === '/compose')
   updateComposer()
   $('#composer').showModal()
   void recoverAttempt()
@@ -544,11 +591,223 @@ function updateComposer() {
     : !allowed ? 'Grupo indisponível ou sem permissão de envio.' : ''
   $('#send-unavailable').textContent = reason
   $('#send-unavailable').hidden = !reason || sending || (online && !$('#send-error').hidden)
-  $('#phone').readOnly = field.readOnly = $('#cancel').disabled = sending
+  $('#phone').readOnly = field.readOnly = $('#cancel').disabled = $('#composer-close').disabled = sending
+  $('#composer-expand').disabled = $('#compose-back').disabled = sending
   $('#send').disabled = sending || remaining('send') > 0 || !!reason || !$('#phone').validity.valid
     || /[\u0000\p{Cs}]/u.test(field.value) || length > messageLimit
     || !/[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(field.value)
   $('#send').textContent = sending ? 'A enviar…' : schedule ? 'Agendar' : 'Enviar'
+  for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = sending
+  renderMessagePreview()
+}
+
+const formatMarkers = { bold: '*', italic: '_', strike: '~', mono: '```' }
+const waFormats = [
+  { tag: 'code', regex: /```([\s\S]+?)```/g },
+  { tag: 'strong', regex: /\*([^\s*](?:[^*\n]*?[^\s*])?)\*/g },
+  { tag: 'em', regex: /_([^\s_](?:[^_\n]*?[^\s_])?)_/g },
+  { tag: 'del', regex: /~([^\s~](?:[^~\n]*?[^\s~])?)~/g }
+]
+const emojiCategories = window.WHATSAPP_EMOJIS ?? []
+const emojiKeywords = new Map(emojiCategories.flatMap(category => category.emojis))
+let emojiCategory = emojiCategories[0]?.id ?? ''
+let emojiRecent = []
+try { emojiRecent = JSON.parse(localStorage.getItem('whatsapp.emojis.recent') ?? '[]') } catch { emojiRecent = [] }
+if (!Array.isArray(emojiRecent)) emojiRecent = []
+
+function applyFormat(kind) {
+  const field = $('#message')
+  if (field.readOnly) return
+  const marker = formatMarkers[kind]
+  const { value, selectionStart: start, selectionEnd: end } = field
+  const selected = value.slice(start, end)
+  const wrapped = start >= marker.length && value.slice(start - marker.length, start) === marker &&
+    value.slice(end, end + marker.length) === marker
+  if (selected && wrapped) {
+    const from = start - marker.length
+    field.setRangeText(selected, from, end + marker.length, 'end')
+    field.setSelectionRange(from, from + selected.length)
+  } else {
+    const content = selected || 'texto'
+    field.setRangeText(marker + content + marker, start, end, 'end')
+    field.setSelectionRange(start + marker.length, start + marker.length + content.length)
+  }
+  field.focus()
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+function insertMessageText(text) {
+  const field = $('#message')
+  if (field.readOnly) return
+  const start = field.selectionStart ?? field.value.length
+  const end = field.selectionEnd ?? start
+  field.setRangeText(text, start, end, 'end')
+  field.focus()
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+function appendWhatsAppFormat(parent, text) {
+  let cursor = 0
+  while (cursor < text.length) {
+    let best = null
+    for (const format of waFormats) {
+      format.regex.lastIndex = cursor
+      const match = format.regex.exec(text)
+      if (!match) continue
+      if (!best || match.index < best.match.index ||
+        (match.index === best.match.index && match[0].length > best.match[0].length)) {
+        best = { format, match }
+      }
+    }
+    if (!best) break
+    if (best.match.index > cursor) parent.append(document.createTextNode(text.slice(cursor, best.match.index)))
+    const node = document.createElement(best.format.tag)
+    if (best.format.tag === 'code') node.textContent = best.match[1]
+    else appendWhatsAppFormat(node, best.match[1])
+    parent.append(node)
+    cursor = best.match.index + best.match[0].length
+  }
+  if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)))
+}
+
+function renderMessagePreview() {
+  const text = $('#message').value
+  const preview = $('#message-preview')
+  const content = $('#preview-content')
+  content.replaceChildren()
+  const show = !!text.trim()
+  preview.hidden = !show
+  if (show) appendWhatsAppFormat(content, text)
+}
+
+const normalizeEmojiText = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+function getEmojiGroups() {
+  const groups = [...emojiCategories]
+  if (emojiRecent.length) {
+    groups.unshift({
+      id: 'recent',
+      name: 'Usados recentemente',
+      icon: '🕒',
+      emojis: emojiRecent.map(emoji => [emoji, emojiKeywords.get(emoji) ?? emoji])
+    })
+  }
+  return groups
+}
+
+function renderEmojiTabs() {
+  const groups = getEmojiGroups()
+  if (!groups.some(group => group.id === emojiCategory)) emojiCategory = groups[0]?.id ?? ''
+  const tabs = groups.map(group => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = group.icon
+    button.title = group.name
+    button.setAttribute('role', 'tab')
+    button.setAttribute('aria-label', group.name)
+    button.setAttribute('aria-selected', String(group.id === emojiCategory))
+    button.onclick = () => {
+      emojiCategory = group.id
+      $('#emoji-search').value = ''
+      renderEmojiTabs()
+      renderEmojiList('')
+    }
+    return button
+  })
+  $('#emoji-tabs').replaceChildren(...tabs)
+}
+
+function renderEmojiList(query = '') {
+  const term = normalizeEmojiText(query.trim())
+  const groups = getEmojiGroups()
+  let matches
+  if (term) {
+    const seen = new Set()
+    matches = []
+    for (const group of emojiCategories) {
+      for (const [emoji, keywords] of group.emojis) {
+        if (seen.has(emoji) || !normalizeEmojiText(emoji + ' ' + keywords).includes(term)) continue
+        seen.add(emoji)
+        matches.push([emoji, keywords])
+      }
+    }
+  } else {
+    matches = groups.find(group => group.id === emojiCategory)?.emojis ?? []
+  }
+  const buttons = matches.map(([emoji, keywords]) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = emoji
+    button.title = keywords
+    button.setAttribute('aria-label', 'Inserir ' + keywords.split(' ').slice(0, 8).join(' '))
+    button.onclick = () => {
+      insertMessageText(emoji)
+      rememberEmoji(emoji)
+    }
+    return button
+  })
+  const list = $('#emoji-list')
+  list.replaceChildren(...buttons)
+  list.scrollTop = 0
+  $('#emoji-empty').hidden = !!buttons.length
+  $('#emoji-tabs').hidden = !!term
+}
+
+function rememberEmoji(emoji) {
+  emojiRecent = [emoji, ...emojiRecent.filter(item => item !== emoji)].slice(0, 24)
+  try { localStorage.setItem('whatsapp.emojis.recent', JSON.stringify(emojiRecent)) } catch {}
+  if ($('#emoji-panel').hidden) return
+  renderEmojiTabs()
+  if (!$('#emoji-search').value.trim() && emojiCategory === 'recent') renderEmojiList('')
+}
+
+function closeEmojiPicker() {
+  const panel = $('#emoji-panel')
+  if (panel.hidden) return
+  panel.hidden = true
+  $('#emoji-toggle').setAttribute('aria-expanded', 'false')
+}
+
+function initEditor() {
+  for (const button of document.querySelectorAll('.editor-tools [data-format]')) {
+    button.onclick = () => applyFormat(button.dataset.format)
+  }
+  const toggle = $('#emoji-toggle')
+  const panel = $('#emoji-panel')
+  const field = $('#message')
+  toggle.onclick = () => {
+    const open = panel.hidden
+    panel.hidden = !open
+    toggle.setAttribute('aria-expanded', String(open))
+    if (open) {
+      renderEmojiTabs()
+      renderEmojiList($('#emoji-search').value)
+      $('#emoji-search').focus()
+    } else field.focus()
+  }
+  $('#emoji-search').oninput = event => renderEmojiList(event.target.value)
+  panel.onkeydown = event => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    closeEmojiPicker()
+    field.focus()
+  }
+  field.onkeydown = event => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+    const key = event.key.toLowerCase()
+    if (key === 'b' || key === 'i') {
+      event.preventDefault()
+      applyFormat(key === 'b' ? 'bold' : 'italic')
+    }
+  }
+  document.addEventListener('click', event => {
+    const path = event.composedPath()
+    if (panel.hidden || path.some(node => node instanceof Element && node.matches('.editor-tools, #emoji-panel'))) return
+    closeEmojiPicker()
+  })
+  renderEmojiTabs()
+  renderEmojiList('')
 }
 
 async function sendMessage(event) {
@@ -583,7 +842,7 @@ async function sendMessage(event) {
         if (scheduledAt) scheduled(result.sendId)
         else {
           $('#message').value = ''
-          $('#composer').close()
+          closeComposer()
           showReports({ batch: true, name: 'Seleção múltipla' }, result.sendId)
         }
       }
@@ -598,7 +857,7 @@ async function sendMessage(event) {
         if (scheduledAt) scheduled(result.sendId)
         else {
           $('#message').value = ''
-          $('#composer').close()
+          closeComposer()
           showReports(channel, result.sendId)
         }
       }
@@ -678,7 +937,8 @@ async function poll(current) {
         if (!$('#channel-list').hidden) void loadChannels()
         if (!$('#schedules').hidden) void loadSchedules()
         $('#new-message').disabled = false
-        if ($('#composer').open) updateComposer()
+        if (location.pathname === '/compose' && !$('#composer').open) openComposer()
+        else if ($('#composer').open) updateComposer()
         // Com uma só vaga de consulta, carregar primeiro o separador visível.
         const initial = session
         if ($('#people').hidden) void loadGroups(current)
@@ -686,7 +946,10 @@ async function poll(current) {
           if (online && generation === current && initial === session) return loadGroups(current)
         })
       } else if (!$('#people').hidden && Date.now() >= nextRefresh) void loadContacts()
-    } else if (online) clearRecipients(true)
+    } else {
+      if (online) clearRecipients(true)
+      if (location.pathname === '/compose' && !$('#composer').open) navigate('/')
+    }
     const queue = await request('/api/queue').then(response => response.json()).catch(() => null)
     if (generation !== current) return
     const queueState = { paused: 'Em pausa', processing: 'A processar', idle: 'Disponível' }
@@ -727,7 +990,7 @@ function changeSession(id) {
   draftSession = submission = null
   selectedPhone = groupId = targetChannel = batchDraft = editing = null
   sending = false
-  $('#composer').close()
+  closeComposer()
   $('#confirmation').close('cancel')
   $('#message-form').reset()
   $('#save-channel').disabled = false
@@ -890,6 +1153,7 @@ function initChannels() {
   $('#channel-filter').oninput = renderChannels
   $('#search-target').oninput = renderChoices
   $('#cancel-edit').onclick = () => $('#editor').close()
+  $('#editor-close').onclick = () => $('#editor').close()
   $('#close-report').onclick = () => $('#reports').close()
   $('#reports').onclose = () => clearTimeout(reportTimer)
   $('#add-phone').onclick = addPhone
@@ -1078,6 +1342,14 @@ const sendLabels = {
 }
 
 const historyModes = { person: 'Pessoa', group: 'Grupo', channel: 'Canal', batch: 'Seleção múltipla' }
+
+function historyStatus(send) {
+  if (!send.scheduledAt) return sendLabels[send.status]
+  const when = new Date(send.scheduledAt).toLocaleString('pt')
+  if (!send.finishedAt) return 'Agendada · ' + when
+  if (send.status === 'failed' || send.status === 'interrupted') return sendLabels[send.status] + ' · Agendada para ' + when
+  return sendLabels[send.status] + ' · Enviada por agendamento · ' + when
+}
 let historyVersion = 0
 let historyOffset = 0
 let historyTimer
@@ -1197,7 +1469,7 @@ function historyRow(send) {
   info.append(element('strong', label))
   if (send.name && !multiple) info.append(element('code', send.target))
   const total = multiple ? ' · ' + send.total + ' destinatários' : ''
-  const statusText = scheduled ? 'Agendada · ' + new Date(send.scheduledAt).toLocaleString('pt') : sendLabels[send.status]
+  const statusText = historyStatus(send)
   info.append(element('small', new Date(send.createdAt).toLocaleString('pt') + ' · ' + statusText + total))
   info.append(element('span', send.message ?? 'Texto indisponível para este envio antigo.', 'report-message'))
   if (send.error) info.append(element('small', send.error, 'history-error'))
@@ -1280,7 +1552,7 @@ async function showReports(channel, sendId) {
       if (!sendId) {
         progress.textContent = data.length ? 'Histórico de envios' : 'Sem envios.'
         for (const send of data) {
-          const button = element('button', (send.name ?? channel.name) + ' · ' + new Date(send.createdAt).toLocaleString('pt') + ' · ' + sendLabels[send.status] + ' · ' + send.total, 'plain')
+          const button = element('button', (send.name ?? channel.name) + ' · ' + new Date(send.createdAt).toLocaleString('pt') + ' · ' + historyStatus(send) + ' · ' + send.total, 'plain')
           button.append(messageText(send))
           button.onclick = () => showReports(channel, send.sendId)
           list.append(button)
@@ -1297,7 +1569,7 @@ async function showReports(channel, sendId) {
         }
       }
       const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
-      progress.textContent = (data.scheduledAt && !data.finishedAt ? 'Agendada · ' + new Date(data.scheduledAt).toLocaleString('pt') : sendLabels[data.status]) + ' · ' + done + ' / ' + data.total
+      progress.textContent = historyStatus(data) + ' · ' + done + ' / ' + data.total
       list.append(messageText(data))
       for (const result of data.results) {
         const row = element('div', result.recipient + ' · ' + sendLabels[result.status])
