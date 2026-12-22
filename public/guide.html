@@ -50,7 +50,7 @@
       <li>Reveja <strong>Selecionados</strong>. Desmarque itens para remover e mantenha pelo menos um destino. Escolha <strong>Guardar</strong>.</li>
       <li>Use <strong>Enviar mensagem</strong> na linha do canal. O servidor processa um destino de cada vez e continua se um deles falhar.</li>
     </ol>
-    <p><strong>Editar</strong> altera a lista para os próximos envios. <strong>Copiar ID</strong> permite utilizar o canal pela API. <strong>Excluir</strong> apaga o canal e o seu histórico após confirmação.</p>
+    <p><strong>Editar</strong> altera a lista para os próximos envios. <strong>Copiar ID</strong> permite utilizar o canal pela API. <strong>Excluir</strong> apaga o canal e o seu histórico após confirmação. Aguarde que terminem os envios ativos antes de excluir.</p>
   </details>
   <details>
     <summary>Envio múltiplo para pessoas, grupos e canais</summary>
@@ -66,10 +66,11 @@
     <summary>Consultar o histórico, interpretar falhas e excluir envios</summary>
     <p>Em <strong>Histórico</strong>, filtre por tipo e estado ou pesquise pelo texto, nome ou número. Escolha <strong>Atualizar</strong> para carregar os envios mais recentes. Em canais e seleções múltiplas, abra <strong>Resultados</strong> para verificar cada destino.</p>
     <dl>
+      <dt>Fila</dt><dd>O painel mostra os destinos pendentes e a capacidade. Por omissão, cada lote aceita até 100 destinos únicos. Se a fila estiver cheia, aguarde o tempo indicado. Ao repetir o mesmo rascunho na janela aberta, o painel reutiliza a chave do pedido.</dd>
       <dt>Pendente ou Em curso</dt><dd>O envio aguarda a sua vez ou está em processamento. Pode fechar a janela e consultar o histórico mais tarde.</dd>
       <dt>Submetida ou Concluído</dt><dd>O WhatsApp devolveu um identificador por mensagem submetida.</dd>
       <dt>Falhou ou Concluído com falhas</dt><dd>Consulte o erro de cada destino. Verifique a conversa antes de tentar novamente e selecione apenas os destinos necessários.</dd>
-      <dt>Interrompido</dt><dd>A ligação ou o processo foi interrompido. Não há reenvio automático. Repetir a lista inteira pode duplicar mensagens.</dd>
+      <dt>Interrompido</dt><dd>Confirme na conversa qualquer resultado incerto. Após uma falha, só os destinos assíncronos ainda por submeter podem ser retomados, na mesma conta e dentro de 30 minutos. Desconectar a conta cancela os pendentes. Repetir a lista inteira pode duplicar mensagens.</dd>
     </dl>
     <p>Para apagar um registo terminado, escolha <strong>Excluir</strong> no histórico ou <strong>Excluir envio</strong> no detalhe e confirme. O canal e as mensagens nas conversas do WhatsApp são preservados.</p>
   </details>

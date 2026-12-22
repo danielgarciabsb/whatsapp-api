@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { chromium } from 'playwright'
+import { EventEmitter } from 'node:events'
+import { settings } from '../dist/config.js'
 import { buildApp } from '../dist/api.js'
 import { ApiError } from '../dist/whatsapp.js'
 
@@ -12,7 +14,9 @@ async function setup(t, mobile = false) {
   const token = randomBytes(32).toString('hex')
   const sent = []
   const wa = {
+    session: new EventEmitter(),
     status: 'connected',
+    async prepare(to, text) { return () => this.send(to, text) },
     account() { return { owner: 'test', signal: new AbortController().signal } },
     getStatus() { return { status: this.status, paired: true, qrAvailable: false } },
     contacts() { return [{ name: 'João <Teste>', phone }, { name: 'Ana', phone: '351900000000' }] },
@@ -22,7 +26,7 @@ async function setup(t, mobile = false) {
       return { id: 'msg-' + sent.length }
     }
   }
-  const app = await buildApp(wa, token)
+  const app = await buildApp(wa, token, ':memory:', { ...settings(), interval: 0 })
   const url = await app.listen({ port: 0, host: '127.0.0.1' })
   t.after(() => app.close())
   const browser = await chromium.launch()
@@ -126,7 +130,7 @@ test('telemóvel • envia para o grupo selecionado e respeita as permissões', 
   await page.tap('#send')
   await page.waitForSelector('#receipt:text("msg-2")')
   assert.deepEqual(sent, [{ to: group.id, message }, { to: group.id, message: 'Até logo!' }])
-  wa.send = async () => { throw new ApiError(403, 'Grupo inacessível.') }
+  wa.prepare = async () => { throw new ApiError(403, 'Grupo inacessível.') }
   await page.fill('#message', message)
   await page.tap('#send')
   await page.waitForSelector('#send-error')
@@ -146,7 +150,7 @@ test('preserva o texto após erros e bloqueia o envio se a ligação cair', asyn
   await page.click('#new-message')
   await page.fill('#phone', phone)
   await page.fill('#message', 'Rascunho')
-  wa.send = async () => { throw new ApiError(404, 'Número não registado.') }
+  wa.prepare = async () => { throw new ApiError(404, 'Número não registado.') }
   await page.click('#send')
   await page.waitForSelector('#send-error')
   assert.equal(await page.textContent('#send-error'), 'Número não registado.')
@@ -439,4 +443,26 @@ test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia 
   await checkWidth(page)
   await page.click('#back')
   await page.waitForSelector('#new-message:enabled')
+})
+
+test('fila • mostra ocupação, aguarda Retry-After e preserva a chave do rascunho', async t => {
+  const { page, sent } = await setup(t)
+  await page.waitForSelector('#queue:text("0 / 500")')
+  const keys = []
+  await page.route('**/api/messages/send', route => {
+    keys.push(route.request().headers()['idempotency-key'])
+    if (keys.length > 1) return route.continue()
+    return route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, json: { error: 'Fila cheia.' } })
+  })
+  await page.click('#new-message')
+  await page.fill('#phone', phone)
+  await page.fill('#message', 'Rascunho')
+  await page.click('#send')
+  await page.waitForSelector('#send-error:text("Aguarde 1 s")')
+  assert.ok(await page.isDisabled('#send'))
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.ok(keys[0])
+  assert.equal(keys[0], keys[1])
+  assert.equal(sent.length, 1)
 })

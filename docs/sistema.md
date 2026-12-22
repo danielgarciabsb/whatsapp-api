@@ -54,7 +54,7 @@ O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de
 5. Escolha **Enviar mensagem**. Confirme o canal e a quantidade de destinatários antes de enviar. O detalhe atualiza o progresso a cada dois segundos. Fechar a janela permite continuar a usar o painel enquanto o servidor processa o envio.
 6. Abra **Histórico** para consultar as prévias das mensagens. Selecione uma entrada para ler o texto completo, o estado de cada destinatário e o identificador ou erro. Os envios antigos sem texto guardado apresentam uma indicação de indisponibilidade.
 
-**Excluir** pede confirmação e remove o canal e o respetivo histórico. **Cancelar** ou Esc conserva os dados. O sistema não consegue retirar mensagens já submetidas ao WhatsApp.
+**Excluir** pede confirmação e remove o canal e o respetivo histórico quando já não há envios ativos. **Cancelar** ou Esc conserva os dados. O sistema não consegue retirar mensagens já submetidas ao WhatsApp.
 
 ### Enviar a vários destinos
 
@@ -78,11 +78,13 @@ O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos n
 flowchart TD
   Painel["Painel e Swagger"] -->|HTTP com Bearer| API["Fastify"]
   Cliente["Integração externa"] -->|HTTP com Bearer| API
-  API -->|Mensagem direta| WA["WhatsApp / Baileys"]
-  API -->|Gestão e envio| Canais["Canais e fila sequencial"]
-  Canais -->|Um destino de cada vez| WA
-  Canais --> Relatorios[("channels.sqlite")]
-  API -->|Histórico direto| Relatorios
+  API -->|Envios| Fila["Idempotência e capacidade"]
+  Fila --> BD[("channels.sqlite")]
+  BD --> Worker["Alternância e intervalo mínimo"]
+  Worker --> Circuito["Circuit breaker"]
+  API -->|Consultas externas| Circuito
+  Circuito --> WA["WhatsApp / Baileys"]
+  Worker -->|Resultados| BD
   WA --> Sessao[("session.sqlite")]
   WA --> Rede["WhatsApp"]
 ```
@@ -93,7 +95,9 @@ flowchart TD
 | [API](../src/api.ts) | Autentica o token, valida pedidos, limita frequência, serve o painel e gera o OpenAPI. |
 | [WhatsApp](../src/whatsapp.ts) | Gere associação, QR, reconexão, contactos, grupos e validação de cada envio. |
 | [Contactos](../src/contacts.ts) | Associa identificadores a números e mantém a cópia local de contactos por conta. |
-| [Canais](../src/channels.ts) | Guarda listas, cria uma cópia dos destinos por envio e regista os resultados em transações SQLite. |
+| [Canais](../src/channels.ts) | Gere listas, seleções e histórico da conta. |
+| [Fila](../src/queue.ts) | Admite cada envio numa transação, guarda as tentativas e retoma os destinos elegíveis. |
+| [Resiliência](../src/resilience.ts) | Consolida consultas, limita a duração e suspende chamadas após falhas. |
 | [Interface](../public/app.js) | Controla acesso, navegação, pesquisa, modais e atualização de estado e progresso. |
 
 O painel consulta o estado aproximadamente a cada três segundos. Em **Pessoas**, volta a consultar a cópia dos contactos a cada dez segundos. Os grupos são carregados ao ligar e podem ser atualizados manualmente. Os ficheiros da interface são lidos pelo servidor no arranque. Reinicie o processo depois de alterar esses ficheiros.
@@ -102,20 +106,20 @@ O painel consulta o estado aproximadamente a cada três segundos. Em **Pessoas**
 
 A API verifica o número ou consulta os metadados atuais do grupo antes de submeter cada mensagem. Um grupo suspenso, uma comunidade ou um grupo onde a conta não participa impede o envio. Num grupo reservado a administradores, a conta precisa dessa permissão.
 
-O envio direto devolve o identificador de submissão. Para um canal, o servidor guarda o texto e os destinatários originais e devolve um identificador de envio. A fila em memória processa os destinos sequencialmente por ligação. Uma falha individual fica registada e o processamento continua. Os [estados do envio](api-rest.md#enviar-e-acompanhar) distinguem falhas individuais de interrupções.
+O envio direto devolve o identificador de submissão. Para um canal, o servidor guarda o texto e os destinatários originais e devolve um identificador de envio. A fila SQLite alterna diretos e lotes e preserva a ordem dos destinos de cada lote. Uma falha individual fica registada e o processamento continua. Os [estados do envio](api-rest.md#enviar-e-acompanhar) distinguem falhas individuais de interrupções.
 
 ## Dados e continuidade
 
 | Ficheiro | Conteúdo | Ao desconectar |
 | --- | --- | --- |
 | `data/session.sqlite` | Credenciais, chaves da sessão e contactos em `panel_contacts` | A sessão anterior e os contactos são removidos. O serviço prepara uma nova sessão. |
-| `data/channels.sqlite` | Envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
+| `data/channels.sqlite` | Envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results`, fila em `tasks`, origens em `send_sources`, quotas em `admissions` e idempotência em `receipts` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
 
 O serviço cria as tabelas e índices no arranque. Os canais são associados ao identificador normalizado da conta. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
 
-- **Antes de reiniciar**, aguarde a conclusão dos envios em curso. Ao perder a ligação ou mudar de conta, o serviço interrompe o processamento. No arranque, marca como interrompidos os envios incompletos. Não os reenvia automaticamente.
+- Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma conta e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual. As fases `queued` e `checking` antecedem a chamada de envio. O serviço grava `submitting` antes de a iniciar. No arranque, interrompe submissões incertas, envios síncronos incompletos, trabalhos expirados e históricos antigos sem fase registada.
 - **Para fazer uma cópia**, pare a instância e copie o diretório de dados completo do ambiente em uso, incluindo os ficheiros auxiliares SQLite existentes. Proteja a cópia como protegeria as credenciais e as mensagens.
-- **Para restaurar**, pare a instância de destino e preserve uma cópia dos dados atuais. Reponha o conjunto de ficheiros no volume correto, com permissões para o utilizador do serviço. Inicie uma única instância. Verifique a ligação, a conta associada e o histórico antes de enviar. Uma sessão revogada exige nova associação.
+- **Para restaurar**, considere que uma cópia antiga pode conter pendentes já enviados depois da cópia. Pare a instância de destino, preserve uma cópia dos dados atuais e aguarde até expirar a validade desses trabalhos. Reponha o conjunto de ficheiros no volume correto, com permissões para o utilizador do serviço. Inicie uma única instância. Verifique a ligação, a conta associada e o histórico antes de enviar. Uma sessão revogada exige nova associação.
 - **Para remover um envio**, escolha Excluir no histórico enquanto a respetiva conta estiver ligada. A exclusão não modifica cópias de segurança existentes.
 
 ## Configuração
@@ -124,10 +128,29 @@ O serviço cria as tabelas e índices no arranque. Os canais são associados ao 
 | --- | --- |
 | `API_TOKEN` | Obrigatório. Use o gerador ou 32 a 256 caracteres aleatórios entre letras ASCII, dígitos, ponto, hífen, sublinhado e til. |
 | `PORT` | Porta HTTP local, por omissão `3000`. |
+| `HTTP_PER_MINUTE`, `GROUPS_PER_MINUTE` | 120 pedidos gerais e 15 consultas de grupos por IP. |
+| `ADMIN_PER_MINUTE`, `LOGOUT_PER_MINUTE` | 30 alterações administrativas e 5 desconexões por IP. |
+| `SEND_IP_PER_MINUTE`, `SEND_ACCOUNT_PER_MINUTE` | 10 pedidos por IP e 30 admissões por conta entre todas as rotas de envio. |
+| `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 1000 ms entre submissões. |
+| `BATCH_LIMIT`, `QUEUE_CAPACITY` | 100 destinos únicos por lote e 500 pendentes por conta. |
+| `QUEUE_TTL_MS`, `IDEMPOTENCY_TTL_MS` | 1800000 ms (30 min) para assíncronos e 86400000 ms (24 h) para chaves. |
+| `SYNC_TIMEOUT_MS`, `EXTERNAL_TIMEOUT_MS` | 20000 ms de prazo síncrono e 20000 ms por operação externa. |
+| `CIRCUIT_FAILURES`, `CIRCUIT_COOLDOWN_MS` | 5 falhas transitórias consecutivas e 30000 ms de pausa. |
+| `READ_RETRIES`, `RETRY_BASE_MS` | Até 3 repetições e espera inicial de 1000 ms. |
+
+O circuito da conta acompanha falhas de consulta e de submissão separadamente. Ao atingir o limite, suspende ambas. Após a espera, permite uma operação de teste. Uma nova falha transitória prolonga a pausa. As consultas seguras usam esperas de 1, 2 e 4 segundos com variação aleatória dentro do prazo disponível. Uma indicação de espera externa suspende as chamadas. Erros de validação e permissão terminam a tentativa. Uma submissão expirada continua a ocupar a vaga até o Baileys terminar ou a ligação ser invalidada.
+
+Os valores iniciais são parâmetros de engenharia. O WhatsApp pode impor outras restrições e bloquear a conta. Valide o desempenho do SQLite no volume de destino antes de ajustar a capacidade ou adotar uma fila distribuída.
 
 As variáveis do processo têm precedência sobre `.env`. Reinicie após editar a configuração. Para trocar o token, altere `API_TOKEN` e reinicie. Isso preserva a associação ao WhatsApp.
 
-O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui credenciais e chaves sensíveis. Restrinja o acesso a `.env` e `data/`. Não partilhe o QR Code, o token nem o banco de dados. A aplicação desativa os registos de pedidos e do Baileys. O SQLite integrado pode emitir um aviso experimental no Node.js 22.
+O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui credenciais e chaves sensíveis. Restrinja o acesso a `.env` e `data/`. Não partilhe o QR Code, o token nem o banco de dados. Os registos HTTP estruturados incluem ID do pedido, rota parametrizada, duração, estado e categoria. O servidor omite cabeçalhos, parâmetros, corpo e dados do destinatário. Os registos do Baileys estão desativados. O SQLite integrado pode emitir um aviso experimental no Node.js 22.
+
+## Monitorização e encerramento
+
+Configure o Prometheus para consultar `GET /metrics` com o token Bearer. Observe o histograma `whatsapp_http_duration_seconds`, ocupação, idade e capacidade em `whatsapp_queue_*`, contadores `whatsapp_sends_*_total`, `whatsapp_retries_total` e `whatsapp_http_rejected_total` (429). Em `whatsapp_circuit_state`, 0 indica funcionamento normal, 1 pausa e 2 teste de recuperação. Os contadores reiniciam com o processo.
+
+O servidor limita a receção do pedido a 25 s, a inatividade da ligação a 30 s e o keep-alive a 5 s. Ao receber SIGTERM ou SIGINT, suspende novas submissões, aguarda as que estão em curso e fecha as bases de dados. O prazo máximo é de 25 s. Compose e Kubernetes concedem 30 s.
 
 ## Docker Compose
 
@@ -143,7 +166,7 @@ O Compose publica a porta apenas em `127.0.0.1`. A imagem escuta em todas as int
 
 ## Kubernetes
 
-O ficheiro [k8s/statefulset.yaml](../k8s/statefulset.yaml) cria o StatefulSet `whatsapp`, o serviço headless `whatsapp-headless` e o serviço interno `whatsapp` na porta 3000. Mantenha uma réplica por conta. As sondas HTTP consultam o formulário de acesso em `/`, que fica disponível mesmo quando o WhatsApp aguarda o QR Code.
+O ficheiro [k8s/statefulset.yaml](../k8s/statefulset.yaml) cria o StatefulSet `whatsapp`, o serviço headless `whatsapp-headless` e o serviço interno `whatsapp` na porta 3000. Mantenha uma réplica por conta. A sonda `/health/live` verifica o processo. A sonda `/health/ready` testa a inicialização e a escrita na base da fila. Ambas estão isentas de autenticação e quotas. Sem ligação ao WhatsApp, o painel continua disponível para associação por QR Code.
 
 O pod usa o PVC `session-whatsapp-0` de 1 GiB em `/app/data`. Use uma StorageClass predefinida com suporte a `ReadWriteOnce`, bloqueios de ficheiros do SQLite e escrita pelo grupo 1000. Em alternativa, indique `storageClassName` em `volumeClaimTemplates[].spec` antes da primeira instalação. O volume é independente da sessão local e do Docker Compose. Com um volume novo, pare a instância anterior e associe a conta pelo QR Code. O PVC é reutilizado ao recriar o pod.
 
@@ -188,5 +211,6 @@ Abra [o painel local](http://localhost:3000) enquanto o encaminhamento estiver a
 
 - `npm run dev` executa o TypeScript com recarregamento automático.
 - `npm test` compila e executa testes com Fastify, sockets simulados e SQLite temporário. Os testes não contactam destinatários.
+- `npm run test:load` usa Fastify com pedidos simulados, SQLite temporário em disco e WhatsApp simulado. Mede o p95 de admissão de 100 pedidos e testa uma rajada de 1.000, concorrência, recuperação, expiração e indisponibilidade. Apenas o ensaio de saturação aumenta as quotas para atingir a capacidade da fila.
 - Para testar o painel, instale o Chromium com `npx playwright install chromium` e execute `npm run test:panel`. Os testes usam um servidor local isolado e simulam o WhatsApp em janelas de computador e telemóvel. Não usam a sessão em `data/`.
 - Para validar com uma conta de teste, leia o QR, consulte os grupos, reinicie o mesmo serviço e confirme que volta a ligar sem novo QR. Envie uma mensagem individual e outra para um grupo com autorização prévia. Confirme a receção nos dispositivos de teste. Por fim, desconecte a conta e verifique se aparece um novo QR.

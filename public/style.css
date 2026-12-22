@@ -320,3 +320,4 @@ dialog p { margin: 12px 0 20px }
   #docs .tabs button { font-size: 13px }
   .guide-topics details { padding-inline: 16px }
 }
+#queue { font-size: 0.9rem; margin-bottom: 16px; overflow-wrap: anywhere }

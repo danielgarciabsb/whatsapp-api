@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { Contacts } from './contacts.ts'
 import { rmSync } from 'node:fs'
 import {
@@ -6,12 +7,9 @@ import {
 } from '@whiskeysockets/baileys'
 import { pino } from 'pino'
 import QRCode from 'qrcode'
-
-export class ApiError extends Error {
-  constructor(public statusCode: number, message: string) {
-    super(message)
-  }
-}
+import { settings } from './config.ts'
+import { ApiError, bounded } from './resilience.ts'
+export { ApiError }
 
 function statusCode(error: unknown) {
   return (error as { output?: { statusCode?: number } })?.output?.statusCode
@@ -52,6 +50,8 @@ type Status = 'connecting' | 'disconnected' | 'connected' | 'reconnecting'
 type Store = Awaited<ReturnType<typeof useSqliteAuthState>>
 
 export class WhatsApp {
+  readonly session = new EventEmitter()
+  private timeout = settings().timeout
   private connection = new AbortController()
 
   account() {
@@ -60,9 +60,10 @@ export class WhatsApp {
     return { owner: jidNormalizedUser(id), signal: this.connection.signal }
   }
 
-  private invalidate() {
+  private invalidate(reset = false) {
     this.connection.abort()
     this.connection = new AbortController()
+    this.session.emit(reset ? 'reset' : 'offline')
   }
 
   private people?: Contacts
@@ -86,8 +87,8 @@ export class WhatsApp {
       markOnlineOnConnect: false,
       syncFullHistory: false,
       shouldSyncHistoryMessage: () => false,
-      defaultQueryTimeoutMs: 20000,
-      connectTimeoutMs: 20000
+      defaultQueryTimeoutMs: this.timeout,
+      connectTimeoutMs: this.timeout
     })
     this.socket = socket
     const people = this.people = new Contacts(this.dbPath)
@@ -118,6 +119,7 @@ export class WhatsApp {
       if (this.socket !== socket) return
       if (changes.myAppStateKeyId) syncContacts()
       void store.saveCreds().catch(() => {
+        if (this.socket !== socket) return
         console.error('Não foi possível guardar a sessão.')
         this.invalidate()
         this.status = 'disconnected'
@@ -130,10 +132,11 @@ export class WhatsApp {
         this.qr = update.qr
         this.image = undefined
       }
-      if (update.qr || update.connection === 'close') this.invalidate()
+      if (update.qr || update.connection === 'close') this.invalidate(!!update.qr)
       if (update.qr) this.status = 'disconnected'
       if (update.connection === 'open') {
         this.status = 'connected'
+        this.session.emit('online')
         syncContacts()
       }
       if (update.connection === 'close') {
@@ -175,10 +178,11 @@ export class WhatsApp {
     const people = this.people
     if (!socket.user || !people) return []
     const owner = jidNormalizedUser(socket.user.id)
+    const signal = this.connection.signal
     const missing = people.missing(owner)
     if (missing.length) {
       const mappings = await socket.signalRepository.lidMapping.getPNsForLIDs(missing)
-      if (this.connected() !== socket) throw new ApiError(409, 'A conta mudou. Tente novamente.')
+      if (signal.aborted || this.account().owner !== owner) throw new ApiError(409, 'A conta mudou. Tente novamente.')
       for (const mapping of mappings ?? []) people.map(owner, mapping)
     }
     return people.list(owner)
@@ -186,14 +190,15 @@ export class WhatsApp {
 
   async groups() {
     const socket = this.connected()
+    const { owner, signal } = this.account()
     const groups = await socket.groupFetchAllParticipating()
-    if (this.connected() !== socket) throw new ApiError(409, 'A conta mudou. Tente novamente.')
+    if (signal.aborted || this.account().owner !== owner) throw new ApiError(409, 'A conta mudou. Tente novamente.')
     return Object.values(groups).map(group => ({
       id: group.id, name: group.subject, canSend: canSend(group, socket.user)
     })).sort((a, b) => a.name.localeCompare(b.name, 'pt'))
   }
 
-  async send(to: string, message: string, account?: ReturnType<WhatsApp['account']>) {
+  async prepare(to: string, message: string, account = this.account()) {
     const socket = this.connected()
     let jid = to
     let name: string | undefined
@@ -214,15 +219,20 @@ export class WhatsApp {
       const contact = matches.find(match => match.exists)
       if (!contact) throw new ApiError(404, 'Número não registado no WhatsApp.')
       jid = contact.jid
-      if (account) name = this.people?.name(account.owner, to)
+      if (!account.signal.aborted) name = this.people?.name(account.owner, to)
     }
-    if (this.connected() !== socket) throw new ApiError(409, 'A conta mudou. Tente novamente.')
-    if (account && (account.signal.aborted || this.account().owner !== account.owner)) {
-      throw new ApiError(409, 'A conta mudou.')
+    const check = () => {
+      if (account.signal.aborted || this.socket !== socket || this.account().owner !== account.owner) {
+        throw new ApiError(409, 'A conta mudou.')
+      }
     }
-    const result = await socket.sendMessage(jid, { text: message, linkPreview: null })
-    if (!result?.key.id) throw new ApiError(502, 'Envio sem identificador. Verifique a conversa.')
-    return { id: result.key.id, name }
+    check()
+    return async () => {
+      check()
+      const result = await socket.sendMessage(jid, { text: message, linkPreview: null })
+      if (!result?.key.id) throw new ApiError(502, 'Envio sem identificador. Verifique a conversa.')
+      return { id: result.key.id, name }
+    }
   }
 
   async logout() {
@@ -238,14 +248,14 @@ export class WhatsApp {
 
   private async replaceSession(remote: boolean) {
     const old = this.socket
-    this.invalidate()
+    this.invalidate(true)
     this.socket = undefined
     this.status = 'disconnected'
     this.qr = this.image = undefined
     let requested = false
     if (remote && old) {
       // A falha do pedido remoto não impede a remoção local solicitada.
-      requested = await old.logout().then(() => true, () => false)
+      requested = await bounded(() => old.logout(), this.timeout, this.connection.signal).then(() => true, () => false)
     }
     await old?.destroy()
     this.people?.close()
@@ -262,6 +272,7 @@ export class WhatsApp {
   async stop() {
     await this.resetting
     const socket = this.socket
+    this.status = 'disconnected'
     this.invalidate()
     this.socket = undefined
     await socket?.destroy()
@@ -269,7 +280,6 @@ export class WhatsApp {
     this.people = undefined
     this.store?.close()
     this.store = undefined
-    this.status = 'disconnected'
     this.qr = this.image = undefined
   }
 }

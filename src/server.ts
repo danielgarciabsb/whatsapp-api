@@ -9,7 +9,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT i
 const host = process.env.CONTAINER === 'true' ? '0.0.0.0' : '127.0.0.1'
 mkdirSync('data', { recursive: true, mode: 0o700 })
 const wa = new WhatsApp('data/session.sqlite')
-const app = await buildApp(wa, process.env.API_TOKEN ?? '', 'data/channels.sqlite')
+const app = await buildApp(wa, process.env.API_TOKEN ?? '', 'data/channels.sqlite', undefined, true)
 app.addHook('onClose', async () => wa.stop())
 
 try {
@@ -21,6 +21,12 @@ try {
   await app.close()
   process.exitCode = 1
 }
+let closing = false
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => { void app.close() })
+  process.once(signal, () => {
+    if (closing) return
+    closing = true
+    setTimeout(() => process.exit(1), 25000).unref()
+    void app.close().catch(() => { process.exitCode = 1 })
+  })
 }

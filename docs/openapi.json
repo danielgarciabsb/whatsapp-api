@@ -15,6 +15,209 @@
     "schemas": {}
   },
   "paths": {
+    "/health/live": {
+      "get": {
+        "summary": "Verificar o processo",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "summary": "Verificar o servidor e a escrita no SQLite",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Métricas Prometheus",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/queue": {
+      "get": {
+        "summary": "Ocupação e processamento da fila",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "pending",
+                    "capacity",
+                    "active",
+                    "oldestSeconds",
+                    "state",
+                    "circuit"
+                  ],
+                  "properties": {
+                    "pending": {
+                      "type": "integer"
+                    },
+                    "capacity": {
+                      "type": "integer"
+                    },
+                    "active": {
+                      "type": "integer"
+                    },
+                    "oldestSeconds": {
+                      "type": "number"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "paused",
+                        "processing",
+                        "idle"
+                      ]
+                    },
+                    "circuit": {
+                      "type": "string",
+                      "enum": [
+                        "closed",
+                        "open",
+                        "half_open"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/status": {
       "get": {
         "summary": "Consultar ligação",
@@ -230,7 +433,8 @@
     },
     "/api/messages/send": {
       "post": {
-        "summary": "Submeter uma mensagem de texto",
+        "summary": "Submeter texto e aguardar o ID do WhatsApp",
+        "description": "Prazo total de 20 segundos por omissão. Um resultado incerto exige verificação manual.",
         "requestBody": {
           "required": true,
           "content": {
@@ -260,6 +464,18 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[!-~]{1,128}$"
+            },
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Chave opcional por conta. Reutilize apenas para repetir o mesmo pedido."
+          }
+        ],
         "responses": {
           "202": {
             "description": "Default Response",
@@ -274,6 +490,408 @@
                   "properties": {
                     "id": {
                       "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito de chave ou versão.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Conflito de chave ou versão."
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de pedidos ou capacidade.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Espera em segundos."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Limite de pedidos ou capacidade."
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Falha externa. Verifique a conversa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Falha externa. Verifique a conversa."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Armazenamento, ligação ou circuito indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Armazenamento, ligação ou circuito indisponível."
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Prazo esgotado. O resultado pode ser incerto.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Prazo esgotado. O resultado pode ser incerto."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/messages/async": {
+      "post": {
+        "summary": "Agendar texto para pessoa ou grupo",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "to",
+                  "message"
+                ],
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "description": "Número internacional sem + ou identificador do grupo",
+                    "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                    "example": "351912345678"
+                  },
+                  "message": {
+                    "type": "string",
+                    "maxLength": 4096,
+                    "pattern": "\\S",
+                    "example": "Olá!"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[!-~]{1,128}$"
+            },
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Chave opcional por conta. Reutilize apenas para repetir o mesmo pedido."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sendId",
+                    "status",
+                    "total"
+                  ],
+                  "properties": {
+                    "sendId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending"
+                      ]
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito de chave ou versão.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Conflito de chave ou versão."
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de pedidos ou capacidade.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Espera em segundos."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Limite de pedidos ou capacidade."
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Falha externa. Verifique a conversa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Falha externa. Verifique a conversa."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Armazenamento, ligação ou circuito indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Armazenamento, ligação ou circuito indisponível."
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Prazo esgotado. O resultado pode ser incerto.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Prazo esgotado. O resultado pode ser incerto."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/messages/async/{sendId}": {
+      "get": {
+        "summary": "Consultar um envio direto",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "sendId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sendId",
+                    "recipient",
+                    "messageId",
+                    "error",
+                    "createdAt",
+                    "finishedAt",
+                    "status"
+                  ],
+                  "properties": {
+                    "sendId": {
+                      "type": "string"
+                    },
+                    "recipient": {
+                      "type": "string"
+                    },
+                    "messageId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "finishedAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "running",
+                        "sent",
+                        "failed",
+                        "interrupted"
+                      ]
                     }
                   }
                 }
@@ -439,6 +1057,18 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[!-~]{1,128}$"
+            },
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Chave opcional por conta. Reutilize apenas para repetir o mesmo pedido."
+          }
+        ],
         "responses": {
           "202": {
             "description": "Default Response",
@@ -466,6 +1096,114 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito de chave ou versão.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Conflito de chave ou versão."
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de pedidos ou capacidade.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Espera em segundos."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Limite de pedidos ou capacidade."
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Falha externa. Verifique a conversa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Falha externa. Verifique a conversa."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Armazenamento, ligação ou circuito indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Armazenamento, ligação ou circuito indisponível."
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Prazo esgotado. O resultado pode ser incerto.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Prazo esgotado. O resultado pode ser incerto."
                 }
               }
             }
@@ -1256,6 +1994,26 @@
               }
             }
           },
+          "409": {
+            "description": "Canal com envios ativos.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Canal com envios ativos."
+                }
+              }
+            }
+          },
           "default": {
             "description": "Default Response",
             "content": {
@@ -1314,6 +2072,16 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[!-~]{1,128}$"
+            },
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Chave opcional por conta. Reutilize apenas para repetir o mesmo pedido."
           }
         ],
         "responses": {
@@ -1343,6 +2111,114 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito de chave ou versão.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Conflito de chave ou versão."
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de pedidos ou capacidade.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Espera em segundos."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Limite de pedidos ou capacidade."
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Falha externa. Verifique a conversa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Falha externa. Verifique a conversa."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Armazenamento, ligação ou circuito indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Armazenamento, ligação ou circuito indisponível."
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Prazo esgotado. O resultado pode ser incerto.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Prazo esgotado. O resultado pode ser incerto."
                 }
               }
             }

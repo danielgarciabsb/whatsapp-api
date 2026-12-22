@@ -2,11 +2,12 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
+import { settings } from '../dist/config.js'
 import { buildApp } from '../dist/api.js'
 import { WhatsApp } from '../dist/whatsapp.js'
 
@@ -20,7 +21,7 @@ const metadata = {
   id: groupId, subject: 'Projeto', participants: [{ id: '778899@lid' }]
 }
 
-async function setup(t) {
+async function setup(t, config = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-test-'))
   const sockets = []
   const sent = []
@@ -52,7 +53,7 @@ async function setup(t) {
     return socket
   })
   const path = join(dir, 'channels.sqlite')
-  const app = await buildApp(wa, token, path)
+  const app = await buildApp(wa, token, path, { ...settings(), interval: 0, ...config })
   t.after(async () => {
     await app.close()
     await wa.stop()
@@ -68,7 +69,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   const { app, get } = await setup(t)
   await assert.rejects(() => buildApp({}, ''), /API_TOKEN/)
   for (const url of ['/panel', '/docs', '/docs/guide', '/docs/json', '/api/qrcode', '/api/status',
-    '/api/channels', '/api/channels/id/send', '/api/groups', '/api/contacts', '/api/messages/send', '/api/logout']) {
+    '/metrics', '/api/queue', '/api/messages/async/id', '/api/channels', '/api/channels/id/send', '/api/groups', '/api/contacts', '/api/messages/send', '/api/logout']) {
     const method = url.endsWith('logout') || url.endsWith('send') ? 'POST' : 'GET'
     for (const authorization of ['', 'Bearer ' + 'x'.repeat(64)]) {
       const result = await app.inject({ url, method, headers: { authorization } })
@@ -80,7 +81,9 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 16)
+  assert.equal(Object.keys(spec.paths).length, 22)
+  assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
+  for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
   assert.ok(!JSON.stringify(spec).includes(token))
 })
@@ -208,7 +211,7 @@ test('mudança de conta cancela o envio que ainda aguarda a verificação do con
   socket.open()
   const lookup = Promise.withResolvers()
   socket.onWhatsApp = () => lookup.promise
-  const submission = wa.send(phone, message)
+  const submission = wa.prepare(phone, message).then(submit => submit())
   await wa.logout()
   sockets[1].open()
   lookup.resolve([{ exists: true, jid: phone + '@s.whatsapp.net' }])
@@ -299,7 +302,7 @@ test('Canal • validação, isolamento, envio misto, edição e exclusão em ca
   db.close()
 })
 
-test('Canal • interrompe ao religar, conserva histórico após logout e recupera envios pendentes sem repetir', async t => {
+test('Canal • isola a ligação anterior, cancela no logout e interrompe envios antigos sem repetir', async t => {
   const { app, wa, socket, sockets, sent, path } = await setup(t)
   socket.open()
   const id = '/' + (await call(app, 'POST', '', channel)).json().id
@@ -307,12 +310,18 @@ test('Canal • interrompe ao religar, conserva histórico após logout e recupe
   socket.onWhatsApp = () => lookup.promise
   const { sendId } = (await call(app, 'POST', id + '/send', { message })).json()
   socket.close(408)
+  const next = Promise.withResolvers()
+  socket.onWhatsApp = () => next.promise
   socket.open()
   lookup.resolve([{ exists: true, jid: phone + '@s.whatsapp.net' }])
   await setImmediate()
-  assert.equal((await call(app, 'GET', id + '/sends')).json()[0].status, 'interrupted')
+  assert.equal((await call(app, 'GET', id + '/sends')).json()[0].status, 'running')
+  assert.deepEqual(sent, [])
   await wa.logout()
   sockets[1].open()
+  next.resolve([{ exists: true, jid: phone + '@s.whatsapp.net' }])
+  await setImmediate()
+  assert.equal((await call(app, 'GET', id + '/sends')).json()[0].status, 'interrupted')
   assert.equal((await call(app, 'GET', '')).json().length, 1)
   await app.close()
   const db = new DatabaseSync(path)

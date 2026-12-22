@@ -1,3 +1,5 @@
+import { SendQueue, transaction } from './queue.ts'
+import type { Settings } from './config.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
@@ -6,16 +8,16 @@ export type ChannelInput = { name: string, recipients: string[] }
 export type Selection = { recipients: string[], channelIds: string[] }
 export type HistoryQuery = { mode?: string, status?: string, q?: string, offset?: string }
 const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-type Account = ReturnType<WhatsApp['account']>
 
 export class Channels {
   private db: DatabaseSync
-  private closed = false
-  private queues = new WeakMap<AbortSignal, Promise<void>>()
+  readonly queue: SendQueue
 
-  constructor(private wa: WhatsApp, path: string) {
+  constructor(private wa: WhatsApp, path: string, private config: Settings) {
     this.db = new DatabaseSync(path)
     this.db.exec(`
+      PRAGMA journal_mode=WAL;
+      PRAGMA synchronous=FULL;
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS direct_sends (
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, recipient TEXT NOT NULL, name TEXT,
@@ -52,35 +54,11 @@ export class Channels {
     if (!this.db.prepare('PRAGMA table_info(channels)').all().some(column => column.name === 'is_batch')) {
       this.db.exec('ALTER TABLE channels ADD COLUMN is_batch INTEGER NOT NULL DEFAULT 0')
     }
-    this.interrupt()
-  }
-
-  private transaction<T>(work: () => T) {
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = work()
-      this.db.exec('COMMIT')
-      return result
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
-  }
-
-  private interrupt(id?: string) {
-    this.transaction(() => {
-      if (!id) this.db.prepare("UPDATE direct_sends SET status='interrupted', finished_at=? WHERE finished_at IS NULL")
-        .run(new Date().toISOString())
-      this.db.prepare("UPDATE channel_send_results SET status='interrupted' WHERE status='pending' AND (? IS NULL OR send_id=?)")
-        .run(id ?? null, id ?? null)
-      this.db.prepare("UPDATE channel_sends SET status='interrupted', finished_at=? WHERE finished_at IS NULL AND (? IS NULL OR id=?)")
-        .run(new Date().toISOString(), id ?? null, id ?? null)
-    })
+    this.queue = new SendQueue(this.db, wa, config)
   }
 
   close() {
-    this.closed = true
-    this.interrupt()
+    this.queue.stop()
     this.db.close()
   }
 
@@ -103,7 +81,7 @@ export class Channels {
     const id = existing ?? randomUUID()
     const now = new Date().toISOString()
     const name = input.name.trim()
-    return this.transaction(() => {
+    return transaction(this.db, () => {
       if (existing) {
         this.get(id)
         this.db.prepare('UPDATE channels SET name=?, updated_at=? WHERE id=?').run(name, now, id)
@@ -118,33 +96,22 @@ export class Channels {
   }
 
   remove(id: string) {
-    this.get(id)
-    this.db.prepare('DELETE FROM channels WHERE id=?').run(id)
-    return { deleted: true }
+    return transaction(this.db, () => {
+      this.get(id)
+      const active = this.db.prepare(`SELECT 1 FROM channel_sends s WHERE finished_at IS NULL
+        AND (channel_id=? OR EXISTS (SELECT 1 FROM send_sources WHERE id=s.id AND channel=?))`).get(id, id)
+      if (active) throw new ApiError(409, 'O canal tem envios ativos.')
+      this.db.prepare('DELETE FROM channels WHERE id=?').run(id)
+      return { deleted: true }
+    })
   }
 
-  async sendDirect(to: string, message: string) {
-    const account = this.wa.account()
-    const id = randomUUID()
-    this.db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at)
-      VALUES (?,?,?,?,'running',?)`).run(id, account.owner, to, message, new Date().toISOString())
-    const finish = (status: string, messageId: string | null, error: string | null, name?: string) => {
-      if (this.closed) return
-      this.db.prepare(`UPDATE direct_sends SET status=?,message_id=?,error=?,name=?,finished_at=?
-        WHERE id=? AND finished_at IS NULL`).run(status, messageId, error, name ?? null, new Date().toISOString(), id)
-    }
-    const interrupt = () => finish('interrupted', null, null)
-    account.signal.addEventListener('abort', interrupt, { once: true })
-    try {
-      const result = await this.wa.send(to, message, account)
-      finish('sent', result.id, null, result.name)
-      return { id: result.id }
-    } catch (error) {
-      finish('failed', null, error instanceof ApiError ? error.message : 'Falha ao comunicar com o WhatsApp.')
-      throw error
-    } finally {
-      account.signal.removeEventListener('abort', interrupt)
-    }
+  directHistory(id: string) {
+    const row = this.db.prepare(`SELECT id AS sendId,recipient,status,message_id AS messageId,error,
+      created_at AS createdAt,finished_at AS finishedAt FROM direct_sends WHERE owner=? AND id=?`)
+      .get(this.wa.account().owner, id)
+    if (!row) throw new ApiError(404, 'Envio inexistente.')
+    return row
   }
 
   allHistory({ mode, status, q, offset }: HistoryQuery) {
@@ -170,7 +137,7 @@ export class Channels {
 
   deleteSend(id: string) {
     const owner = this.wa.account().owner
-    return this.transaction(() => {
+    return transaction(this.db, () => {
       const direct = this.db.prepare('SELECT finished_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
       const row = direct ?? this.db.prepare(`SELECT s.finished_at,c.is_batch FROM channel_sends s
         JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id)
@@ -212,77 +179,30 @@ export class Channels {
       for (const to of this.get(id).recipients) targets.add(to)
     }
     if (!targets.size) throw new ApiError(400, 'Selecione pelo menos um destinatário.')
+    if (targets.size > this.config.batchSize) {
+      throw new ApiError(429, `Máximo de ${this.config.batchSize} destinos por envio.`, 1)
+    }
     const list = [...targets]
     const version = createHash('sha256').update(JSON.stringify([owner, list])).digest('hex')
     return { recipients: list, version }
   }
 
-  submitBatch(selection: Selection, message: string, version: string) {
-    const preview = this.preview(selection)
-    if (preview.version !== version) throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja a seleção.')
-    return this.enqueue(preview.recipients, message)
-  }
-
-  submit(id: string, message: string) {
-    return this.enqueue(this.get(id).recipients, message, id)
-  }
-
-  private enqueue(recipients: string[], message: string, channelId?: string) {
-    const account = this.wa.account()
-    const total = recipients.length
-    const sendId = randomUUID()
-    const now = new Date().toISOString()
-    this.transaction(() => {
-      // A lista avulsa pertence apenas ao envio e desaparece com o relatório.
-      if (!channelId) {
-        this.db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
-          VALUES (?,?,'Seleção múltipla',?,?,1)`).run(sendId, account.owner, now, now)
+  submitBatch(selection: Selection, message: string, version: string, key?: string) {
+    const { recipients, channelIds } = selection
+    return this.queue.admit({
+      key, content: ['batch', recipients, channelIds, version, message], message,
+      expand: () => {
+        const preview = this.preview(selection)
+        if (preview.version !== version) throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja a seleção.')
+        return { recipients: preview.recipients, sources: channelIds }
       }
-      this.db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,message)
-        VALUES (?,?,'pending',?,?,?)`).run(sendId, channelId ?? sendId, total, now, message)
-      const insert = this.db.prepare("INSERT INTO channel_send_results VALUES (?,?,'pending',NULL,NULL)")
-      for (const to of recipients) insert.run(sendId, to)
     })
-    const cancel = () => { if (!this.closed) this.interrupt(sendId) }
-    account.signal.addEventListener('abort', cancel, { once: true })
-    // Uma consulta pendente na ligação anterior não deve bloquear uma nova sessão.
-    const queue = this.queues.get(account.signal) ?? Promise.resolve()
-    this.queues.set(account.signal, queue.then(async () => {
-      try {
-        await this.process(account, sendId, recipients, message)
-      } catch {
-        cancel()
-      } finally {
-        account.signal.removeEventListener('abort', cancel)
-      }
-    }))
-    return { sendId, status: 'pending', total }
   }
 
-  private async process(account: Account, id: string, recipients: string[], message: string) {
-    const active = () => !this.closed && !account.signal.aborted && this.wa.account().owner === account.owner
-    if (this.closed) return
-    if (!active()) return this.interrupt(id)
-    if (!this.db.prepare("UPDATE channel_sends SET status='running' WHERE id=?").run(id).changes) return
-    let failed = false
-    for (const to of recipients) {
-      if (!active()) break
-      let messageId = null
-      let error = null
-      try {
-        messageId = (await this.wa.send(to, message, account)).id
-      } catch (e) {
-        failed = true
-        error = e instanceof ApiError ? e.message : 'Falha ao comunicar com o WhatsApp.'
-      }
-      if (!active()) break
-      const result = this.db.prepare(`UPDATE channel_send_results SET status=?,message_id=?,error=?
-        WHERE send_id=? AND recipient=?`).run(error ? 'failed' : 'sent', messageId, error, id, to)
-      if (!result.changes) return
-    }
-    if (this.closed) return
-    if (!active()) return this.interrupt(id)
-    this.db.prepare('UPDATE channel_sends SET status=?,finished_at=? WHERE id=?')
-      .run(failed ? 'completed_with_errors' : 'completed', new Date().toISOString(), id)
+  submit(id: string, message: string, key?: string) {
+    return this.queue.admit({
+      key, content: ['channel', id, message], message,
+      expand: () => ({ recipients: this.get(id).recipients, channel: id })
+    })
   }
 }

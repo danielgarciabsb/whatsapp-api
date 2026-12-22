@@ -12,9 +12,33 @@ let groupId = null
 let sending = false
 const messageLimit = 4096
 
+const cooldown = new Map()
+let submission
+function scopeOf(path, method) {
+  if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
+  if (path === '/api/groups' || path === '/api/logout') return path
+  if (method === 'DELETE' || method === 'PUT' || (method === 'POST' && path === '/api/channels')) return 'admin'
+  return 'query'
+}
+
+function remaining(scope) {
+  return Math.max(0, (cooldown.get(scope) ?? 0) - Date.now())
+}
+
 async function request(path, method = 'GET', payload) {
+  const scope = scopeOf(path, method)
+  const wait = remaining(scope)
+  if (wait) throw Object.assign(new Error('Aguarde ' + Math.ceil(wait / 1000) + ' s.'), { status: 429 })
   const headers = { Authorization: 'Bearer ' + token }
   if (payload) headers['Content-Type'] = 'application/json'
+  if (scope === 'send') {
+    const content = JSON.stringify([path, payload])
+    if (submission?.content !== content) {
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+      submission = { content, key }
+    }
+    headers['Idempotency-Key'] = submission.key
+  }
   const response = await fetch(path, {
     method, headers, body: JSON.stringify(payload),
     signal: AbortSignal.timeout(25000)
@@ -23,6 +47,13 @@ async function request(path, method = 'GET', payload) {
     if (response.status === 401 && $('#login').hidden && !$('#composer')?.open) location.replace('/')
     const body = await response.json().catch(() => ({}))
     const error = new Error(body.error || 'Não foi possível concluir o pedido.')
+    const seconds = Number(response.headers.get('Retry-After'))
+    if (seconds > 0) {
+      cooldown.set(scope, Date.now() + seconds * 1000)
+      error.message += ' Aguarde ' + seconds + ' s.'
+      if (scope === 'send') setTimeout(() => { if ($('#composer')?.open) updateComposer() }, seconds * 1000 + 10)
+    }
+    if (scope === 'send' && [400, 403, 404].includes(response.status)) submission = null
     error.status = response.status
     throw error
   }
@@ -237,7 +268,7 @@ async function loadSwagger() {
       dom_id: '#swagger', spec, validatorUrl: null, queryConfigEnabled: false,
       requestInterceptor: req => {
         const url = new URL(req.url, location.href)
-        if (url.origin === location.origin && url.pathname.startsWith('/api/')) {
+        if (url.origin === location.origin && (url.pathname.startsWith('/api/') || url.pathname === '/metrics')) {
           req.headers.Authorization = 'Bearer ' + token
         }
         return req
@@ -384,6 +415,7 @@ async function reviewSelection() {
 
 function openComposer(group, person, channel, batch) {
   if (!online || sending || (group && !group.canSend)) return
+  submission = null
   groupId = group?.id ?? null
   selectedPhone = person?.phone ?? null
   targetChannel = channel
@@ -409,11 +441,12 @@ function updateComposer() {
   $('#counter').textContent = length + ' / ' + messageLimit
   const allowed = !groupId || groups.some(group => group.id === groupId && group.canSend)
   const reason = !online ? 'Aguarde a ligação ao WhatsApp para enviar.'
+    : remaining('send') ? 'Aguarde o fim do intervalo de envio.'
     : !allowed ? 'Grupo indisponível ou sem permissão de envio.' : ''
   $('#send-unavailable').textContent = reason
   $('#send-unavailable').hidden = !reason || sending || (online && !$('#send-error').hidden)
   $('#phone').readOnly = field.readOnly = $('#cancel').disabled = sending
-  $('#send').disabled = sending || !!reason || !$('#phone').validity.valid
+  $('#send').disabled = sending || remaining('send') > 0 || !!reason || !$('#phone').validity.valid
     || !field.value.trim() || length > messageLimit
   $('#send').textContent = sending ? 'A enviar…' : 'Enviar'
 }
@@ -457,17 +490,19 @@ async function sendMessage(event) {
     const response = await request('/api/messages/send', 'POST', payload)
     const result = await response.json().catch(() => null)
     if (response.status !== 202 || !result?.id) throw new Error('Envio sem confirmação.')
+    submission = null
     $('#receipt').textContent = 'Mensagem submetida · ID ' + result.id
     $('#message').value = ''
   } catch (error) {
-    if (error.status === 503) clearRecipients()
     if (error.status === 403 && groupId) {
       const group = groups.find(item => item.id === groupId)
       if (group) group.canSend = false
       renderGroups()
     }
     showError($('#send-error'), error)
-    if (!error.status) $('#send-error').textContent += ' Verifique a conversa antes de tentar novamente.'
+    if (!error.status || [502, 504].includes(error.status)) {
+      $('#send-error').textContent += ' Consulte o histórico e confirme a conversa antes de iniciar outro envio.'
+    }
   } finally {
     sending = false
     updateComposer()
@@ -507,21 +542,31 @@ async function poll(current) {
       }
       if (!$('#people').hidden && Date.now() >= nextRefresh) void loadContacts()
     } else if (online) clearRecipients()
+    const queue = await request('/api/queue').then(response => response.json()).catch(() => null)
+    if (generation !== current) return
+    const queueState = { paused: 'Em pausa', processing: 'A processar', idle: 'Disponível' }
+    $('#queue').textContent = !queue ? 'Fila indisponível' : 'Fila · ' + queue.pending + ' / ' + queue.capacity + ' destinos pendentes · ' +
+      queueState[queue.state] + (queue.circuit === 'open' ? ' · WhatsApp temporariamente indisponível' : '')
     const qr = state.qrAvailable ? (await (await request('/api/qrcode')).json()).qrcode : null
     if (generation !== current) return
     if (qr && $('#qr').src !== qr) $('#qr').src = qr
     if (!qr) $('#qr').removeAttribute('src')
     $('#qr').hidden = !qr
     $('#waiting').hidden = !!qr
-  } catch {
+  } catch (error) {
     if (generation !== current) return
+    if (error.status === 429) {
+      $('#queue').textContent = error.message
+      return
+    }
+    $('#queue').textContent = 'Fila indisponível'
     $('#status').classList.remove('connected')
     $('#status').textContent = 'Servidor indisponível'
     $('#qr').hidden = true
     $('#waiting').hidden = false
     clearRecipients()
   } finally {
-    if (generation === current) timer = setTimeout(() => poll(current), 3000)
+    if (generation === current) timer = setTimeout(() => poll(current), Math.max(3000, remaining('query')))
   }
 }
 
@@ -855,7 +900,7 @@ function renderChoices() {
 
 const sendLabels = {
   pending: 'Pendente', running: 'Em curso', completed: 'Concluído', completed_with_errors: 'Concluído com falhas',
-  interrupted: 'Interrompido', failed: 'Falhou', sent: 'Submetida'
+  interrupted: 'Interrompido · confirme os resultados antes de repetir', failed: 'Falhou', sent: 'Submetida'
 }
 
 const historyModes = { person: 'Pessoa', group: 'Grupo', channel: 'Canal', batch: 'Seleção múltipla' }
@@ -966,6 +1011,7 @@ async function loadHistory(offset = 0) {
     list.replaceChildren()
     $('#history-pages').hidden = true
     showError(info, error)
+    if (remaining('query')) historyTimer = setTimeout(() => loadHistory(offset), remaining('query') + 50)
   }
 }
 
@@ -1012,7 +1058,7 @@ async function showReports(channel, sendId) {
           else dialog.close()
         }
       }
-      const done = data.results.filter(result => ['sent', 'failed'].includes(result.status)).length
+      const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
       progress.textContent = sendLabels[data.status] + ' · ' + done + ' / ' + data.total
       list.append(messageText(data))
       for (const result of data.results) {
@@ -1022,7 +1068,10 @@ async function showReports(channel, sendId) {
       }
       if (!data.finishedAt) reportTimer = setTimeout(refresh, 2000)
     } catch (error) {
-      if (current()) showError(progress, error)
+      if (current()) {
+        showError(progress, error)
+        if (remaining('query')) reportTimer = setTimeout(refresh, remaining('query') + 50)
+      }
     }
   }
   await refresh()

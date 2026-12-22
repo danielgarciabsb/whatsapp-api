@@ -6,7 +6,7 @@ A API gere uma conta WhatsApp por instância. Para enviar a uma pessoa ou grupo,
 
 ## Primeiro pedido
 
-O endereço local por omissão é `http://127.0.0.1:3000`. Use o cabeçalho `Authorization: Bearer <API_TOKEN>` em todos os pedidos. O token dá acesso a todas as operações, incluindo leitura do histórico de envios, exclusão e desconexão. Nunca o inclua no URL.
+O endereço local por omissão é `http://127.0.0.1:3000`. Use o cabeçalho `Authorization: Bearer <API_TOKEN>` em todos os pedidos exceto nas duas sondas públicas. O token dá acesso a todas as operações, incluindo leitura do histórico de envios, exclusão e desconexão. Nunca o inclua no URL.
 
 Execute este bloco em Bash na raiz do projeto com o serviço iniciado e o ficheiro local de confiança gerado por `npm run setup`. A função passa o cabeçalho ao curl pela entrada padrão. Os exemplos seguintes usam a mesma sessão de terminal.
 
@@ -37,6 +37,12 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/contacts` | 200 | Contactos sincronizados com nome e número |
 | GET | `/api/groups` | 200 | Grupos com permissão de envio indicada por `canSend` |
 | POST | `/api/messages/send` | 202 | Identificador da mensagem submetida |
+| POST | `/api/messages/async` | 202 | Recibo com `sendId`, `status` e `total` |
+| GET | `/api/messages/async/{sendId}` | 200 | Estado, resultado e datas de um envio direto |
+| GET | `/api/queue` | 200 | Ocupação, capacidade e estado da fila e do circuito |
+| GET | `/metrics` | 200 | Métricas Prometheus em texto |
+| GET | `/health/live` | 200 | Processo operacional, sem token |
+| GET | `/health/ready` | 200 | Servidor inicializado e SQLite gravável, sem token |
 | POST | `/api/messages/batch/preview` | 200 | Destinos únicos e versão da seleção |
 | POST | `/api/messages/batch` | 202 | Enfileira o envio aos destinos revistos |
 | GET | `/api/messages/batch/{sendId}` | 200 | Progresso e resultado por destino |
@@ -51,6 +57,24 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/history` | 200 | Envios de pessoas, grupos e canais da conta ligada |
 | DELETE | `/api/history/{sendId}` | 200 | Excluir um registo terminado e os seus resultados locais |
 | POST | `/api/logout` | 200 | Resultado do pedido de desconexão remota |
+
+## Envio assíncrono e idempotência
+
+Use o mesmo corpo de `/api/messages/send` para uma pessoa ou grupo. Gere uma chave por operação e guarde-a até confirmar o resultado.
+
+```bash
+chave=$(node -p 'crypto.randomUUID()')
+wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $chave" -d '{"to":"351912345678","message":"Olá!"}'
+```
+
+Uma resposta 202 como `{"sendId":"…","status":"pending","total":1}` confirma a admissão persistente. Consulte `GET /api/messages/async/{sendId}` enquanto o estado for `pending` ou `running`. A resposta contém `sendId`, `recipient`, `status`, `messageId`, `error`, `createdAt` e `finishedAt`. Em `sent`, guarde o identificador do WhatsApp. Em `failed` ou `interrupted`, consulte o erro e confirme a conversa.
+
+O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. Se perder a resposta, repita a mesma rota e o mesmo conteúdo com a mesma chave, respeitando a quota HTTP. A ordem das listas e a versão da seleção fazem parte do conteúdo. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
+
+O envio síncrono devolve 202 com `{"id":"…"}` e tem um prazo total de 20 segundos. Se expirar antes da submissão, é cancelado. Uma perda de resposta após a submissão pode deixar o resultado incerto. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma conta e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
+
+`GET /api/queue` devolve `pending` (inclui trabalho em curso), `capacity`, `active`, `oldestSeconds`, `state` (`idle`, `processing`, `paused`) e `circuit` (`closed`, `open`, `half_open`). A fila e as métricas continuam acessíveis quando a conta está desligada.
 
 ## Ligação e QR Code
 
@@ -214,7 +238,7 @@ Cada resultado começa em `pending`. Quando passa a `sent`, consulte `messageId`
 
 As chamadas seguintes têm efeito imediato. A API não pede a confirmação que aparece no painel.
 
-- `DELETE /api/channels/{id}` devolve `{"deleted":true}`. Remove o canal, os destinatários e todo o respetivo histórico. Uma submissão já iniciada pode chegar ao destinatário.
+- `DELETE /api/channels/{id}` devolve `{"deleted":true}`. Remove o canal, os destinatários e todo o respetivo histórico. Um envio ativo no canal ou numa seleção que o inclua impede a exclusão e devolve 409.
 - `POST /api/logout`, sem corpo, elimina a sessão e os contactos locais e inicia uma nova associação. A resposta `{"remoteLogoutRequested":false}` significa que deve verificar o dispositivo no telemóvel. Os canais e relatórios permanecem guardados para a mesma conta.
 
 ## Histórico de envios
@@ -248,12 +272,13 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 401 | Verifique o token e o prefixo `Bearer`. |
 | 403 | Confirme participação no grupo e autorização de envio. |
 | 404 | Verifique a rota, o número, o canal e a associação entre envio, canal e conta. |
-| 409 | Aguarde o fim da mudança de conta ou desconexão e confirme a conta ativa. |
+| 409 | Confirme a conta, a chave e a versão da seleção. Aguarde o fim de envios ativos antes de excluir. |
 | 413 / 415 | Reduza o corpo para 32 KiB ou corrija o tipo de conteúdo. |
-| 429 | Aguarde antes de repetir. Pedidos inválidos também contam para o limite. |
+| 429 | Aguarde os segundos indicados por `Retry-After` e verifique o tamanho do lote. |
 | 502 | Confirme a submissão antes de repetir um pedido que possa ter chegado ao WhatsApp. |
-| 503 | Consulte o estado e aguarde a ligação da conta. |
+| 503 | Verifique a ligação, o circuito e a escrita no SQLite. Respeite `Retry-After` quando presente. |
+| 504 | Prazo esgotado. Verifique se houve submissão antes de iniciar outro envio. |
 
-O limite geral por IP e rota é de 120 pedidos por minuto. Aplicam-se limites de 15 para listar grupos, 10 para cada rota de envio e 5 para desconectar.
+Por minuto e por IP, há 120 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
 
-**Evite duplicados.** A API não disponibiliza chave de idempotência. Se perder a resposta a um envio de canal, procure primeiro o texto e a hora no histórico. Para uma mensagem direta, verifique a conversa. Repetir um envio de canal volta a incluir toda a lista atual.
+Os limites iniciais são ajustáveis em [Configuração](sistema.md#configuração). O servidor recusa o pedido inteiro quando o lote ultrapassa 100 destinos únicos, quando a fila excederia 500 destinos pendentes ou quando o intervalo entre envios impede o início síncrono no prazo. Reduza lotes demasiado grandes antes de repetir.

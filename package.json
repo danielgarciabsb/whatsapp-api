@@ -12,7 +12,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "test": "npm run build && node --test test/*.test.mjs",
-    "test:panel": "npm run build && node --test test/panel.mjs"
+    "test:panel": "npm run build && node --test test/panel.mjs",
+    "test:load": "npm run build && node --test test/load.mjs"
   },
   "dependencies": {
     "@fastify/rate-limit": "^11.3.1",

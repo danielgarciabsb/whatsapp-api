@@ -1,0 +1,395 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { setTimeout as sleep } from 'node:timers/promises'
+import type { Settings } from './config.ts'
+import { ApiError, Gateway, timeoutError, unavailable, type Account } from './resilience.ts'
+import type { WhatsApp } from './whatsapp.ts'
+
+type Task = {
+  id: string, owner: string, recipient: string, direct: number, sync: number,
+  expires: number, phase: string, message: string
+}
+type Result = { id: string, name?: string }
+type Receipt = { sendId: string, status: 'pending', total: number }
+type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, error?: ApiError }
+type Admission = {
+  key?: string, content: unknown[], message: string, direct?: boolean, deadline?: number,
+  expand: () => { recipients: string[], channel?: string, sources?: string[] }
+}
+const uncertain = 'Resultado incerto. Verifique a conversa antes de repetir.'
+const interrupted = 'Envio interrompido antes da submissão.'
+const busy = (seconds = 1) => new ApiError(429, 'Sem capacidade para iniciar o envio.', seconds)
+const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
+
+export function transaction<T>(db: DatabaseSync, work: () => T) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = work()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+export class SendQueue {
+  readonly gateway: Gateway
+  readonly counts = { sent: 0, failed: 0, interrupted: 0 }
+  private active = new Map<string, AbortController>()
+  private waiting = new Map<string, { promise: Promise<Result>, resolve: (value: Result) => void,
+    reject: (error: Error) => void, timer: NodeJS.Timeout }>()
+  private timer?: NodeJS.Timeout
+  private stopped = false
+  private draining = false
+  private submissions = new Map<string, Promise<Result>>()
+  private preferDirect = true
+  private nextSend = 0
+  private resetPending = false
+  private storageFault = false
+
+  constructor(private db: DatabaseSync, private wa: WhatsApp, private config: Settings) {
+    this.gateway = new Gateway(config)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT NOT NULL, owner TEXT NOT NULL, recipient TEXT NOT NULL,
+        direct INTEGER NOT NULL, sync INTEGER NOT NULL, created INTEGER NOT NULL,
+        expires INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'queued',
+        PRIMARY KEY(id,recipient)
+      );
+      CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner,created);
+      CREATE TABLE IF NOT EXISTS send_sources (
+        id TEXT REFERENCES channel_sends ON DELETE CASCADE, channel TEXT,
+        PRIMARY KEY(id,channel)
+      );
+      CREATE TABLE IF NOT EXISTS receipts (
+        owner TEXT, key TEXT, hash TEXT NOT NULL, id TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL,
+        response TEXT, code INTEGER, PRIMARY KEY(owner,key)
+      );
+      CREATE INDEX IF NOT EXISTS receipts_expiry ON receipts(expires);
+      CREATE TABLE IF NOT EXISTS admissions (owner TEXT, created INTEGER);
+      CREATE INDEX IF NOT EXISTS admissions_time ON admissions(created);
+      CREATE TABLE IF NOT EXISTS readiness (id INTEGER PRIMARY KEY, checked INTEGER);
+    `)
+    transaction(db, () => {
+      // Históricos anteriores à fila não permitem distinguir uma tentativa já submetida.
+      db.exec(`UPDATE channel_send_results SET status='interrupted' WHERE status='pending'
+          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=send_id AND t.recipient=channel_send_results.recipient);
+        UPDATE channel_sends SET status='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+          WHERE finished_at IS NULL AND id NOT IN (SELECT id FROM tasks);
+        UPDATE direct_sends SET status='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+          WHERE finished_at IS NULL AND id NOT IN (SELECT id FROM tasks);`)
+      this.cancelWhere("sync=1 OR phase='submitting' OR expires<=?", Date.now())
+      db.exec("UPDATE tasks SET phase='queued'")
+    })
+    wa.session.on('online', this.wake)
+    wa.session.on('offline', this.wake)
+    wa.session.on('reset', this.reset)
+    this.wake()
+  }
+
+  ready() {
+    this.db.prepare('INSERT OR REPLACE INTO readiness VALUES(1,?)').run(Date.now())
+    return !this.stopped && !this.storageFault
+  }
+
+  private get occupied() {
+    // Uma submissão expirada ainda pode estar a usar o socket.
+    return new Set([...this.active.keys(), ...this.submissions.keys()]).size
+  }
+
+  status() {
+    const row = this.db.prepare('SELECT count(*) AS pending,min(created) AS oldest FROM tasks').get()!
+    const paused = this.draining || this.stopped || this.storageFault ||
+      this.wa.getStatus().status !== 'connected' || !!this.gateway.delay ||
+      (this.occupied > this.active.size && this.occupied >= this.config.concurrency)
+    return {
+      pending: Number(row.pending), capacity: this.config.capacity, active: this.occupied,
+      oldestSeconds: row.oldest ? Math.max(0, (Date.now() - Number(row.oldest)) / 1000) : 0,
+      state: paused ? 'paused' : row.pending ? 'processing' : 'idle', circuit: this.gateway.state
+    }
+  }
+
+  admit(input: Admission & { deadline: number }): Promise<Result>
+  admit(input: Admission): Receipt
+  admit(input: Admission): Receipt | Promise<Result> {
+    const { owner } = this.wa.account()
+    const { content, message, direct = false, deadline } = input
+    const key = input.key && digest(input.key)
+    const config = this.config
+    const now = Date.now()
+    const db = this.db
+    if (this.draining || this.stopped || this.storageFault || this.resetPending) throw unavailable()
+    this.gateway.select(owner)
+    const admission = transaction<{ id: string, response?: Receipt | Result, replay?: boolean }>(db, () => {
+      db.prepare('DELETE FROM receipts WHERE expires<=? AND id NOT IN (SELECT id FROM tasks)').run(now)
+      if (key) {
+        const old = db.prepare('SELECT * FROM receipts WHERE owner=? AND key=?').get(owner, key)
+        if (old) {
+          if (old.hash !== digest(content)) throw new ApiError(409, 'Chave de idempotência já usada com outro conteúdo.')
+          if (!old.response) return { id: String(old.id), replay: true }
+          if (old.code !== 202) throw new ApiError(Number(old.code), String(old.response))
+          return { id: String(old.id), response: JSON.parse(String(old.response)) }
+        }
+      }
+      const { recipients, channel, sources } = input.expand()
+      const total = recipients.length
+      if (total > config.batchSize) throw new ApiError(429, `Máximo de ${config.batchSize} destinos por envio.`, 1)
+      db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)
+      const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
+      if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
+      const size = db.prepare('SELECT count(*) AS n,sum(direct) AS singles FROM tasks WHERE owner=?').get(owner)!
+      if (Number(size.n) + total > config.capacity) throw busy()
+      if (deadline) {
+        if (this.occupied >= config.concurrency && !this.active.size) throw busy()
+        if (this.gateway.delay) throw new ApiError(503, 'Circuito suspenso.', Math.ceil(this.gateway.delay / 1000))
+        // Cada direto que aguarda pode ser intercalado com um destino de lote.
+        const singles = Number(size.singles)
+        const ahead = singles + Math.min(Number(size.n) - singles, singles + Number(!this.preferDirect))
+        if (Math.max(this.nextSend, now) + ahead * config.interval >= deadline) throw busy()
+      }
+      const id = randomUUID()
+      const date = new Date(now).toISOString()
+      db.prepare('INSERT INTO admissions VALUES (?,?)').run(owner, now)
+      if (direct) {
+        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at)
+          VALUES (?,?,?,?,'pending',?)`).run(id, owner, recipients[0], message, date)
+      } else {
+        if (!channel) db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
+          VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
+        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,message)
+          VALUES (?,?,'pending',?,?,?)`).run(id, channel ?? id, total, date, message)
+        const add = db.prepare("INSERT INTO channel_send_results VALUES (?,?,'pending',NULL,NULL)")
+        for (const to of recipients) add.run(id, to)
+        for (const source of new Set(sources ?? [])) db.prepare('INSERT INTO send_sources VALUES (?,?)').run(id, source)
+      }
+      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires) VALUES (?,?,?,?,?,?,?)')
+      for (const to of recipients) insert.run(id, owner, to, +direct, Number(!!deadline), now, deadline ?? now + config.ttl)
+      const response: Receipt | undefined = deadline ? undefined : { sendId: id, status: 'pending', total }
+      if (key) db.prepare('INSERT INTO receipts VALUES (?,?,?,?,?,?,?)').run(owner, key, digest(content), id,
+        now + config.retention, response ? JSON.stringify(response) : null, response ? 202 : null)
+      return { id, response }
+    })
+    this.wake()
+    if (admission.response) {
+      return 'sendId' in admission.response ? admission.response : Promise.resolve(admission.response)
+    }
+    const id = admission.id
+    if (admission.replay) return this.waiting.get(id)?.promise ?? Promise.reject(unavailable())
+    const { promise, resolve, reject } = Promise.withResolvers<Result>()
+    const timer = setTimeout(() => {
+      this.active.get(id)?.abort()
+      try {
+        transaction(db, () => this.cancelWhere('id=?', id))
+      } catch { this.fault() }
+      this.notify(id, { status: 'interrupted', error: timeoutError() })
+      this.wake()
+    }, Math.max(0, deadline! - Date.now()))
+    this.waiting.set(id, { promise, resolve, reject, timer })
+    return promise
+  }
+
+  private notify(id: string, outcome: Outcome) {
+    const waiter = this.waiting.get(id)
+    if (!waiter) return
+    clearTimeout(waiter.timer)
+    this.waiting.delete(id)
+    if (outcome.result) waiter.resolve(outcome.result)
+    else waiter.reject(outcome.error ?? unavailable())
+  }
+
+  // A alteração da fase, do histórico e do recibo é indivisível.
+  private finish(task: Task, outcome: Outcome) {
+    const { id, recipient } = task
+    const { status, result, error } = outcome
+    const db = this.db
+    if (!db.prepare('DELETE FROM tasks WHERE id=? AND recipient=?').run(id, recipient).changes) return
+    const date = new Date().toISOString()
+    if (task.direct) {
+      db.prepare('UPDATE direct_sends SET status=?,message_id=?,error=?,name=?,finished_at=? WHERE id=?')
+        .run(status, result?.id ?? null, error?.message ?? null, result?.name ?? null, date, id)
+      if (task.sync) db.prepare('UPDATE receipts SET response=?,code=? WHERE id=?')
+        .run(error?.message ?? JSON.stringify({ id: result!.id }), error?.statusCode ?? 202, id)
+    } else {
+      db.prepare('UPDATE channel_send_results SET status=?,message_id=?,error=? WHERE send_id=? AND recipient=?')
+        .run(status, result?.id ?? null, error?.message ?? null, id, recipient)
+      db.prepare(`UPDATE channel_sends SET finished_at=?,status=CASE
+        WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='interrupted') THEN 'interrupted'
+        WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='failed') THEN 'completed_with_errors'
+        ELSE 'completed' END WHERE id=? AND NOT EXISTS (SELECT 1 FROM tasks WHERE id=?)`).run(date, id, id, id, id)
+    }
+    return true
+  }
+
+  private cancelWhere(condition: string, ...args: (string | number)[]) {
+    for (const task of this.db.prepare('SELECT * FROM tasks WHERE ' + condition).all(...args) as Task[]) {
+      const error = new ApiError(504, task.phase === 'submitting' ? uncertain : interrupted)
+      const outcome: Outcome = { status: 'interrupted', error }
+      if (this.finish(task, outcome)) {
+        this.counts.interrupted++
+        this.notify(task.id, outcome)
+      }
+    }
+  }
+
+  private reset = () => {
+    this.resetPending = true
+    this.gateway.clearSession()
+    for (const controller of this.active.values()) controller.abort()
+    this.wake()
+  }
+
+  private fault() {
+    this.storageFault = true
+    for (const controller of this.active.values()) controller.abort()
+    for (const id of this.waiting.keys()) this.notify(id, { status: 'interrupted', error: unavailable() })
+    console.error(JSON.stringify({ event: 'queue', category: 'storage' }))
+    this.schedule(1000)
+  }
+
+  private schedule(ms: number) {
+    clearTimeout(this.timer)
+    if (!this.stopped) this.timer = setTimeout(this.wake, Math.min(ms, 2147483647))
+  }
+
+  private scheduled = false
+  private wake = () => {
+    if (this.stopped || this.scheduled || this.draining) return
+    this.scheduled = true
+    queueMicrotask(() => {
+      this.scheduled = false
+      if (this.stopped) return
+      try { this.pump() } catch { this.fault() }
+    })
+  }
+
+  private pump() {
+    clearTimeout(this.timer)
+    const db = this.db
+    if (this.draining) return
+    const status = this.wa.getStatus()
+    const account = status.status === 'connected' && status.paired ? this.wa.account() : undefined
+    if (this.resetPending || this.storageFault) {
+      transaction(db, () => {
+        this.cancelWhere(this.resetPending ? '1' : "sync=1 OR phase='submitting'")
+        db.exec("UPDATE tasks SET phase='queued'")
+      })
+      this.resetPending = this.storageFault = false
+    }
+    if (account) {
+      this.gateway.select(account.owner)
+      if (db.prepare('SELECT 1 FROM tasks WHERE owner<>?').get(account.owner)) {
+        transaction(db, () => this.cancelWhere('owner<>?', account.owner))
+      }
+    }
+    const now = Date.now()
+    if (db.prepare("SELECT 1 FROM tasks WHERE phase='queued' AND expires<=?").get(now)) {
+      transaction(db, () => this.cancelWhere("phase='queued' AND expires<=?", now))
+    }
+    const first = db.prepare("SELECT min(expires) AS expiry FROM tasks WHERE phase='queued'").get()!.expiry
+    if (!first) return
+    const expiry = Math.max(1, Number(first) - now)
+    if (!account || this.occupied >= this.config.concurrency) return this.schedule(expiry)
+    const delay = Math.max(this.gateway.delay, this.nextSend - now)
+    if (delay) return this.schedule(Math.min(expiry, delay))
+    const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message FROM tasks t
+      LEFT JOIN direct_sends d ON d.id=t.id LEFT JOIN channel_sends s ON s.id=t.id
+      WHERE t.phase='queued' AND t.owner=? AND NOT EXISTS
+        (SELECT 1 FROM tasks a WHERE a.id=t.id AND a.phase<>'queued')
+      ORDER BY (t.direct=?) DESC,t.rowid LIMIT 1`).get(account.owner, +this.preferDirect) as Task | undefined
+    if (!task) return this.schedule(expiry)
+    this.preferDirect = !task.direct
+    transaction(db, () => {
+      db.prepare("UPDATE tasks SET phase='checking' WHERE id=? AND recipient=?").run(task.id, task.recipient)
+      db.prepare(`UPDATE ${task.direct ? 'direct_sends' : 'channel_sends'} SET status='running' WHERE id=?`).run(task.id)
+    })
+    const controller = new AbortController()
+    this.active.set(task.id, controller)
+    const signal = AbortSignal.any([controller.signal, account.signal])
+    void this.process(task, { owner: account.owner, signal }, account.signal).catch(() => this.fault()).finally(() => {
+      this.active.delete(task.id)
+      this.wake()
+    })
+    if (this.occupied < this.config.concurrency) this.wake()
+    else this.schedule(expiry)
+  }
+
+  private async process(task: Task, account: Account, session: AbortSignal) {
+    const { signal, owner } = account
+    let outcome: Outcome
+    let submitted = false
+    try {
+      const submit = await this.gateway.call(account, 'read',
+        () => this.wa.prepare(task.recipient, task.message, account), task.expires)
+      while (this.nextSend > Date.now()) {
+        await sleep(Math.min(this.nextSend, task.expires) - Date.now(), undefined, { signal })
+        if (Date.now() >= task.expires) throw timeoutError()
+      }
+      const result = await this.gateway.call(account, 'send', () => {
+        if (this.draining || this.stopped || signal.aborted || this.wa.account().owner !== owner) throw unavailable()
+        const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking'")
+          .run(task.id, task.recipient)
+        if (!change.changes || Date.now() >= task.expires) throw timeoutError()
+        submitted = true
+        this.nextSend = Date.now() + this.config.interval
+        const pending = submit()
+        this.submissions.set(task.id, pending)
+        // O timeout da API não cancela uma operação já entregue ao Baileys.
+        const release = () => {
+          this.submissions.delete(task.id)
+          session.removeEventListener('abort', release)
+          this.wake()
+        }
+        session.addEventListener('abort', release, { once: true })
+        void pending.then(release, release)
+        return pending
+      }, task.expires)
+      outcome = { status: 'sent', result }
+    } catch (error) {
+      if (this.stopped || this.storageFault || this.resetPending) return
+      if ((error as NodeJS.ErrnoException)?.code?.startsWith('ERR_SQLITE')) throw error
+      if (!submitted && !task.sync && Date.now() < task.expires && (this.draining || signal.aborted || this.gateway.delay)) {
+        this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=?").run(task.id, task.recipient)
+        return
+      }
+      if (submitted) {
+        const code = error instanceof ApiError && error.statusCode === 504 ? 504 : 502
+        outcome = { status: 'interrupted', error: new ApiError(code, uncertain) }
+      } else if (signal.aborted || Date.now() >= task.expires) {
+        outcome = { status: 'interrupted', error: new ApiError(504, interrupted) }
+      } else {
+        outcome = { status: 'failed', error: error instanceof ApiError ? error : new ApiError(502, 'Falha ao consultar o WhatsApp.') }
+      }
+    }
+    if (this.stopped || this.storageFault || this.resetPending) return
+    if (transaction(this.db, () => this.finish(task, outcome))) {
+      this.counts[outcome.status]++
+      this.notify(task.id, outcome)
+    }
+  }
+
+  async drain() {
+    this.draining = true
+    const pending = [...this.submissions].filter(([id]) => this.active.has(id)).map(([, promise]) => promise)
+    if (pending.length) {
+      const controller = new AbortController()
+      await Promise.race([Promise.allSettled(pending), sleep(21000, undefined, { signal: controller.signal })])
+      controller.abort()
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    this.stop()
+  }
+
+  stop() {
+    if (this.stopped) return
+    this.stopped = true
+    clearTimeout(this.timer)
+    this.wa.session.off('online', this.wake)
+    this.wa.session.off('offline', this.wake)
+    this.wa.session.off('reset', this.reset)
+    for (const controller of this.active.values()) controller.abort()
+    try {
+      transaction(this.db, () => this.cancelWhere(this.resetPending ? '1' : "sync=1 OR phase='submitting'"))
+    } catch { this.fault() }
+  }
+}

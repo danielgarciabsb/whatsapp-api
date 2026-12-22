@@ -8,7 +8,7 @@ Aplicação local para associar **uma conta** por QR Code e enviar texto para n�
 
 | Guia | Conteúdo |
 | --- | --- |
-| [API REST](docs/api-rest.md) | 19 operações, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
+| [API REST](docs/api-rest.md) | 25 operações, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
 | [Sistema](docs/sistema.md) | Instalação, painel, arquitetura, SQLite, cópias de segurança, Docker e Kubernetes |
 | [OpenAPI 3.0.3](docs/openapi.json) | Ficheiro para importar no Postman ou noutra ferramenta de integração |
 | [Swagger local](http://localhost:3000/docs#swagger) | Especificação interativa do serviço em execução |
@@ -70,7 +70,7 @@ Consulte o [guia do sistema](docs/sistema.md) para [variáveis de ambiente](docs
 
 ## API REST
 
-Todos os pedidos abaixo exigem `Authorization: Bearer <token>`. O formulário de acesso, os estilos, a ilustração e os scripts são públicos. O conteúdo do painel, o QR Code e a especificação OpenAPI exigem autenticação. Ao abrir `/docs` no navegador sem token, a resposta HTTP 401 apresenta o formulário de acesso.
+As sondas públicas `GET /health/live` e `GET /health/ready` verificam o processo e a disponibilidade do servidor com SQLite, mesmo sem ligação ao WhatsApp. Todos os pedidos da tabela exigem `Authorization: Bearer <token>`. O formulário de acesso, os estilos, a ilustração e os scripts são públicos. O conteúdo do painel, o QR Code e a especificação OpenAPI exigem autenticação. Ao abrir `/docs` no navegador sem token, a resposta HTTP 401 apresenta o formulário de acesso.
 
 | Método | Caminho | Resposta |
 | --- | --- | --- |
@@ -79,6 +79,10 @@ Todos os pedidos abaixo exigem `Authorization: Bearer <token>`. O formulário de
 | GET | `/api/contacts` | Lista de contactos com `name` e `phone` (indicativo e número sem `+`) |
 | GET | `/api/groups` | Lista com `id`, `name` e `canSend` |
 | POST | `/api/messages/send` | HTTP 202 com `{"id":"…"}` |
+| POST | `/api/messages/async` | Recibo com `sendId`, `status` e `total` |
+| GET | `/api/messages/async/{sendId}` | Estado, resultado e datas de um envio direto |
+| GET | `/api/queue` | Ocupação, capacidade e estado da fila e do circuito |
+| GET | `/metrics` | Métricas Prometheus em texto |
 | GET | `/api/history` | Histórico filtrado de pessoas, grupos e canais |
 | DELETE | `/api/history/{sendId}` | Exclui um registo terminado |
 | POST | `/api/logout` | `remoteLogoutRequested` indica se houve pedido remoto |
@@ -145,18 +149,22 @@ whatsapp_api "$base/api/channels/$canal/sends/$envio"
 | `POST /api/channels` | Canal criado (201) |
 | `GET /api/channels/{id}` | Canal com a lista de destinatários |
 | `PUT /api/channels/{id}` | Substitui o nome e a lista com o mesmo formato da criação |
-| `DELETE /api/channels/{id}` | Elimina o canal e o histórico. Um envio já submetido ao WhatsApp pode ser concluído |
+| `DELETE /api/channels/{id}` | Elimina o canal e o histórico. Devolve 409 enquanto houver envios ativos |
 | `POST /api/channels/{id}/send` | Aceita o pedido (202) com `sendId`, `status: pending` e `total` |
 | `GET /api/channels/{id}/sends` | Histórico do mais recente para o mais antigo |
 | `GET /api/channels/{id}/sends/{sendId}` | Estado e resultados por destinatário, com `messageId` ou `error` quando disponível |
 
-Cada envio conserva a lista original. A fila processa um destinatário de cada vez, valida números e permissões no momento do envio e continua após falhas. O estado passa de `pending` para `running` e termina em `completed` ou `completed_with_errors`. O resultado `sent` confirma a submissão. Se a ligação cair, a conta mudar ou o serviço reiniciar, os envios incompletos ficam `interrupted`, sem repetição automática. Verifique a conversa antes de repetir um envio interrompido.
+Cada envio conserva a lista original. A fila processa um destinatário de cada vez, valida números e permissões no momento do envio e continua após falhas. O estado passa de `pending` para `running` e termina em `completed` ou `completed_with_errors`. O resultado `sent` confirma a submissão. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma conta e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
 
 O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. Para apagar os dados locais da conta, exclua os canais e os registos de envios diretos antes de desconectar.
 
 ### Falhas e limites
 
-Os erros seguem o formato `{"error":"…"}`. O limite por IP e rota é de 120 pedidos por minuto, com limites próprios de 15 para grupos, 10 para envios e 5 para desconexões. Pedidos inválidos também contam.
+Os erros seguem o formato `{"error":"…"}`. Por minuto e por IP, há 120 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
+
+Envie uma `Idempotency-Key` por operação para recuperar o mesmo resultado ou recibo durante 24 horas. O envio síncrono tem um prazo de 20 segundos. Para acompanhar um envio em segundo plano, [consulte o exemplo assíncrono](docs/api-rest.md#envio-assíncrono-e-idempotência).
+
+A fila comum alterna envios diretos e lotes. Por omissão, aceita 100 destinos únicos por lote e 500 pendentes por conta, com uma submissão de cada vez e um intervalo mínimo de um segundo. Os [limites configuráveis](docs/sistema.md#configuração) são parâmetros de engenharia. O WhatsApp pode aplicar outras restrições ou bloquear a conta.
 
 | HTTP | Significado |
 | --- | --- |
@@ -164,13 +172,15 @@ Os erros seguem o formato `{"error":"…"}`. O limite por IP e rota é de 120 pe
 | 401 | Token ausente ou inválido |
 | 403 | Grupo inacessível ou sem permissão de envio |
 | 404 | Número sem registo, canal, envio ou rota inexistente |
-| 409 | Conta alterada ou desconexão em curso |
-| 429 | Limite de pedidos atingido |
-| 502, 503 | Falha de comunicação ou WhatsApp desconectado |
+| 409 | Conflito de chave, versão, conta ou envio ativo |
+| 429 | Quota ou capacidade excedida. Consulte `Retry-After` |
+| 502, 503 | Falha externa ou indisponibilidade da ligação, circuito ou armazenamento |
+| 504 | Prazo esgotado. Verifique o histórico antes de repetir |
 
 ## Desenvolvimento e validação
 
 - `npm run dev` executa o TypeScript com recarregamento automático.
 - `npm test` compila e executa testes com Fastify, sockets simulados e SQLite temporário. Os testes não contactam destinatários.
+- `npm run test:load` usa Fastify com pedidos simulados, SQLite temporário em disco e WhatsApp simulado. Mede o p95 de admissão de 100 pedidos e testa uma rajada de 1.000, concorrência, recuperação, expiração e indisponibilidade. Apenas o ensaio de saturação aumenta as quotas para atingir a capacidade da fila.
 - Para testar o painel, instale o Chromium com `npx playwright install chromium` e execute `npm run test:panel`. Os testes usam um servidor local isolado e simulam o WhatsApp em janelas de computador e telemóvel. Não usam a sessão em `data/`.
 - Para validar com uma conta de teste, leia o QR, consulte os grupos, reinicie o mesmo serviço e confirme que volta a ligar sem novo QR. Envie uma mensagem individual e outra para um grupo com autorização prévia. Confirme a receção nos dispositivos de teste. Por fim, desconecte a conta e verifique se aparece um novo QR.
