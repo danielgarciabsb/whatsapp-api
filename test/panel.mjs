@@ -10,7 +10,7 @@ import { ApiError } from '../dist/whatsapp.js'
 const phone = '351912345678'
 const group = { id: '120363012345678901@g.us', name: 'Projeto <teste>', canSend: true }
 
-async function setup(t, mobile = false, config = {}, locale = '') {
+async function setup(t, mobile = false, config = {}, locale = 'pt-PT') {
   const token = randomBytes(32).toString('hex')
   const sent = []
   const wa = {
@@ -1608,4 +1608,166 @@ test('Favoritos • ordena no topo das três listas e recupera a posição origi
     await toggle(second, false)
     assert.deepEqual(await names(), [first, second])
   }
+})
+
+test('configurações • excluir todo o histórico exige duas confirmações', async t => {
+  const { page, token } = await setup(t, true)
+  const checked = page.waitForResponse('**/api/history/availability')
+  await page.click('#settings')
+  await checked
+  assert.ok(await page.isDisabled('#clear-history'))
+  assert.equal(await page.innerText('#clear-history'), 'Nenhum histórico para excluir')
+  await page.click('#settings-back')
+  const response = await page.request.post(new URL('/api/messages/send', page.url()).href,
+    { headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'Teste' } })
+  assert.ok(response.ok())
+  let deletes = 0
+  page.on('request', req => {
+    if (req.method() === 'DELETE') deletes++
+  })
+  await page.click('#settings')
+  await page.waitForSelector('#clear-history:enabled')
+  assert.equal(await page.innerText('#clear-history'), 'Excluir todo o histórico')
+  await page.click('#clear-history')
+  await checkWidth(page)
+  await page.click('#confirmation .plain')
+  await page.click('#clear-history')
+  await page.click('#confirmation button:text("Continuar")')
+  await page.waitForSelector('#confirmation button:text("Excluir definitivamente")')
+  const confirm = await page.locator('#confirmation [value=confirm]').boundingBox()
+  const cancel = await page.locator('#confirmation .plain').boundingBox()
+  assert.ok(confirm.x + confirm.width <= cancel.x)
+  assert.equal(confirm.y, cancel.y)
+  assert.ok(await page.isVisible('#confirmation .plain:focus'))
+  await checkWidth(page)
+  await page.keyboard.press('Escape')
+  await page.click('#clear-history')
+  await page.click('#confirmation button:text("Continuar")')
+  await page.waitForSelector('#confirmation button:text("Excluir definitivamente")')
+  assert.equal(deletes, 0)
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#clear-history-result[open] h2:text("Histórico excluído com sucesso!")')
+  assert.equal(await page.textContent('#clear-history-status'), '1 registo excluído.')
+  await checkWidth(page)
+  assert.equal(deletes, 1)
+  await page.click('#clear-history-result button:text("OK")')
+  assert.ok(await page.isDisabled('#clear-history'))
+  assert.equal(await page.innerText('#clear-history'), 'Nenhum histórico para excluir')
+  await page.click('#logout')
+  assert.ok(await page.isVisible('#confirmation .plain + [value=confirm]'))
+  await page.keyboard.press('Escape')
+  await page.click('#settings-back')
+  await page.click('#history-tab')
+  await page.waitForSelector('#history-info:text("Ainda não há envios.")')
+  assert.equal(await page.locator('#history-items li').count(), 0)
+})
+
+for (const mobile of [false, true]) test('i18n • language switch and drafts ' + mobile, async t => {
+  const { page } = await setup(t, mobile, {}, 'en-GB')
+  assert.equal(await page.getAttribute('html', 'lang'), 'en')
+  await page.selectOption('#language', 'de')
+  await page.click('#new-message')
+  await page.fill('#message', 'Olá {name}')
+  await page.selectOption('#message-locale', 'es')
+  assert.ok(await page.isVisible('#composer #language'))
+  await page.selectOption('#composer #language', 'fr')
+  assert.equal(await page.inputValue('#message'), 'Olá {name}')
+  assert.equal(await page.inputValue('#message-locale'), 'es')
+  assert.match(await page.getAttribute('#manual', 'placeholder'), /\+44/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  await page.reload()
+  assert.equal(await page.getAttribute('html', 'lang'), 'fr')
+  assert.match(await page.getAttribute('#token', 'placeholder'), /jeton/i)
+})
+
+test('i18n • localized form hints, guide, library, picker and send', async t => {
+  const { page, sent } = await setup(t, false, {}, 'en-US')
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.click('#docs-link')
+  await page.waitForSelector('#guide-search')
+  assert.equal(await page.textContent('#system-docs h1'), 'System guide')
+  await page.selectOption('#language', 'es')
+  assert.match(await page.textContent('#system-docs h1'), /Guía/)
+  await page.click('#back')
+  await page.waitForSelector('#new-message:enabled')
+  const hints = {
+    token: 'pasteYourToken', 'contact-filter': 'nameOrNumber', filter: 'searchByName',
+    'channel-filter': 'searchChannels', 'search-target': 'nameOrNumber', 'library-search': 'nameOrContent',
+    'picker-search': 'search', 'guide-search': 'searchGuide', 'target-search': 'nameOrPhoneNumber',
+    message: 'writeYourMessage', 'emoji-search': 'searchEmoji', 'history-search': 'messageNameOrNumber'
+  }
+  for (const locale of ['de', 'nl', 'it', 'fr', 'pt-BR', 'pt-PT', 'es', 'en']) {
+    await page.selectOption('#language', locale)
+    const actual = await page.evaluate(hints => {
+      const ui = window.catalogs[document.documentElement.lang].ui
+      return Object.entries(hints).filter(([id, key]) => document.getElementById(id).placeholder !== ui[key])
+    }, hints)
+    assert.deepEqual(actual, [], locale)
+    await checkWidth(page)
+  }
+  await page.click('[href="/placeholders"]')
+  await page.waitForSelector('#automatic-list li')
+  await page.fill('#library-search', '{firstname}')
+  assert.deepEqual(await page.locator('#automatic-list strong').allTextContents(), ['{firstname}'])
+  await page.click('#library-create')
+  assert.equal(await page.getAttribute('#entry-name', 'placeholder'), 'company')
+  await page.click('#entry-cancel')
+  await page.click('#settings-back')
+  await page.click('#new-message')
+  await page.fill('#target-search', 'João')
+  await page.click('#target-options [role=option]')
+  assert.equal(await page.getAttribute('#target-search', 'placeholder'), 'Add recipient')
+  await page.click('#insert-placeholder')
+  await page.fill('#picker-search', 'firstname')
+  await page.click('#picker-list button')
+  assert.equal(await page.inputValue('#message'), '{firstname}')
+  await page.click('#save-template')
+  assert.equal(await page.getAttribute('#entry-name', 'placeholder'), 'Payment reminder')
+  await page.click('#entry-cancel')
+  await page.fill('#message', '{missing}')
+  await page.waitForSelector('#preview-error:text("Unknown placeholders: {missing}")')
+  await page.fill('#message', '{greeting}, {firstname}!')
+  await page.selectOption('#message-locale', 'es')
+  await page.waitForSelector('#preview-content:text("Buen")')
+  const preview = await page.textContent('#preview-content')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.equal(sent[0].message, preview)
+  assert.match(preview, /, João!$/)
+  assert.deepEqual(errors, [])
+})
+
+test('i18n • unsupported browser, local emoji search and long translations on mobile', async t => {
+  const { page } = await setup(t, true, {}, 'ja-JP')
+  assert.equal(await page.getAttribute('html', 'lang'), 'pt-PT')
+  await page.setViewportSize({ width: 320, height: 640 })
+  for (const locale of ['de', 'nl', 'fr', 'es', 'it', 'pt-BR', 'en']) {
+    await page.selectOption('#language', locale)
+    await checkWidth(page)
+    await page.click('#new-message')
+    await checkWidth(page)
+    await page.click('#cancel')
+  }
+  await page.selectOption('#language', 'de')
+  await page.click('#new-message')
+  await page.click('#emoji-toggle')
+  await page.waitForSelector('#emoji-tabs [title="Tiere und Natur"]')
+  await page.fill('#emoji-search', 'Hund')
+  await page.waitForSelector('#emoji-list button:text("🐶")')
+})
+
+test('i18n • change language with multiple recipients selected in the editor', async t => {
+  const { page } = await setup(t)
+  await page.click('#new-message')
+  for (const name of ['Ana', 'João']) {
+    await page.fill('#target-search', name)
+    await page.click('#target-options [role=option]')
+  }
+  await page.waitForSelector('#target-summary:text("2 destinos únicos")')
+  await page.selectOption('#composer #language', 'en')
+  assert.equal(await page.textContent('#target-summary'), '2 unique destinations')
+  await page.click('#cancel')
+  await page.waitForSelector('nav #language')
+  assert.equal(await page.inputValue('nav #language'), 'en')
 })

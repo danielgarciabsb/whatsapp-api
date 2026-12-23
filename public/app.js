@@ -1,3 +1,4 @@
+i18n.init()
 const $ = selector => document.querySelector(selector)
 const phoneLibrary = () => globalThis.libphonenumber
 let phoneCountry = 'US'
@@ -57,7 +58,7 @@ function systemPhoneLocale() {
 function applyPhoneLocale() {
   const locale = systemPhoneLocale()
   phoneCountry = locale.country
-  $('#manual').placeholder = 'Ex.: ' + locale.example
+  $('#manual').placeholder = tr('examplePrefix') + locale.example
 }
 let token = ''
 let timer
@@ -80,8 +81,8 @@ let pickerRevision = 0
 let targetOptions = []
 let targetActive = -1
 const symbols = { person: 'person', number: 'handset', group: 'team', channel: 'broadcast' }
-const targetModeLabels = { number: 'Número não guardado', person: 'Contacto', group: 'Grupo', channel: 'Canal' }
-const targetGroupLabels = { person: 'Contactos', group: 'Grupos', channel: 'Canais' }
+const targetModeLabels = () => ({ number: tr('unsavedNumber'), person: tr('contact'), group: tr('group'), channel: tr('channel') })
+const targetGroupLabels = () => ({ person: tr('contacts'), group: tr('groups'), channel: tr('channels') })
 const messageLimit = 4096
 const localInput = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
@@ -114,23 +115,23 @@ async function recoverAttempt() {
   const current = session
   let key
   try { key = sessionStorage.getItem(pendingSlot()) } catch {
-    showError($('#recovery'), new Error('Ative o armazenamento do separador para proteger os envios.'))
+    showError($('#recovery'), new Error(tr('enableTabStorageToProtectOutgoingMessages')))
     return
   }
   if (!key) return
-  let text = 'Resultado incerto. Verifique a conversa e o histórico antes de enviar novamente.'
+  let text = tr('uncertainResultCheckTheConversationAndHistory')
   try {
     const result = await (await request('/api/messages/receipt', 'GET', undefined, key)).json()
     if (current !== session || key !== sessionStorage.getItem(pendingSlot())) return
     checkingReceipt = result.status === 'pending'
     if (result.status === 'accepted') {
-      text = result.messageId ? 'Mensagem já submetida · ID ' + result.messageId
-        : 'Envio já aceite · ID ' + result.sendId + '. Consulte o histórico.'
+      text = result.messageId ? tr('alreadySubmitted') + result.messageId
+        : tr('alreadyAccepted') + result.sendId + tr('checkHistory')
     } else if (result.status === 'pending') {
-      text = 'O envio anterior ainda está em curso. Aguarde o resultado.'
+      text = tr('thePreviousSendIsStillInProgress')
     } else if (result.status === 'not_submitted') {
       clearAttempt()
-      text = 'O envio anterior não foi submetido.'
+      text = tr('thePreviousMessageWasNeverSubmitted')
     }
   } catch {
     if (current !== session || key !== sessionStorage.getItem(pendingSlot())) return
@@ -146,13 +147,13 @@ async function request(path, method = 'GET', payload, lookupKey) {
   const scoped = path.startsWith('/api/') && !['/api/status', '/api/qrcode', '/api/queue'].includes(path)
   const signal = scoped ? session.signal : null
   const wait = remaining(scope)
-  if (wait) throw Object.assign(new Error('Aguarde ' + Math.ceil(wait / 1000) + ' s.'), { status: 429 })
+  if (wait) throw Object.assign(new Error(tr('wait') + i18n.number(Math.ceil(wait / 1000)) + tr('seconds')), { status: 429 })
   const headers = { Authorization: 'Bearer ' + token }
   if (scoped && sessionId) headers['X-WhatsApp-Session'] = sessionId
   if (lookupKey) headers['Idempotency-Key'] = lookupKey
   if (payload) headers['Content-Type'] = 'application/json'
   if (scope === 'send') {
-    if (!sessionId || draftSession !== sessionId) throw new Error('Reveja a sessão antes de enviar.')
+    if (!sessionId || draftSession !== sessionId) throw new Error(tr('checkTheSessionBeforeSending'))
     const content = JSON.stringify([sessionId, path, payload])
     const previous = sessionStorage.getItem(pendingSlot())
     if (previous && previous === submission?.key && submission.content === content && submission.unknown) {
@@ -162,10 +163,10 @@ async function request(path, method = 'GET', payload, lookupKey) {
       const result = await recoverAttempt()
       signal.throwIfAborted()
       if (sessionStorage.getItem(pendingSlot())) {
-        const confirmed = await askConfirmation('Iniciar outro envio?',
-          result + ' Uma nova tentativa pode duplicar a mensagem.', 'Iniciar novo envio', true)
+        const confirmed = await askConfirmation(tr('startAnotherSend'),
+          result + tr('anotherAttemptMayDuplicateTheMessage'), tr('startNewSend'), true)
         signal.throwIfAborted()
-        if (!confirmed || !online || !$('#composer').open) throw new Error('Novo envio cancelado.')
+        if (!confirmed || !online || !$('#composer').open) throw new Error(tr('newSendCanceled'))
       }
       submission = null
     }
@@ -184,16 +185,16 @@ async function request(path, method = 'GET', payload, lookupKey) {
   if (!response.ok) {
     if (response.headers.get('X-Session-Changed')) {
       changeSession(null)
-      throw new Error('A sessão mudou. Reveja os destinatários.')
+      throw new Error(tr('theSessionChangedCheckTheRecipients'))
     }
     if (response.status === 401 && $('#login').hidden && !$('#composer')?.open) location.replace('/')
     const body = await response.json().catch(() => ({}))
     signal?.throwIfAborted()
-    const error = new Error(body.error || 'Não foi possível concluir o pedido.')
+    const error = new Error(i18n.error(body) || tr('couldNotCompleteTheRequest'))
     const seconds = Number(response.headers.get('Retry-After'))
     if (seconds > 0) {
       cooldown.set(scope, Date.now() + seconds * 1000)
-      error.message += ' Aguarde ' + seconds + ' s.'
+      error.message += ' ' + tr('wait') + i18n.number(seconds) + tr('seconds')
       if (scope === 'send') setTimeout(() => { if ($('#composer')?.open) updateComposer() }, seconds * 1000 + 10)
     }
     if (scope === 'send' && body.submission === 'unknown' && path === '/api/messages/send') submission.unknown = true
@@ -213,7 +214,7 @@ async function request(path, method = 'GET', payload, lookupKey) {
 function showError(element, error) {
   element.hidden = false
   element.textContent = error instanceof TypeError || error.name === 'TimeoutError'
-    ? 'Não foi possível contactar o servidor.' : error.message
+    ? tr('couldNotReachTheServer') : error.message
 }
 
 // O fundo e as margens internas do modal recebem eventos no próprio dialog.
@@ -242,12 +243,16 @@ function showNotice(error) {
   $('#notice').showModal()
 }
 
-function askConfirmation(title, description, action, requiresConnection = false, details = null) {
+function askConfirmation(title, description, action, requiresConnection = false, details = null, confirmFirst = false) {
   const dialog = $('#confirmation')
   $('#confirmation-title').textContent = title
   $('#confirmation-description').textContent = description
   $('#confirmation-details').replaceChildren(...(details ? [details] : []))
-  dialog.querySelector('[value=confirm]').textContent = action
+  const confirm = dialog.querySelector('[value=confirm]')
+  const cancel = dialog.querySelector('.plain')
+  confirm.textContent = action
+  if (confirmFirst) cancel.before(confirm)
+  else cancel.after(confirm)
   dialog.toggleAttribute('data-requires-connection', requiresConnection)
   dialog.returnValue = 'cancel'
   dialog.showModal()
@@ -262,27 +267,27 @@ function askConfirmation(title, description, action, requiresConnection = false,
 function loginView() {
   const docs = location.pathname === '/docs'
   const settings = location.pathname === '/settings'
-  $('#access h1').textContent = docs ? 'Documentação' : settings ? 'Configurações' : 'Aceder ao painel'
+  $('#access h1').textContent = docs ? tr('documentation') : settings ? tr('settings') : tr('accessTheDashboard')
   $('#intro').textContent = docs
-    ? 'Introduza o token da API para consultar o guia do sistema e o Swagger.'
-    : settings ? 'Introduza o token da API para gerir a conta WhatsApp.'
-    : 'Introduza o token da API para gerir a ligação ao WhatsApp e enviar mensagens.'
-  $('.primary span').textContent = docs ? 'Abrir documentação' : settings ? 'Abrir configurações' : 'Entrar no painel'
+    ? tr('enterTheApiTokenToViewThe')
+    : settings ? tr('enterTheApiTokenToManageYour')
+    : tr('enterTheApiTokenToManageYourLabel')
+  $('.primary span').textContent = docs ? tr('openDocumentation') : settings ? tr('openSettings') : tr('signIn')
 }
 
 $('#reveal').onclick = () => {
   const show = $('#token').type === 'password'
   $('#token').type = show ? 'text' : 'password'
   $('#reveal').setAttribute('aria-pressed', String(show))
-  $('#reveal').setAttribute('aria-label', show ? 'Ocultar token' : 'Mostrar token')
+  $('#reveal').setAttribute('aria-label', show ? tr('hideToken') : tr('showToken'))
 }
 $('#exit').onclick = () => location.replace('/')
 $('#access').onsubmit = async event => {
   event.preventDefault()
-  if (!$('#token').value.trim()) return showNotice(new Error('Introduza o token da API.'))
+  if (!$('#token').value.trim()) return showNotice(new Error(tr('enterTheApiToken')))
   const submit = $('#access .primary')
   submit.disabled = true
-  submit.querySelector('span').textContent = 'A validar token…'
+  submit.querySelector('span').textContent = tr('validatingToken')
   token = $('#token').value.trim()
   try {
     $('#panel').innerHTML = await (await request('/panel')).text()
@@ -297,7 +302,7 @@ $('#access').onsubmit = async event => {
     showNotice(error)
   } finally {
     submit.disabled = false
-    submit.querySelector('span').textContent = 'Entrar no painel'
+    submit.querySelector('span').textContent = tr('signIn')
   }
 }
 
@@ -327,10 +332,11 @@ async function render() {
   const settings = location.pathname === '/settings'
   $('#settings').hidden = docs || settings
   $('#settings-back').hidden = !settings && !libraryTitle()
+  $('#history-settings').hidden = !settings
   $('#account').hidden = !settings
   $('#dashboard').hidden = settings || !!libraryTitle()
-  $('#panel h1').textContent = settings ? 'Configurações' : 'Painel de ligação'
-  document.title = compose ? 'Nova mensagem • WhatsApp API' : docs ? 'Documentação • WhatsApp API' : settings ? 'Configurações • WhatsApp API' : 'WhatsApp API'
+  $('#panel h1').textContent = settings ? tr('settings') : tr('connectionDashboard')
+  document.title = compose ? tr('newMessageWhatsappApi') : docs ? tr('documentationWhatsappApi') : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
   for (const dialog of document.querySelectorAll('#panel dialog[open]')) {
     if (!(compose && dialog.id === 'composer')) dialog.close('cancel')
   }
@@ -380,9 +386,12 @@ function initTabs(tabs, onSelect) {
       onSelect(tab)
     }
     tab.onkeydown = event => {
+      const previous = tab.previousElementSibling || tabs.lastElementChild
+      const next = tab.nextElementSibling || tabs.firstElementChild
+      const rtl = document.documentElement.dir === 'rtl'
       const target = {
-        ArrowLeft: tab.previousElementSibling || tabs.lastElementChild,
-        ArrowRight: tab.nextElementSibling || tabs.firstElementChild,
+        ArrowLeft: rtl ? next : previous,
+        ArrowRight: rtl ? previous : next,
         Home: tabs.firstElementChild, End: tabs.lastElementChild
       }[event.key]
       if (!target) return
@@ -394,6 +403,17 @@ function initTabs(tabs, onSelect) {
 }
 
 let guideLoading = false
+let guideTranslations
+const originalGuide = new Map()
+function translateGuide(panel) {
+  const language = guideTranslations[i18n.locale]
+  for (const node of panel.querySelectorAll('[data-guide]')) {
+    if (!originalGuide.has(node)) originalGuide.set(node, [...node.childNodes])
+    const translation = language?.[node.dataset.guide]
+    if (translation && i18n.locale !== 'pt-PT') node.textContent = translation
+    else node.replaceChildren(...originalGuide.get(node))
+  }
+}
 let swaggerLoading = false
 
 initTabs($('#docs .tabs'), tab => {
@@ -410,25 +430,27 @@ async function loadGuide() {
   const panel = $('#system-docs')
   if (guideLoading || $('#guide-search')) return
   guideLoading = true
-  panel.textContent = 'A carregar o guia…'
+  panel.textContent = tr('loadingGuide')
   try {
+    guideTranslations = await (await request('/docs/translations')).json()
     panel.innerHTML = await (await request('/docs/guide')).text()
+    i18n.bind(panel)
+    translateGuide(panel)
     const search = $('#guide-search')
     const status = $('#guide-status')
-    const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-    const topics = [...panel.querySelectorAll('details')].map(topic => ({
-      topic, text: normalize(topic.textContent)
-    }))
+    const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(i18n.locale)
+    const topics = [...panel.querySelectorAll('details')]
     search.oninput = () => {
       const query = normalize(search.value.trim())
       let matches = 0
-      for (const { topic, text } of topics) {
+      for (const topic of topics) {
+        const text = normalize(topic.textContent)
         topic.hidden = !text.includes(query)
-        topic.open = query ? !topic.hidden : topic === topics[0].topic
+        topic.open = query ? !topic.hidden : topic === topics[0]
         if (!topic.hidden) matches++
       }
       status.hidden = !query
-      status.textContent = matches ? 'Tópicos encontrados: ' + matches : 'Nenhum tópico encontrado. Experimente outra pesquisa.'
+      status.textContent = matches ? tr('topicsFound') + i18n.number(matches) : tr('noTopicsFoundTryAnotherSearch')
       $('.guide-topics').hidden = !matches
     }
   } catch (error) {
@@ -451,7 +473,7 @@ async function loadSwagger() {
         const script = document.createElement('script')
         script.src = '/swagger.js'
         script.onload = resolve
-        script.onerror = () => reject(new Error('Não foi possível carregar o Swagger.'))
+        script.onerror = () => reject(new Error(tr('couldNotLoadSwagger')))
         document.head.append(script)
       })
     }
@@ -475,11 +497,14 @@ async function loadSwagger() {
 }
 
 function initPanel() {
+  i18n.options($('#message-locale'))
+  i18n.bind($('#panel'))
   applyPhoneLocale()
   initChannels()
   initHistory()
   initSchedules()
   initEditor()
+  void localizeEmojis()
   initLibrary()
   initTargetPicker()
   $('#batch-clear').onclick = clearSelection
@@ -503,6 +528,7 @@ function initPanel() {
   }
   $('#compose-back').onclick = () => { if (!sending) closeComposer() }
   $('#composer').onclose = () => {
+    if (!$('#composer').open) $('#theme-toggle').before($('.language-control'))
     $('#composer .send-success')?.remove()
     if (online && !sending && !templateDraft && draftSession === sessionId) void recoverAttempt()
   }
@@ -522,7 +548,7 @@ function initPanel() {
       const chars = Array.from(event.target.value)
       if (chars.length > messageLimit && !hasPlaceholders(event.target.value)) {
         event.target.value = chars.slice(0, messageLimit).join('')
-        showError($('#send-error'), new Error('O texto foi limitado a 4096 caracteres. Reveja a mensagem antes de enviar.'))
+        showError($('#send-error'), new Error(tr('theTextWasLimitedTo4096Characters')))
       }
     }
     updateComposer()
@@ -535,10 +561,11 @@ function initPanel() {
     navigate('/settings')
   }
   $('#settings-back').onclick = () => navigate('/')
+  $('#clear-history').onclick = clearHistory
   $('#logout').onclick = async () => {
     const current = session
-    const confirmed = await askConfirmation('Desconectar esta conta?',
-      'A sessão local será apagada. Para voltar a ligar, será necessário ler um novo QR Code.', 'Desconectar')
+    const confirmed = await askConfirmation(tr('disconnectThisAccount'),
+      tr('theLocalSessionWillBeDeletedScan'), tr('disconnect'))
     if (!confirmed || current !== session || $('#account').hidden || $('#logout').hidden) return
     clearTimeout(timer)
     ++generation
@@ -548,7 +575,7 @@ function initPanel() {
       const result = await (await request('/api/logout', 'POST')).json()
       if (location.pathname === '/settings') history.replaceState(null, '', '/')
       if (!result.remoteLogoutRequested) {
-        showNotice(new Error('Sessão removida localmente. Verifique os dispositivos associados no telemóvel.'))
+        showNotice(new Error(tr('localSessionRemovedCheckLinkedDevicesOn')))
       }
     } catch (error) {
       showNotice(error)
@@ -626,11 +653,11 @@ function syncFavorite(button) {
   const key = button.dataset.key
   const active = favorites.has(key)
   button.setAttribute('aria-pressed', String(active))
-  button.title = active ? 'Remover dos favoritos' : 'Adicionar aos favoritos'
+  button.title = active ? tr('removeFromFavorites') : tr('addToFavorites')
   button.disabled = !favoritesReady || savingFavorites.has(key)
 }
 
-const favoriteNames = new Intl.Collator('pt', { sensitivity: 'base' })
+let favoriteNames = new Intl.Collator(i18n.locale, { sensitivity: 'base' })
 
 function favoritesFirst(items, type) {
   const preferred = []
@@ -640,7 +667,10 @@ function favoritesFirst(items, type) {
     if (favorites.has(key)) preferred.push(item)
     else others.push(item)
   }
-  preferred.sort((a, b) => favoriteNames.compare(a.name, b.name))
+  const byName = (a, b) => favoriteNames.compare(a.name, b.name)
+  preferred.sort(byName)
+  // The API already orders people and groups in Portuguese. Channels stay in update order.
+  if (i18n.locale !== 'pt-PT' && (type === 'person' || type === 'group')) others.sort(byName)
   return { ordered: preferred.concat(others), count: preferred.length }
 }
 
@@ -668,7 +698,7 @@ async function loadFavorites() {
   } catch (error) {
     if (current !== favorites) return
     showError(errorBox, error)
-    const retry = element('button', 'Voltar a carregar favoritos', 'plain')
+    const retry = element('button', tr('reloadFavorites'), 'plain')
     retry.onclick = loadFavorites
     errorBox.append(retry)
   }
@@ -708,7 +738,7 @@ function addSelection(info, mode, id, name, disabled = false) {
   box.checked = selection.has(id)
   box.disabled = disabled && !box.checked
   box.dataset.disabled = String(disabled)
-  box.setAttribute('aria-label', 'Selecionar ' + name + ' · ' + id)
+  box.setAttribute('aria-label', tr('select') + name + ' · ' + id)
   box.onchange = () => {
     if (box.checked) selection.set(id, { mode, name })
     else selection.delete(id)
@@ -719,7 +749,7 @@ function addSelection(info, mode, id, name, disabled = false) {
   const star = element('button', '', 'favorite')
   star.type = 'button'
   star.dataset.key = favoriteKey(mode, id)
-  star.setAttribute('aria-label', 'Favorito · ' + name)
+  star.setAttribute('aria-label', tr('favorite') + name)
   star.append(iconFor('star'))
   star.onclick = () => toggleFavorite(mode, id)
   syncFavorite(star)
@@ -729,11 +759,11 @@ function addSelection(info, mode, id, name, disabled = false) {
 function renderSelection() {
   ++selectionVersion
   $('#selection-bar').hidden = !selection.size
-  $('#batch-count').textContent = 'Selecionados (' + selection.size + ')'
+  $('#batch-count').textContent = tr('selected') + i18n.number(selection.size) + ')'
   $('#batch-list').replaceChildren()
   for (const [id, item] of selection) {
-    const chip = element('button', historyModes[item.mode] + ' · ' + item.name + ' ×', 'plain')
-    chip.setAttribute('aria-label', 'Remover ' + item.name + ' da seleção')
+    const chip = element('button', historyModes()[item.mode] + ' · ' + item.name + ' ×', 'plain')
+    chip.setAttribute('aria-label', tr('removeSelection', { name: item.name }))
     chip.onclick = () => {
       selection.delete(id)
       for (const box of document.querySelectorAll('.select-target:checked')) {
@@ -782,7 +812,7 @@ async function reviewSelection() {
 }
 
 function normalizeTargetSearch(value) {
-  return String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+  return String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(i18n.locale).trim()
 }
 
 function availableTargets() {
@@ -793,11 +823,11 @@ function availableTargets() {
     })),
     ...groups.map(group => ({
       mode: 'group', id: group.id, name: group.name,
-      detail: group.canSend ? '' : 'Sem permissão', disabled: !group.canSend
+      detail: group.canSend ? '' : tr('noPermission'), disabled: !group.canSend
     })),
     ...channels.map(channel => ({
       mode: 'channel', id: channel.id, name: channel.name,
-      detail: channel.total + ' destinatários', disabled: false
+      detail: i18n.plural('recipient', channel.total), disabled: false
     }))
   ]
 }
@@ -875,15 +905,15 @@ function renderTargetOptions() {
   options.replaceChildren()
   const { ordered, count } = favoritesFirst(targetOptions)
   targetOptions = ordered
-  const heading = element('div', '⭐ Favoritos', 'target-group')
+  const heading = element('div', '⭐ ' + tr('favorites'), 'target-group')
   heading.setAttribute('role', 'presentation')
   options.append(heading)
-  if (favoritesReady && !favorites.size) options.append(element('div', 'Ainda sem favoritos', 'target-empty'))
+  if (favoritesReady && !favorites.size) options.append(element('div', tr('noFavoritesYet'), 'target-empty'))
   let lastMode = ''
   for (const [index, item] of targetOptions.entries()) {
     const preferredItem = index < count
     if (!preferredItem && (item.typed || item.mode !== lastMode)) {
-      const heading = element('div', item.typed ? 'Usar número' : targetGroupLabels[item.mode], 'target-group')
+      const heading = element('div', item.typed ? tr('useNumber') : targetGroupLabels()[item.mode], 'target-group')
       heading.setAttribute('role', 'presentation')
       options.append(heading)
       lastMode = item.typed ? null : item.mode
@@ -897,7 +927,7 @@ function renderTargetOptions() {
     const name = element('span', item.name, 'target-name')
     if (preferredItem) {
       name.prepend(iconFor(symbols[item.mode]))
-      option.setAttribute('aria-label', targetModeLabels[item.mode] + ' · ' + item.name + ' ' + item.detail)
+      option.setAttribute('aria-label', targetModeLabels()[item.mode] + ' · ' + item.name + ' ' + item.detail)
     }
     option.append(name)
     if (item.detail) option.append(element('span', item.detail, 'target-detail'))
@@ -908,8 +938,8 @@ function renderTargetOptions() {
   }
   if (!targetOptions.length) {
     const empty = contacts.length || groups.length || channels.length
-      ? 'Nenhum contacto, grupo ou canal encontrado.'
-      : online ? 'Sem contactos, grupos ou canais disponíveis.' : 'Aguarde a ligação ao WhatsApp.'
+      ? tr('noMatchingContactGroupOrChannel')
+      : online ? tr('noContactsGroupsOrChannelsAvailable') : tr('waitForTheWhatsappConnection')
     options.append(element('div', empty, 'target-empty'))
   }
   options.hidden = false
@@ -933,7 +963,7 @@ function resetTargetPicker() {
   pickerRevision++
   pickedTargets.clear()
   $('#picked-targets').replaceChildren()
-  $('#target-search').placeholder = 'Nome ou número de telefone'
+  $('#target-search').placeholder = tr('nameOrPhoneNumber')
   $('#target-summary').textContent = ''
   $('#target-search').value = ''
   $('#target-clear').hidden = true
@@ -948,14 +978,15 @@ function renderPickedTargets() {
     const person = item.mode === 'person'
     const kind = person && !names.has(item.id) ? 'number' : item.mode
     const name = person ? names.get(item.id) ?? '+' + item.id : item.name
-    const detail = person ? (kind === 'person' ? '+' + item.id : '') : item.detail
-    const label = targetModeLabels[kind] + ' · ' + name
+    const detail = person ? (kind === 'person' ? '+' + item.id : '')
+      : item.channel ? i18n.plural('recipient', item.channel.total) : item.detail
+    const label = targetModeLabels()[kind] + ' · ' + name
     const chip = document.createElement('button')
     chip.type = 'button'
     const icon = iconFor(symbols[kind])
     chip.disabled = sending
     chip.title = label
-    chip.setAttribute('aria-label', 'Remover ' + label + (detail ? ' ' + detail : ''))
+    chip.setAttribute('aria-label', tr('remove') + label + (detail ? ' ' + detail : ''))
     chip.append(icon, element('span', name))
     if (detail) chip.append(element('small', detail))
     chip.append($('#composer-close svg').cloneNode(true))
@@ -977,7 +1008,7 @@ async function syncPickedTargets() {
   selectedPhone = single?.mode === 'person' ? single.id : null
   $('#target-search').value = ''
   $('#target-clear').hidden = pickedTargets.size < 2
-  $('#target-search').placeholder = pickedTargets.size ? 'Adicionar destinatário' : 'Nome ou número de telefone'
+  $('#target-search').placeholder = pickedTargets.size ? tr('addRecipient') : tr('nameOrPhoneNumber')
   closeTargetOptions()
   $('#send-error').hidden = true
   if ($('#recovery').hidden) $('#receipt').textContent = ''
@@ -987,7 +1018,7 @@ async function syncPickedTargets() {
   list.scrollTop = list.scrollHeight
   const summary = $('#target-summary')
   const multiple = pickedTargets.size > 1
-  summary.textContent = multiple ? 'A verificar destinatários…' : ''
+  summary.textContent = multiple ? tr('checkingRecipients') : ''
   updateComposer()
   if (!multiple) return
   const payload = batchPayload(pickedTargets)
@@ -996,10 +1027,10 @@ async function syncPickedTargets() {
     if (revision !== pickerRevision) return
     batchDraft = { ...payload, targets: preview.recipients, version: preview.version }
     const total = preview.recipients.length
-    summary.textContent = total === 1 ? '1 destino único' : total + ' destinos únicos'
+    summary.textContent = i18n.plural('destination', total)
   } catch (error) {
     if (revision !== pickerRevision) return
-    summary.textContent = error.message + ' Reveja a seleção.'
+    summary.textContent = error.message + tr('reviewTheSelection')
   }
   updateComposer()
 }
@@ -1077,7 +1108,7 @@ function closeComposer() {
 function openComposer(group, person, channel, batch, template = null) {
   if (!online || sending || (group && !group.canSend)) return
   if (!sessionId || (channel && !channel.version) || (batch && !batch.version)) {
-    return showNotice(new Error('Atualize os destinatários antes de enviar.'))
+    return showNotice(new Error(tr('refreshRecipientsBeforeSending')))
   }
   $('#session-notice').hidden = true
   ++composerVersion
@@ -1089,12 +1120,13 @@ function openComposer(group, person, channel, batch, template = null) {
   batchDraft = batch
   $('#batch-targets').hidden = !batch
   const recipient = group || person || channel || batch
-  $('#message-title').textContent = recipient ? 'Enviar mensagem' : 'Nova mensagem'
+  $('#message-title').textContent = recipient ? tr('sendMessage') : tr('newMessage')
   $('#recipient').hidden = !recipient
-  $('#recipient strong').textContent = batch ? 'Seleção múltipla' : recipient?.name ?? ''
-  $('#recipient code').textContent = batch ? batch.total + ' destinos únicos' : channel ? channel.total + ' destinatários' : groupId ?? selectedPhone ?? ''
+  $('#recipient strong').textContent = batch ? tr('multipleSelection') : recipient?.name ?? ''
+  $('#recipient code').textContent = batch ? i18n.plural('destination', batch.total) : channel ? i18n.plural('recipient', channel.total) : groupId ?? selectedPhone ?? ''
   $('#individual').hidden = !!recipient || !!template
   $('#message-form').reset()
+  $('#message-locale').value = ''
   templateDraft = template
   $('#template-field').hidden = !template
   $('#template-name').value = template?.name ?? ''
@@ -1102,7 +1134,7 @@ function openComposer(group, person, channel, batch, template = null) {
   $('#preview-to').replaceChildren()
   $('#choose-template').hidden = $('#save-template').hidden = !!template
   $('#schedule-label').hidden = $('#schedule').hidden = !!template
-  if (template) $('#message-title').textContent = template.id ? 'Editar mensagem predefinida' : 'Criar mensagem predefinida'
+  if (template) $('#message-title').textContent = template.id ? tr('editMessageTemplate') : tr('createMessageTemplate')
   resetTargetPicker()
   closeEmojiPicker()
   $('#emoji-search').value = ''
@@ -1114,6 +1146,8 @@ function openComposer(group, person, channel, batch, template = null) {
   $('#send-error').hidden = true
   setComposerFullpage(location.pathname === '/compose')
   updateComposer()
+  // A modal makes the header inert. Keep the same language control reachable.
+  $('.composer-tools').prepend($('.language-control'))
   $('#composer').showModal()
   if (!template) void recoverAttempt()
   $(template ? '#template-name' : recipient ? '#message' : '#target-search').focus()
@@ -1122,21 +1156,22 @@ function openComposer(group, person, channel, batch, template = null) {
 function updateComposer() {
   const field = $('#message')
   const length = Array.from(field.value).length
-  $('#counter').textContent = length + ' / ' + messageLimit
+  $('#message-locale').disabled = sending
+  $('#counter').textContent = i18n.number(length) + ' / ' + i18n.number(messageLimit)
   const allowed = !groupId || groups.some(group => group.id === groupId && group.canSend)
   const schedule = $('#schedule').value
   const scheduleInvalid = !!schedule && new Date(schedule).getTime() <= Date.now()
   const typed = typedRecipient()
   const hasRecipient = !!(groupId || selectedPhone || targetChannel || batchDraft || typed)
   const pendingSearch = pickedTargets.size && $('#target-search').value.trim()
-  const reason = !online || draftSession !== sessionId ? 'Aguarde a ligação ao WhatsApp para enviar.'
+  const reason = !online || draftSession !== sessionId ? tr('waitForWhatsappToConnectBeforeSending')
     : templateDraft ? ''
-    : remaining('send') ? 'Aguarde o fim do intervalo de envio.'
-    : typed === '' ? 'Introduza um número válido ou escolha um destinatário.'
-    : typed && pickedTargets.has(typed) ? 'Este número já está selecionado. Limpe a pesquisa para continuar.'
-    : pendingSearch ? 'Escolha o destinatário ou limpe a pesquisa para continuar.'
-    : scheduleInvalid ? 'A data de agendamento tem de ser no futuro.'
-    : !allowed ? 'Grupo indisponível ou sem permissão de envio.' : ''
+    : remaining('send') ? tr('waitForTheSendingIntervalToEnd')
+    : typed === '' ? tr('enterAValidNumberOrChooseA')
+    : typed && pickedTargets.has(typed) ? tr('thisNumberIsAlreadySelectedClearThe')
+    : pendingSearch ? tr('chooseARecipientOrClearTheSearch')
+    : scheduleInvalid ? tr('theScheduledDateMustBeInThe')
+    : !allowed ? tr('groupUnavailableOrPermissionToSendDenied') : ''
   $('#send-unavailable').textContent = reason
   $('#send-unavailable').hidden = !reason || sending || (online && !$('#send-error').hidden)
   field.readOnly = sending || (!templateDraft && !!messageUnlockTimer)
@@ -1152,7 +1187,7 @@ function updateComposer() {
   $('#send').disabled = field.readOnly || (templateDraft ? !$('#template-name').value.trim() : !hasRecipient) || !!reason
     || /[\u0000\p{Cs}]/u.test(field.value) || (length > messageLimit && !hasPlaceholders(field.value))
     || !/[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(field.value)
-  $('#send').textContent = templateDraft ? (sending ? 'A guardar…' : 'Guardar') : sending ? 'A enviar…' : schedule ? 'Agendar' : 'Enviar'
+  $('#send').textContent = templateDraft ? (sending ? tr('saving') : tr('save')) : sending ? tr('sending') : schedule ? tr('schedule') : tr('send')
   for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = field.readOnly
   renderMessagePreview()
 }
@@ -1164,8 +1199,8 @@ const waFormats = [
   { tag: 'em', regex: /_([^\s_](?:[^_\n]*?[^\s_])?)_/g },
   { tag: 'del', regex: /~([^\s~](?:[^~\n]*?[^\s~])?)~/g }
 ]
-const emojiCategories = window.WHATSAPP_EMOJIS ?? []
-const emojiKeywords = new Map(emojiCategories.flatMap(category => category.emojis))
+let emojiCategories = window.WHATSAPP_EMOJIS ?? []
+let emojiKeywords = new Map(emojiCategories.flatMap(category => category.emojis))
 let emojiCategory = emojiCategories[0]?.id ?? ''
 let emojiRecent = []
 try { emojiRecent = JSON.parse(localStorage.getItem('whatsapp.emojis.recent') ?? '[]') } catch { emojiRecent = [] }
@@ -1184,7 +1219,7 @@ function applyFormat(kind) {
     field.setRangeText(selected, from, end + marker.length, 'end')
     field.setSelectionRange(from, from + selected.length)
   } else {
-    const content = selected || 'texto'
+    const content = selected || tr('sampleText')
     field.setRangeText(marker + content + marker, start, end, 'end')
     field.setSelectionRange(start + marker.length, start + marker.length + content.length)
   }
@@ -1226,14 +1261,32 @@ function appendWhatsAppFormat(parent, text) {
   if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)))
 }
 
-const normalizeEmojiText = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const normalizeEmojiText = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(i18n.locale)
+
+async function localizeEmojis() {
+  const locale = i18n.locale
+  const labels = ['smileysAndEmotions', 'peopleAndBody', 'animalsAndNature', 'foodAndDrink',
+    'activitiesAndLeisure', 'travelAndPlaces', 'objects', 'symbols', 'flags']
+  const keywords = locale === 'pt-PT' ? {} : await fetch('/emoji/' + locale + '.json')
+    .then(response => response.json()).catch(() => ({}))
+  if (locale !== i18n.locale) return
+  emojiCategories = window.WHATSAPP_EMOJIS.map((group, index) => ({
+    ...group, name: tr(labels[index]),
+    emojis: group.emojis.map(([emoji, original]) => [emoji, keywords[emoji] ?? original])
+  }))
+  emojiKeywords = new Map(emojiCategories.flatMap(group => group.emojis))
+  if ($('#composer').open) {
+    renderEmojiTabs()
+    renderEmojiList($('#emoji-search').value)
+  }
+}
 
 function getEmojiGroups() {
   const groups = [...emojiCategories]
   if (emojiRecent.length) {
     groups.unshift({
       id: 'recent',
-      name: 'Usados recentemente',
+      name: tr('recentlyUsed'),
       icon: '🕒',
       emojis: emojiRecent.map(emoji => [emoji, emojiKeywords.get(emoji) ?? emoji])
     })
@@ -1285,7 +1338,7 @@ function renderEmojiList(query = '') {
     button.type = 'button'
     button.textContent = emoji
     button.title = keywords
-    button.setAttribute('aria-label', 'Inserir ' + keywords.split(' ').slice(0, 8).join(' '))
+    button.setAttribute('aria-label', tr('insert') + keywords.split(' ').slice(0, 8).join(' '))
     button.onclick = () => {
       insertMessageText(emoji)
       rememberEmoji(emoji)
@@ -1407,7 +1460,7 @@ async function sendMessage(event) {
   updateComposer()
   if ($('#send').disabled || !$('#composer').open) return
   if (templateDraft) return saveTemplate()
-  const options = { resolvePlaceholders: true, timeZone: browserZone() }
+  const options = { locale: messageLocale(), resolvePlaceholders: true, timeZone: browserZone() }
   const current = session
   sending = true
   $('#composer .send-success')?.remove()
@@ -1420,7 +1473,7 @@ async function sendMessage(event) {
     submission = null
     $('#schedule').value = ''
     $('#message').value = ''
-    $('#receipt').textContent = 'Mensagem agendada para ' + new Date(scheduledAt).toLocaleString('pt') + ' · ID ' + sendId
+    $('#receipt').textContent = tr('messageScheduledFor') + new Date(scheduledAt).toLocaleString(i18n.locale) + ' · ID ' + sendId
   }
   try {
     if (batchDraft) {
@@ -1430,7 +1483,7 @@ async function sendMessage(event) {
         recipients, channelIds, version, message: $('#message').value, scheduledAt, ...options
       })
       const result = await response.json()
-      if (!result?.sendId) throw new Error('Envio sem confirmação.')
+      if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
       if (current === session) clearAttempt()
       if (current === session && batchDraft === draft && online) {
         if (!pickedTargets.size) {
@@ -1441,7 +1494,7 @@ async function sendMessage(event) {
         else {
           $('#message').value = ''
           closeComposer()
-          showReports({ batch: true, name: 'Seleção múltipla' }, result.sendId, { notifyOnSuccess: true })
+          showReports({ batch: true, name: tr('multipleSelection') }, result.sendId, { notifyOnSuccess: true })
         }
       }
       return
@@ -1449,7 +1502,7 @@ async function sendMessage(event) {
     if (targetChannel) {
       const channel = targetChannel
       const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value, version: channel.version, scheduledAt, ...options })
-      if (!result?.sendId) throw new Error('Envio sem confirmação.')
+      if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
       if (current === session) clearAttempt()
       if (current === session && targetChannel === channel && online) {
         if (scheduledAt) scheduled(result.sendId)
@@ -1467,7 +1520,7 @@ async function sendMessage(event) {
       const response = await request('/api/messages/async', 'POST', { to, message, scheduledAt, ...options })
       const result = await response.json().catch(() => null)
       if (current !== session) return
-      if (response.status !== 202 || !result?.sendId) throw new Error('Envio sem confirmação.')
+      if (response.status !== 202 || !result?.sendId) throw new Error(tr('sendUnconfirmed'))
       clearAttempt()
       scheduled(result.sendId)
       return
@@ -1475,10 +1528,10 @@ async function sendMessage(event) {
     const response = await request('/api/messages/send', 'POST', { to, message, ...options })
     const result = await response.json().catch(() => null)
     if (current !== session) return
-    if (response.status !== 202 || !result?.id) throw new Error('Envio sem confirmação.')
+    if (response.status !== 202 || !result?.id) throw new Error(tr('sendUnconfirmed'))
     clearAttempt()
     submission = null
-    $('#receipt').textContent = 'Mensagem submetida · ID ' + result.id
+    $('#receipt').textContent = tr('messageSubmittedId') + result.id
     showSendSuccess($('#composer'))
   } catch (error) {
     if (current !== session) return
@@ -1490,9 +1543,9 @@ async function sendMessage(event) {
     }
     showError($('#send-error'), error)
     if (error.safe && [502, 503, 504].includes(error.status)) {
-      $('#send-error').textContent += ' A mensagem não foi submetida. Pode tentar novamente.'
+      $('#send-error').textContent += tr('theMessageWasNeverSubmittedYouCan')
     } else if (!error.status || [502, 503, 504].includes(error.status)) {
-      $('#send-error').textContent += ' Consulte o histórico e confirme a conversa antes de iniciar outro envio.'
+      $('#send-error').textContent += tr('checkHistoryAndTheConversationBeforeStarting')
     }
   } finally {
     if (current === session) {
@@ -1503,35 +1556,53 @@ async function sendMessage(event) {
   }
 }
 
-const labels = {
-  connected: 'Conectado', disconnected: 'Desconectado',
-  reconnecting: 'A reconectar…', connecting: 'A ligar…'
-}
+const labels = () => ({
+  connected: tr('connected'), disconnected: tr('disconnected'),
+  reconnecting: tr('reconnecting'), connecting: tr('connecting')
+})
 
+let lastQueue
 function renderQueue(queue) {
+  lastQueue = queue
   const bar = $('#queue')
   if (!queue) {
-    bar.textContent = 'Fila indisponível'
+    bar.textContent = tr('queueUnavailable')
     return
   }
-  const states = { paused: 'Em pausa', processing: 'A processar', idle: 'Disponível' }
+  const states = { paused: tr('paused'), processing: tr('processing'), idle: tr('available') }
   const title = document.createElement('strong')
-  title.textContent = 'Fila de envio'
+  title.textContent = tr('sendingQueue')
   const state = document.createElement('span')
   state.className = 'badge'
   state.textContent = states[queue.state]
-  const counts = queue.pending + ' / ' + queue.capacity + ' pendentes · ' + queue.active + ' ativos'
+  const counts = tr('queueCounts', queue)
   const content = document.createDocumentFragment()
   content.append(title, ' ', state, ' ', counts)
   if (queue.blocked || queue.circuit === 'open') {
     const warning = document.createElement('b')
     warning.textContent = [
-      queue.blocked && queue.blocked + ' operações bloqueadas',
-      queue.circuit === 'open' && 'WhatsApp temporariamente indisponível'
+      queue.blocked && i18n.number(queue.blocked) + tr('blockedOperations'),
+      queue.circuit === 'open' && tr('whatsappTemporarilyUnavailable')
     ].filter(Boolean).join(' · ')
     content.append(' ', warning)
   }
   if (bar.textContent !== content.textContent) bar.replaceChildren(content)
+}
+
+let lastState
+function renderConnection(state) {
+  lastState = state
+  $('#status').textContent = labels()[state.status]
+  $('#status').classList.toggle('connected', state.status === 'connected')
+  const canDisconnect = state.paired || (state.status === 'disconnected' && !state.qrAvailable)
+  $('#pairing').hidden = canDisconnect
+  $('#logout').hidden = !canDisconnect
+  $('#account h2').textContent = state.paired ? tr('linkedAccount')
+    : canDisconnect ? tr('connectionInterrupted') : tr('noLinkedAccount')
+  $('#account p').textContent = state.paired
+    ? tr('disconnectTheCurrentDeviceToSwitchAccounts')
+    : canDisconnect ? tr('disconnectToStartANewConnection')
+    : tr('returnToTheDashboardToLinkWhatsapp')
 }
 
 async function poll(current) {
@@ -1539,19 +1610,19 @@ async function poll(current) {
     const state = await (await request('/api/status')).json()
     if (generation !== current) return
     changeSession(state.sessionId ?? null)
-    if (state.status === 'connected' && !sessionId) throw new Error('Sessão indisponível.')
-    $('#status').textContent = labels[state.status]
-    $('#status').classList.toggle('connected', state.status === 'connected')
-    const canDisconnect = state.paired || (state.status === 'disconnected' && !state.qrAvailable)
-    $('#pairing').hidden = canDisconnect
-    $('#logout').hidden = !canDisconnect
-    $('#account h2').textContent = state.paired ? 'Conta associada'
-      : canDisconnect ? 'Ligação interrompida' : 'Sem conta associada'
-    $('#account p').textContent = state.paired
-      ? 'Para mudar de conta, desconecte o dispositivo atual.'
-      : canDisconnect ? 'Desconecte para iniciar uma nova ligação.'
-      : 'Volte ao painel para associar o WhatsApp através do QR Code.'
-    if (!$('#account').hidden) return
+    if (state.status === 'connected' && !sessionId) throw new Error(tr('sessionUnavailable'))
+    renderConnection(state)
+    if (!$('#account').hidden) {
+      const button = $('#clear-history')
+      if (state.status !== 'connected') button.disabled = true
+      else if (!button.hidden) {
+        const version = clearHistoryVersion
+        const { canClear } = await request('/api/history/availability')
+          .then(response => response.json()).catch(() => ({ canClear: false }))
+        if (generation === current && version === clearHistoryVersion) button.disabled = !canClear
+      }
+      return
+    }
     if (state.status === 'connected') {
       if (!sending && (!online || checkingReceipt)) void recoverAttempt()
       if (!online) {
@@ -1592,9 +1663,11 @@ async function poll(current) {
       $('#queue').textContent = error.message
       return
     }
-    $('#queue').textContent = 'Fila indisponível'
+    lastState = null
+    lastQueue = null
+    $('#queue').textContent = tr('queueUnavailable')
     $('#status').classList.remove('connected')
-    $('#status').textContent = 'Servidor indisponível'
+    $('#status').textContent = tr('serverUnavailable')
     $('#qr').hidden = true
     $('#waiting').hidden = false
     clearRecipients(true)
@@ -1621,6 +1694,7 @@ function changeSession(id) {
   closeComposer()
   $('#confirmation').close('cancel')
   $('#message-form').reset()
+  $('#message-locale').value = ''
   resetTargetPicker()
   $('#save-channel').disabled = false
   for (const selector of ['#recipient strong', '#recipient code', '#receipt', '#send-error',
@@ -1629,6 +1703,8 @@ function changeSession(id) {
 }
 
 function clearRecipients(temporary = false) {
+  $('#clear-history').disabled = true
+  $('#clear-history-result').close()
   online = false
   favorites = new Set()
   favoritesReady = false
@@ -1654,7 +1730,7 @@ async function loadContacts() {
   const requestId = ++contactRequest
   nextRefresh = Infinity
   $('#contact-reload').disabled = true
-  if (!contacts.length) $('#contact-empty').textContent = 'A consultar contactos…'
+  if (!contacts.length) $('#contact-empty').textContent = tr('loadingContacts')
   try {
     const result = await (await request('/api/contacts')).json()
     if (requestId !== contactRequest) return
@@ -1676,16 +1752,16 @@ async function loadContacts() {
 
 function renderContacts() {
   renderChoices()
-  const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(i18n.locale)
   const query = normalize($('#contact-filter').value.trim())
   const digits = query.replace(/[+ ()-]/g, '')
   const { ordered: matches } = favoritesFirst(contacts.filter(person => normalize(person.name).includes(query)
     || (digits && person.phone.includes(digits))), 'person')
-  $('#contact-count').textContent = online ? '(' + matches.length + ')' : ''
+  $('#contact-count').textContent = online ? '(' + i18n.number(matches.length) + ')' : ''
   $('#contact-empty').hidden = matches.length > 0
-  $('#contact-empty').textContent = !online ? 'Associe o WhatsApp para consultar os contactos.'
-    : contacts.length ? 'Nenhum contacto encontrado.'
-    : 'Ainda não há contactos sincronizados com número. Use Nova mensagem para enviar pelo número.'
+  $('#contact-empty').textContent = !online ? tr('linkWhatsappToSeeContacts')
+    : contacts.length ? tr('noContactsFound')
+    : tr('noContactsWithPhoneNumbersHaveSynced')
   const list = document.createDocumentFragment()
   for (const person of matches) {
     const row = $('#contact').content.cloneNode(true)
@@ -1693,7 +1769,7 @@ function renderContacts() {
     row.querySelector('strong').textContent = person.name
     row.querySelector('code').textContent = '+' + person.phone
     const send = row.querySelector('.primary')
-    send.setAttribute('aria-label', 'Enviar mensagem para ' + person.name)
+    send.setAttribute('aria-label', tr('sendMessageTo') + person.name)
     send.title = send.getAttribute('aria-label')
     send.onclick = () => openComposer(null, person)
     list.append(row)
@@ -1707,7 +1783,7 @@ async function loadGroups(current) {
   const previous = session
   $('#reload').disabled = true
   $('#empty').hidden = false
-  $('#empty').textContent = 'A consultar grupos…'
+  $('#empty').textContent = tr('loadingGroups')
   try {
     const result = await (await request('/api/groups')).json()
     if (!online || generation !== current || previous !== session) return
@@ -1724,11 +1800,11 @@ async function loadGroups(current) {
 function renderGroups() {
   renderChoices()
   if ($('#composer').open) updateComposer()
-  const query = $('#filter').value.toLocaleLowerCase('pt').trim()
-  const { ordered: matches } = favoritesFirst(groups.filter(group => group.name.toLocaleLowerCase('pt').includes(query)), 'group')
-  $('#count').textContent = online ? '(' + matches.length + ')' : ''
+  const query = $('#filter').value.toLocaleLowerCase(i18n.locale).trim()
+  const { ordered: matches } = favoritesFirst(groups.filter(group => group.name.toLocaleLowerCase(i18n.locale).includes(query)), 'group')
+  $('#count').textContent = online ? '(' + i18n.number(matches.length) + ')' : ''
   $('#empty').hidden = matches.length > 0
-  $('#empty').textContent = online ? 'Nenhum grupo encontrado.' : 'Associe o WhatsApp para consultar os grupos.'
+  $('#empty').textContent = online ? tr('noGroupsFound') : tr('linkWhatsappToSeeGroups')
   $('#groups').replaceChildren()
   for (const group of matches) {
     const row = $('#group').content.cloneNode(true)
@@ -1736,7 +1812,7 @@ function renderGroups() {
     row.querySelector('strong').textContent = group.name
     row.querySelector('code').textContent = group.id
     const send = row.querySelector('.primary')
-    if (!group.canSend) send.textContent = 'Sem permissão'
+    if (!group.canSend) send.textContent = tr('noPermission')
     send.disabled = !online || !group.canSend
     send.onclick = () => openComposer(group)
     const button = row.querySelector('.plain')
@@ -1744,11 +1820,11 @@ function renderGroups() {
       const label = button.querySelector('span')
       try {
         await navigator.clipboard.writeText(group.id)
-        label.textContent = 'Copiado!'
+        label.textContent = tr('copied')
       } catch {
-        label.textContent = 'Copie manualmente'
+        label.textContent = tr('copyManually')
       }
-      setTimeout(() => { label.textContent = 'Copiar ID' }, 2000)
+      setTimeout(() => { label.textContent = tr('copyId') }, 2000)
     }
     $('#groups').append(row)
   }
@@ -1813,7 +1889,7 @@ function initChannels() {
     const name = $('#channel-name').value.trim()
     if ($('#manual').value.trim() && !addPhone()) return
     if (!name || !chosen.size) {
-      return showError($('#edit-error'), new Error('Indique um nome e pelo menos um destinatário.'))
+      return showError($('#edit-error'), new Error(tr('enterANameAndAtLeastOne')))
     }
     $('#save-channel').disabled = true
     try {
@@ -1862,16 +1938,16 @@ function element(tag, text, className = '') {
 }
 
 function renderChannels() {
-  const query = $('#channel-filter').value.trim().toLowerCase()
-  const { ordered: matches } = favoritesFirst(channels.filter(channel => channel.name.toLowerCase().includes(query) || channel.id.includes(query)), 'channel')
+  const query = $('#channel-filter').value.trim().toLocaleLowerCase(i18n.locale)
+  const { ordered: matches } = favoritesFirst(channels.filter(channel => channel.name.toLocaleLowerCase(i18n.locale).includes(query) || channel.id.includes(query)), 'channel')
   $('#channel-info').hidden = !!matches.length
-  $('#channel-info').textContent = !online ? 'Associe o WhatsApp para consultar os canais.'
-    : channels.length ? 'Nenhum canal encontrado.' : 'Crie um canal para reunir pessoas e grupos.'
+  $('#channel-info').textContent = !online ? tr('linkWhatsappToSeeChannels')
+    : channels.length ? tr('noChannelsFound') : tr('createAChannelToBringPeopleAnd')
   $('#channels').replaceChildren()
   for (const channel of matches) {
     const row = element('li', '', 'row')
     const info = element('div', '')
-    info.append(element('strong', channel.name), element('code', channel.id), element('small', channel.total + ' destinatários'))
+    info.append(element('strong', channel.name), element('code', channel.id), element('small', i18n.plural('recipient', channel.total)))
     addSelection(info, 'channel', channel.id, channel.name)
     const actions = element('div', '', 'group-actions')
     function action(label, run, style = 'plain') {
@@ -1891,23 +1967,23 @@ function renderChannels() {
       }
       actions.append(button)
     }
-    action('Copiar ID', async button => {
+    action(tr('copyId'), async button => {
       try {
         await navigator.clipboard.writeText(channel.id)
-        button.textContent = 'Copiado!'
+        button.textContent = tr('copied')
       } catch {
-        button.textContent = 'Copie manualmente'
+        button.textContent = tr('copyManually')
       }
-      setTimeout(() => { button.textContent = 'Copiar ID' }, 2000)
+      setTimeout(() => { button.textContent = tr('copyId') }, 2000)
     })
-    action('Editar', async () => {
+    action(tr('edit'), async () => {
       const data = await channelRequest('/' + channel.id)
       if (row.isConnected) editChannel(data)
     })
-    action('Histórico', () => showReports(channel))
-    action('Excluir', async () => {
-      const confirmed = await askConfirmation('Excluir canal?',
-        'O canal “' + channel.name + '” e todo o histórico de envios serão apagados. Esta ação é irreversível.', 'Excluir canal', true)
+    action(tr('history'), () => showReports(channel))
+    action(tr('delete'), async () => {
+      const confirmed = await askConfirmation(tr('deleteChannel'),
+        tr('channelDelete', { name: channel.name }), tr('deleteChannelLabel'), true)
       if (!confirmed || !online || !row.isConnected) return
       const current = favorites
       await channelRequest('/' + channel.id + '?revision=' + encodeURIComponent(channel.revision), 'DELETE')
@@ -1915,7 +1991,7 @@ function renderChannels() {
       favorites.delete(favoriteKey('channel', channel.id))
       if (online) await loadChannels()
     })
-    action('Enviar mensagem', () => openComposer(null, null, channel), 'primary')
+    action(tr('sendMessage'), () => openComposer(null, null, channel), 'primary')
     row.append(info, actions)
     $('#channels').append(row)
   }
@@ -1927,7 +2003,7 @@ function editChannel(channel) {
   editing = channel
   chosen = new Set(channel?.recipients)
   $('#channel-form').reset()
-  $('#editor-title').textContent = channel ? 'Editar canal' : 'Criar canal'
+  $('#editor-title').textContent = channel ? tr('editChannel') : tr('createChannel')
   $('#channel-name').value = channel?.name ?? ''
   $('#edit-error').hidden = true
   $('#editor').showModal()
@@ -1938,7 +2014,7 @@ function editChannel(channel) {
 function addPhone() {
   const phone = normalizePhone($('#manual').value)
   if (!/^[1-9][0-9]{7,14}$/.test(phone)) {
-    showError($('#edit-error'), new Error('Número internacional inválido.'))
+    showError($('#edit-error'), new Error(tr('invalidInternationalNumber')))
     return false
   }
   chosen.add(phone)
@@ -1948,15 +2024,15 @@ function addPhone() {
   return true
 }
 
-const recipientOrder = new Intl.Collator('pt-PT', { sensitivity: 'base', numeric: true })
+let recipientOrder = new Intl.Collator(i18n.locale, { sensitivity: 'base', numeric: true })
 
 function renderChoices() {
   if (!$('#editor').open) return
   const options = new Map(contacts.map(person => [person.phone, person.name]))
   for (const group of groups) options.set(group.id, group.name)
   const blocked = new Set(groups.filter(group => !group.canSend).map(group => group.id))
-  const query = $('#search-target').value.toLowerCase().trim()
-  $('#selection').textContent = 'Selecionados (' + chosen.size + ')'
+  const query = $('#search-target').value.toLocaleLowerCase(i18n.locale).trim()
+  $('#selection').textContent = tr('selected') + i18n.number(chosen.size) + ')'
   $('#chosen').replaceChildren()
   $('#choices').replaceChildren()
   const recipients = [...new Set([...chosen, ...options.keys()])]
@@ -1969,8 +2045,8 @@ function renderChoices() {
     const selected = chosen.has(to)
     const name = options.get(to)
     const text = (name ? name + ' · ' : '') + to
-    if (!selected && !text.toLowerCase().includes(query)) continue
-    const label = element('label', text + (blocked.has(to) ? ' · Sem permissão' : ''))
+    if (!selected && !text.toLocaleLowerCase(i18n.locale).includes(query)) continue
+    const label = element('label', text + (blocked.has(to) ? tr('noPermissionSuffix') : ''))
     const checkbox = document.createElement('input')
     checkbox.type = 'checkbox'
     checkbox.checked = selected
@@ -1981,24 +2057,24 @@ function renderChoices() {
       renderChoices()
     }
     label.prepend(checkbox)
-    if (to.endsWith('@g.us')) label.append(element('span', 'Grupo', 'recipient-type'))
+    if (to.endsWith('@g.us')) label.append(element('span', tr('group'), 'recipient-type'))
     $(selected ? '#chosen' : '#choices').append(label)
   }
 }
 
-const sendLabels = {
-  pending: 'Pendente', running: 'Em curso', completed: 'Concluído', completed_with_errors: 'Concluído com falhas',
-  interrupted: 'Interrompido · confirme os resultados antes de repetir', failed: 'Falhou', sent: 'Submetida'
-}
+const sendLabels = () => ({
+  pending: tr('pendingLabel'), running: tr('inProgress'), completed: tr('completed'), completed_with_errors: tr('completedWithErrors'),
+  interrupted: tr('interruptedCheckResultsBeforeRetrying'), failed: tr('failed'), sent: tr('submitted')
+})
 
-const historyModes = { person: 'Pessoa', group: 'Grupo', channel: 'Canal', batch: 'Seleção múltipla' }
+const historyModes = () => ({ person: tr('person'), group: tr('group'), channel: tr('channel'), batch: tr('multipleSelection') })
 
 function historyStatus(send) {
-  if (!send.scheduledAt) return sendLabels[send.status]
-  const when = new Date(send.scheduledAt).toLocaleString('pt')
-  if (!send.finishedAt) return 'Agendada · ' + when
-  if (send.status === 'failed' || send.status === 'interrupted') return sendLabels[send.status] + ' · Agendada para ' + when
-  return sendLabels[send.status] + ' · Enviada por agendamento · ' + when
+  if (!send.scheduledAt) return sendLabels()[send.status]
+  const when = new Date(send.scheduledAt).toLocaleString(i18n.locale)
+  if (!send.finishedAt) return tr('scheduledPrefix') + when
+  if (send.status === 'failed' || send.status === 'interrupted') return sendLabels()[send.status] + tr('scheduledFor') + when
+  return sendLabels()[send.status] + tr('sentAsScheduled') + when
 }
 let historyVersion = 0
 let historyOffset = 0
@@ -2010,10 +2086,10 @@ function initHistory() {
     $('#history-recipients-info').textContent = ''
     delete $('#history-recipients').dataset.sendId
   }
-  for (const [status, label] of Object.entries(sendLabels)) {
+  for (const [status, label] of Object.entries(sendLabels())) {
     $('#history-status').add(new Option(label, status))
   }
-  $('#history-status').add(new Option('Agendada', 'scheduled'))
+  $('#history-status').add(new Option(tr('scheduled'), 'scheduled'))
   $('#history-search').oninput = () => {
     stopHistory()
     historyTimer = setTimeout(() => loadHistory(), 300)
@@ -2036,7 +2112,7 @@ function resetHistory() {
   $('#history-items').replaceChildren()
   $('#history-pages').hidden = true
   $('#history-info').hidden = false
-  $('#history-info').textContent = 'Associe o WhatsApp para consultar o histórico.'
+  $('#history-info').textContent = tr('linkWhatsappToViewHistory')
 }
 
 let scheduleVersion = 0
@@ -2050,7 +2126,7 @@ function resetSchedules() {
   $('#schedule-count').textContent = ''
   $('#schedule-items').replaceChildren()
   $('#schedule-info').hidden = false
-  $('#schedule-info').textContent = 'Associe o WhatsApp para consultar os agendamentos.'
+  $('#schedule-info').textContent = tr('linkWhatsappToSeeScheduledMessages')
 }
 
 async function loadSchedules() {
@@ -2061,9 +2137,9 @@ async function loadSchedules() {
   try {
     const { items, hasMore } = await (await request('/api/history?status=scheduled')).json()
     if (version !== scheduleVersion) return
-    $('#schedule-count').textContent = items.length ? '(' + items.length + (hasMore ? '+' : '') + ')' : ''
+    $('#schedule-count').textContent = items.length ? '(' + i18n.number(items.length) + (hasMore ? '+' : '') + ')' : ''
     info.hidden = !!items.length
-    info.textContent = 'Sem agendamentos. Use a opção “Agendar para” ao criar uma mensagem para agendar um envio.'
+    info.textContent = tr('noScheduledMessagesUseScheduleForWhen')
     list.replaceChildren(...items.map(scheduleRow))
   } catch (error) {
     if (version !== scheduleVersion) return
@@ -2077,38 +2153,68 @@ function scheduleRow(send) {
   const info = element('div', '')
   const batch = send.mode === 'batch'
   const multiple = send.mode === 'channel' || batch
-  const label = batch ? historyModes.batch : historyModes[send.mode] + ' · ' + (send.name || send.target)
+  const label = batch ? historyModes().batch : historyModes()[send.mode] + ' · ' + (send.name || send.target)
   info.append(element('strong', label))
   if (send.name && !multiple) info.append(element('code', send.target))
-  const total = multiple ? ' · ' + send.total + ' destinatários' : ''
-  info.append(element('small', 'Agendada · ' + new Date(send.scheduledAt).toLocaleString('pt') + total))
+  const total = multiple ? ' · ' + i18n.plural('recipient', send.total) : ''
+  info.append(element('small', tr('scheduledPrefix') + new Date(send.scheduledAt).toLocaleString(i18n.locale) + total))
   if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
-    info.append(element('small', 'Texto original'))
+    info.append(element('small', tr('originalText')))
   }
-  info.append(element('span', send.submittedMessage ?? send.message ?? 'Texto indisponível para este envio antigo.', 'report-message'))
+  info.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
   if (send.submittedMessage && send.submittedMessage !== send.message) {
     const original = element('details', '')
-    original.append(element('summary', 'Texto original'), element('span', send.message, 'report-message'))
+    original.append(element('summary', tr('originalText')), element('span', send.message, 'report-message'))
     info.append(original)
   }
   const actions = element('div', '', 'group-actions')
-  const remove = element('button', 'Cancelar', 'outline')
+  const remove = element('button', tr('cancel'), 'outline')
   remove.onclick = () => deleteHistory(send, label)
   actions.append(remove)
   row.append(info, actions)
   return row
 }
 
+let clearHistoryVersion = 0
+
+async function clearHistory() {
+  const current = session
+  const button = $('#clear-history')
+  const status = $('#clear-history-status')
+  const active = () => current === session && !$('#history-settings').hidden && !button.disabled
+  if (!await askConfirmation(tr('deleteAllHistory'),
+    tr('allFinishedSendsAndTheirResultsWill'),
+    tr('continue'), true) || !active()) return
+  if (!await askConfirmation(tr('confirmPermanentDeletion'),
+    tr('deletedLocalHistoryCannotBeRecovered'),
+    tr('deletePermanently'), true, null, true) || !active()) return
+  ++clearHistoryVersion
+  button.hidden = true
+  try {
+    const { deleted } = await (await request('/api/history', 'DELETE')).json()
+    if (!active()) return
+    button.disabled = true
+    $('#clear-history-title').textContent = deleted ? tr('historyDeletedSuccessfully') : tr('noRecordsToDelete')
+    status.textContent = deleted === 0 ? tr('thisAccountHasNoFinishedSendsIn')
+      : i18n.plural('deleted', deleted)
+    $('#clear-history-result').showModal()
+  } catch (error) {
+    if (active()) showNotice(error)
+  } finally {
+    button.hidden = false
+  }
+}
+
 async function deleteHistory(send, label) {
   const current = session
   const scheduled = !!send.scheduledAt && !send.finishedAt
   const description = scheduled
-    ? label + ' · ' + new Date(send.scheduledAt).toLocaleString('pt') + '. A mensagem não será enviada e o registo será removido do histórico.'
-    : label + ' · ' + new Date(send.createdAt).toLocaleString('pt') +
+    ? label + ' · ' + new Date(send.scheduledAt).toLocaleString(i18n.locale) + tr('theMessageWillBeCanceledAndRemoved')
+    : label + ' · ' + new Date(send.createdAt).toLocaleString(i18n.locale) +
       (send.message ? ' · “' + Array.from(send.message).slice(0, 100).join('') + '”' : '') +
-      '. O registo e os resultados serão removidos do histórico local. As mensagens no WhatsApp serão mantidas.'
-  const confirmed = await askConfirmation(scheduled ? 'Cancelar agendamento?' : 'Excluir este envio?',
-    description, scheduled ? 'Cancelar agendamento' : 'Excluir histórico de envio', true,
+      tr('theRecordAndResultsWillBeDeleted')
+  const confirmed = await askConfirmation(scheduled ? tr('cancelScheduledMessage') : tr('deleteThisSend'),
+    description, scheduled ? tr('cancelScheduledMessageLabel') : tr('deleteSendHistory'), true,
     scheduled ? null : historyTargets(send, historyNames()))
   if (!confirmed || !online || session !== current) return false
   try {
@@ -2139,7 +2245,7 @@ function destinationLabel(result, names) {
 }
 
 function messageIdLine(id) {
-  const line = element('small', 'ID da mensagem ', 'message-id')
+  const line = element('small', tr('messageId'), 'message-id')
   line.append(element('code', id))
   return line
 }
@@ -2156,16 +2262,16 @@ function historyTargets(send, names, { includeChannel = false, showMessageIds = 
   const targets = element('div', '', 'history-targets')
   const sources = includeChannel && send.mode === 'channel' ? [{ id: send.target, name: send.name }] : send.sources
   for (const source of sources ?? []) {
-    targets.append(historyLabel('span', 'channel', 'Canal · ' + (source.name || source.id), 'history-source'))
+    targets.append(historyLabel('span', 'channel', tr('channelPrefix') + (source.name || source.id), 'history-source'))
   }
   for (const result of send.destinations ?? send.results) {
     const mode = result.recipient.endsWith('@g.us') ? 'group' : 'person'
-    const prefix = mode === 'group' ? 'Grupo · ' : ''
-    const status = result.status === 'sent' ? '' : ' · ' + sendLabels[result.status]
+    const prefix = mode === 'group' ? tr('groupPrefix') : ''
+    const status = result.status === 'sent' ? '' : ' · ' + sendLabels()[result.status]
     const failed = ['failed', 'interrupted'].includes(result.status)
     const target = historyLabel('span', mode, prefix + destinationLabel(result, names) + status, failed ? 'history-error' : '')
     if (showMessageIds && result.messageId) target.append(messageIdLine(result.messageId))
-    if (result.error) target.append(element('small', result.error, 'history-error'))
+    if (result.error) target.append(element('small', i18n.error(result), 'history-error'))
     targets.append(target)
   }
   return targets
@@ -2174,7 +2280,7 @@ function historyTargets(send, names, { includeChannel = false, showMessageIds = 
 function showHistoryRecipients(send) {
   const dialog = $('#history-recipients')
   dialog.dataset.sendId = send.sendId
-  $('#history-recipients-info').textContent = send.total + ' destinos únicos · ' + new Date(send.createdAt).toLocaleString('pt')
+  $('#history-recipients-info').textContent = i18n.plural('destination', send.total) + ' · ' + new Date(send.createdAt).toLocaleString(i18n.locale)
   $('#history-recipients-list').replaceChildren(historyTargets(send, historyNames(), { includeChannel: true }))
   if (!dialog.open) {
     dialog.showModal()
@@ -2188,11 +2294,11 @@ function historyRow(send, names) {
   const batch = send.mode === 'batch'
   const multiple = send.mode === 'channel' || batch
   const scheduled = !!send.scheduledAt && !send.finishedAt
-  const label = batch ? historyModes.batch : historyModes[send.mode] + ' · ' +
+  const label = batch ? historyModes().batch : historyModes()[send.mode] + ' · ' +
     (multiple ? send.name || send.target : destinationLabel(send.destinations[0], names))
   info.append(historyLabel('strong', send.mode, label))
   if (send.total > 3) {
-    const button = element('button', 'Destinatários (' + send.total + ')', 'history-recipients-button')
+    const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
     button.setAttribute('aria-haspopup', 'dialog')
     button.setAttribute('aria-controls', 'history-recipients')
     button.onclick = () => showHistoryRecipients(send)
@@ -2201,27 +2307,27 @@ function historyRow(send, names) {
     info.append(historyTargets(send, names, { showMessageIds: false }))
   }
   const statusText = historyStatus(send)
-  info.append(element('small', new Date(send.createdAt).toLocaleString('pt') + ' · ' + statusText))
+  info.append(element('small', new Date(send.createdAt).toLocaleString(i18n.locale) + ' · ' + statusText))
   if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
-    info.append(element('small', 'Texto original'))
+    info.append(element('small', tr('originalText')))
   }
-  info.append(element('span', send.submittedMessage ?? send.message ?? 'Texto indisponível para este envio antigo.', 'report-message'))
+  info.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
   if (send.submittedMessage && send.submittedMessage !== send.message) {
     const original = element('details', '')
-    original.append(element('summary', 'Texto original'), element('span', send.message, 'report-message'))
+    original.append(element('summary', tr('originalText')), element('span', send.message, 'report-message'))
     info.append(original)
   }
-  if (send.error) info.append(element('small', send.error, 'history-error'))
-  const sendId = element('small', 'ID do envio ', 'send-id')
+  if (send.error) info.append(element('small', i18n.error(send), 'history-error'))
+  const sendId = element('small', tr('sendId'), 'send-id')
   sendId.append(element('code', send.sendId))
   info.append(sendId)
   const actions = element('div', '', 'group-actions')
-  const details = element('button', 'Resultados', 'plain')
+  const details = element('button', tr('results'), 'plain')
   details.onclick = () => showReports(multiple
     ? { id: send.target, name: send.name, batch }
     : { name: label, direct: send }, send.sendId)
   actions.append(details)
-  const remove = element('button', scheduled ? 'Cancelar' : 'Excluir', 'outline')
+  const remove = element('button', scheduled ? tr('cancel') : tr('delete'), 'outline')
   remove.disabled = !send.finishedAt && !scheduled
   remove.onclick = () => deleteHistory(send, label)
   actions.append(remove)
@@ -2248,7 +2354,7 @@ async function loadHistory(offset = 0) {
     if (!items.length && offset) return loadHistory(0)
     historyOffset = offset
     info.hidden = !!items.length
-    info.textContent = mode || status || q ? 'Nenhum envio corresponde aos filtros.' : 'Ainda não há envios.'
+    info.textContent = mode || status || q ? tr('noMessagesMatchTheseFilters') : tr('noMessagesYet')
     const dialog = $('#history-recipients')
     if (dialog.open) {
       const current = items.find(send => send.sendId === dialog.dataset.sendId)
@@ -2259,7 +2365,7 @@ async function loadHistory(offset = 0) {
     $('#history-pages').hidden = !offset && !hasMore
     $('#history-prev').disabled = !offset
     $('#history-next').disabled = !hasMore
-    $('#history-page').textContent = 'Página ' + (offset / 30 + 1)
+    $('#history-page').textContent = tr('page') + i18n.number(offset / 30 + 1)
     if (items.some(item => !item.finishedAt)) historyTimer = setTimeout(() => loadHistory(offset), 2000)
   } catch (error) {
     if (version !== historyVersion) return
@@ -2285,10 +2391,10 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   const list = $('#results')
   const progress = $('#progress')
   list.replaceChildren()
-  progress.textContent = 'A consultar…'
+  progress.textContent = tr('loading')
   const current = () => dialog.open && version === reportVersion
   function messageText(send) {
-    return element('span', send.message ?? 'Texto indisponível para este envio antigo.', 'report-message')
+    return element('span', send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message')
   }
   async function loadReport() {
     if (channel.direct) {
@@ -2306,9 +2412,9 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
       if (!current()) return
       list.replaceChildren()
       if (!sendId) {
-        progress.textContent = data.length ? 'Histórico de envios' : 'Sem envios.'
+        progress.textContent = data.length ? tr('sendHistory') : tr('noMessages')
         for (const send of data) {
-          const button = element('button', (send.name ?? channel.name) + ' · ' + new Date(send.createdAt).toLocaleString('pt') + ' · ' + historyStatus(send) + ' · ' + send.total, 'plain')
+          const button = element('button', (send.name ?? channel.name) + ' · ' + new Date(send.createdAt).toLocaleString(i18n.locale) + ' · ' + historyStatus(send) + ' · ' + i18n.number(send.total), 'plain')
           button.append(messageText(send))
           button.onclick = () => showReports(channel, send.sendId)
           list.append(button)
@@ -2317,7 +2423,7 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
       }
       $('#report-title').textContent = data.name ?? channel.name
       remove.hidden = !data.finishedAt && !(data.scheduledAt && !data.finishedAt)
-      remove.textContent = data.scheduledAt && !data.finishedAt ? 'Cancelar agendamento' : 'Excluir histórico de envio'
+      remove.textContent = data.scheduledAt && !data.finishedAt ? tr('cancelScheduledMessageLabel') : tr('deleteSendHistory')
       remove.onclick = async () => {
         if (await deleteHistory(data, channel.name) && current()) {
           if (!channel.batch && !channel.direct && $('#history').hidden) await showReports(channel)
@@ -2325,18 +2431,18 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
         }
       }
       const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
-      progress.textContent = historyStatus(data) + ' · ' + done + ' / ' + data.total
+      progress.textContent = historyStatus(data) + ' · ' + i18n.number(done) + ' / ' + i18n.number(data.total)
       if (notifyOnSuccess && data.status === 'completed') showSendSuccess(dialog)
       if (data.results.some(result => result.submittedMessage && result.submittedMessage !== data.message)) {
-        list.append(element('small', 'Texto original'))
+        list.append(element('small', tr('originalText')))
       }
       list.append(messageText(data))
       const names = historyNames()
       for (const result of data.results) {
-        const row = element('div', destinationLabel(result, names) + ' · ' + sendLabels[result.status])
+        const row = element('div', destinationLabel(result, names) + ' · ' + sendLabels()[result.status])
         if (result.submittedMessage && result.submittedMessage !== data.message) row.append(element('span', result.submittedMessage, 'report-message'))
         if (result.messageId) row.append(messageIdLine(result.messageId))
-        if (result.error) row.append(element('small', result.error))
+        if (result.error) row.append(element('small', i18n.error(result)))
         list.append(row)
       }
       const scheduledFuture = data.scheduledAt && new Date(data.scheduledAt) > new Date() && !data.finishedAt
@@ -2354,3 +2460,59 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   await refresh()
 }
 void render()
+
+// Refresh visible data in place. Navigation would reset dialogs, filters and drafts.
+document.addEventListener('localechange', () => {
+  $('#reveal').setAttribute('aria-label', $('#token').type === 'password' ? tr('showToken') : tr('hideToken'))
+  if (!$('#login').hidden) return loginView()
+  favoriteNames = new Intl.Collator(i18n.locale, { sensitivity: 'base' })
+  recipientOrder = new Intl.Collator(i18n.locale, { sensitivity: 'base', numeric: true })
+  applyPhoneLocale()
+  void localizeEmojis()
+  $('#schedule').localize()
+  if (lastState) renderConnection(lastState)
+  if (lastQueue !== undefined) renderQueue(lastQueue)
+  for (const option of $('#history-status').options) {
+    if (option.value) option.textContent = sendLabels()[option.value] ?? tr('scheduled')
+  }
+  if ($('#guide-search')) {
+    translateGuide($('#system-docs'))
+    $('#guide-search').oninput()
+  }
+  const settings = location.pathname === '/settings'
+  $('#panel h1').textContent = settings ? tr('settings') : tr('connectionDashboard')
+  document.title = location.pathname === '/docs' ? tr('documentationWhatsappApi')
+    : location.pathname === '/compose' ? tr('newMessageWhatsappApi') : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
+  if (libraryTitle()) showLibraryPage(true)
+  if ($('#editor').open) $('#editor-title').textContent = tr(editing ? 'editChannel' : 'createChannel')
+  if ($('#library-edit').open) {
+    const saveAs = $('#custom-fields').hidden
+    $('#entry-name').placeholder = tr(saveAs ? 'paymentReminder' : 'company')
+    $('#library-edit-title').textContent = tr($('#library-edit').dataset.title)
+  }
+  if ($('#library-picker').open) void openPicker($('#library-picker').dataset.kind === 'templates', true)
+  if (!$('#dashboard').hidden) {
+    renderSelection()
+    renderContacts()
+    renderGroups()
+    renderChannels()
+    if (!$('#history').hidden) void loadHistory(historyOffset)
+    if (!$('#schedules').hidden) void loadSchedules()
+  }
+  if ($('#composer').open) {
+    if (batchDraft && pickedTargets.size > 1) {
+      $('#target-summary').textContent = i18n.plural('destination', batchDraft.targets.length)
+    } else if (batchDraft) {
+      $('#recipient strong').textContent = tr('multipleSelection')
+      $('#recipient code').textContent = i18n.plural('destination', batchDraft.total)
+    }
+    if (targetChannel) $('#recipient code').textContent = i18n.plural('recipient', targetChannel.total)
+    $('#message-title').textContent = templateDraft
+      ? tr(templateDraft.id ? 'editMessageTemplate' : 'createMessageTemplate')
+      : tr($('#individual').hidden ? 'sendMessage' : 'newMessage')
+    $('#target-search').placeholder = tr(pickedTargets.size ? 'addRecipient' : 'nameOrPhoneNumber')
+    renderPickedTargets()
+    refreshTargetOptions()
+    updateComposer()
+  }
+})

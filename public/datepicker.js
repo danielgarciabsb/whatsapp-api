@@ -4,10 +4,6 @@
 //   min   — string no mesmo formato; os dias anteriores ficam desativados
 // Integra-se com o painel: `$('#schedule').value` e `$('#schedule').min` continuam a funcionar.
 ;(() => {
-  const WEEKDAYS = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D']
-  const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho',
-    'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
-
   const pad = n => String(n).padStart(2, '0')
   const toLocal = d =>
     `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
@@ -25,7 +21,7 @@
     return { hh: t.getHours(), mm: t.getMinutes() }
   }
 
-  const fmt = value => new Date(value).toLocaleString('pt-PT',
+  const fmt = value => new Date(value).toLocaleString(i18n.locale,
     { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
   class SchedulePicker extends HTMLElement {
@@ -72,6 +68,17 @@
       this._error = this.querySelector('.sp-error')
       this._confirm = this.querySelector('.sp-confirm')
       this._wire()
+      this.localize()
+    }
+
+    localize() {
+      const digits = new Intl.NumberFormat(i18n.locale, { minimumIntegerDigits: 2 })
+      for (const option of this.querySelectorAll('option')) option.textContent = digits.format(+option.value)
+      const weekday = new Intl.DateTimeFormat(i18n.locale, { weekday: 'narrow' })
+      this.querySelectorAll('.sp-weekdays span').forEach((el, index) => {
+        el.textContent = weekday.format(new Date(2024, 0, index + 1))
+      })
+      if (this._open) this._buildDays()
       this._refresh()
     }
 
@@ -99,7 +106,7 @@
             <div class="sp-month" aria-live="polite"><span class="sp-month-name"></span><span class="sp-year"></span></div>
             <button type="button" class="sp-nav sp-next" aria-label="Mês seguinte"><svg aria-hidden="true"><use href="#chevron-right"/></svg></button>
           </div>
-          <div class="sp-weekdays">${WEEKDAYS.map(w => `<span>${w}</span>`).join('')}</div>
+          <div class="sp-weekdays">${Array(7).fill('<span></span>').join('')}</div>
           <div class="sp-days" role="grid" aria-label="Calendário"></div>
           <div class="sp-presets" role="group" aria-label="Atalhos de agendamento">
             <button type="button" class="sp-preset" data-preset="0">Hoje</button>
@@ -161,7 +168,7 @@
         this._valueEl.removeAttribute('data-empty')
         this._clear.hidden = false
       } else {
-        this._valueEl.textContent = 'Imediato'
+        this._valueEl.textContent = tr('immediate')
         this._valueEl.setAttribute('data-empty', '')
         this._clear.hidden = true
       }
@@ -247,8 +254,8 @@
       const today = new Date()
       const min = this._min ? new Date(this._min) : null
       const minDay = min ? new Date(min.getFullYear(), min.getMonth(), min.getDate()) : null
-      this._monthName.textContent = MONTHS[m]
-      this._year.textContent = String(y)
+      this._monthName.textContent = first.toLocaleDateString(i18n.locale, { month: 'long' })
+      this._year.textContent = i18n.number(y)
       const frag = document.createDocumentFragment()
       for (let i = 0; i < offset; i++) frag.appendChild(document.createElement('span'))
       for (let d = 1; d <= total; d++) frag.appendChild(this._day(y, m, d, today, minDay))
@@ -263,7 +270,7 @@
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'sp-day'
-      btn.textContent = String(d)
+      btn.textContent = i18n.number(d)
       btn.dataset.y = String(y)
       btn.dataset.m = String(m)
       btn.dataset.d = String(d)
@@ -271,7 +278,7 @@
       btn.disabled = !!(minDay && date < minDay)
       if (sameDay(date, today)) btn.classList.add('today')
       if (this._sel && this._sel.y === y && this._sel.m === m && this._sel.d === d) btn.classList.add('selected')
-      btn.setAttribute('aria-label', date.toLocaleDateString('pt-PT', { day: 'numeric', month: 'long', year: 'numeric' }))
+      btn.setAttribute('aria-label', date.toLocaleDateString(i18n.locale, { day: 'numeric', month: 'long', year: 'numeric' }))
       btn.setAttribute('aria-pressed', btn.classList.contains('selected') ? 'true' : 'false')
       if (!btn.disabled) btn.addEventListener('click', () => this._pickDay(y, m, d))
       return btn
@@ -307,8 +314,8 @@
       if (!btn) return
       let days = null
       switch (e.key) {
-        case 'ArrowLeft': days = -1; break
-        case 'ArrowRight': days = 1; break
+        case 'ArrowLeft': days = document.documentElement.dir === 'rtl' ? 1 : -1; break
+        case 'ArrowRight': days = document.documentElement.dir === 'rtl' ? -1 : 1; break
         case 'ArrowUp': days = -7; break
         case 'ArrowDown': days = 7; break
         case 'PageUp': e.preventDefault(); this._shift(-1); return

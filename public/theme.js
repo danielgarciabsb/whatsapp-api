@@ -14,11 +14,12 @@
     root.dataset.theme = dark ? 'dark' : 'light'
     const button = document.getElementById('theme-toggle')
     if (!button) return
-    button.title = dark ? 'Ativar tema claro' : 'Ativar tema escuro'
+    button.title = dark ? tr('switchToLightMode') : tr('switchToDarkMode')
     button.setAttribute('aria-label', button.title)
   }
 
   applyTheme()
+  document.addEventListener('localechange', applyTheme)
   system.addEventListener('change', applyTheme)
   document.addEventListener('DOMContentLoaded', () => {
     applyTheme()

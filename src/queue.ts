@@ -5,6 +5,7 @@ import { retryBusy, isBusy, transaction } from './storage.ts'
 import type { Settings } from './config.ts'
 import { ApiError, Gateway, isStorageError, timeoutError, unavailable, type Account } from './resilience.ts'
 import { MessageLibrary, type MessageSource } from './library.ts'
+import { fallback } from './i18n.ts'
 import { defaultZone, resolveMessage, type Personalization } from './placeholders.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
@@ -206,9 +207,10 @@ export class SendQueue {
   admit(input: Admission): Receipt | Promise<Result> {
     const { owner, sessionId } = this.wa.account()
     const { body, direct = false, deadline, scheduledAt } = input
-    const { resolvePlaceholders = body.templateId !== undefined, timeZone = defaultZone } = body
-    // Os pedidos literais mantêm o hash de recibos anteriores à migração.
-    const content = resolvePlaceholders ? [...input.content, { resolvePlaceholders, timeZone }] : input.content
+    const { locale = fallback, resolvePlaceholders = body.templateId !== undefined, timeZone = defaultZone } = body
+    // Omitir o idioma predefinido conserva os recibos de integrações anteriores.
+    const options = { resolvePlaceholders, timeZone, locale: locale === fallback ? undefined : locale }
+    const content = resolvePlaceholders ? [...input.content, options] : input.content
     const key = input.key && digest(input.key)
     const config = this.config
     const now = Date.now()
@@ -239,7 +241,7 @@ export class SendQueue {
       const total = recipients.length
       if (total > config.batchSize) throw new ApiError(429, `Máximo de ${config.batchSize} destinos por envio.`, 1)
       const personalization = resolvePlaceholders
-        ? JSON.stringify(this.library.snapshot(message, timeZone, recipients)) : null
+        ? JSON.stringify(this.library.snapshot(message, timeZone, recipients, locale)) : null
       db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)
       const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
       if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))

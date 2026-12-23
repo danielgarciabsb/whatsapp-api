@@ -68,6 +68,8 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/channels/{id}/sends` | 200 | Histórico do mais recente para o mais antigo |
 | GET | `/api/channels/{id}/sends/{sendId}` | 200 | Envio com resultados por destinatário |
 | GET | `/api/history` | 200 | Envios de pessoas, grupos e canais da conta ligada |
+| GET | `/api/history/availability` | 200 | Indica em `canClear` se a conta tem registos que podem ser excluídos |
+| DELETE | `/api/history` | 200 | Excluir todos os registos terminados da conta ligada |
 | DELETE | `/api/history/{sendId}` | 200 | Cancelar um agendamento pendente ou excluir um registo terminado e os seus resultados locais |
 | POST | `/api/logout` | 200 | Resultado do pedido de desconexão remota |
 
@@ -108,9 +110,25 @@ wa_api "$base/api/messages/preview" -H 'Content-Type: application/json' \
 - Indique o nome personalizado sem chavetas. O padrão é `^[a-z][a-z0-9_]*$`. Nomes duplicados e reservados devolvem 409. Enquanto algum modelo utilizar o campo, a API recusa a exclusão ou mudança de nome com 409 e identifica os modelos dependentes. Pode alterar o valor a qualquer momento.
 - O valor aceita texto visível com até 4096 pontos de código, quebras de linha, links, formatação e emojis. O servidor insere-o uma única vez por ocorrência. Por exemplo, um valor contendo `{data}` mantém esse texto literalmente.
 
+### Idioma dos campos automáticos
+
+`GET /api/placeholders?locale=en` devolve os 13 nomes automáticos em inglês, com descrições e exemplos. A pesquisa com `filterAutomatic=true` usa esse catálogo. Os registos personalizados mantêm os nomes e valores originais.
+
+Passe `locale` no corpo de `POST /api/messages/preview`, `/api/messages/send`, `/api/messages/async`, `/api/messages/batch` ou `/api/channels/{id}/send`. Aceitam-se `pt-PT` (predefinição), `pt-BR`, `en`, `es`, `fr`, `de`, `it` e `nl`. Um código não suportado devolve HTTP 400. O idioma determina a apresentação das datas, horas, meses, dias da semana e saudações. O fuso horário é independente.
+
+```json
+{"to":"351912345678","message":"{greeting}, {firstname}!","resolvePlaceholders":true,"locale":"en","timeZone":"Europe/Lisbon"}
+```
+
+O mesmo modelo aceita nomes de vários idiomas. Com `locale` igual a `es`, às 14h, `{greeting}, {primeironome}!` resulta em `Buenas tardes, João!` para João Silva. O texto livre e os nomes dos contactos não são traduzidos. `{{name}}` produz literalmente `{name}`.
+
+Todos os nomes automáticos estão reservados. Se já existia um campo personalizado `name`, esse valor tem prioridade. Para essa conta, o catálogo inglês disponibiliza o campo automático como `nome`. Pode continuar a editar o valor personalizado. Criar outro conflito ou mudar o nome de um campo para um nome reservado devolve HTTP 409.
+
+As respostas de erro mantêm `error` em português e podem incluir `errorKey` e `params` para tradução no cliente. Por exemplo, um campo desconhecido devolve `"errorKey": "unknownPlaceholders"` com `"params": {"detail":"{missing}"}`. O Swagger técnico continua em português.
+
 ### Pré-visualizar e enviar
 
-`POST /api/messages/preview` exige `message` ou `templateId` e aceita `to` e `timeZone`. A resposta inclui o texto preenchido e `length` em pontos de código Unicode. Sem `to`, usa João Silva e 351912345678. Para pré-visualizar um canal ou seleção, use em `to` um dos destinos devolvidos pelo canal ou por `/api/messages/batch/preview`. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
+`POST /api/messages/preview` exige `message` ou `templateId` e aceita `to`, `locale` e `timeZone`. A resposta inclui o texto preenchido e `length` em pontos de código Unicode. Sem `to`, usa João Silva e 351912345678. Para pré-visualizar um canal ou seleção, use em `to` um dos destinos devolvidos pelo canal ou por `/api/messages/batch/preview`. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
 
 Na prévia e em todos os envios, escolha apenas uma fonte, `message` ou `templateId`. Para usar um modelo, envie o seu `id` em `templateId`. Inclua `templateRevision` com a revisão consultada para receber 409 se o modelo tiver mudado. Para editar apenas esta mensagem, envie o texto alterado em `message`. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `true` com `templateId` e `false` com `message`) e `timeZone` (fuso IANA, por omissão `Europe/Lisbon`). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
 
@@ -126,7 +144,7 @@ Na prévia e em todos os envios, escolha apenas uma fonte, `message` ou `templat
 | `{dia}`, `{mes}`, `{mesextenso}`, `{ano}`, `{diasemana}` | 23, 12, dezembro, 2026 e quarta-feira |
 | `{saudacao}` | Bom dia das 05:00 às 11:59, Boa tarde das 12:00 às 18:59 e Boa noite nas restantes horas |
 
-Com preenchimento ativo, escreva `{{nome}}` para enviar `{nome}`. O servidor recusa antes da admissão campos desconhecidos, fusos inválidos, grupos incompatíveis e texto que já exceda o limite. O erro HTTP 400 identifica os campos ou grupos incompatíveis. A fila guarda o texto original, o fuso e os valores personalizados utilizados. Alterações posteriores só afetam novos envios. A data, a hora e a saudação correspondem à submissão de cada destino, mesmo após agendamento ou reinício. Se o nome verificado ou a hora fizerem o texto exceder 4096 pontos de código, esse destino falha e os outros prosseguem.
+Com preenchimento ativo, escreva `{{nome}}` para enviar `{nome}`. O servidor recusa antes da admissão campos desconhecidos, fusos inválidos, grupos incompatíveis e texto que já exceda o limite. O erro HTTP 400 identifica os campos ou grupos incompatíveis. A fila guarda o texto original, o idioma, o fuso e os valores personalizados utilizados. Alterações posteriores só afetam novos envios. A data, a hora e a saudação correspondem à submissão de cada destino, mesmo após agendamento ou reinício. Se o nome verificado ou a hora fizerem o texto exceder 4096 pontos de código, esse destino falha e os outros prosseguem.
 
 ## Envio assíncrono e idempotência
 
@@ -140,7 +158,7 @@ wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
 
 Uma resposta 202 como `{"sendId":"…","status":"pending","total":1}` confirma a admissão persistente. Consulte `GET /api/messages/async/{sendId}` enquanto o estado for `pending` ou `running`. A resposta contém `sendId`, `recipient`, `status`, `messageId`, `error`, `createdAt` e `finishedAt`. Em `sent`, guarde o identificador do WhatsApp. Em `failed` ou `interrupted`, consulte o erro e confirme a conversa.
 
-O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. A ordem das listas, a versão indicada do canal ou da seleção, o preenchimento e o fuso utilizado fazem parte do conteúdo. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
+O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. A ordem das listas, a versão indicada do canal ou da seleção, o preenchimento e, quando ativo, o idioma e o fuso fazem parte do conteúdo. Omitir `locale` equivale a indicar `pt-PT`. Em envios literais o idioma é ignorado. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
 
 Se perder a resposta, consulte o recibo sem criar outra tarefa. Use o mesmo cabeçalho com a chave original e, se disponível, o `X-WhatsApp-Session` da conta que iniciou o pedido.
 
@@ -371,6 +389,8 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 ```bash
 wa_api -G "$base/api/history" --data-urlencode "q=reunião" -d "mode=group" -d "offset=0"
 ```
+
+`DELETE /api/history` exclui definitivamente os registos locais terminados e os respetivos resultados em todas as páginas, independentemente dos filtros. Mantém os canais, as mensagens no WhatsApp, os agendamentos e as submissões em curso. O campo `deleted` indica o número de registos removidos.
 
 Para apagar uma entrada, use `DELETE /api/history/{sendId}` com o identificador do **registo** devolvido pela listagem. O `id` devolvido pelo envio direto é o identificador da mensagem no WhatsApp. A exclusão local devolve `{"deleted":true}`, preserva o canal e não apaga mensagens nas conversas. Para um agendamento ainda pendente, a mesma rota cancela o envio. Envios em curso devolvem HTTP 409. Mesmo depois de um timeout, a exclusão do histórico e dos canais associados continua bloqueada até a submissão externa terminar ou a ligação ser invalidada. Um registo inexistente ou de outra conta devolve 404.
 

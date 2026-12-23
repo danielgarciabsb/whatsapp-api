@@ -595,6 +595,7 @@ test('submissão pendente • expiração, exclusão de canal, seleção e hist�
     assert.deepEqual((await post(url, body, key)).json(), receipt)
     assert.equal((await request(receiptPath, 'GET', undefined, key)).json().sendId, receipt.sendId)
     if (url !== asyncPath) assert.equal((await request(base, 'DELETE')).statusCode, 409)
+    assert.deepEqual((await request('/api/history', 'DELETE')).json(), { deleted: 0 })
     const remove = () => request('/api/history/' + receipt.sendId, 'DELETE')
     assert.equal((await remove()).statusCode, 409)
     gate.resolve({ id: 'tardio' })

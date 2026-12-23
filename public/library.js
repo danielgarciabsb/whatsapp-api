@@ -1,3 +1,5 @@
+const messageLocale = () => $('#message-locale').value || i18n.locale
+const placeholderPath = () => '/api/placeholders?locale=' + encodeURIComponent(i18n.locale)
 // Biblioteca da conta ativa. Os dados e rascunhos só vivem nesta sessão do painel.
 let libraryData
 let libraryVersion = 0
@@ -7,7 +9,7 @@ let previewTimer
 let previewVersion = 0
 const hasPlaceholders = text => /\{[^{}]*\}/u.test(text)
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Lisbon'
-const libraryTitle = () => ({ '/templates': 'Mensagens predefinidas', '/placeholders': 'Placeholders' })[location.pathname]
+const libraryTitle = () => ({ '/templates': tr('messageTemplates'), '/placeholders': tr('placeholders') })[location.pathname]
 
 function initLibrary() {
   for (const link of document.querySelectorAll('#library-links a')) {
@@ -29,6 +31,7 @@ function initLibrary() {
   $('#insert-placeholder').onclick = () => openPicker(false)
   $('#choose-template').onclick = () => openPicker(true)
   $('#save-template').onclick = () => editEntry(null, $('#message').value)
+  $('#message-locale').onchange = renderMessagePreview
   $('#preview-to').onchange = renderMessagePreview
 }
 
@@ -39,7 +42,7 @@ function resetLibrary() {
   $('#library-list').replaceChildren()
   $('#automatic-list').replaceChildren()
   $('#library-info').hidden = false
-  $('#library-info').textContent = 'Associe o WhatsApp para consultar a biblioteca.'
+  $('#library-info').textContent = tr('linkWhatsappToSeeTheLibrary')
 }
 
 function resetLibrarySession() {
@@ -57,7 +60,7 @@ function resetLibrarySession() {
   for (const id of ['#picker-list', '#preview-to', '#preview-content', '#preview-error', '#library-error']) $(id).replaceChildren()
 }
 
-function showLibraryPage() {
+function showLibraryPage(keepSearch = false) {
   const title = libraryTitle()
   $('#library').hidden = !title
   $('#library-links').hidden = location.pathname === '/settings'
@@ -71,10 +74,10 @@ function showLibraryPage() {
   const templates = location.pathname === '/templates'
   $('#panel h1').textContent = title
   document.title = title + ' • WhatsApp API'
-  $('#library-title').textContent = templates ? 'Mensagens guardadas' : 'Placeholders personalizados'
-  $('#library-create').textContent = templates ? 'Criar mensagem' : 'Criar placeholder'
+  $('#library-title').textContent = templates ? tr('savedMessages') : tr('customPlaceholders')
+  $('#library-create').textContent = templates ? tr('createMessage') : tr('createPlaceholder')
   $('#automatic').hidden = templates
-  $('#library-search').value = ''
+  if (!keepSearch) $('#library-search').value = ''
   if (online) void loadLibrary()
 }
 
@@ -85,9 +88,9 @@ async function loadLibrary() {
   $('#library-refresh').disabled = true
   const info = $('#library-info')
   info.hidden = false
-  info.textContent = 'A consultar…'
+  info.textContent = tr('loading')
   try {
-    const data = await (await request('/api' + location.pathname)).json()
+    const data = await (await request(location.pathname === '/placeholders' ? placeholderPath() : '/api/templates')).json()
     if (version !== libraryVersion) return
     libraryData = data
     renderLibrary()
@@ -109,12 +112,13 @@ function renderLibrary() {
   const query = normalizeTargetSearch($('#library-search').value)
   const entries = (templates ? libraryData : libraryData.custom).filter(item => matchesEntry(item, query))
   const info = $('#library-info')
-  info.hidden = !!entries.length
-  info.textContent = query ? 'Sem resultados.' : templates
-    ? 'Crie uma mensagem para a reutilizar nos próximos envios.'
-    : 'Crie um placeholder para inserir a mesma assinatura, ligação ou texto em várias mensagens.'
+  const automatic = (libraryData.automatic ?? []).filter(item => matchesEntry(item, query))
+  info.hidden = !!entries.length || !!query && !!automatic.length
+  info.textContent = query ? tr('noResults') : templates
+    ? tr('createAMessageToUseItAgain')
+    : tr('createAPlaceholderToInsertTheSame')
   $('#library-list').replaceChildren(...entries.map(item => libraryRow(item, templates)))
-  $('#automatic-list').replaceChildren(...(libraryData.automatic ?? []).map(item => libraryRow(item, false)))
+  $('#automatic-list').replaceChildren(...automatic.map(item => libraryRow(item, false)))
 }
 
 function libraryRow(item, template) {
@@ -143,27 +147,27 @@ function libraryRow(item, template) {
     }
     actions.append(button)
   }
-  if (!template) action('Copiar', async button => {
+  if (!template) action(tr('copy'), async button => {
     try {
       await navigator.clipboard.writeText(label)
-      button.textContent = 'Copiado!'
+      button.textContent = tr('copied')
     } catch {
-      button.textContent = 'Copie manualmente'
+      button.textContent = tr('copyManually')
     }
-    setTimeout(() => { button.textContent = 'Copiar' }, 2000)
+    setTimeout(() => { button.textContent = tr('copy') }, 2000)
   })
   if (item.id) {
-    action('Editar', () => template ? editTemplate(item) : editEntry(item))
-    if (template) action('Duplicar', () => editTemplate({ name: item.name + ' (cópia)', message: item.message }))
-    action('Excluir', async () => {
-      const confirmed = await askConfirmation(template ? 'Excluir mensagem?' : 'Excluir placeholder?',
-        'Vai excluir “' + label + '” desta conta. Esta ação é irreversível.', 'Excluir', true)
+    action(tr('edit'), () => template ? editTemplate(item) : editEntry(item))
+    if (template) action(tr('duplicate'), () => editTemplate({ name: item.name + tr('copySuffix'), message: item.message }))
+    action(tr('delete'), async () => {
+      const confirmed = await askConfirmation(template ? tr('deleteMessage') : tr('deletePlaceholder'),
+        tr('entryDelete', { name: label }), tr('delete'), true)
       if (!confirmed || !online || !row.isConnected) return
       await request('/api' + location.pathname + '/' + item.id + '?revision=' + item.revision, 'DELETE')
       if (row.isConnected) await loadLibrary()
     }, 'outline')
   }
-  if (template) action('Usar mensagem', () => {
+  if (template) action(tr('useMessage'), () => {
     openComposer()
     if (!$('#composer').open) return
     copyTemplate(item)
@@ -181,11 +185,12 @@ function editEntry(item, message) {
   const current = session
   form.reset()
   submit.disabled = false
-  $('#library-edit-title').textContent = saveAs ? 'Guardar como predefinida' : item ? 'Editar placeholder' : 'Criar placeholder'
+  dialog.dataset.title = saveAs ? 'saveAsTemplate' : item ? 'editPlaceholder' : 'createPlaceholder'
+  $('#library-edit-title').textContent = tr(dialog.dataset.title)
   $('#library-error').hidden = true
   $('#custom-fields').hidden = $('#entry-value').disabled = saveAs
   field.value = item?.name ?? ''
-  field.placeholder = saveAs ? 'Lembrete de pagamento' : 'empresa'
+  field.placeholder = saveAs ? tr('paymentReminder') : tr('company')
   if (saveAs) {
     field.removeAttribute('pattern')
     field.removeAttribute('aria-describedby')
@@ -197,6 +202,12 @@ function editEntry(item, message) {
   form.onsubmit = async event => {
     event.preventDefault()
     if (submit.disabled) return
+    const invalid = form.querySelector(':invalid')
+    if (invalid) {
+      showError($('#library-error'), new Error(tr(invalid.validity.patternMismatch ? 'startWithALetterUseLowercaseLetters' : 'required')))
+      invalid.focus()
+      return
+    }
     submit.disabled = true
     const name = field.value.trim()
     const body = saveAs ? { name, message } : { name, value: $('#entry-value').value, revision: item?.revision }
@@ -204,7 +215,7 @@ function editEntry(item, message) {
       await request(saveAs ? '/api/templates' : '/api/placeholders' + (item ? '/' + item.id : ''), item ? 'PUT' : 'POST', body)
       if (session !== current) return
       dialog.close()
-      if (saveAs) $('#receipt').textContent = 'Mensagem predefinida guardada.'
+      if (saveAs) $('#receipt').textContent = tr('messageTemplateSaved')
       else {
         $('#library-search').value = ''
         await loadLibrary()
@@ -257,22 +268,23 @@ function copyTemplate(item) {
   $('#message').scrollTop = 0
 }
 
-async function openPicker(templates) {
+async function openPicker(templates, keepSearch = false) {
   const version = ++pickerVersion
   const dialog = $('#library-picker')
   const search = $('#picker-search')
   const list = $('#picker-list')
-  $('#picker-title').textContent = templates ? 'Escolher mensagem predefinida' : 'Inserir placeholder'
-  search.value = ''
+  $('#picker-title').textContent = templates ? tr('chooseTemplate') : tr('insertPlaceholder')
+  dialog.dataset.kind = templates ? 'templates' : 'placeholders'
+  if (!keepSearch) search.value = ''
   search.oninput = null
-  list.textContent = 'A consultar…'
+  list.textContent = tr('loading')
   dialog.showModal()
   search.focus()
   const active = () => version === pickerVersion && dialog.open && $('#composer').open
   try {
-    const data = await (await request(templates ? '/api/templates' : '/api/placeholders')).json()
+    const data = await (await request(templates ? '/api/templates' : placeholderPath())).json()
     if (!active()) return
-    const sections = templates ? [['', data]] : [['Automáticos', data.automatic], ['Personalizados', data.custom]]
+    const sections = templates ? [['', data]] : [[tr('automatic'), data.automatic], [tr('custom'), data.custom]]
     search.oninput = () => {
       const query = normalizeTargetSearch(search.value)
       list.replaceChildren()
@@ -285,8 +297,8 @@ async function openPicker(templates) {
           const button = element('button', '')
           button.append(element('strong', label), element('small', item.message ?? item.value ?? item.description + ' · ' + item.example))
           button.onclick = async () => {
-            if (templates && $('#message').value && !await askConfirmation('Substituir o rascunho?',
-              'O texto atual será substituído por “' + label + '”.', 'Substituir')) return
+            if (templates && $('#message').value && !await askConfirmation(tr('replaceDraft'),
+              tr('replaceDraftText', { name: label }), tr('replace'))) return
             if (!active()) return
             dialog.close()
             if (templates) copyTemplate(item)
@@ -296,7 +308,7 @@ async function openPicker(templates) {
         }
       }
       if (!list.childElementCount) list.textContent = templates && !data.length
-        ? 'Ainda não há mensagens guardadas. Use “Guardar como predefinida” no editor.' : 'Sem resultados.'
+        ? tr('noSavedMessagesYetUseSaveAs') : tr('noResults')
     }
     search.oninput()
   } catch (error) {
@@ -316,7 +328,7 @@ function renderMessagePreview() {
   error.hidden = true
   $('#message-preview').hidden = !message.trim()
   const personalized = hasPlaceholders(message)
-  label.textContent = 'Pré-visualização'
+  label.textContent = tr('preview')
   const channel = targetChannel
   const recipients = batchDraft?.targets ?? channel?.recipients
   select.hidden = !(recipients?.length > 1)
@@ -324,7 +336,7 @@ function renderMessagePreview() {
   if (!personalized) appendWhatsAppFormat(content, message)
   if (!personalized && !batchDraft && !channel) return
   const current = () => version === previewVersion && $('#composer').open
-  if (personalized) label.textContent = 'A preencher…'
+  if (personalized) label.textContent = tr('fillingIn')
   previewTimer = setTimeout(async () => {
     if (!current()) return
     try {
@@ -332,7 +344,7 @@ function renderMessagePreview() {
       if (channel) {
         const detail = channel.recipients ? channel : await channelRequest('/' + channel.id)
         if (!current()) return
-        if (detail.version !== channel.version) throw new Error('Os destinatários mudaram. Feche e reveja o canal.')
+        if (detail.version !== channel.version) throw new Error(tr('theRecipientsChangedCloseAndReviewThe'))
         targets = detail.recipients
         channel.recipients = targets
       }
@@ -348,13 +360,13 @@ function renderMessagePreview() {
         to = select.value
       }
       if (!personalized) return
-      const result = await (await request('/api/messages/preview', 'POST', { message, to, timeZone: browserZone() })).json()
+      const result = await (await request('/api/messages/preview', 'POST', { message, to, locale: messageLocale(), timeZone: browserZone() })).json()
       if (!current()) return
-      label.textContent = (to ? 'Pré-visualização' : 'Exemplo · João Silva') + ' · ' + result.length + ' / ' + messageLimit
+      label.textContent = (to ? tr('preview') : tr('exampleJoOSilva')) + ' · ' + i18n.number(result.length) + ' / ' + i18n.number(messageLimit)
       appendWhatsAppFormat(content, result.message)
     } catch (reason) {
       if (!current()) return
-      label.textContent = 'Pré-visualização'
+      label.textContent = tr('preview')
       showError(error, reason)
     }
   }, 300)

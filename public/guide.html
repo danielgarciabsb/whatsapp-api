@@ -1,7 +1,7 @@
 <div class="guide-heading">
   <div>
-    <h1>Guia do sistema</h1>
-    <p>Associe uma conta, envie mensagens e acompanhe os resultados.</p>
+    <h1 data-guide="topic0">Guia do sistema</h1>
+    <p data-guide="topic1">Associe uma conta, envie mensagens e acompanhe os resultados.</p>
   </div>
   <div class="field">
     <svg aria-hidden="true"><use href="#search"/></svg>
@@ -11,109 +11,111 @@
 <p id="guide-status" role="status" hidden></p>
 <div class="card guide-topics">
   <details open>
-    <summary>Como funciona o sistema?</summary>
-    <p>O painel e a API REST usam a mesma conta WhatsApp e as mesmas listas de destinatários. O servidor recebe o pedido, verifica os destinos e submete o texto pelo WhatsApp. Pode acompanhar no painel os envios feitos pela API.</p>
-    <p>Uma <strong>pessoa</strong> recebe uma mensagem privada. Um <strong>grupo</strong> recebe uma mensagem na conversa partilhada. Um <strong>canal</strong> é uma lista guardada nesta aplicação. Cada número ou grupo da lista recebe a mensagem na respetiva conversa.</p>
-    <p>Esta integração é não oficial. Use apenas destinatários que autorizaram o contacto. Os envios e a desconexão executados pelo Swagger têm efeito real.</p>
+    <summary data-guide="topic3">Como funciona o sistema?</summary>
+    <p data-guide="topic4">O painel e a API REST usam a mesma conta WhatsApp e as mesmas listas de destinatários. O servidor recebe o pedido, verifica os destinos e submete o texto pelo WhatsApp. Pode acompanhar no painel os envios feitos pela API.</p>
+    <p data-guide="topic5">Uma <strong>pessoa</strong> recebe uma mensagem privada. Um <strong>grupo</strong> recebe uma mensagem na conversa partilhada. Um <strong>canal</strong> é uma lista guardada nesta aplicação. Cada número ou grupo da lista recebe a mensagem na respetiva conversa.</p>
+    <p data-guide="topic6">Esta integração é não oficial. Use apenas destinatários que autorizaram o contacto. Os envios e a desconexão executados pelo Swagger têm efeito real.</p>
   </details>
   <details>
-    <summary>Instalar e iniciar noutro computador</summary>
+    <summary data-guide="topic7">Instalar e iniciar noutro computador</summary>
     <ol>
-      <li>Instale Node.js 22.18 ou superior com npm. Extraia o ZIP para uma pasta com permissão de escrita.</li>
-      <li>No Windows, abra <code>iniciar.cmd</code>. No Linux ou macOS, abra um terminal na pasta e execute <code>sh iniciar.sh</code>. O primeiro arranque precisa de Internet para instalar as dependências.</li>
-      <li>Se tiver apenas o código-fonte, execute na raiz do projeto, por ordem, <code>npm ci --include=dev --ignore-scripts</code>, <code>npm run setup</code>, <code>npm run build</code> e <code>npm start</code>.</li>
-      <li>Mantenha o terminal aberto. Aceda ao endereço indicado, normalmente <code>http://localhost:3000</code>. Se a porta estiver ocupada, altere <code>PORT</code> no ficheiro <code>.env</code> e reinicie.</li>
+      <li data-guide="topic8">Instale Node.js 22.18 ou superior com npm. Extraia o ZIP para uma pasta com permissão de escrita.</li>
+      <li data-guide="topic9">No Windows, abra <code>iniciar.cmd</code>. No Linux ou macOS, abra um terminal na pasta e execute <code>sh iniciar.sh</code>. O primeiro arranque precisa de Internet para instalar as dependências.</li>
+      <li data-guide="topic10">Se tiver apenas o código-fonte, execute na raiz do projeto, por ordem, <code>npm ci --include=dev --ignore-scripts</code>, <code>npm run setup</code>, <code>npm run build</code> e <code>npm start</code>.</li>
+      <li data-guide="topic11">Mantenha o terminal aberto. Aceda ao endereço indicado, normalmente <code>http://localhost:3000</code>. Se a porta estiver ocupada, altere <code>PORT</code> no ficheiro <code>.env</code> e reinicie.</li>
     </ol>
-    <p>Para parar, aguarde o fim dos envios e prima <kbd>Ctrl</kbd> + <kbd>C</kbd>. Para instalações com Docker ou Kubernetes, consulte <code>docs/sistema.md</code> no projeto.</p>
+    <p data-guide="topic12">Para parar, aguarde o fim dos envios e prima <kbd>Ctrl</kbd> + <kbd>C</kbd>. Para instalações com Docker ou Kubernetes, consulte <code>docs/sistema.md</code> no projeto.</p>
   </details>
   <details>
-    <summary>Entrar e associar o WhatsApp pelo QR Code</summary>
+    <summary data-guide="topic13">Entrar e associar o WhatsApp pelo QR Code</summary>
     <ol>
-      <li>Copie o valor de <code>API_TOKEN</code> do ficheiro <code>.env</code> ou solicite-o ao responsável pela instalação. Introduza apenas o valor no formulário de acesso.</li>
-      <li>Escolha <strong>Voltar ao painel</strong>. Se a conta já estiver ligada, verá o estado <strong>Conectado</strong>.</li>
-      <li>Se aparecer o QR Code, abra o WhatsApp no telemóvel. Em <strong>Dispositivos associados</strong>, toque em <strong>Associar um dispositivo</strong> e leia o código.</li>
-      <li>Aguarde <strong>Conectado</strong>. Se o código expirar, use o novo código apresentado automaticamente.</li>
+      <li data-guide="topic14">Copie o valor de <code>API_TOKEN</code> do ficheiro <code>.env</code> ou solicite-o ao responsável pela instalação. Introduza apenas o valor no formulário de acesso.</li>
+      <li data-guide="topic15">Escolha <strong>Voltar ao painel</strong>. Se a conta já estiver ligada, verá o estado <strong>Conectado</strong>.</li>
+      <li data-guide="topic16">Se aparecer o QR Code, abra o WhatsApp no telemóvel. Em <strong>Dispositivos associados</strong>, toque em <strong>Associar um dispositivo</strong> e leia o código.</li>
+      <li data-guide="topic17">Aguarde <strong>Conectado</strong>. Se o código expirar, use o novo código apresentado automaticamente.</li>
     </ol>
-    <p>Guarde o token e o QR Code em privado. O token permite consultar o histórico, enviar mensagens e desconectar a conta.</p>
+    <p data-guide="topic18">Guarde o token e o QR Code em privado. O token permite consultar o histórico, enviar mensagens e desconectar a conta.</p>
   </details>
   <details>
-    <summary>Enviar uma mensagem a uma pessoa ou grupo</summary>
-    <p>Toque na estrela em <strong>Pessoas</strong>, <strong>Grupos</strong> ou <strong>Canais</strong> para adicionar ou remover um favorito da conta. Em cada uma destas listas e em <strong>Nova mensagem</strong>, os favoritos aparecem primeiro por ordem alfabética, mesmo durante a pesquisa.</p>
-    <p>Em <strong>Pessoas</strong>, pesquise pelo nome ou número e escolha <strong>Enviar mensagem</strong>. Em <strong>Nova mensagem</strong>, use <strong>Contacto, grupo, canal ou número</strong> para pesquisar ou escrever diretamente um número, por exemplo +351 912 345 678. Para adicionar mais destinos, prima Enter ou toque na sugestão antes de continuar.</p>
-    <p>Em <strong>Grupos</strong>, procure o nome, confirme o identificador e escolha <strong>Enviar mensagem</strong>. Se o grupo permitir apenas publicações de administradores, confirme que a conta tem essa permissão.</p>
-    <p>Durante uma reconexão, aguarde para enviar. Ao mudar de sessão, o painel limpa os rascunhos e as seleções. Verifique a conta e escolha novamente os destinatários.</p>
-    <p>Confira o destino, confirme que o texto preenchido tem conteúdo visível e até 4096 pontos de código Unicode e escolha <strong>Enviar</strong>. O identificador confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar.</p>
+    <summary data-guide="topic19">Enviar uma mensagem a uma pessoa ou grupo</summary>
+    <p data-guide="topic20">Toque na estrela em <strong>Pessoas</strong>, <strong>Grupos</strong> ou <strong>Canais</strong> para adicionar ou remover um favorito da conta. Em cada uma destas listas e em <strong>Nova mensagem</strong>, os favoritos aparecem primeiro por ordem alfabética, mesmo durante a pesquisa.</p>
+    <p data-guide="topic21">Em <strong>Pessoas</strong>, pesquise pelo nome ou número e escolha <strong>Enviar mensagem</strong>. Em <strong>Nova mensagem</strong>, use <strong>Contacto, grupo, canal ou número</strong> para pesquisar ou escrever diretamente um número, por exemplo +351 912 345 678. Para adicionar mais destinos, prima Enter ou toque na sugestão antes de continuar.</p>
+    <p data-guide="topic22">Em <strong>Grupos</strong>, procure o nome, confirme o identificador e escolha <strong>Enviar mensagem</strong>. Se o grupo permitir apenas publicações de administradores, confirme que a conta tem essa permissão.</p>
+    <p data-guide="topic23">Durante uma reconexão, aguarde para enviar. Ao mudar de sessão, o painel limpa os rascunhos e as seleções. Verifique a conta e escolha novamente os destinatários.</p>
+    <p data-guide="topic24">Confira o destino, confirme que o texto preenchido tem conteúdo visível e até 4096 pontos de código Unicode e escolha <strong>Enviar</strong>. O identificador confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar.</p>
   </details>
   <details>
-    <summary>Guardar mensagens predefinidas e inserir placeholders</summary>
+    <summary data-guide="topic25">Guardar mensagens predefinidas e inserir placeholders</summary>
     <ol>
-      <li>Abra <strong>Placeholders</strong> e escolha <strong>Criar placeholder</strong>. Escreva <code>empresa</code> e guarde o valor <em>Minha Empresa</em>. Use letras minúsculas sem acentos, números e _ a seguir à primeira letra.</li>
-      <li>Em <strong>Mensagens predefinidas</strong>, escolha <strong>Criar mensagem</strong>. Dê-lhe um nome e experimente <code>{saudacao}, {primeironome}! Hoje é {data}. — {empresa}</code>. Use <strong>Inserir placeholder</strong> para procurar outros campos. Confira o exemplo e guarde.</li>
-      <li>Pesquise pelo nome ou texto e escolha <strong>Usar mensagem</strong>. Também pode editar, duplicar ou excluir o modelo. No formulário de envio, escolha <strong>Escolher mensagem predefinida</strong> e confirme antes de substituir um rascunho. Alterações à cópia deixam o modelo intacto.</li>
-      <li>Escolha o destinatário na pré-visualização para rever a mensagem de cada pessoa ou grupo. Para reutilizar um texto que escreveu, escolha <strong>Guardar como predefinida</strong>.</li>
+      <li data-guide="topic26">Abra <strong>Placeholders</strong> e escolha <strong>Criar placeholder</strong>. Escreva <code>empresa</code> e guarde o valor <em>Minha Empresa</em>. Use letras minúsculas sem acentos, números e _ a seguir à primeira letra.</li>
+      <li data-guide="topic27">Em <strong>Mensagens predefinidas</strong>, escolha <strong>Criar mensagem</strong>. Dê-lhe um nome e experimente <code>{saudacao}, {primeironome}! Hoje é {data}. — {empresa}</code>. Use <strong>Inserir placeholder</strong> para procurar outros campos. Confira o exemplo e guarde.</li>
+      <li data-guide="topic28">Pesquise pelo nome ou texto e escolha <strong>Usar mensagem</strong>. Também pode editar, duplicar ou excluir o modelo. No formulário de envio, escolha <strong>Escolher mensagem predefinida</strong> e confirme antes de substituir um rascunho. Alterações à cópia deixam o modelo intacto.</li>
+      <li data-guide="topic29">Escolha o destinatário na pré-visualização para rever a mensagem de cada pessoa ou grupo. Para reutilizar um texto que escreveu, escolha <strong>Guardar como predefinida</strong>.</li>
     </ol>
-    <p>Em mensagens livres ou guardadas, <code>{nome}</code> e <code>{primeironome}</code> usam o número quando falta o nome. Ambos mostram o nome completo de um grupo. Retire <code>{numero}</code> e <code>{numero_formatado}</code> ao incluir grupos. Corrija campos desconhecidos ou use <code>{{nome}}</code> para enviar literalmente <code>{nome}</code>.</p>
-    <p>Na página <strong>Placeholders</strong>, pode copiar os nomes automáticos e consultar exemplos. Os valores personalizados aceitam várias linhas, formatação, emojis e links. Chavetas dentro de um valor ficam como texto. Para renomear ou excluir um campo em uso, primeiro retire-o das mensagens indicadas.</p>
+    <p data-guide="topic30">Em mensagens livres ou guardadas, <code>{nome}</code> e <code>{primeironome}</code> usam o número quando falta o nome. Ambos mostram o nome completo de um grupo. Retire <code>{numero}</code> e <code>{numero_formatado}</code> ao incluir grupos. Corrija campos desconhecidos ou use <code>{{nome}}</code> para enviar literalmente <code>{nome}</code>.</p>
+    <p data-guide="topic31">Na página <strong>Placeholders</strong>, pode copiar os nomes automáticos e consultar exemplos. Os valores personalizados aceitam várias linhas, formatação, emojis e links. Chavetas dentro de um valor ficam como texto. Para renomear ou excluir um campo em uso, primeiro retire-o das mensagens indicadas.</p>
   </details>
   <details>
-    <summary>Agendar e rever uma mensagem personalizada</summary>
-    <p>Escolha a data e a hora em <strong>Agendar para</strong> e confirme com <strong>Agendar</strong>. Em <strong>Agendamentos</strong>, pode cancelar antes de começar o processamento.</p>
-    <p>O agendamento mantém o texto, os valores personalizados e o fuso do navegador no momento da confirmação. A data, a hora e a saudação são calculadas para cada envio efetivo. A pré-visualização usa a hora atual. O histórico mostra o texto submetido e permite consultar o original. Abra <strong>Resultados</strong> em qualquer envio para conferir o estado, o texto e o ID da mensagem de cada destinatário.</p>
+    <summary data-guide="topic32">Agendar e rever uma mensagem personalizada</summary>
+    <p data-guide="topic33">Escolha a data e a hora em <strong>Agendar para</strong> e confirme com <strong>Agendar</strong>. Em <strong>Agendamentos</strong>, pode cancelar antes de começar o processamento.</p>
+    <p data-guide="topic34">O agendamento mantém o texto, os valores personalizados e o fuso do navegador no momento da confirmação. A data, a hora e a saudação são calculadas para cada envio efetivo. A pré-visualização usa a hora atual. O histórico mostra o texto submetido e permite consultar o original. Abra <strong>Resultados</strong> em qualquer envio para conferir o estado, o texto e o ID da mensagem de cada destinatário.</p>
   </details>
   <details>
-    <summary>Criar, editar e utilizar canais</summary>
+    <summary data-guide="topic35">Criar, editar e utilizar canais</summary>
     <ol>
-      <li>Abra <strong>Canais</strong> e escolha <strong>Criar canal</strong>. Indique um nome, por exemplo, Equipa comercial.</li>
-      <li>Pesquise por nome ou número. Marque os destinatários ou introduza um número internacional e escolha <strong>Adicionar</strong>. Os grupos aparecem primeiro, com a etiqueta verde <strong>Grupo</strong>.</li>
-      <li>Reveja <strong>Selecionados</strong>. Desmarque itens para remover e mantenha pelo menos um destino. Escolha <strong>Guardar</strong>.</li>
-      <li>Use <strong>Enviar mensagem</strong> na linha do canal. O servidor processa um destino de cada vez e continua se um deles falhar.</li>
+      <li data-guide="topic36">Abra <strong>Canais</strong> e escolha <strong>Criar canal</strong>. Indique um nome, por exemplo, Equipa comercial.</li>
+      <li data-guide="topic37">Pesquise por nome ou número. Marque os destinatários ou introduza um número internacional e escolha <strong>Adicionar</strong>. Os grupos aparecem primeiro, com a etiqueta verde <strong>Grupo</strong>.</li>
+      <li data-guide="topic38">Reveja <strong>Selecionados</strong>. Desmarque itens para remover e mantenha pelo menos um destino. Escolha <strong>Guardar</strong>.</li>
+      <li data-guide="topic39">Use <strong>Enviar mensagem</strong> na linha do canal. O servidor processa um destino de cada vez e continua se um deles falhar.</li>
     </ol>
-    <p>O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (<code>BATCH_LIMIT</code>). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.</p>
-    <p>Se os destinatários mudarem enquanto escreve, o painel bloqueia o envio mesmo que o total seja igual. Feche a janela e reveja a lista.</p>
-    <p><strong>Editar</strong> altera a lista para os próximos envios. <strong>Copiar ID</strong> permite utilizar o canal pela API. <strong>Excluir</strong> apaga o canal e o seu histórico após confirmação. Aguarde que terminem os envios ativos antes de excluir.</p>
+    <p data-guide="topic40">O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (<code>BATCH_LIMIT</code>). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.</p>
+    <p data-guide="topic41">Se os destinatários mudarem enquanto escreve, o painel bloqueia o envio mesmo que o total seja igual. Feche a janela e reveja a lista.</p>
+    <p data-guide="topic42"><strong>Editar</strong> altera a lista para os próximos envios. <strong>Copiar ID</strong> permite utilizar o canal pela API. <strong>Excluir</strong> apaga o canal e o seu histórico após confirmação. Aguarde que terminem os envios ativos antes de excluir.</p>
   </details>
   <details>
-    <summary>Envio múltiplo para pessoas, grupos e canais</summary>
+    <summary data-guide="topic43">Envio múltiplo para pessoas, grupos e canais</summary>
     <ol>
-      <li>Marque as caixas nas abas <strong>Pessoas</strong>, <strong>Grupos</strong> e <strong>Canais</strong>. Pode pesquisar e mudar de aba sem perder a seleção.</li>
-      <li>Remova um item pelo × ou escolha <strong>Limpar seleção</strong> para recomeçar.</li>
-      <li>Escolha <strong>Enviar aos selecionados</strong>. Confira os destinos únicos, escreva o texto e escolha <strong>Enviar</strong>.</li>
-      <li>Consulte o progresso na janela ou abra <strong>Histórico</strong> e filtre por <strong>Seleção múltipla</strong>.</li>
+      <li data-guide="topic44">Marque as caixas nas abas <strong>Pessoas</strong>, <strong>Grupos</strong> e <strong>Canais</strong>. Pode pesquisar e mudar de aba sem perder a seleção.</li>
+      <li data-guide="topic45">Remova um item pelo × ou escolha <strong>Limpar seleção</strong> para recomeçar.</li>
+      <li data-guide="topic46">Escolha <strong>Enviar aos selecionados</strong>. Confira os destinos únicos, escreva o texto e escolha <strong>Enviar</strong>.</li>
+      <li data-guide="topic47">Consulte o progresso na janela ou abra <strong>Histórico</strong> e filtre por <strong>Seleção múltipla</strong>.</li>
     </ol>
-    <p>Se o mesmo número estiver em dois canais, recebe uma única mensagem nesse envio. Um grupo e o número de um participante são destinos distintos. Se a lista mudar após a prévia, feche a janela e reveja os destinos.</p>
+    <p data-guide="topic48">Se o mesmo número estiver em dois canais, recebe uma única mensagem nesse envio. Um grupo e o número de um participante são destinos distintos. Se a lista mudar após a prévia, feche a janela e reveja os destinos.</p>
   </details>
   <details>
-    <summary>Consultar o histórico, interpretar falhas e excluir envios</summary>
-    <p>Em <strong>Histórico</strong>, filtre por tipo e estado ou pesquise pelo texto, nome ou número. Escolha <strong>Atualizar</strong> para carregar os envios mais recentes. Até três destinos, o histórico mostra a lista no próprio registo. Para quatro ou mais, escolha <strong>Destinatários</strong> para ver todos os números, grupos e canais usados. Cada registo apresenta um único ID do envio. Um envio pode gerar várias mensagens. O ID de cada mensagem aparece em <strong>Destinatários</strong>, em <strong>Resultados</strong> e na confirmação de exclusão quando o WhatsApp o disponibiliza.</p>
+    <summary data-guide="topic49">Consultar o histórico, interpretar falhas e excluir envios</summary>
+    <p data-guide="topic50">Em <strong>Histórico</strong>, filtre por tipo e estado ou pesquise pelo texto, nome ou número. Escolha <strong>Atualizar</strong> para carregar os envios mais recentes. Até três destinos, o histórico mostra a lista no próprio registo. Para quatro ou mais, escolha <strong>Destinatários</strong> para ver todos os números, grupos e canais usados. Cada registo apresenta um único ID do envio. Um envio pode gerar várias mensagens. O ID de cada mensagem aparece em <strong>Destinatários</strong>, em <strong>Resultados</strong> e na confirmação de exclusão quando o WhatsApp o disponibiliza.</p>
+    <p data-guide="topic51">Em <strong>Configurações</strong>, escolha <strong>Excluir todo o histórico</strong> e confirme duas vezes. A exclusão é definitiva e abrange os envios terminados da conta ligada, incluindo falhas. Os canais, agendamentos, envios em curso e mensagens no WhatsApp são preservados.</p>
     <dl>
-      <dt>Fila</dt><dd>O painel mostra os destinos pendentes e a capacidade. Por omissão, cada lote aceita até 100 destinos únicos. Se a fila estiver cheia, aguarde o tempo indicado.</dd>
-      <dt>Pendente ou Em curso</dt><dd>O envio aguarda a sua vez ou está em processamento. Pode fechar a janela e consultar o histórico mais tarde.</dd>
-      <dt>Submetida ou Concluído</dt><dd>O WhatsApp devolveu um identificador por mensagem submetida.</dd>
-      <dt>Falhou ou Concluído com falhas</dt><dd>Consulte o erro de cada destino. Verifique a conversa antes de tentar novamente e selecione apenas os destinos necessários.</dd>
-      <dt>Interrompido</dt><dd>Confirme na conversa qualquer resultado incerto. Após uma falha, só os destinos assíncronos ainda por submeter podem ser retomados, na mesma conta e dentro de 30 minutos. Desconectar a conta cancela os pendentes. Repetir a lista inteira pode duplicar mensagens.</dd>
+      <dt data-guide="topic52">Fila</dt><dd data-guide="topic53">O painel mostra os destinos pendentes e a capacidade. Por omissão, cada lote aceita até 100 destinos únicos. Se a fila estiver cheia, aguarde o tempo indicado.</dd>
+      <dt data-guide="topic54">Pendente ou Em curso</dt><dd data-guide="topic55">O envio aguarda a sua vez ou está em processamento. Pode fechar a janela e consultar o histórico mais tarde.</dd>
+      <dt data-guide="topic56">Submetida ou Concluído</dt><dd data-guide="topic57">O WhatsApp devolveu um identificador por mensagem submetida.</dd>
+      <dt data-guide="topic58">Falhou ou Concluído com falhas</dt><dd data-guide="topic59">Consulte o erro de cada destino. Verifique a conversa antes de tentar novamente e selecione apenas os destinos necessários.</dd>
+      <dt data-guide="topic60">Interrompido</dt><dd data-guide="topic61">Confirme na conversa qualquer resultado incerto. Após uma falha, só os destinos assíncronos ainda por submeter podem ser retomados, na mesma conta e dentro de 30 minutos. Desconectar a conta cancela os pendentes. Repetir a lista inteira pode duplicar mensagens.</dd>
     </dl>
-    <p>Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em <code>sessionStorage</code> apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.</p>
-    <p>Se o painel indicar que a mensagem não foi submetida, pode escolher <strong>Enviar</strong> novamente. Se o resultado for incerto, confirme a conversa antes de iniciar outro envio.</p>
-    <p>Enquanto o WhatsApp processa uma submissão, a exclusão fica bloqueada mesmo após esgotar o prazo local. Para apagar um registo terminado, escolha <strong>Excluir</strong> no histórico ou <strong>Excluir histórico de envio</strong> no detalhe e confirme. O canal e as mensagens nas conversas do WhatsApp são preservados.</p>
+    <p data-guide="topic62">Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em <code>sessionStorage</code> apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.</p>
+    <p data-guide="topic63">Se o painel indicar que a mensagem não foi submetida, pode escolher <strong>Enviar</strong> novamente. Se o resultado for incerto, confirme a conversa antes de iniciar outro envio.</p>
+    <p data-guide="topic64">Enquanto o WhatsApp processa uma submissão, a exclusão fica bloqueada mesmo após esgotar o prazo local. Para apagar um registo terminado, escolha <strong>Excluir</strong> no histórico ou <strong>Excluir histórico de envio</strong> no detalhe e confirme. O canal e as mensagens nas conversas do WhatsApp são preservados.</p>
   </details>
   <details>
-    <summary>Mudar o tema, sair ou trocar de conta</summary>
-    <p>Use a lua no cabeçalho para ativar o tema escuro ou o sol para voltar ao tema claro. Na primeira visita, o painel segue o tema do sistema. O navegador guarda a sua escolha.</p>
-    <p><strong>Sair</strong> encerra o acesso ao painel e mantém a conta ligada. Ao recarregar a página, volte a introduzir o token.</p>
-    <p>Para trocar de conta, regresse ao painel, abra a engrenagem de <strong>Configurações</strong>, escolha <strong>Desconectar</strong> e confirme. A sessão e os contactos locais serão removidos. Associe a nova conta pelo QR Code.</p>
+    <summary data-guide="topic65">Mudar o tema, sair ou trocar de conta</summary>
+    <p data-guide="language">Escolha o idioma junto ao tema. No editor, o idioma de preenchimento controla as datas e saudações, incluindo nos agendamentos. O texto escrito não é traduzido.</p>
+    <p data-guide="topic66">Use a lua no cabeçalho para ativar o tema escuro ou o sol para voltar ao tema claro. Na primeira visita, o painel segue o tema do sistema. O navegador guarda a sua escolha.</p>
+    <p data-guide="topic67"><strong>Sair</strong> encerra o acesso ao painel e mantém a conta ligada. Ao recarregar a página, volte a introduzir o token.</p>
+    <p data-guide="topic68">Para trocar de conta, regresse ao painel, abra a engrenagem de <strong>Configurações</strong>, escolha <strong>Desconectar</strong> e confirme. A sessão e os contactos locais serão removidos. Associe a nova conta pelo QR Code.</p>
   </details>
   <details>
-    <summary>Onde ficam os dados e como fazer uma cópia de segurança?</summary>
-    <p>O ficheiro <code>data/session.sqlite</code> contém a sessão e os contactos. O ficheiro <code>data/channels.sqlite</code> guarda canais, mensagens predefinidas, placeholders personalizados, textos enviados e resultados por conta. Estes dados permanecem após desconectar e voltam a estar acessíveis quando a mesma conta se liga.</p>
-    <p>Aguarde o fim dos envios, pare a aplicação e copie a pasta <code>data</code> completa do ambiente em uso. Proteja a cópia e o ficheiro <code>.env</code>. Para restaurar, pare a instância de destino, preserve os seus dados atuais e reponha a pasta no volume correto. Inicie apenas uma instância por conta.</p>
+    <summary data-guide="topic69">Onde ficam os dados e como fazer uma cópia de segurança?</summary>
+    <p data-guide="topic70">O ficheiro <code>data/session.sqlite</code> contém a sessão e os contactos. O ficheiro <code>data/channels.sqlite</code> guarda canais, mensagens predefinidas, placeholders personalizados, textos enviados e resultados por conta. Estes dados permanecem após desconectar e voltam a estar acessíveis quando a mesma conta se liga.</p>
+    <p data-guide="topic71">Aguarde o fim dos envios, pare a aplicação e copie a pasta <code>data</code> completa do ambiente em uso. Proteja a cópia e o ficheiro <code>.env</code>. Para restaurar, pare a instância de destino, preserve os seus dados atuais e reponha a pasta no volume correto. Inicie apenas uma instância por conta.</p>
   </details>
   <details>
-    <summary>Resolver problemas de ligação, contactos e permissões</summary>
+    <summary data-guide="topic72">Resolver problemas de ligação, contactos e permissões</summary>
     <dl>
-      <dt>Token recusado</dt><dd>Confirme o valor de <code>API_TOKEN</code> no ambiente do servidor. Após uma alteração, reinicie o serviço e volte a entrar.</dd>
-      <dt>Ligação interrompida</dt><dd>Verifique a rede e os dispositivos associados no telemóvel. Aguarde a tentativa automática de reconexão. Confirme se há outra instância a utilizar a conta.</dd>
-      <dt>Contacto em falta</dt><dd>Atualize a lista de pessoas. A sincronização pode ser parcial. Use <strong>Nova mensagem</strong> para enviar pelo número.</dd>
-      <dt>Grupo sem permissão</dt><dd>Confirme a participação e as permissões no WhatsApp. Atualize a lista de grupos no painel.</dd>
+      <dt data-guide="topic73">Token recusado</dt><dd data-guide="topic74">Confirme o valor de <code>API_TOKEN</code> no ambiente do servidor. Após uma alteração, reinicie o serviço e volte a entrar.</dd>
+      <dt data-guide="topic75">Ligação interrompida</dt><dd data-guide="topic76">Verifique a rede e os dispositivos associados no telemóvel. Aguarde a tentativa automática de reconexão. Confirme se há outra instância a utilizar a conta.</dd>
+      <dt data-guide="topic77">Contacto em falta</dt><dd data-guide="topic78">Atualize a lista de pessoas. A sincronização pode ser parcial. Use <strong>Nova mensagem</strong> para enviar pelo número.</dd>
+      <dt data-guide="topic79">Grupo sem permissão</dt><dd data-guide="topic80">Confirme a participação e as permissões no WhatsApp. Atualize a lista de grupos no painel.</dd>
     </dl>
   </details>
 </div>

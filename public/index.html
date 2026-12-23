@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WhatsApp API</title>
   <link rel="icon" href="data:,">
+  <script src="/catalogs.js"></script>
+  <script src="/i18n.js"></script>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/datepicker.js"></script>
@@ -48,6 +50,10 @@
       </a>
       <span class="badge" id="status" role="status" hidden>A ligar…</span>
     </div>
+    <div class="language-control">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+      <select id="language" aria-label="Idioma" title="Idioma"></select>
+    </div>
     <button type="button" class="plain" id="theme-toggle" aria-label="Mudar tema">
       <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg>
       <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
@@ -63,7 +69,10 @@
       <span>Configurações</span>
     </a>
     <a href="/docs" id="docs-link" aria-label="Documentação"><svg><use href="#book"/></svg><span>Documentação</span></a>
-    <button class="plain" id="exit" hidden>Sair</button>
+    <button class="plain" id="exit" aria-label="Sair" title="Sair" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5"/></svg>
+      <span>Sair</span>
+    </button>
   </nav></header>
   <main>
     <section id="login">

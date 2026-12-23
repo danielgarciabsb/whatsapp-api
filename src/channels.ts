@@ -13,6 +13,10 @@ export type Selection = { recipients: string[], channelIds: string[] }
 export type HistoryQuery = { mode?: string, status?: string, q?: string, offset?: string }
 export const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
+const clearableDirect = 'owner=? AND finished_at IS NOT NULL AND NOT submission_pending(id)'
+const clearableChannel = `channel_id IN (SELECT id FROM channels WHERE owner=?)
+  AND finished_at IS NOT NULL AND NOT submission_pending(id)`
+
 const versionOf = (recipients: string[]) => createHash('sha256').update(JSON.stringify(recipients)).digest('hex')
 
 function versions(name: string, recipients: string[]) {
@@ -213,6 +217,23 @@ export class Channels {
       sources: row.mode === 'batch' ? sources.all(row.sendId) : []
     }))
     return { items, hasMore: rows.length > 30 }
+  }
+
+  hasClearableHistory() {
+    const owner = this.wa.account().owner
+    return !!this.db.prepare(`SELECT 1 FROM direct_sends WHERE ${clearableDirect}
+      UNION ALL SELECT 1 FROM channel_sends WHERE ${clearableChannel} LIMIT 1`).get(owner, owner)
+  }
+
+  clearHistory() {
+    const owner = this.wa.account().owner
+    return transaction(this.db, () => {
+      const direct = this.db.prepare(`DELETE FROM direct_sends WHERE ${clearableDirect}`).run(owner)
+      const channels = this.db.prepare(`DELETE FROM channel_sends WHERE ${clearableChannel}`).run(owner)
+      this.db.prepare(`DELETE FROM channels WHERE owner=? AND is_batch=1
+        AND NOT EXISTS (SELECT 1 FROM channel_sends WHERE channel_id=channels.id)`).run(owner)
+      return { deleted: Number(direct.changes) + Number(channels.changes) }
+    })
   }
 
   deleteSend(id: string) {

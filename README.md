@@ -52,6 +52,14 @@ Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o paine
 
 O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi submetida, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
 
+### Idioma da aplicação e das mensagens
+
+O painel escolhe o idioma do navegador na primeira visita. Use o seletor junto ao tema para alterar a preferência neste navegador. Em ecrãs pequenos, toque no globo. A escolha fica em `localStorage` e mantém a sessão e os rascunhos. A região usada para interpretar números nacionais continua a ser a do navegador.
+
+O editor usa o idioma da interface para preencher datas, horas e saudações. Pode escolher outro em **Idioma de preenchimento**. Por exemplo, com inglês e uma mensagem enviada às 14h, `{greeting}, {primeironome}!` produz `Good afternoon, João!`. O texto livre, os nomes e os valores personalizados permanecem iguais. A fila guarda o idioma escolhido ao agendar.
+
+Os idiomas disponíveis são `pt-PT`, `pt-BR`, `en`, `es`, `fr`, `de`, `it` e `nl`. As traduções são locais. Para acrescentar um idioma, copie `public/locales/pt-PT.json` para um ficheiro com o código BCP 47, traduza os valores e indique `label` e `dir` (`ltr` ou `rtl`). Preserve as chaves, as variáveis e os identificadores em `fields`. Um nome automático deve identificar o mesmo campo em todos os idiomas que o utilizam. Pode acrescentar palavras-chave de emojis em `public/emoji/<código>.json` (dados Unicode CLDR, licença nessa pasta). Reinicie o servidor e execute `npm test` e `npm run test:panel`. As traduções em falta usam português de Portugal.
+
 ### Mensagens predefinidas e placeholders
 
 1. Em **Placeholders** (`/placeholders`), crie `empresa` com o valor `Minha Empresa`. Consulte os campos automáticos e copie os que quiser utilizar.
@@ -60,7 +68,7 @@ O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de
 
 O painel preenche também mensagens livres, com o fuso horário do navegador. Use `{{nome}}` para enviar `{nome}` literalmente. Para grupos, use o nome do grupo e retire os placeholders de telefone. A biblioteca pertence à conta e permanece após desconectar. A fila guarda os valores personalizados ao aceitar cada envio. A hora e a data são calculadas no momento da submissão de cada mensagem.
 
-Na API, envie `templateId` para usar um modelo com preenchimento automático. Para texto livre em `message`, o preenchimento é opcional. Envie `"resolvePlaceholders": true` e, se necessário, `"timeZone": "Europe/Lisbon"`. Consulte os [campos disponíveis e exemplos de pré-visualização](docs/api-rest.md#mensagens-predefinidas-e-placeholders).
+Na API, envie `templateId` para usar um modelo com preenchimento automático. Para texto livre em `message`, o preenchimento é opcional. Envie `"resolvePlaceholders": true` e, se necessário, `"locale": "en"` e `"timeZone": "Europe/Lisbon"`. Consulte os [campos disponíveis e exemplos de pré-visualização](docs/api-rest.md#mensagens-predefinidas-e-placeholders).
 
 ### Enviar a vários destinos
 
@@ -75,6 +83,8 @@ O envio fica em **Histórico → Seleção múltipla** com um resultado por dest
 Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
 
 **Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
+
+Em **Configurações → Excluir todo o histórico**, confirme duas vezes para apagar os registos locais de todos os envios terminados da conta ligada, incluindo falhas. Os agendamentos e envios em curso são preservados.
 
 O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos novos envios diretos, incluindo falhas. Os envios anteriores para pessoas e grupos não foram guardados. O histórico de canais existente continua disponível. Desconectar a conta preserva o histórico local.
 
@@ -110,6 +120,8 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/queue` | Ocupação, capacidade e estado da fila e do circuito |
 | GET | `/metrics` | Métricas Prometheus em texto |
 | GET | `/api/history` | Histórico filtrado de pessoas, grupos e canais |
+| GET | `/api/history/availability` | Indica se há registos que podem ser excluídos |
+| DELETE | `/api/history` | Exclui todos os envios terminados da conta e devolve a quantidade em `deleted` |
 | DELETE | `/api/history/{sendId}` | Cancela um agendamento pendente ou exclui um registo terminado |
 | POST | `/api/logout` | `remoteLogoutRequested` indica se houve pedido remoto |
 | GET | `/docs` | Guia do sistema e Swagger UI |
