@@ -565,6 +565,6 @@
     "topic78": "Refresh the people list. Synchronization may be incomplete. Use New message to send by number.",
     "topic79": "Group without permission",
     "topic80": "Check membership and permissions in WhatsApp. Refresh the group list in the dashboard.",
-    "language": "Choose a language next to the theme button. The placeholder language in the editor controls dates and greetings, including scheduled messages. Your own text stays unchanged."
+    "language": "Choose a language in Settings. The placeholder language in the editor controls dates and greetings, including scheduled messages. Your own text stays unchanged."
   }
 }

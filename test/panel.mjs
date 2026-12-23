@@ -1662,15 +1662,29 @@ test('configurações • excluir todo o histórico exige duas confirmações', 
   assert.equal(await page.locator('#history-items li').count(), 0)
 })
 
-for (const mobile of [false, true]) test('i18n • language switch and drafts ' + mobile, async t => {
+async function changeLanguage(page, locale) {
+  await page.click('#settings')
+  await page.selectOption('#language', locale)
+  await checkWidth(page)
+  await page.click('#settings-back')
+}
+
+for (const mobile of [false, true]) test('i18n • interface language in settings ' + mobile, async t => {
   const { page } = await setup(t, mobile, {}, 'en-GB')
   assert.equal(await page.getAttribute('html', 'lang'), 'en')
-  await page.selectOption('#language', 'de')
+  assert.ok(await page.isHidden('#language'))
+  await page.click('#settings')
+  const language = page.getByLabel('Interface language', { exact: true })
+  assert.equal(await language.inputValue(), 'en')
+  await language.focus()
+  assert.equal(await language.evaluate(el => getComputedStyle(el.parentElement).outlineStyle), 'none')
+  await language.selectOption('fr')
+  await checkWidth(page)
+  await page.click('#settings-back')
   await page.click('#new-message')
   await page.fill('#message', 'Olá {name}')
   await page.selectOption('#message-locale', 'es')
-  assert.ok(await page.isVisible('#composer #language'))
-  await page.selectOption('#composer #language', 'fr')
+  assert.ok(await page.isHidden('#language'))
   assert.equal(await page.inputValue('#message'), 'Olá {name}')
   assert.equal(await page.inputValue('#message-locale'), 'es')
   assert.match(await page.getAttribute('#manual', 'placeholder'), /\+44/)
@@ -1687,7 +1701,9 @@ test('i18n • localized form hints, guide, library, picker and send', async t =
   await page.click('#docs-link')
   await page.waitForSelector('#guide-search')
   assert.equal(await page.textContent('#system-docs h1'), 'System guide')
-  await page.selectOption('#language', 'es')
+  await page.click('#back')
+  await changeLanguage(page, 'es')
+  await page.click('#docs-link')
   assert.match(await page.textContent('#system-docs h1'), /Guía/)
   await page.click('#back')
   await page.waitForSelector('#new-message:enabled')
@@ -1698,7 +1714,7 @@ test('i18n • localized form hints, guide, library, picker and send', async t =
     message: 'writeYourMessage', 'emoji-search': 'searchEmoji', 'history-search': 'messageNameOrNumber'
   }
   for (const locale of ['de', 'nl', 'it', 'fr', 'pt-BR', 'pt-PT', 'es', 'en']) {
-    await page.selectOption('#language', locale)
+    await changeLanguage(page, locale)
     const actual = await page.evaluate(hints => {
       const ui = window.catalogs[document.documentElement.lang].ui
       return Object.entries(hints).filter(([id, key]) => document.getElementById(id).placeholder !== ui[key])
@@ -1743,13 +1759,13 @@ test('i18n • unsupported browser, local emoji search and long translations on 
   assert.equal(await page.getAttribute('html', 'lang'), 'pt-PT')
   await page.setViewportSize({ width: 320, height: 640 })
   for (const locale of ['de', 'nl', 'fr', 'es', 'it', 'pt-BR', 'en']) {
-    await page.selectOption('#language', locale)
+    await changeLanguage(page, locale)
     await checkWidth(page)
     await page.click('#new-message')
     await checkWidth(page)
     await page.click('#cancel')
   }
-  await page.selectOption('#language', 'de')
+  await changeLanguage(page, 'de')
   await page.click('#new-message')
   await page.click('#emoji-toggle')
   await page.waitForSelector('#emoji-tabs [title="Tiere und Natur"]')
@@ -1757,17 +1773,17 @@ test('i18n • unsupported browser, local emoji search and long translations on 
   await page.waitForSelector('#emoji-list button:text("🐶")')
 })
 
-test('i18n • change language with multiple recipients selected in the editor', async t => {
+test('i18n • multiple recipients use the language chosen in settings', async t => {
   const { page } = await setup(t)
+  await changeLanguage(page, 'en')
   await page.click('#new-message')
   for (const name of ['Ana', 'João']) {
     await page.fill('#target-search', name)
     await page.click('#target-options [role=option]')
   }
-  await page.waitForSelector('#target-summary:text("2 destinos únicos")')
-  await page.selectOption('#composer #language', 'en')
+  await page.waitForSelector('#target-summary:text("2 unique destinations")')
   assert.equal(await page.textContent('#target-summary'), '2 unique destinations')
   await page.click('#cancel')
-  await page.waitForSelector('nav #language')
-  assert.equal(await page.inputValue('nav #language'), 'en')
+  await page.click('#settings')
+  assert.equal(await page.inputValue('#language'), 'en')
 })

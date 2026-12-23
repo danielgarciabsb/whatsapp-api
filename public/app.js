@@ -1,4 +1,4 @@
-i18n.init()
+i18n.bind(document.body)
 const $ = selector => document.querySelector(selector)
 const phoneLibrary = () => globalThis.libphonenumber
 let phoneCountry = 'US'
@@ -332,6 +332,7 @@ async function render() {
   const settings = location.pathname === '/settings'
   $('#settings').hidden = docs || settings
   $('#settings-back').hidden = !settings && !libraryTitle()
+  $('#language-settings').hidden = !settings
   $('#history-settings').hidden = !settings
   $('#account').hidden = !settings
   $('#dashboard').hidden = settings || !!libraryTitle()
@@ -497,6 +498,7 @@ async function loadSwagger() {
 }
 
 function initPanel() {
+  i18n.initLanguage($('#language'))
   i18n.options($('#message-locale'))
   i18n.bind($('#panel'))
   applyPhoneLocale()
@@ -528,7 +530,6 @@ function initPanel() {
   }
   $('#compose-back').onclick = () => { if (!sending) closeComposer() }
   $('#composer').onclose = () => {
-    if (!$('#composer').open) $('#theme-toggle').before($('.language-control'))
     $('#composer .send-success')?.remove()
     if (online && !sending && !templateDraft && draftSession === sessionId) void recoverAttempt()
   }
@@ -1146,8 +1147,6 @@ function openComposer(group, person, channel, batch, template = null) {
   $('#send-error').hidden = true
   setComposerFullpage(location.pathname === '/compose')
   updateComposer()
-  // A modal makes the header inert. Keep the same language control reachable.
-  $('.composer-tools').prepend($('.language-control'))
   $('#composer').showModal()
   if (!template) void recoverAttempt()
   $(template ? '#template-name' : recipient ? '#message' : '#target-search').focus()

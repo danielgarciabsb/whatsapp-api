@@ -78,11 +78,9 @@ const i18n = (() => {
   }
   apply()
   return { get locale() { return locale }, text, plural, number, bind, options, error,
-    init() {
-      const select = document.querySelector('#language')
+    initLanguage(select) {
       options(select)
       select.value = locale
-      bind(document.body)
       select.onchange = () => {
         if (!codes.includes(select.value)) return
         locale = select.value
