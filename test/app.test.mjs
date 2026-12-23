@@ -82,7 +82,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 30)
+  assert.equal(Object.keys(spec.paths).length, 31)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -1027,4 +1027,132 @@ test('Favoritos • estado idempotente por conta, validação e exclusão do can
   assert.equal((await list()).length, 3)
   assert.equal((await app.inject({ method: 'DELETE', url: '/api/channels/' + channel.id, headers })).statusCode, 200)
   assert.deepEqual((await list()).sort((a, b) => a.id.localeCompare(b.id)), [entries[1], entries[0]])
+})
+
+test('Histórico • exclui todos os envios terminados apenas da conta ligada', async t => {
+  const { app, socket, send, get, path } = await setup(t)
+  const canClear = async () => (await get('/api/history/availability')).json().canClear
+  const clear = () => app.inject({ method: 'DELETE', url: '/api/history', headers })
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers, payload })
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/history' })).statusCode, 401)
+  socket.open()
+  assert.equal(await canClear(), false)
+  await send({ to: phone, message })
+  await send({ to: '351900000000', message })
+  const id = '/' + (await call(app, 'POST', '', channel)).json().id
+  await call(app, 'POST', id + '/send', { message })
+  const targets = { recipients: [phone], channelIds: [] }
+  const { version } = (await post('/api/messages/batch/preview', targets)).json()
+  await post('/api/messages/batch', { ...targets, version, message })
+  await setImmediate()
+  assert.equal(await canClear(), true)
+  socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
+  assert.equal(await canClear(), false)
+  assert.deepEqual((await clear()).json(), { deleted: 0 })
+  socket.open()
+  const scheduledAt = new Date(Date.now() + 60000).toISOString()
+  await post('/api/messages/async', { to: phone, message, scheduledAt })
+  await call(app, 'POST', id + '/send', { message, scheduledAt })
+  assert.deepEqual((await clear()).json(), { deleted: 4 })
+  assert.deepEqual((await clear()).json(), { deleted: 0 })
+  assert.equal(await canClear(), false)
+  const remaining = (await get('/api/history')).json().items
+  assert.deepEqual(remaining.map(item => item.scheduledAt), [scheduledAt, scheduledAt])
+  assert.deepEqual((await call(app, 'GET', id)).json().recipients, channel.recipients)
+  const db = new DatabaseSync(path)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM channels WHERE is_batch=1').get().n, 0)
+  db.close()
+})
+
+test('locale • catálogo, prévia, envio, idempotência e nomes reservados', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const post = (url, payload) => app.inject({ method: 'POST', url, payload, headers: { ...headers, 'idempotency-key': 'locale' } })
+  const fields = (await get('/api/placeholders?locale=en')).json().automatic
+  assert.equal(fields[0].name, 'name')
+  assert.equal((await post('/api/placeholders', { name: 'firstname', value: 'x' })).statusCode, 409)
+  const request = { locale: 'es', to: groupId, message: '{greeting}, {firstname}! {{nome}}' }
+  const preview = (await post('/api/messages/preview', request)).json()
+  assert.match(preview.message, /^Buen[oa]s (días|tardes|noches), Projeto! \{nome\}$/)
+  const send = locale => post('/api/messages/send', { ...request, resolvePlaceholders: true, locale })
+  assert.equal((await send('es')).statusCode, 202)
+  assert.equal(sent[0].content.text, preview.message)
+  assert.equal((await send('en')).statusCode, 409)
+})
+
+test('locale • nomes personalizados antigos têm prioridade na pesquisa e no envio', async t => {
+  const { app, socket, path, get, send, sent } = await setup(t)
+  socket.open()
+  const payload = { name: 'legacy', value: 'Nome personalizado' }
+  const created = (await app.inject({ url: '/api/placeholders', method: 'POST', headers, payload })).json()
+  const db = new DatabaseSync(path)
+  db.prepare("UPDATE custom_placeholders SET name='name' WHERE id=?").run(created.id)
+  db.close()
+  const fields = (await get('/api/placeholders?locale=en&q=nome&filterAutomatic=true')).json()
+  assert.equal(fields.automatic[0].name, 'nome')
+  const update = await app.inject({ url: '/api/placeholders/' + created.id, method: 'PUT', headers,
+    payload: { name: 'name', value: 'Original {nome}', revision: created.revision } })
+  assert.equal(update.statusCode, 200)
+  const result = await send({ to: groupId, message: '{name}/{nome}', resolvePlaceholders: true, locale: 'en' })
+  assert.equal(result.statusCode, 202)
+  assert.equal(sent[0].content.text, 'Original {nome}/Projeto')
+  const unknown = await send({ to: phone, message: '{missing}', resolvePlaceholders: true })
+  assert.equal(unknown.json().errorKey, 'unknownPlaceholders')
+  assert.deepEqual(unknown.json().params, { detail: '{missing}' })
+  assert.equal((await get('/api/placeholders?locale=invalid')).statusCode, 400)
+})
+
+test('locale • agendamento guarda o idioma e o texto original', async t => {
+  const { app, socket, path } = await setup(t)
+  socket.open()
+  const payload = { to: phone, message: '{saudacao} {weekday}', locale: 'de', resolvePlaceholders: true,
+    scheduledAt: new Date(Date.now() + 60000).toISOString() }
+  const receipt = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload })
+  assert.equal(receipt.statusCode, 202)
+  const db = new DatabaseSync(path, { readOnly: true })
+  const row = db.prepare('SELECT message,personalization FROM direct_sends WHERE id=?').get(receipt.json().sendId)
+  db.close()
+  assert.equal(row.message, payload.message)
+  assert.equal(JSON.parse(row.personalization).locale, 'de')
+  assert.equal(resolveMessage(row.message, JSON.parse(row.personalization), phone, undefined,
+    new Date('2026-12-23T14:35Z')), 'Guten Tag Mittwoch')
+})
+
+test('locale • prévia, canal e seleção usam o mesmo instante e idioma, sem alterar o modelo', async t => {
+  const { app, socket, sent } = await setup(t)
+  socket.open()
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-23T14:35:00Z') })
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers, payload })
+  const model = { name: 'Original', message: '{saudacao}, {nombre}! {weekday} • {hora} {{nome}}' }
+  const { id: templateId } = (await post('/api/templates', model)).json()
+  const body = { templateId, locale: 'de', timeZone: 'UTC' }
+  const preview = (await post('/api/messages/preview', { ...body, to: groupId })).json()
+  assert.equal(preview.message, 'Guten Tag, Projeto! Mittwoch • 14:35 {nome}')
+  const { id } = (await post('/api/channels', { name: 'Canal', recipients: [groupId] })).json()
+  assert.equal((await post('/api/channels/' + id + '/send', body)).statusCode, 202)
+  await setImmediate()
+  const selection = { recipients: [groupId], channelIds: [id] }
+  const { version } = (await post('/api/messages/batch/preview', selection)).json()
+  assert.equal((await post('/api/messages/batch', { ...body, ...selection, version })).statusCode, 202)
+  await setImmediate()
+  assert.deepEqual(sent.map(row => row.content.text), [preview.message, preview.message])
+  const template = await app.inject({ url: '/api/templates/' + templateId, headers })
+  assert.equal(template.json().message, model.message)
+})
+
+test('locale • compatibilidade de recibos literais e da predefinição pt-PT', async t => {
+  const { app, socket, sent } = await setup(t)
+  socket.open()
+  const send = (key, locale, resolvePlaceholders) => app.inject({
+    method: 'POST', url: '/api/messages/send', headers: { ...headers, 'idempotency-key': key },
+    payload: { message: '{greeting}', to: phone, locale, resolvePlaceholders }
+  })
+  for (const [key, active, locale] of [['literal', false, 'it'], ['legacy', true, 'pt-PT']]) {
+    const first = await send(key, undefined, active)
+    assert.equal(first.statusCode, 202)
+    assert.deepEqual((await send(key, locale, active)).json(), first.json())
+  }
+  assert.equal(sent.length, 2)
+  assert.equal(sent[0].content.text, '{greeting}')
+  assert.match(sent[1].content.text, /^Bo(m dia|a tarde|a noite)$/)
 })

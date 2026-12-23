@@ -1,9 +1,10 @@
-import { automatic, references, resolveMessage, visibleText, type Personalization } from './placeholders.ts'
+import { catalogs, failureDetails, locales } from './i18n.ts'
+import { automaticFor, automaticReferences, resolveMessage, visibleText, type Personalization } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type HistoryQuery } from './channels.ts'
 import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { settings } from './config.ts'
 import { isStorageError } from './resilience.ts'
@@ -29,8 +30,11 @@ const optional = (properties: Record<string, unknown>, keys: string[]) => ({
   type: 'object', additionalProperties: false,
   required: Object.keys(properties).filter(key => !keys.includes(key)), properties
 })
-const failure = object({ error: string })
-const sendFailure = { ...failure, properties: { error: string,
+const failure = optional({
+  error: string, errorKey: string,
+  params: optional({ count: { type: 'number' }, detail: string }, ['count', 'detail'])
+}, ['errorKey', 'params'])
+const sendFailure = { ...failure, properties: { ...failure.properties,
   submission: { ...string, enum: ['not_submitted', 'unknown'], description: 'Só not_submitted permite nova tentativa com outra chave sem risco de duplicação.' }
 } }
 const responses = (success: object, status = 200) => ({ [status]: success, default: failure })
@@ -74,6 +78,7 @@ const destination = {
 const message = { type: 'string', pattern: visibleText, examples: ['Olá!'],
   description: 'Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.' }
 const options = {
+  locale: { type: 'string', enum: locales, description: 'Idioma de preenchimento. Por omissão, pt-PT.' },
   resolvePlaceholders: { ...boolean, description: 'Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message.' },
   timeZone: { ...string, description: 'Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon.' }
 }
@@ -164,22 +169,22 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.setErrorHandler((error: Error & { statusCode?: number, code?: string }, _, reply) => {
     if (error instanceof ApiError) {
       if (error.retryAfter) reply.header('Retry-After', error.retryAfter)
-      return reply.code(error.statusCode).send({ error: error.message, submission: error.submission })
+      return reply.code(error.statusCode).send({ ...failureDetails(error.message), submission: error.submission })
     }
     if (isStorageError(error)) {
       queue.storageFailures++
-      return reply.code(503).send({ error: 'Armazenamento indisponível.' })
+      return reply.code(503).send(failureDetails('Armazenamento indisponível.'))
     }
     switch (error.statusCode) {
       case 400: case 413: case 415:
-        return reply.code(error.statusCode).send({ error: 'Pedido inválido. Verifique o formato e os limites em /docs.' })
+        return reply.code(error.statusCode).send(failureDetails('Pedido inválido. Verifique o formato e os limites em /docs.'))
       case 429:
-        return reply.code(429).send({ error: 'Limite de pedidos atingido.' })
+        return reply.code(429).send(failureDetails('Limite de pedidos atingido.'))
       default:
-        return reply.code(502).send({ error: 'Falha ao comunicar com o WhatsApp. Confirme o resultado antes de repetir.' })
+        return reply.code(502).send(failureDetails('Falha ao comunicar com o WhatsApp. Confirme o resultado antes de repetir.'))
     }
   })
-  app.setNotFoundHandler((_, reply) => reply.code(404).send({ error: 'Rota inexistente.' }))
+  app.setNotFoundHandler((_, reply) => reply.code(404).send(failureDetails('Rota inexistente.')))
 
   const channels = await retryBusy(() => new Channels(wa, channelsPath, config))
   // Uma espera pelo SQLite pode atravessar uma mudança de associação.
@@ -200,7 +205,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   } })
   app.get('/health/live', health('Verificar o processo'), async () => ({ ok: true }))
   app.get('/health/ready', health('Verificar a escrita na fila e na sessão SQLite'), async (_, reply) => {
-    if (!ready || !queue.ready()) return reply.code(503).send({ error: 'Servidor indisponível.' })
+    if (!ready || !queue.ready()) return reply.code(503).send(failureDetails('Servidor indisponível.'))
     return { ok: true }
   })
   app.addHook('onClose', async () => channels.close())
@@ -208,8 +213,14 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   const panel = asset('panel.html')
   const guide = asset('guide.html')
   const phoneLib = readFileSync(require.resolve('libphonenumber-js').replace(/index\.cjs$/, 'bundle/libphonenumber-js.min.js'))
+  const languages = Object.fromEntries(locales.map(code => {
+    const { guide, ...ui } = catalogs[code]
+    return [code, ui]
+  }))
   const assets = [
     ['/style.css', css, asset('style.css')],
+    ['/catalogs.js', js, Buffer.from('window.catalogs = ' + JSON.stringify(languages))],
+    ['/i18n.js', js, asset('i18n.js')],
     ['/theme.js', js, asset('theme.js')],
     ['/app.js', js, asset('app.js')],
     ['/library.js', js, asset('library.js')],
@@ -223,6 +234,13 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   for (const [url, type, content] of assets) {
     app.get(url, { schema: hidden }, async (_, reply) => reply.type(type).send(content))
   }
+  for (const code of locales) {
+    const file = new URL('../public/emoji/' + code + '.json', import.meta.url)
+    if (existsSync(file)) {
+      const keywords = readFileSync(file)
+      app.get('/emoji/' + code + '.json', { schema: hidden }, async (_, reply) => reply.type('application/json').send(keywords))
+    }
+  }
   for (const url of ['/', '/settings', '/compose', '/templates', '/placeholders']) {
     app.get(url, { schema: hidden }, async (_, reply) => reply.type(html).send(login))
   }
@@ -235,7 +253,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       if (request.routeOptions.url === '/docs' && request.headers.accept?.includes('text/html')) {
         return reply.type(html).send(login)
       }
-      return reply.send({ error: 'Token ausente ou inválido.' })
+      return reply.send(failureDetails('Token ausente ou inválido.'))
     })
     protectedApp.addHook('preHandler', (req, reply, done) => {
       const expected = req.headers['x-whatsapp-session']
@@ -247,6 +265,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     })
     protectedApp.get('/panel', { schema: hidden }, async (_, reply) => reply.type(html).send(panel))
     protectedApp.get('/docs', { schema: hidden }, async (_, reply) => reply.type(html).send(login))
+    protectedApp.get('/docs/translations', { schema: hidden }, async () =>
+      Object.fromEntries(locales.map(locale => [locale, catalogs[locale].guide])))
     protectedApp.get('/docs/guide', { schema: hidden }, async (_, reply) => reply.type(html).send(guide))
     protectedApp.get('/docs/json', { schema: hidden }, async () => app.swagger())
     protectedApp.get('/metrics', { schema: { summary: 'Métricas Prometheus',
@@ -333,17 +353,20 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       const record = object({ ...fields, id: string, revision: editRevision, createdAt: string, updatedAt: string })
       const list = { type: 'array', items: record }
       type Edit = { Params: { id: string }, Body: Entry }
-      protectedApp.get<{ Querystring: { q?: string, filterAutomatic?: string } }>(path, { schema: {
+      protectedApp.get<{ Querystring: { q?: string, filterAutomatic?: string, locale?: string } }>(path, { schema: {
         tags, summary: 'Pesquisar ' + tags[0].toLowerCase(),
         querystring: templates ? search('Parte do nome ou texto da mensagem.') : optional({
           q: { ...string, description: 'Nome com ou sem chavetas ou parte do valor personalizado.' },
+          locale: options.locale,
           filterAutomatic: { ...string, enum: ['true', 'false'], description: 'Com true, aplicar q também ao nome, descrição e exemplo dos campos automáticos.' }
-        }, ['q', 'filterAutomatic']),
+        }, ['q', 'filterAutomatic', 'locale']),
         response: responses(templates ? list : object({ automatic: { type: 'array', items: automaticItem }, custom: list }))
       } }, async req => {
         const items = library.list(kind, req.query.q)
         if (templates) return items
         const term = normalize(req.query.q?.trim() ?? '')
+        const custom = req.query.q ? library.list('placeholders') : items
+        const automatic = automaticFor(req.query.locale, new Set(custom.map(row => String(row.name))))
         const fields = req.query.filterAutomatic === 'true'
           ? automatic.filter(item => normalize('{' + item.name + '} ' + item.description + ' ' + item.example).includes(term))
           : automatic
@@ -373,18 +396,18 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       } }, async req => write(() => library.remove(kind, req.params.id, req.query.revision)))
     }
 
-    protectedApp.post<{ Body: MessageSource & { to?: string, timeZone?: string } }>('/api/messages/preview', {
+    protectedApp.post<{ Body: MessageSource & { to?: string, timeZone?: string, locale?: string } }>('/api/messages/preview', {
       schema: { summary: 'Pré-visualizar sem enviar. Omita o destino para usar dados de exemplo.',
         description: 'Preenche os placeholders à hora atual. Use um destino do canal ou da seleção para rever o texto individual.',
-        body: messageBody({}, { to: destination, timeZone: options.timeZone }),
+        body: messageBody({}, { to: destination, timeZone: options.timeZone, locale: options.locale }),
         response: { ...responses(object({ message: string, length: count })), 409: conflict } }
     }, async req => {
       const { to, timeZone } = req.body
       const account = wa.account()
       const message = library.text(req.body)
-      const data = library.snapshot(message, timeZone, to ? [to] : [])
+      const data = library.snapshot(message, timeZone, to ? [to] : [], req.body.locale)
       let name: string | undefined
-      const names = references(message)
+      const names = automaticReferences(message, data.values)
       if (to && (names.has('nome') || names.has('primeironome'))) {
         if (to.endsWith('@g.us')) {
           const groups = await queue.gateway.shared(account, 'groups', () => wa.groups())
@@ -485,6 +508,14 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         response: responses(object({ items: { type: 'array', items: historyItem }, hasMore: boolean }))
       }
     }, async req => channels.allHistory(req.query))
+    protectedApp.get('/api/history/availability', {
+      schema: { tags: ['Histórico'], summary: 'Verificar se existem registos que podem ser excluídos',
+        response: responses(object({ canClear: boolean })) }
+    }, async () => ({ canClear: channels.hasClearableHistory() }))
+    protectedApp.delete('/api/history', {
+      schema: { tags: ['Histórico'], summary: 'Excluir todos os envios terminados e os resultados locais da conta',
+        response: responses(object({ deleted: count })) }
+    }, async () => write(() => channels.clearHistory()))
     protectedApp.delete<{ Params: { sendId: string } }>('/api/history/:sendId', {
       schema: { tags: ['Histórico'], summary: 'Cancelar um agendamento pendente ou excluir um envio terminado e os resultados locais',
         params: object({ sendId: string }), response: { ...responses(object({ deleted: boolean })), 409: conflict } }

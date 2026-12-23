@@ -1,29 +1,31 @@
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
 import { ApiError } from './resilience.ts'
+import { catalog, catalogs, fallback } from './i18n.ts'
 
-export const automatic = [
-  ['nome', 'Nome completo do contacto ou grupo', 'João Silva'],
-  ['primeironome', 'Primeiro nome ou nome do grupo', 'João'],
-  ['numero', 'Número internacional', '351912345678'],
-  ['numero_formatado', 'Número com formatação internacional', '+351 912 345 678'],
-  ['data', 'Data do envio', '23/12/2026'],
-  ['hora', 'Hora do envio', '14:35'],
-  ['datahora', 'Data e hora do envio', '23/12/2026 14:35'],
-  ['dia', 'Dia do mês', '23'],
-  ['mes', 'Mês numérico', '12'],
-  ['mesextenso', 'Nome do mês', 'dezembro'],
-  ['ano', 'Ano do envio', '2026'],
-  ['diasemana', 'Dia da semana', 'quarta-feira'],
-  ['saudacao', 'Saudação conforme a hora', 'Boa tarde']
-].map(([name, description, example]) => ({ name, description, example }))
+const canonical = Object.keys(catalogs[fallback].fields)
+const aliases = new Map<string, string>()
+for (const language of Object.values(catalogs)) {
+  for (const [id, field] of Object.entries(language.fields)) {
+    if (aliases.has(field.name) && aliases.get(field.name) !== id) throw new Error('Ambiguous placeholder: ' + field.name)
+    aliases.set(field.name, id)
+  }
+}
+export const reserved = new Set(aliases.keys())
 
-export const reserved = new Set(automatic.map(item => item.name))
+export function automaticFor(locale = fallback, custom = new Set<string>()) {
+  const examples = { ...clock('UTC', new Date('2026-12-23T14:35Z'), locale),
+    nome: 'João Silva', primeironome: 'João', numero: '351912345678', numero_formatado: '+351 912 345 678' }
+  return canonical.map(id => {
+    const { name, description } = catalog(locale).fields[id] ?? catalogs[fallback].fields[id]
+    return { name: custom.has(name) ? id : name, description, example: examples[id as keyof typeof examples] }
+  })
+}
+
 export const defaultZone = 'Europe/Lisbon'
-export type Personalization = { resolvePlaceholders?: boolean, timeZone?: string }
-export type Snapshot = { timeZone: string, values: Record<string, string> }
+export type Personalization = { locale?: string, resolvePlaceholders?: boolean, timeZone?: string }
+export type Snapshot = { locale?: string, timeZone: string, values: Record<string, string> }
 export const visibleText = String.raw`^(?![\s\S]*[\u0000\p{Cs}])[\s\S]*[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]`
 const visible = new RegExp(visibleText, 'u')
-const temporal = /\{(?:data|hora|datahora|dia|mes|mesextenso|ano|diasemana|saudacao)\}/u
 const tokens = /\{\{([^{}]*)\}\}|\{([^{}]*)\}/gu
 
 export function references(message: string) {
@@ -34,27 +36,36 @@ export function references(message: string) {
   return names
 }
 
-function clock(timeZone: string, now: Date) {
-  const parts = (month: 'long' | '2-digit') => Object.fromEntries(
-    new Intl.DateTimeFormat('pt-PT', {
-      timeZone, year: 'numeric', month, day: '2-digit', weekday: 'long',
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    }).formatToParts(now).map(({ type, value }) => [type, value]))
-  const { day, month, year, hour, minute, weekday } = parts('2-digit')
-  const data = [day, month, year].join('/')
-  const hora = hour + ':' + minute
+function clock(timeZone: string, now: Date, locale: string) {
+  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { timeZone, ...options })
+  const parts = format({ year: 'numeric', month: '2-digit', day: '2-digit' })
+  const { day, month, year } = Object.fromEntries(parts.formatToParts(now).map(part => [part.type, part.value]))
+  const hour = Number(format({ hour: 'numeric', hourCycle: 'h23', numberingSystem: 'latn' }).formatToParts(now)
+    .find(part => part.type === 'hour')!.value)
+  const data = locale === fallback ? [day, month, year].join('/') : parts.format(now)
+  const hora = format({ hour: '2-digit', minute: '2-digit' }).format(now)
+  const period = hour < 5 || hour >= 19 ? 'evening' : hour < 12 ? 'morning' : 'afternoon'
   return {
     data, hora, datahora: data + ' ' + hora, dia: day, mes: month, ano: year,
-    mesextenso: parts('long').month, diasemana: weekday,
-    saudacao: +hour < 5 || +hour >= 19 ? 'Boa noite' : +hour < 12 ? 'Bom dia' : 'Boa tarde'
+    mesextenso: format({ month: 'long' }).format(now), diasemana: format({ weekday: 'long' }).format(now),
+    saudacao: catalog(locale).greetings[period] ?? catalogs[fallback].greetings[period]
   }
+}
+
+export function automaticReferences(message: string, values: Record<string, string>) {
+  const ids = new Set<string>()
+  for (const name of references(message)) {
+    const id = aliases.get(name)
+    if (id && !Object.hasOwn(values, name)) ids.add(id)
+  }
+  return ids
 }
 
 function fill(message: string, values: Record<string, string>) {
   let length = 0
   // Uma única passagem também impede que os valores introduzam novos placeholders.
   const text = message.replace(tokens, (_, literal, key) => {
-    const value = literal !== undefined ? '{' + literal + '}' : values[key]
+    const value = literal !== undefined ? '{' + literal + '}' : Object.hasOwn(values, key) ? values[key] : values[aliases.get(key)!]
     length += Array.from(value).length
     if (length > 4096) throw new ApiError(400, 'A mensagem preenchida excede 4096 caracteres.')
     return value
@@ -66,22 +77,45 @@ function fill(message: string, values: Record<string, string>) {
 
 const formatted = (phone: string) => parsePhoneNumberFromString('+' + phone)?.formatInternational() ?? '+' + phone
 
-export function snapshot(message: string, timeZone = defaultZone, recipients: string[], lookup: (key: string) => string | undefined) {
+// Format each month, weekday and time period once per locale for admission checks.
+const minimums = new Map<string, Record<string, string>>()
+function minimumClock(locale: string) {
+  const cached = minimums.get(locale)
+  if (cached) return cached
+  const shortest: Record<string, string> = {}
+  for (let index = 0; index < 12; index++) {
+    const now = new Date(Date.UTC(2026, index, 1, index * 2))
+    for (const [key, value] of Object.entries(clock('UTC', now, locale))) {
+      if (!shortest[key] || Array.from(value).length < Array.from(shortest[key]).length) shortest[key] = value
+    }
+  }
+  // The first of each month need not cover every weekday.
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' })
+  for (let day = 1; day <= 7; day++) {
+    const value = weekday.format(Date.UTC(2026, 0, day))
+    if (Array.from(value).length < Array.from(shortest.diasemana).length) shortest.diasemana = value
+  }
+  minimums.set(locale, shortest)
+  return shortest
+}
+
+export function snapshot(message: string, timeZone = defaultZone, recipients: string[], lookup: (key: string) => string | undefined, locale = fallback) {
   try {
     if (timeZone !== defaultZone) new Intl.DateTimeFormat('pt-PT', { timeZone })
   } catch {
     throw new ApiError(400, 'Fuso horário inválido.')
   }
-  const names = references(message)
+  const keys = references(message)
   const values: Record<string, string> = Object.create(null)
   const unknown = []
-  for (const key of names) {
-    if (reserved.has(key)) continue
+  for (const key of keys) {
+    if (canonical.includes(key)) continue
     const value = lookup(key)
-    if (value === undefined) unknown.push('{' + key + '}')
-    else values[key] = value
+    if (value !== undefined) values[key] = value
+    else if (!reserved.has(key)) unknown.push('{' + key + '}')
   }
   if (unknown.length) throw new ApiError(400, 'Placeholders inexistentes: ' + unknown.join(', '))
+  const names = automaticReferences(message, values)
   const formatPhone = names.has('numero_formatado')
   const phones = names.has('numero') || formatPhone
   if (phones) {
@@ -89,23 +123,22 @@ export function snapshot(message: string, timeZone = defaultZone, recipients: st
     if (groups.length) throw new ApiError(400, 'Placeholders de telefone incompatíveis com os grupos: ' + groups.join(', '))
   }
   // Limite inferior para campos que só se conhecem após a verificação ou no instante do envio.
-  const minimum = {
-    ...values, nome: 'x', primeironome: 'x', data: '00/00/0000', hora: '00:00', datahora: '00/00/0000 00:00',
-    dia: '00', mes: '00', mesextenso: 'maio', ano: '0000', diasemana: 'sábado', saudacao: 'Bom dia'
-  }
+  const minimum = { ...values, ...minimumClock(locale), nome: 'x', primeironome: 'x' }
   for (const to of phones && recipients.length ? recipients : ['']) {
     fill(message, { ...minimum, numero: to || '12345678', numero_formatado: to && formatPhone ? formatted(to) : '+12345678' })
   }
-  return { timeZone, values }
+  return { timeZone, values, locale }
 }
 
 export function resolveMessage(message: string, snapshot: Snapshot, to: string, name?: string, now = new Date()) {
   if (!message.includes('{')) return message // Texto literal já validado na admissão.
   const nome = name?.trim() || to
   const group = to.endsWith('@g.us')
+  const ids = automaticReferences(message, snapshot.values)
+  const timed = [...ids].some(id => !['nome', 'primeironome', 'numero', 'numero_formatado'].includes(id))
   return fill(message, {
-    ...snapshot.values, ...(temporal.test(message) ? clock(snapshot.timeZone, now) : {}), nome,
+    ...snapshot.values, ...(timed ? clock(snapshot.timeZone, now, snapshot.locale ?? fallback) : {}), nome,
     primeironome: group ? nome : nome.split(/\s+/u)[0],
-    numero: to, numero_formatado: !group && message.includes('{numero_formatado}') ? formatted(to) : ''
+    numero: to, numero_formatado: !group && ids.has('numero_formatado') ? formatted(to) : ''
   })
 }

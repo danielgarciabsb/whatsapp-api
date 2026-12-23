@@ -32,10 +32,10 @@ export class MessageLibrary {
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS placeholder_name ON custom_placeholders(owner,name)')
   }
 
-  snapshot(message: string, timeZone?: string, recipients: string[] = []) {
+  snapshot(message: string, timeZone?: string, recipients: string[] = [], locale?: string) {
     const { owner } = this.wa.account()
     const find = this.db.prepare('SELECT content FROM custom_placeholders WHERE owner=? AND name=?')
-    return snapshot(message, timeZone, recipients, key => find.get(owner, key)?.content as string | undefined)
+    return snapshot(message, timeZone, recipients, key => find.get(owner, key)?.content as string | undefined, locale)
   }
 
   list(kind: Collection, q = '') {
@@ -89,7 +89,7 @@ export class MessageLibrary {
     return transaction(this.db, () => {
       if (existing) this.check(kind, id, input.revision, name)
       if (kind === 'placeholders') {
-        if (reserved.has(name)) throw new ApiError(409, 'Nome reservado pelo sistema.')
+        if (reserved.has(name) && (!existing || this.get(kind, existing).name !== name)) throw new ApiError(409, 'Nome reservado pelo sistema.')
         if (this.db.prepare('SELECT 1 FROM custom_placeholders WHERE owner=? AND name=? AND id<>?').get(owner, name, id)) {
           throw new ApiError(409, 'Já existe um placeholder com este nome.')
         }
