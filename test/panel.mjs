@@ -64,6 +64,118 @@ async function checkWidth(page) {
     .every(element => element.scrollWidth <= element.clientWidth)))
 }
 
+async function checkSendSuccess(page) {
+  const notice = page.locator('.send-success')
+  assert.equal(await notice.innerText(), 'Envio realizado')
+  assert.ok(await notice.locator('svg').isVisible())
+  assert.ok(await notice.evaluate(node => {
+    const rect = node.getBoundingClientRect()
+    return Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1 &&
+      Math.abs(rect.top + rect.height / 2 - innerHeight / 2) < 1 &&
+      getComputedStyle(node).pointerEvents === 'none'
+  }))
+}
+
+async function trackSendSounds(page) {
+  await page.evaluate(() => {
+    window.sounds = []
+    const start = OscillatorNode.prototype.start
+    const stop = OscillatorNode.prototype.stop
+    OscillatorNode.prototype.start = function (when = this.context.currentTime) {
+      const sound = {}
+      window.sounds.push(sound)
+      this.onended = () => { sound.ended = true }
+      this.stop = end => {
+        sound.duration = end - when
+        stop.call(this, end)
+      }
+      start.call(this, when)
+    }
+  })
+}
+
+test('som de envio • toca uma vez após confirmação e fica em silêncio em caso de erro', async t => {
+  const { page, wa } = await setup(t)
+  await trackSendSounds(page)
+  await page.click('#contacts .primary')
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  wa.send = () => gate.promise
+  await page.fill('#message', 'Olá')
+  await page.click('#send')
+  assert.equal(await page.evaluate(() => window.sounds.length), 0)
+  gate.resolve({ id: 'confirmada' })
+  await page.waitForSelector('#receipt:text("confirmada")')
+  assert.equal(await page.evaluate(() => window.sounds.length), 1)
+  await page.waitForFunction(() => window.sounds[0].ended)
+  assert.ok(await page.evaluate(() => window.sounds[0].duration > 0 && window.sounds[0].duration < 0.25))
+  wa.prepare = async () => { throw new ApiError(400, 'Erro de envio.') }
+  await page.fill('#message', 'Outra')
+  await page.click('#send')
+  await page.waitForSelector('#send-error')
+  assert.equal(await page.evaluate(() => window.sounds.length), 1)
+})
+
+test('editor • bloqueia durante o envio e até três segundos após a confirmação', async t => {
+  const { page } = await setup(t)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.click('#contacts .primary')
+  const field = page.locator('#message')
+  await field.fill('Teste')
+  const color = () => field.evaluate(node => getComputedStyle(node).color)
+  const original = await color()
+  const gate = Promise.withResolvers()
+  await page.route('**/api/messages/send', route => gate.resolve(route))
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now + 1000)
+  await page.click('#send')
+  await page.clock.fastForward(4000)
+  assert.ok(!await field.isEditable())
+  assert.notEqual(await color(), original)
+  await (await gate.promise).fulfill({ status: 202, json: { id: 'confirmada' } })
+  await page.waitForSelector('#receipt:text("confirmada")')
+  assert.ok(!await field.isEditable())
+  assert.equal(await field.inputValue(), 'Teste')
+  assert.notEqual(await color(), original)
+  assert.ok(await page.isEnabled('#cancel'))
+  await page.clock.fastForward(2999)
+  assert.ok(!await field.isEditable())
+  assert.ok(await page.isDisabled('#choose-template'))
+  assert.ok(await page.isDisabled('#insert-placeholder'))
+  assert.ok(await page.isDisabled('#emoji-toggle'))
+  await page.keyboard.type('x')
+  assert.equal(await field.inputValue(), 'Teste')
+  assert.equal(await page.textContent('#counter'), '5 / 4096')
+  assert.equal(await page.textContent('#preview-content'), 'Teste')
+  await page.clock.fastForward(1)
+  assert.ok(await field.isEditable())
+  assert.equal(await field.inputValue(), '')
+  assert.equal(await page.textContent('#counter'), '0 / 4096')
+  assert.ok(await page.isHidden('#message-preview'))
+  assert.equal(await color(), original)
+  assert.ok(await page.isEnabled('#emoji-toggle'))
+  await page.keyboard.type('Nova')
+  assert.equal(await field.inputValue(), 'Nova')
+})
+
+test('editor • a limpeza após o envio preserva um novo rascunho na biblioteca', async t => {
+  const { page } = await setup(t)
+  await page.click('#contacts .primary')
+  await page.fill('#message', 'Enviada')
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now + 1000)
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  await page.click('#cancel')
+  await page.click('[href="/templates"]')
+  await page.click('#library-create')
+  await page.fill('#message', 'Novo rascunho')
+  await page.clock.fastForward(3000)
+  assert.equal(await page.inputValue('#message'), 'Novo rascunho')
+})
+
 test('computador • valida o número e o texto, submete uma única vez e mostra o ID', async t => {
   const { page, wa, sent } = await setup(t)
   await checkWidth(page)
@@ -98,13 +210,20 @@ test('computador • valida o número e o texto, submete uma única vez e mostra
   await page.keyboard.press('Escape')
   assert.ok(await page.isVisible('#composer'))
   assert.ok(await page.isDisabled('#send'))
+  assert.ok(await page.isHidden('.send-success'))
   pending.resolve()
   await page.waitForSelector('#receipt:text("msg-1")')
+  const success = page.locator('#composer .send-success')
+  await checkSendSuccess(page)
+  assert.ok(await success.evaluate(node => node.getAnimations().length > 0))
   assert.equal(await page.inputValue('#target-search'), '+351 (912) 345-678')
   assert.deepEqual(sent, [{ to: phone, message }])
   await page.fill('#message', 'Segunda mensagem')
   await page.click('#send')
   await page.waitForSelector('#receipt:text("msg-2")')
+  assert.ok(await success.isVisible())
+  await success.waitFor({ state: 'hidden', timeout: 3000 })
+  assert.match(await page.textContent('#receipt'), /msg-2/)
   assert.deepEqual(sent[1], { to: phone, message: 'Segunda mensagem' })
   await page.click('#cancel')
   await page.focus('#people-tab')
@@ -135,12 +254,15 @@ test('telemóvel • envia para o grupo selecionado e respeita as permissões', 
   assert.equal(await page.textContent('#recipient code'), group.id)
   assert.ok(await page.isHidden('#target-search'))
   const message = 'Olá!\nBom dia.'
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.fill('#message', message)
   await page.tap('#send')
   await page.waitForSelector('#receipt:text("msg-1")')
+  await checkSendSuccess(page)
+  assert.equal(await page.locator('.send-success').evaluate(node => node.getAnimations({ subtree: true }).length), 0)
   assert.ok(await page.isVisible('#message:focus'))
-  assert.equal(await page.inputValue('#message'), '')
-  assert.equal(await page.textContent('#counter'), '0 / 4096')
+  assert.equal(await page.inputValue('#message'), message)
+  assert.equal(await page.textContent('#counter'), message.length + ' / 4096')
   assert.ok(await page.isDisabled('#send'))
   await page.fill('#message', 'Até logo!')
   await page.tap('#send')
@@ -150,8 +272,10 @@ test('telemóvel • envia para o grupo selecionado e respeita as permissões', 
   await page.fill('#message', message)
   await page.tap('#send')
   await page.waitForSelector('#send-error')
+  assert.ok(await page.isHidden('.send-success'))
   assert.equal(await page.textContent('#receipt'), '')
   assert.equal(await page.textContent('#send-error'), 'Grupo inacessível.')
+  assert.ok(await page.isEditable('#message'))
   assert.equal(await page.inputValue('#message'), message)
   assert.ok(await page.isDisabled('#send'))
   await page.tap('#cancel')
@@ -266,14 +390,17 @@ for (const mobile of [false, true]) {
     await page.fill('#message', 'Teste')
     await page.click('#send')
     await page.waitForSelector('#progress:text("1 / 2")')
+    assert.ok(await page.isHidden('.send-success'))
     gate.resolve()
     await page.waitForSelector('#progress:text("Concluído")')
+    assert.ok(await page.isVisible('#reports .send-success'))
     assert.deepEqual(sent.map(s => s.to), [phone, group.id])
     await checkWidth(page)
     await page.click('#all-sends')
     assert.equal(await page.textContent('#results button .report-message'), 'Teste')
     await page.click('#results button')
     await page.waitForSelector('#results .message-id code:text("msg-2")')
+    assert.ok(await page.isHidden('.send-success'))
     assert.equal(await page.textContent('#results > .report-message'), 'Teste')
     await clickOutside(page, mobile)
     assert.ok(await page.isHidden('#reports'))
@@ -330,6 +457,8 @@ test('configurações • acesso direto, autenticação e regresso ao painel ap�
   assert.ok(await page.isHidden('#logout'))
   await page.fill('#token', token)
   await page.click('#access button[type=submit]')
+  await page.waitForSelector('#logout')
+  assert.ok(await page.isHidden('#new-message'))
   await page.click('#logout')
   await page.click('#confirmation [value=confirm]')
   await page.waitForSelector('#pairing')
@@ -428,6 +557,7 @@ test('tema • segue o sistema e guarda a escolha no painel, documentação e ac
 for (const mobile of [false, true]) {
   test('Seleção múltipla • pessoas, grupos e canais ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
     const { page, token, sent } = await setup(t, mobile)
+    await trackSendSounds(page)
     for (const name of ['Equipa', 'Projeto']) {
       const response = await page.request.post(new URL('/api/channels', page.url()).href,
         { headers: { Authorization: 'Bearer ' + token }, data: { name, recipients: [phone, group.id, '351911111111'] } })
@@ -454,6 +584,8 @@ for (const mobile of [false, true]) {
     await checkWidth(page)
     await page.click('#send')
     await page.waitForSelector('#progress:text("4 / 4")')
+    assert.ok(await page.isVisible('#reports .send-success'))
+    assert.equal(await page.evaluate(() => window.sounds.length), 1)
     assert.deepEqual(sent.map(item => item.to), [phone, '351900000000', group.id, '351911111111'])
     assert.ok(sent.every(item => item.message === 'Teste de seleção'))
     await page.click('#close-report')
@@ -541,6 +673,10 @@ test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia 
   await page.keyboard.press('ArrowRight')
   await page.waitForSelector('#swagger .opblock')
   assert.equal(new URL(page.url()).hash, '#swagger')
+  await page.setViewportSize({ width: 320, height: 640 })
+  await checkWidth(page)
+  const firstOperation = await page.locator('#swagger .opblock').first().boundingBox()
+  assert.ok(firstOperation.y + firstOperation.height <= 640, 'Primeira operação visível sem deslocação')
   await page.click('#system-tab')
   assert.equal(new URL(page.url()).hash, '#sistema')
   await page.reload()
@@ -947,7 +1083,7 @@ test('telemóvel • /compose abre página inteira após autenticação e Escape
 
 test('painel • estado e separadores cabem sem sobreposição em ecrãs estreitos', async t => {
   const { page } = await setup(t, true)
-  for (const width of [320, 360, 390, 600, 701, 851]) {
+  for (const width of [320, 360, 390, 511, 600, 701, 851]) {
     await page.setViewportSize({ width, height: 640 })
     await checkWidth(page)
     const status = await page.locator('#status').boundingBox()
@@ -1003,6 +1139,7 @@ for (const mobile of [false, true]) {
 
 test('nova mensagem • ignora pré-visualização antiga e agenda a seleção atual', async t => {
   const { page, sent } = await setup(t)
+  await trackSendSounds(page)
   await page.waitForSelector('#contacts li')
   await page.click('#new-message')
   const pick = async term => {
@@ -1028,6 +1165,8 @@ test('nova mensagem • ignora pré-visualização antiga e agenda a seleção a
   })
   await page.click('#send:text("Agendar")')
   await page.waitForSelector('#receipt:text("Mensagem agendada")')
+  assert.ok(await page.isHidden('.send-success'))
+  assert.equal(await page.evaluate(() => window.sounds.length), 0)
   assert.deepEqual(sent, [])
   await page.click('#target-clear')
   assert.ok(await page.isEnabled('#target-search'))
@@ -1188,4 +1327,142 @@ test('biblioteca • guardar no editor, alternar a prévia numa seleção e conf
     ['João <Teste> · +' + phone, 'Ana · +351900000000'])
   await page.click('#history-items button:text("Resultados")')
   await page.waitForSelector('#results .report-message:text("Para Ana")')
+})
+
+for (const mobile of [false, true]) {
+  test('disposição • primeiro contacto e ações visíveis no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
+    const { page } = await setup(t, mobile)
+    await page.waitForSelector('#contacts li')
+    await page.waitForSelector('#queue .badge')
+    const contact = await page.locator('#contacts li').first().boundingBox()
+    assert.ok(contact.y <= (mobile ? 500 : 400), 'Primeiro contacto a ' + contact.y)
+    assert.ok(contact.height >= 60 && contact.height <= 64)
+    assert.ok(contact.y + contact.height <= page.viewportSize().height)
+    if (!mobile) assert.equal((await page.locator('nav').boundingBox()).height, 64)
+
+    const widths = mobile ? [320, 360, 390, 510, 600, 700] : [760, 768, 850, 1024, 1280, 1440]
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: mobile ? 640 : 800 })
+      await checkWidth(page)
+      const action = await page.getByRole('button', { name: 'Nova mensagem', exact: true }).boundingBox()
+      const heading = await page.locator('.heading').boundingBox()
+      const title = await page.locator('.heading h1').boundingBox()
+      assert.ok(title.x + title.width <= action.x && title.y < action.y + action.height, 'Título a ' + width)
+      assert.ok(heading.height <= (width >= 760 ? 44 : 96), 'Cabeçalho a ' + width)
+      const buttons = page.locator('nav :is(button,a.plain), .heading :is(button,a), #people button, #panel [role=tab]')
+      const covered = await buttons.evaluateAll((items, touch) => items.filter(item => {
+        const { x, y, width, height } = item.getBoundingClientRect()
+        if (!height) return false
+        if (touch && height < 44) return true
+        const cy = y + height / 2
+        return cy < innerHeight && !item.contains(document.elementFromPoint(x + width / 2, cy))
+      }).map(item => item.id || item.textContent), mobile)
+      assert.deepEqual(covered, [], 'Ações sobrepostas ou pequenas a ' + width)
+    }
+  })
+}
+
+test('disposição • editor em página inteira mantém o envio no ecrã', async t => {
+  const { page } = await setup(t)
+  await page.click('#new-message')
+  await page.click('#composer-expand')
+  const send = await page.locator('#send').boundingBox()
+  assert.ok(send.y + send.height <= 800)
+  assert.equal(await page.locator('#composer').evaluate(dialog => dialog.scrollTop), 0)
+  const initial = await page.locator('#message').boundingBox()
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  assert.ok((await page.locator('#message').boundingBox()).height > initial.height)
+})
+
+test('disposição • o calendário continua aberto ao deslocar a lista dentro dele', async t => {
+  const { page } = await setup(t, true)
+  await page.setViewportSize({ width: 320, height: 420 })
+  await page.click('#new-message')
+  await page.click('.sp-trigger')
+  const popup = page.locator('.sp-popover')
+  assert.ok(await popup.evaluate(async node => {
+    const start = node.scrollTop
+    node.scrollTop = start ? 0 : node.scrollHeight
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return start !== node.scrollTop
+  }), 'O calendário deve permitir deslocação interna')
+  assert.ok(await popup.isVisible())
+  await checkWidth(page)
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-confirm')
+  assert.ok(await popup.isHidden())
+  assert.ok(await page.isVisible('.sp-clear'))
+})
+
+test('disposição • filtros do histórico aproveitam a largura disponível', async t => {
+  const { page } = await setup(t, true)
+  await page.click('#history-tab')
+  for (const width of [320, 390, 600, 700, 768, 1024]) {
+    await page.setViewportSize({ width, height: 640 })
+    await checkWidth(page)
+    const filters = await page.locator('.history-filters').boundingBox()
+    const status = await page.locator('#history-status').boundingBox()
+    assert.ok(Math.abs(filters.x + filters.width - status.x - status.width) <= 1, 'Filtros a ' + width)
+  }
+})
+
+test('visual • o primeiro botão de envio é pintado por inteiro nos dois temas', async t => {
+  const { page } = await setup(t, true)
+  await page.waitForSelector('#queue .badge')
+  const button = page.locator('#contacts li:first-child button')
+  for (const [colorScheme, tint] of [['light', [228, 248, 238]], ['dark', [22, 63, 53]]]) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
+    const box = await button.boundingBox()
+    // Capturar o ecrã, sem a deslocação automática das capturas de elementos.
+    const png = await page.screenshot()
+    const samples = await page.evaluate(async ({ box, data }) => {
+      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      const x = box.x + box.width / 2
+      return [box.y + 6, box.y + box.height - 6].map(y => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3))
+    }, { box, data: png.toString('base64') })
+    assert.deepEqual(samples, [tint, tint], colorScheme)
+  }
+})
+
+test('disposição • nomes longos não ocultam ações nem alargam a seleção', async t => {
+  const { page, wa } = await setup(t, true)
+  await page.setViewportSize({ width: 320, height: 640 })
+  const name = 'Contacto'.repeat(16)
+  wa.contacts = () => [{ name, phone }]
+  await page.click('#contact-reload')
+  await page.getByText(name, { exact: true }).waitFor()
+  await page.check('#contacts-select-all')
+  await checkWidth(page)
+  for (const selector of ['#people', '#contacts li', '#batch-list']) {
+    assert.ok(await page.locator(selector).evaluate(node => node.scrollWidth <= node.clientWidth), selector)
+  }
+  await page.click('#batch-list button')
+  await page.click('#contacts li button')
+  await checkWidth(page)
+  await page.click('#cancel')
+})
+
+test('disposição • o calendário mantém espaço para a sexta semana e para o rodapé', async t => {
+  const { page } = await setup(t)
+  await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
+  await page.setViewportSize({ width: 850, height: 620 })
+  await page.click('#new-message')
+  await page.click('#composer-expand')
+  await page.fill('#message', 'Texto\n'.repeat(12))
+  await page.waitForSelector('#preview-content')
+  await page.locator('#schedule').evaluate(field => {
+    // Agosto de 2030 ocupa cinco semanas e setembro ocupa seis.
+    field.value = '2030-08-15T12:00'
+    field.scrollIntoView({ block: 'end' })
+  })
+  await page.click('.sp-trigger')
+  await page.click('.sp-next')
+  const calendar = await page.locator('.sp-popover').boundingBox()
+  const field = await page.locator('.sp-field').boundingBox()
+  assert.ok(calendar.y >= 0 && calendar.y + calendar.height <= field.y)
+  await page.click('.sp-confirm')
+  assert.ok(await page.isHidden('.sp-popover'))
 })

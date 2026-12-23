@@ -132,7 +132,13 @@
       this._confirm.addEventListener('click', () => { this._commit(); this._close() })
       this._onDocDown = e => { if (!this.contains(e.target)) this._close() }
       this._onDocKey = e => { if (e.key === 'Escape') { e.preventDefault(); this._close() } }
-      this._onScroll = () => this._close()
+      this._onScroll = event => {
+        if (this._pop.contains(event.target)) return
+        // O scroll que revelou o botão pode chegar depois da abertura.
+        const { top, left } = this._field.getBoundingClientRect()
+        if (top !== this._anchor.top || left !== this._anchor.left) this._close()
+      }
+      this._onResize = () => this._position()
     }
 
     _invalidSelection() {
@@ -163,6 +169,7 @@
         const invalid = this._invalidSelection()
         this._error.hidden = !invalid
         this._confirm.disabled = !this._sel || invalid
+        this._position()
       }
       this._trigger.setAttribute('aria-expanded', String(this._open))
     }
@@ -185,13 +192,13 @@
       this._open = true
       this._pop.hidden = false
       this._refresh()
-      this._position()
       const target = this._focusable()
       if (target) target.focus()
       else this._hour.focus()
       document.addEventListener('pointerdown', this._onDocDown)
       document.addEventListener('keydown', this._onDocKey)
       document.addEventListener('scroll', this._onScroll, true)
+      window.addEventListener('resize', this._onResize)
     }
 
     _close() {
@@ -201,6 +208,7 @@
       document.removeEventListener('pointerdown', this._onDocDown)
       document.removeEventListener('keydown', this._onDocKey)
       document.removeEventListener('scroll', this._onScroll, true)
+      window.removeEventListener('resize', this._onResize)
       this._trigger.setAttribute('aria-expanded', 'false')
       this._trigger.focus()
     }
@@ -248,6 +256,7 @@
       this._days.querySelectorAll('.sp-day').forEach(b => { b.tabIndex = -1 })
       const target = this._focusable()
       if (target) target.tabIndex = 0
+      if (this._open) this._position()
     }
 
     _day(y, m, d, today, minDay) {
@@ -339,8 +348,9 @@
 
     _position() {
       const pop = this._pop
+      this._anchor = this._field.getBoundingClientRect()
       if (matchMedia('(max-width: 520px)').matches) { pop.style.left = ''; pop.style.top = ''; return }
-      const r = this._field.getBoundingClientRect()
+      const r = this._anchor
       const w = pop.offsetWidth
       const h = pop.offsetHeight
       const left = Math.min(r.left, innerWidth - w - 8)
