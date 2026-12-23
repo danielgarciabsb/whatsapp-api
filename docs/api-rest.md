@@ -30,7 +30,7 @@ Para importar no Postman, selecione [openapi.json](openapi.json), defina o ender
 
 ## Operações
 
-Todos os caminhos são relativos ao endereço base. O código indicado é o da resposta de sucesso. As operações de contactos, grupos, mensagens e canais exigem `status: connected`.
+Todos os caminhos são relativos ao endereço base. O código indicado é o da resposta de sucesso. As operações de contactos, grupos, mensagens, canais e placeholders exigem `status: connected`.
 
 | Método | Caminho | HTTP | Resultado |
 | --- | --- | --- | --- |
@@ -38,6 +38,13 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/qrcode` | 200 | Imagem PNG em data URL ou valor nulo |
 | GET | `/api/contacts` | 200 | Contactos sincronizados com nome e número |
 | GET | `/api/groups` | 200 | Grupos com permissão de envio indicada por `canSend` |
+| GET | `/api/templates` | 200 | Lista de mensagens predefinidas da conta |
+| POST | `/api/templates` | 201 | Mensagem predefinida criada |
+| GET, PUT, DELETE | `/api/templates/{id}` | 200 | Consultar, alterar ou excluir o modelo |
+| GET | `/api/placeholders` | 200 | Catálogo de campos automáticos e personalizados |
+| POST | `/api/placeholders` | 201 | Placeholder personalizado criado |
+| GET, PUT, DELETE | `/api/placeholders/{id}` | 200 | Consultar, alterar ou excluir o placeholder personalizado |
+| POST | `/api/messages/preview` | 200 | Pré-visualização sem envio |
 | GET | `/api/messages/receipt` | 200 | Recibo da conta pela `Idempotency-Key` obrigatória |
 | POST | `/api/messages/send` | 202 | Identificador da mensagem submetida |
 | POST | `/api/messages/async` | 202 | Recibo com `sendId`, `status` e `total` |
@@ -61,6 +68,49 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | DELETE | `/api/history/{sendId}` | 200 | Excluir um registo terminado e os seus resultados locais |
 | POST | `/api/logout` | 200 | Resultado do pedido de desconexão remota |
 
+## Mensagens predefinidas e placeholders
+
+A biblioteca é local e persiste após desconectar. Cada conta tem os seus próprios modelos e valores. Os pedidos seguintes criam um campo, guardam um modelo e simulam o preenchimento com um contacto de exemplo.
+
+```bash
+wa_api "$base/api/placeholders" -H 'Content-Type: application/json' \
+  -d '{"name":"empresa","value":"Minha Empresa"}'
+wa_api "$base/api/templates" -H 'Content-Type: application/json' \
+  -d '{"name":"Boas-vindas","message":"Olá, {primeironome}! — {empresa}"}'
+wa_api "$base/api/messages/preview" -H 'Content-Type: application/json' \
+  -d '{"message":"Olá, {primeironome}! — {empresa}","timeZone":"Europe/Lisbon"}'
+```
+
+```json
+{"message":"Olá, João! — Minha Empresa","length":26}
+```
+
+- `GET /api/templates?q=boas` pesquisa por nome ou conteúdo. `GET /api/placeholders?q=empresa` devolve `automatic` com nome, descrição e exemplo e `custom` com os registos personalizados filtrados por nome ou valor. Omita `q` para obter todos.
+- Cada registo guardado inclui `id`, `name`, `createdAt`, `updatedAt`, `revision` e o campo `message` ou `value`. Para duplicar um modelo, envie o nome e o texto num novo POST.
+- Para editar, envie os campos de criação e a última `revision` por PUT no caminho do registo. Para excluir, use DELETE com `?revision=…`. A resposta de exclusão é `{"deleted":true}`. Uma revisão desatualizada devolve 409. Volte a consultar o registo antes de editar. Um registo de outra conta devolve 404.
+- Indique o nome personalizado sem chavetas. O padrão é `^[a-z][a-z0-9_]*$`. Nomes duplicados e reservados devolvem 409. Enquanto algum modelo utilizar o campo, a API recusa a exclusão ou mudança de nome com 409 e identifica os modelos dependentes. Pode alterar o valor a qualquer momento.
+- O valor aceita texto visível com até 4096 pontos de código, quebras de linha, links, formatação e emojis. O servidor insere-o uma única vez por ocorrência. Por exemplo, um valor contendo `{data}` mantém esse texto literalmente.
+
+### Pré-visualizar e enviar
+
+`POST /api/messages/preview` exige `message` e aceita `to` e `timeZone`. A resposta inclui o texto preenchido e `length` em pontos de código Unicode. Sem `to`, usa João Silva e 351912345678. Para pré-visualizar um canal ou seleção, use em `to` um dos destinos devolvidos pelo canal ou por `/api/messages/batch/preview`. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
+
+Para usar um modelo, copie o campo `message` original para o pedido de envio. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `false`) e `timeZone` (fuso IANA, por omissão `Europe/Lisbon`). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
+
+```json
+{"to":"351912345678","message":"Olá, {primeironome}! — {empresa}","resolvePlaceholders":true,"timeZone":"Europe/Lisbon"}
+```
+
+| Campos automáticos | Preenchimento |
+| --- | --- |
+| `{nome}`, `{primeironome}` | Nome completo e primeira palavra. Sem nome, ambos usam o número. Num grupo, ambos usam o nome completo do grupo. |
+| `{numero}`, `{numero_formatado}` | Número internacional ou versão formatada, como +351 912 345 678. Incompatíveis com grupos. |
+| `{data}`, `{hora}`, `{datahora}` | 23/12/2026, 14:35 e 23/12/2026 14:35 |
+| `{dia}`, `{mes}`, `{mesextenso}`, `{ano}`, `{diasemana}` | 23, 12, dezembro, 2026 e quarta-feira |
+| `{saudacao}` | Bom dia das 05:00 às 11:59, Boa tarde das 12:00 às 18:59 e Boa noite nas restantes horas |
+
+Com preenchimento ativo, escreva `{{nome}}` para enviar `{nome}`. O servidor recusa antes da admissão campos desconhecidos, fusos inválidos, grupos incompatíveis e texto que já exceda o limite. O erro HTTP 400 identifica os campos ou grupos incompatíveis. A fila guarda o texto original, o fuso e os valores personalizados utilizados. Alterações posteriores só afetam novos envios. A data, a hora e a saudação correspondem à submissão de cada destino, mesmo após agendamento ou reinício. Se o nome verificado ou a hora fizerem o texto exceder 4096 pontos de código, esse destino falha e os outros prosseguem.
+
 ## Envio assíncrono e idempotência
 
 Use o mesmo corpo de `/api/messages/send` para uma pessoa ou grupo. Gere uma chave por operação e guarde-a até confirmar o resultado.
@@ -73,7 +123,7 @@ wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
 
 Uma resposta 202 como `{"sendId":"…","status":"pending","total":1}` confirma a admissão persistente. Consulte `GET /api/messages/async/{sendId}` enquanto o estado for `pending` ou `running`. A resposta contém `sendId`, `recipient`, `status`, `messageId`, `error`, `createdAt` e `finishedAt`. Em `sent`, guarde o identificador do WhatsApp. Em `failed` ou `interrupted`, consulte o erro e confirme a conversa.
 
-O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. A ordem das listas e a versão indicada do canal ou da seleção fazem parte do conteúdo. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
+O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. A ordem das listas, a versão indicada do canal ou da seleção, o preenchimento e o fuso utilizado fazem parte do conteúdo. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
 
 Se perder a resposta, consulte o recibo sem criar outra tarefa. Use o mesmo cabeçalho com a chave original e, se disponível, o `X-WhatsApp-Session` da conta que iniciou o pedido.
 
@@ -149,7 +199,7 @@ Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os camp
 | Campo | Validação |
 | --- | --- |
 | `to` | String de 8 a 15 dígitos com indicativo internacional, sem zero inicial, espaços ou sinal de mais. Para grupos, copie o `id` completo terminado em `@g.us`. |
-| `message` | Até 4096 pontos de código Unicode, com conteúdo visível. Aceita acentos, emojis e quebras de linha. Rejeita NUL, UTF-8 inválido, substitutos UTF-16 isolados e texto composto apenas por caracteres invisíveis. |
+| `message` | Até 4096 pontos de código Unicode após preenchimento, com conteúdo visível. Aceita acentos, emojis e quebras de linha. Rejeita NUL, UTF-8 inválido, substitutos UTF-16 isolados e texto composto apenas por caracteres invisíveis. |
 
 **Substitua todos os destinatários dos exemplos por números e grupos autorizados antes de enviar.** A aplicação verifica o registo do número ou as permissões atuais do grupo antes de submeter o texto.
 
@@ -289,6 +339,8 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 - `POST /api/logout`, sem corpo, elimina a sessão e os contactos locais e inicia uma nova associação. A resposta `{"remoteLogoutRequested":false}` significa que deve verificar o dispositivo no telemóvel. Os canais e relatórios permanecem guardados para a mesma conta.
 
 ## Histórico de envios
+
+`message` conserva o original. `submittedMessage` contém o texto submetido ao WhatsApp em cada destino de `destinations`, nos `results` de canal ou seleção e no próprio registo de envio direto, incluindo `GET /api/messages/async/{sendId}`. É nulo antes da submissão, em falhas anteriores a essa fase e em registos antigos. Verifique também `status`, `messageId` e `error` para distinguir sucesso, falha e resultado incerto. A pesquisa abrange ambos os textos.
 
 `GET /api/history` devolve `items` por data decrescente, em páginas de 30, e `hasMore`. Cada item contém `sendId`, `mode`, `target` (telefone, ID do grupo, ID do canal ou ID do envio múltiplo), `name` quando disponível, `message`, `status`, `total`, `createdAt`, `scheduledAt`, `finishedAt`, `messageId` e `error`. Campos sem valor são nulos. A lista `destinations` indica o número ou ID do grupo (`recipient`), o nome disponível (`name`), o estado (`status`) e o ID da mensagem devolvido pelo WhatsApp (`messageId`, nulo se indisponível) de cada destino. Em seleções múltiplas, `sources` identifica os canais usados por `id` e `name`. Nos restantes envios, a lista fica vazia. Para um canal, consulte os resultados por destinatário em `/api/channels/{target}/sends/{sendId}`.
 

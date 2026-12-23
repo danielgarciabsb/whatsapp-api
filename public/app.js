@@ -88,7 +88,7 @@ let checkingReceipt = false
 function scopeOf(path, method) {
   if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
   if (path === '/api/groups' || path === '/api/logout') return path
-  if (method === 'DELETE' || method === 'PUT' || (method === 'POST' && path === '/api/channels')) return 'admin'
+  if (method === 'DELETE' || method === 'PUT' || (method === 'POST' && ['/api/channels', '/api/templates', '/api/placeholders'].includes(path))) return 'admin'
   return 'query'
 }
 
@@ -134,7 +134,7 @@ async function recoverAttempt() {
   }
   $('#recovery').textContent = text
   $('#recovery').hidden = false
-  if ($('#composer').open) $('#receipt').textContent = text
+  if ($('#composer').open && !templateDraft) $('#receipt').textContent = text
   return text
 }
 
@@ -323,14 +323,15 @@ async function render() {
   if (!$('#login').hidden) return loginView()
   const settings = location.pathname === '/settings'
   $('#settings').hidden = docs || settings
-  $('#settings-back').hidden = !settings
+  $('#settings-back').hidden = !settings && !libraryTitle()
   $('#account').hidden = !settings
-  $('#dashboard').hidden = settings
+  $('#dashboard').hidden = settings || !!libraryTitle()
   $('#panel h1').textContent = settings ? 'Configurações' : 'Painel de ligação'
   document.title = compose ? 'Nova mensagem • WhatsApp API' : docs ? 'Documentação • WhatsApp API' : settings ? 'Configurações • WhatsApp API' : 'WhatsApp API'
   for (const dialog of document.querySelectorAll('#panel dialog[open]')) {
     if (!(compose && dialog.id === 'composer')) dialog.close('cancel')
   }
+  showLibraryPage()
   $('#panel').hidden = docs
   $('#docs').hidden = !docs
   if (compose) {
@@ -476,6 +477,7 @@ function initPanel() {
   initHistory()
   initSchedules()
   initEditor()
+  initLibrary()
   initTargetPicker()
   $('#batch-clear').onclick = clearSelection
   $('#batch-review').onclick = reviewSelection
@@ -498,7 +500,7 @@ function initPanel() {
   }
   $('#compose-back').onclick = () => { if (!sending) closeComposer() }
   $('#composer').onclose = () => {
-    if (online && !sending && draftSession === sessionId) void recoverAttempt()
+    if (online && !sending && !templateDraft && draftSession === sessionId) void recoverAttempt()
   }
   $('#composer').oncancel = event => {
     if (sending) return event.preventDefault()
@@ -508,12 +510,13 @@ function initPanel() {
     }
   }
   $('#message-form').oninput = event => {
+    if (event.target === $('#preview-to')) return
     $('#send-error').hidden = true
     if (event.target === $('#target-search') && $('#recovery').hidden) $('#receipt').textContent = ''
     if (event.target === $('#message')) {
       // Tal como a API, contamos cada ponto de código Unicode uma vez.
       const chars = Array.from(event.target.value)
-      if (chars.length > messageLimit) {
+      if (chars.length > messageLimit && !hasPlaceholders(event.target.value)) {
         event.target.value = chars.slice(0, messageLimit).join('')
         showError($('#send-error'), new Error('O texto foi limitado a 4096 caracteres. Reveja a mensagem antes de enviar.'))
       }
@@ -670,7 +673,7 @@ async function reviewSelection() {
     for (const group of groups) names.set(group.id, group.name)
     const targets = preview.recipients.map(to => element('li', names.has(to) ? names.get(to) + ' · ' + to : to))
     $('#batch-targets').replaceChildren(...targets)
-    openComposer(null, null, null, { ...payload, version: preview.version, total: targets.length })
+    openComposer(null, null, null, { ...payload, targets: preview.recipients, version: preview.version, total: targets.length })
   } catch (error) {
     if (version === selectionVersion) showNotice(error)
   } finally {
@@ -881,7 +884,7 @@ async function syncPickedTargets() {
   try {
     const preview = await (await request('/api/messages/batch/preview', 'POST', payload)).json()
     if (revision !== pickerRevision) return
-    batchDraft = { ...payload, version: preview.version }
+    batchDraft = { ...payload, targets: preview.recipients, version: preview.version }
     const total = preview.recipients.length
     summary.textContent = total === 1 ? '1 destino único' : total + ' destinos únicos'
   } catch (error) {
@@ -961,7 +964,7 @@ function closeComposer() {
   composer.close()
 }
 
-function openComposer(group, person, channel, batch) {
+function openComposer(group, person, channel, batch, template = null) {
   if (!online || sending || (group && !group.canSend)) return
   if (!sessionId || (channel && !channel.version) || (batch && !batch.version)) {
     return showNotice(new Error('Atualize os destinatários antes de enviar.'))
@@ -979,8 +982,16 @@ function openComposer(group, person, channel, batch) {
   $('#recipient').hidden = !recipient
   $('#recipient strong').textContent = batch ? 'Seleção múltipla' : recipient?.name ?? ''
   $('#recipient code').textContent = batch ? batch.total + ' destinos únicos' : channel ? channel.total + ' destinatários' : groupId ?? selectedPhone ?? ''
-  $('#individual').hidden = !!recipient
+  $('#individual').hidden = !!recipient || !!template
   $('#message-form').reset()
+  templateDraft = template
+  $('#template-field').hidden = !template
+  $('#template-name').value = template?.name ?? ''
+  $('#message').value = template?.message ?? ''
+  $('#preview-to').replaceChildren()
+  $('#choose-template').hidden = $('#save-template').hidden = !!template
+  $('#schedule-label').hidden = $('#schedule').hidden = !!template
+  if (template) $('#message-title').textContent = template.id ? 'Editar mensagem predefinida' : 'Criar mensagem predefinida'
   resetTargetPicker()
   closeEmojiPicker()
   $('#emoji-search').value = ''
@@ -993,8 +1004,8 @@ function openComposer(group, person, channel, batch) {
   setComposerFullpage(location.pathname === '/compose')
   updateComposer()
   $('#composer').showModal()
-  void recoverAttempt()
-  $(recipient ? '#message' : '#target-search').focus()
+  if (!template) void recoverAttempt()
+  $(template ? '#template-name' : recipient ? '#message' : '#target-search').focus()
 }
 
 function updateComposer() {
@@ -1008,6 +1019,7 @@ function updateComposer() {
   const hasRecipient = !!(groupId || selectedPhone || targetChannel || batchDraft || typed)
   const pendingSearch = pickedTargets.size && $('#target-search').value.trim()
   const reason = !online || draftSession !== sessionId ? 'Aguarde a ligação ao WhatsApp para enviar.'
+    : templateDraft ? ''
     : remaining('send') ? 'Aguarde o fim do intervalo de envio.'
     : typed === '' ? 'Introduza um número válido ou escolha um destinatário.'
     : typed && pickedTargets.has(typed) ? 'Este número já está selecionado. Limpe a pesquisa para continuar.'
@@ -1020,11 +1032,14 @@ function updateComposer() {
   $('#target-search').disabled = sending || $('#individual').hidden
   $('#target-clear').disabled = sending
   for (const chip of $('#picked-targets').children) chip.disabled = sending
+  $('#composer-expand').hidden = !!templateDraft || location.pathname === '/compose'
   $('#composer-expand').disabled = $('#compose-back').disabled = sending
-  $('#send').disabled = sending || !hasRecipient || !!reason
-    || /[\u0000\p{Cs}]/u.test(field.value) || length > messageLimit
+  $('#choose-template').disabled = $('#insert-placeholder').disabled = $('#template-name').readOnly = sending
+  $('#save-template').disabled = sending || !field.value.trim()
+  $('#send').disabled = sending || (templateDraft ? !$('#template-name').value.trim() : !hasRecipient) || !!reason
+    || /[\u0000\p{Cs}]/u.test(field.value) || (length > messageLimit && !hasPlaceholders(field.value))
     || !/[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(field.value)
-  $('#send').textContent = sending ? 'A enviar…' : schedule ? 'Agendar' : 'Enviar'
+  $('#send').textContent = templateDraft ? (sending ? 'A guardar…' : 'Guardar') : sending ? 'A enviar…' : schedule ? 'Agendar' : 'Enviar'
   for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = sending
   renderMessagePreview()
 }
@@ -1096,16 +1111,6 @@ function appendWhatsAppFormat(parent, text) {
     cursor = best.match.index + best.match[0].length
   }
   if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)))
-}
-
-function renderMessagePreview() {
-  const text = $('#message').value
-  const preview = $('#message-preview')
-  const content = $('#preview-content')
-  content.replaceChildren()
-  const show = !!text.trim()
-  preview.hidden = !show
-  if (show) appendWhatsAppFormat(content, text)
 }
 
 const normalizeEmojiText = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -1242,6 +1247,8 @@ async function sendMessage(event) {
   event.preventDefault()
   updateComposer()
   if ($('#send').disabled || !$('#composer').open) return
+  if (templateDraft) return saveTemplate()
+  const options = { resolvePlaceholders: true, timeZone: browserZone() }
   const current = session
   sending = true
   $('#receipt').textContent = ''
@@ -1259,7 +1266,7 @@ async function sendMessage(event) {
       const draft = batchDraft
       const { recipients, channelIds, version } = draft
       const response = await request('/api/messages/batch', 'POST', {
-        recipients, channelIds, version, message: $('#message').value, scheduledAt
+        recipients, channelIds, version, message: $('#message').value, scheduledAt, ...options
       })
       const result = await response.json()
       if (!result?.sendId) throw new Error('Envio sem confirmação.')
@@ -1280,7 +1287,7 @@ async function sendMessage(event) {
     }
     if (targetChannel) {
       const channel = targetChannel
-      const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value, version: channel.version, scheduledAt })
+      const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value, version: channel.version, scheduledAt, ...options })
       if (!result?.sendId) throw new Error('Envio sem confirmação.')
       if (current === session) clearAttempt()
       if (current === session && targetChannel === channel && online) {
@@ -1296,7 +1303,7 @@ async function sendMessage(event) {
     const to = groupId ?? selectedPhone ?? typedRecipient()
     const message = $('#message').value
     if (scheduledAt) {
-      const response = await request('/api/messages/async', 'POST', { to, message, scheduledAt })
+      const response = await request('/api/messages/async', 'POST', { to, message, scheduledAt, ...options })
       const result = await response.json().catch(() => null)
       if (current !== session) return
       if (response.status !== 202 || !result?.sendId) throw new Error('Envio sem confirmação.')
@@ -1304,7 +1311,7 @@ async function sendMessage(event) {
       scheduled(result.sendId)
       return
     }
-    const response = await request('/api/messages/send', 'POST', { to, message })
+    const response = await request('/api/messages/send', 'POST', { to, message, ...options })
     const result = await response.json().catch(() => null)
     if (current !== session) return
     if (response.status !== 202 || !result?.id) throw new Error('Envio sem confirmação.')
@@ -1388,6 +1395,7 @@ async function poll(current) {
       if (!sending && (!online || checkingReceipt)) void recoverAttempt()
       if (!online) {
         online = true
+        if (libraryTitle()) void loadLibrary()
         $('#batch-review').disabled = false
         if (!$('#history').hidden) void loadHistory()
         $('#new-channel').disabled = false
@@ -1437,6 +1445,7 @@ function changeSession(id) {
   if (sessionId === id) return
   if ($('#composer').open || $('#editor').open || selection.size) $('#session-notice').hidden = false
   session.abort()
+  resetLibrarySession()
   session = new AbortController()
   sessionId = id
   checkingReceipt = false
@@ -1457,6 +1466,7 @@ function changeSession(id) {
 
 function clearRecipients(temporary = false) {
   online = false
+  resetLibrary()
   resetChannels(temporary)
   resetHistory()
   resetSchedules()
@@ -1901,7 +1911,15 @@ function scheduleRow(send) {
   if (send.name && !multiple) info.append(element('code', send.target))
   const total = multiple ? ' · ' + send.total + ' destinatários' : ''
   info.append(element('small', 'Agendada · ' + new Date(send.scheduledAt).toLocaleString('pt') + total))
-  info.append(element('span', send.message ?? 'Texto indisponível para este envio antigo.', 'report-message'))
+  if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
+    info.append(element('small', 'Texto original'))
+  }
+  info.append(element('span', send.submittedMessage ?? send.message ?? 'Texto indisponível para este envio antigo.', 'report-message'))
+  if (send.submittedMessage && send.submittedMessage !== send.message) {
+    const original = element('details', '')
+    original.append(element('summary', 'Texto original'), element('span', send.message, 'report-message'))
+    info.append(original)
+  }
   const actions = element('div', '', 'group-actions')
   const remove = element('button', 'Cancelar', 'outline')
   remove.onclick = () => deleteHistory(send, label)
@@ -1976,6 +1994,7 @@ function historyTargets(send, names, { includeChannel = false, showMessageIds = 
     const failed = ['failed', 'interrupted'].includes(result.status)
     const target = historyLabel('span', mode, prefix + destinationLabel(result, names) + status, failed ? 'history-error' : '')
     if (showMessageIds && result.messageId) target.append(messageIdLine(result.messageId))
+    if (result.error) target.append(element('small', result.error, 'history-error'))
     targets.append(target)
   }
   return targets
@@ -2012,17 +2031,25 @@ function historyRow(send, names) {
   }
   const statusText = historyStatus(send)
   info.append(element('small', new Date(send.createdAt).toLocaleString('pt') + ' · ' + statusText))
-  info.append(element('span', send.message ?? 'Texto indisponível para este envio antigo.', 'report-message'))
+  if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
+    info.append(element('small', 'Texto original'))
+  }
+  info.append(element('span', send.submittedMessage ?? send.message ?? 'Texto indisponível para este envio antigo.', 'report-message'))
+  if (send.submittedMessage && send.submittedMessage !== send.message) {
+    const original = element('details', '')
+    original.append(element('summary', 'Texto original'), element('span', send.message, 'report-message'))
+    info.append(original)
+  }
   if (send.error) info.append(element('small', send.error, 'history-error'))
   const sendId = element('small', 'ID do envio ', 'send-id')
   sendId.append(element('code', send.sendId))
   info.append(sendId)
   const actions = element('div', '', 'group-actions')
-  if (multiple) {
-    const details = element('button', 'Resultados', 'plain')
-    details.onclick = () => showReports({ id: send.target, name: send.name, batch }, send.sendId)
-    actions.append(details)
-  }
+  const details = element('button', 'Resultados', 'plain')
+  details.onclick = () => showReports(multiple
+    ? { id: send.target, name: send.name, batch }
+    : { name: label, direct: send }, send.sendId)
+  actions.append(details)
   const remove = element('button', scheduled ? 'Cancelar' : 'Excluir', 'outline')
   remove.disabled = !send.finishedAt && !scheduled
   remove.onclick = () => deleteHistory(send, label)
@@ -2080,7 +2107,7 @@ async function showReports(channel, sendId) {
   remove.hidden = true
   remove.onclick = null
   $('#report-title').textContent = channel.name
-  $('#all-sends').hidden = !sendId || !!channel.batch
+  $('#all-sends').hidden = !sendId || !!channel.batch || !!channel.direct
   $('#all-sends').onclick = () => showReports(channel)
   if (!dialog.open) dialog.showModal()
   const list = $('#results')
@@ -2091,11 +2118,19 @@ async function showReports(channel, sendId) {
   function messageText(send) {
     return element('span', send.message ?? 'Texto indisponível para este envio antigo.', 'report-message')
   }
+  async function loadReport() {
+    if (channel.direct) {
+      const send = channel.direct
+      if (send.finishedAt) return { ...send, name: channel.name, results: send.destinations }
+      const result = await (await request('/api/messages/async/' + sendId)).json()
+      return { ...result, name: channel.name, total: 1, results: [{ ...result, name: send.name }] }
+    }
+    if (channel.batch) return (await request('/api/messages/batch/' + sendId)).json()
+    return channelRequest('/' + channel.id + '/sends' + (sendId ? '/' + sendId : ''))
+  }
   async function refresh() {
     try {
-      const data = channel.batch
-        ? await (await request('/api/messages/batch/' + sendId)).json()
-        : await channelRequest('/' + channel.id + '/sends' + (sendId ? '/' + sendId : ''))
+      const data = await loadReport()
       if (!current()) return
       list.replaceChildren()
       if (!sendId) {
@@ -2113,22 +2148,29 @@ async function showReports(channel, sendId) {
       remove.textContent = data.scheduledAt && !data.finishedAt ? 'Cancelar agendamento' : 'Excluir histórico de envio'
       remove.onclick = async () => {
         if (await deleteHistory(data, channel.name) && current()) {
-          if (!channel.batch && $('#history').hidden) await showReports(channel)
+          if (!channel.batch && !channel.direct && $('#history').hidden) await showReports(channel)
           else dialog.close()
         }
       }
       const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
       progress.textContent = historyStatus(data) + ' · ' + done + ' / ' + data.total
+      if (data.results.some(result => result.submittedMessage && result.submittedMessage !== data.message)) {
+        list.append(element('small', 'Texto original'))
+      }
       list.append(messageText(data))
       const names = historyNames()
       for (const result of data.results) {
         const row = element('div', destinationLabel(result, names) + ' · ' + sendLabels[result.status])
+        if (result.submittedMessage && result.submittedMessage !== data.message) row.append(element('span', result.submittedMessage, 'report-message'))
         if (result.messageId) row.append(messageIdLine(result.messageId))
         if (result.error) row.append(element('small', result.error))
         list.append(row)
       }
       const scheduledFuture = data.scheduledAt && new Date(data.scheduledAt) > new Date() && !data.finishedAt
-      if (!data.finishedAt && !scheduledFuture) reportTimer = setTimeout(refresh, 2000)
+      if (!data.finishedAt) {
+        const delay = scheduledFuture ? new Date(data.scheduledAt).getTime() - Date.now() : 2000
+        reportTimer = setTimeout(refresh, Math.min(2147483647, Math.max(2000, delay)))
+      }
     } catch (error) {
       if (current()) {
         showError(progress, error)

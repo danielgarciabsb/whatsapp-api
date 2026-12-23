@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
 import { settings } from '../dist/config.js'
 import { buildApp } from '../dist/api.js'
+import { resolveMessage } from '../dist/placeholders.js'
 import { WhatsApp } from '../dist/whatsapp.js'
 
 const token = randomBytes(32).toString('hex')
@@ -81,7 +82,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 23)
+  assert.equal(Object.keys(spec.paths).length, 28)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -328,6 +329,8 @@ test('Canal • isola a ligação anterior, cancela no logout e interrompe envio
   assert.equal(db.prepare('SELECT message FROM channel_sends').get().message, message)
   // Reproduz o esquema anterior para verificar a migração no arranque.
   db.exec('ALTER TABLE channel_sends DROP COLUMN message')
+  db.exec('ALTER TABLE channel_sends DROP COLUMN personalization; ALTER TABLE direct_sends DROP COLUMN personalization')
+  db.exec('ALTER TABLE direct_sends DROP COLUMN submitted_message; ALTER TABLE channel_send_results DROP COLUMN submitted_message')
   db.exec('ALTER TABLE channel_send_results DROP COLUMN name; ALTER TABLE send_sources DROP COLUMN name')
   db.exec("UPDATE channel_sends SET status='running',finished_at=NULL; UPDATE channel_send_results SET status='pending'")
   db.close()
@@ -336,7 +339,7 @@ test('Canal • isola a ligação anterior, cancela no logout e interrompe envio
     const data = (await call(restored, 'GET', id + '/sends/' + sendId)).json()
     assert.equal(data.status, 'interrupted')
     assert.equal(data.message, null)
-    assert.ok(data.results.every(result => result.name === null))
+    assert.ok(data.results.every(result => result.name === null && result.submittedMessage === null))
     assert.ok(data.results.every(r => r.status === 'interrupted'))
     assert.deepEqual(sent, [])
     await call(restored, 'POST', id + '/send', { message })
@@ -794,6 +797,176 @@ test('agendamento • canal e seleção múltipla também agendam e persistem ap
   try {
     assert.equal((await restored.inject({ url: '/api/history?status=scheduled', headers })).json().items.length, 2)
     assert.deepEqual(sent, [])
+  } finally {
+    await restored.close()
+  }
+})
+
+test('biblioteca • valida nomes, pesquisa, revisões, dependências, isolamento e persistência após logout', async t => {
+  const { app, wa, socket, sockets, get } = await setup(t)
+  const write = (method, path, payload) => app.inject({ method, url: '/api/' + path, headers, payload })
+  for (const url of ['/api/templates', '/api/placeholders', '/api/messages/preview']) {
+    assert.equal((await app.inject({ url, method: url.endsWith('preview') ? 'POST' : 'GET' })).statusCode, 401)
+  }
+  socket.open()
+  const value = 'A *Empresa* 👋\nhttps://exemplo.pt/{nome}'
+  for (const name of ['_tel', '1tel', 'NOME', 'mês', 'meu nome', 'nome', 'numero_formatado']) {
+    const result = await write('POST', 'placeholders', { name, value })
+    assert.equal(result.statusCode, ['nome', 'numero_formatado'].includes(name) ? 409 : 400)
+  }
+  const body = { name: 'empresa_2', value }
+  const placeholder = (await write('POST', 'placeholders', body)).json()
+  const path = 'placeholders/' + placeholder.id
+  assert.deepEqual((await get('/api/' + path)).json(), placeholder)
+  assert.equal((await write('POST', 'placeholders', body)).statusCode, 409)
+  const catalog = (await get('/api/placeholders?q=exemplo')).json()
+  assert.equal(catalog.automatic.length, 13)
+  assert.deepEqual(catalog.custom, [placeholder])
+  const template = { name: 'Cobrança', message: '{empresa_2} · {primeironome}' }
+  const entry = (await write('POST', 'templates', template)).json()
+  const id = 'templates/' + entry.id
+  assert.deepEqual((await get('/api/templates?q=cobranca')).json(), [entry])
+  assert.deepEqual((await get('/api/templates?q=primeiro')).json(), [entry])
+  assert.deepEqual((await get('/api/' + id)).json(), entry)
+  const del = () => write('DELETE', path + '?revision=' + placeholder.revision)
+  assert.match((await del()).json().error, /Cobrança/)
+  assert.equal((await write('PUT', path, { ...body, name: 'outro', revision: placeholder.revision })).statusCode, 409)
+  const edit = () => write('PUT', id, { ...template, message: '{{empresa_2}}', revision: entry.revision })
+  const updated = (await edit()).json()
+  assert.notEqual(updated.revision, entry.revision)
+  assert.equal((await edit()).statusCode, 409)
+  assert.equal((await write('DELETE', id + '?revision=' + entry.revision)).statusCode, 409)
+  socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
+  assert.deepEqual((await get('/api/templates')).json(), [])
+  assert.deepEqual((await get('/api/placeholders')).json().custom, [])
+  assert.equal((await get('/api/' + id)).statusCode, 404)
+  assert.equal((await del()).statusCode, 404)
+  assert.equal((await write('POST', 'placeholders', body)).statusCode, 201)
+  await wa.logout()
+  sockets.at(-1).open()
+  assert.deepEqual((await get('/api/' + id)).json(), updated)
+  assert.equal((await del()).statusCode, 200)
+  assert.equal((await write('DELETE', id + '?revision=' + updated.revision)).statusCode, 200)
+})
+
+test('personalização • prévia, texto literal, valores não recursivos, grupos, limites Unicode e recibos', async t => {
+  const { app, socket, sent, get, send } = await setup(t, { ipSends: 30 })
+  socket.open()
+  const post = (url, payload, key) => app.inject({ method: 'POST', url, payload,
+    headers: key ? { ...headers, 'idempotency-key': key } : headers })
+  const custom = { name: 'empresa', value: '*Olá*\n{nome} $& 😀' }
+  const item = (await post('/api/placeholders', custom)).json()
+  const request = { to: phone, message: '{nome} {nome} {{nome}} {empresa} {numero_formatado}', resolvePlaceholders: true }
+  const preview = (await post('/api/messages/preview', { message: request.message })).json()
+  assert.equal(preview.message, 'João Silva João Silva {nome} ' + custom.value + ' +351 912 345 678')
+  assert.equal(preview.length, Array.from(preview.message).length)
+  assert.deepEqual(sent, [])
+  const groupPreview = await post('/api/messages/preview', { message: '{nome}', to: groupId })
+  assert.equal(groupPreview.json().message, metadata.subject)
+  assert.deepEqual(sent, [])
+  const first = await post('/api/messages/send', request, 'key')
+  assert.equal(first.statusCode, 202)
+  assert.equal(sent[0].content.text, phone + ' ' + phone + ' {nome} ' + custom.value + ' +351 912 345 678')
+  const history = (await get('/api/history?q=ola')).json().items[0]
+  assert.equal(history.submittedMessage, sent[0].content.text)
+  assert.equal(history.message, request.message)
+  await app.inject({ method: 'PUT', url: '/api/placeholders/' + item.id, headers,
+    payload: { ...custom, value: 'Nova', revision: item.revision } })
+  assert.deepEqual((await post('/api/messages/send', request, 'key')).json(), first.json())
+  assert.equal((await post('/api/messages/send', { ...request, timeZone: 'UTC' }, 'key')).statusCode, 409)
+  await send(request)
+  assert.match(sent[1].content.text, /Nova/)
+  await send({ to: phone, message: request.message })
+  assert.equal(sent[2].content.text, request.message)
+  socket.groupMetadata = async () => ({ ...metadata, subject: 'Projeto geral' })
+  await send({ to: groupId, message: '{nome} {primeironome} {{numero}}', resolvePlaceholders: true })
+  assert.equal(sent[3].content.text, 'Projeto geral Projeto geral {numero}')
+  for (const override of [{ timeZone: 'Invalid/Bad' }, { message: '{erro} {constructor}' }, { to: groupId },
+    { message: '😀'.repeat(4093) + '{empresa}' }]) {
+    assert.equal((await send({ ...request, ...override })).statusCode, 400)
+  }
+  assert.equal((await send({ ...request, message: '😀'.repeat(4092) + '{empresa}' })).statusCode, 202)
+  assert.equal(sent.length, 5)
+  assert.equal(Array.from(sent[4].content.text).length, 4096)
+})
+
+test('personalização • canal e seleção deduplicada, grupos incompatíveis e erro isolado por destino', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const other = '351922222222'
+  socket.onWhatsApp = async to => [{ exists: true, jid: to + '@s.whatsapp.net' }]
+  socket.ev.emit('contacts.upsert', [{ id: phone + '@s.whatsapp.net', name: 'João Silva' },
+    { id: other + '@s.whatsapp.net', name: 'Ana' }])
+  await get('/api/contacts')
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers, payload })
+  const body = { message: '{primeironome} {numero}', resolvePlaceholders: true }
+  const id = (await call(app, 'POST', '', { name: 'Dois', recipients: [phone, other] })).json().id
+  const path = '/' + id + '/send'
+  const { sendId } = (await call(app, 'POST', path, body)).json()
+  await setImmediate()
+  const report = (await call(app, 'GET', path + 's/' + sendId)).json()
+  assert.deepEqual(report.results.map(r => r.submittedMessage), ['João ' + phone, 'Ana ' + other])
+  assert.deepEqual(sent.map(row => row.content.text), report.results.map(r => r.submittedMessage))
+  const batch = '/api/messages/batch'
+  const submit = async (recipients, message) => {
+    const selection = { recipients, channelIds: [id] }
+    const { version } = (await post(batch + '/preview', selection)).json()
+    return post(batch, { ...selection, ...body, version, message })
+  }
+  const incompatible = await submit([groupId, '12345@g.us'], body.message)
+  assert.equal(incompatible.statusCode, 400)
+  assert.ok(incompatible.body.includes(groupId) && incompatible.body.includes('12345@g.us'))
+  const receipt = (await submit([phone], 'x'.repeat(4093) + '{nome}')).json()
+  assert.equal(receipt.total, 2)
+  await setImmediate()
+  const { results } = (await get(batch + '/' + receipt.sendId)).json()
+  assert.deepEqual(results.map(r => r.status), ['failed', 'sent'])
+  assert.match(results[0].error, /4096/)
+  assert.equal(results[0].submittedMessage, null)
+  assert.equal(results[1].submittedMessage, sent[2].content.text)
+  assert.equal(sent.length, 3)
+})
+
+test('relógio • hora de verão em Lisboa, calendário português e mudanças de saudação', () => {
+  const resolve = (date, message = '{hora}') => resolveMessage(message, { timeZone: 'Europe/Lisbon', values: {} },
+    phone, undefined, new Date(date + 'Z'))
+  assert.equal(resolve('2026-03-29T00:59'), '00:59')
+  assert.equal(resolve('2026-03-29T01:00'), '02:00')
+  assert.equal(resolve('2026-10-25T01:00'), '01:00')
+  assert.equal(resolve('2026-12-23T14:35', '{datahora} {data} {dia} {mes} {ano} {diasemana} {mesextenso}'),
+    '23/12/2026 14:35 23/12/2026 23 12 2026 quarta-feira dezembro')
+  for (const [time, greeting] of [['04:59', 'Boa noite'], ['05:00', 'Bom dia'], ['11:59', 'Bom dia'],
+    ['12:00', 'Boa tarde'], ['18:59', 'Boa tarde'], ['19:00', 'Boa noite']]) {
+    assert.equal(resolve('2026-12-23T' + time, '{saudacao}'), greeting)
+  }
+})
+
+test('agendamento • retoma com o valor confirmado e calcula a data e o contacto só na submissão', async t => {
+  const { app, wa, socket, path, sent } = await setup(t)
+  socket.open()
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers, payload })
+  const custom = (await post('/api/placeholders', { name: 'empresa', value: 'Primeira' })).json()
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-28T14:00:00Z') })
+  const payload = { message: '{nome} {empresa} {datahora}', to: phone, timeZone: 'Asia/Tokyo',
+    resolvePlaceholders: true, scheduledAt: '2026-03-28T15:00:00Z' }
+  const schedule = { method: 'POST', url: '/api/messages/async', headers: { ...headers, 'idempotency-key': 'schedule' }, payload }
+  const { sendId } = (await app.inject(schedule)).json()
+  await app.inject({ method: 'PUT', url: '/api/placeholders/' + custom.id, headers,
+    payload: { name: 'empresa', value: 'Segunda', revision: custom.revision } })
+  await app.close()
+  assert.deepEqual(sent, [])
+  t.mock.timers.setTime(Date.parse('2026-03-28T15:05:00Z'))
+  socket.ev.emit('contacts.upsert', [{ id: phone + '@s.whatsapp.net', name: 'Maria' }])
+  await wa.contacts()
+  const restored = await buildApp(wa, token, path)
+  try {
+    for (let i = 0; i < 80 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 20))
+    const result = (await restored.inject({ url: '/api/messages/async/' + sendId, headers })).json()
+    assert.equal(result.message, payload.message)
+    assert.equal(result.submittedMessage, 'Maria Primeira 29/03/2026 00:05')
+    assert.equal(result.submittedMessage, sent[0].content.text)
+    assert.equal((await restored.inject(schedule)).json().sendId, sendId)
+    assert.equal(sent.length, 1)
   } finally {
     await restored.close()
   }

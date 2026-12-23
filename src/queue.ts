@@ -4,16 +4,18 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { retryBusy, isBusy, transaction } from './storage.ts'
 import type { Settings } from './config.ts'
 import { ApiError, Gateway, isStorageError, timeoutError, unavailable, type Account } from './resilience.ts'
+import { MessageLibrary } from './library.ts'
+import { defaultZone, resolveMessage, type Personalization } from './placeholders.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
 type Task = {
   id: string, owner: string, recipient: string, direct: number, sync: number,
-  expires: number, scheduled: number | null, phase: string, message: string
+  expires: number, scheduled: number | null, phase: string, message: string, personalization: string | null
 }
 type Result = { id: string, name?: string }
 type Receipt = { sendId: string, status: 'pending', total: number, scheduledAt?: string }
 type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, error?: ApiError }
-type Admission = {
+type Admission = Personalization & {
   key?: string, replayOnly?: boolean, content: unknown[], message: string, direct?: boolean, deadline?: number,
   scheduledAt?: number,
   expand: () => { recipients: string[], channel?: string, sources?: string[] }
@@ -25,6 +27,7 @@ const busy = (seconds = 1) => new ApiError(429, 'Sem capacidade para iniciar o e
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
 
 export class SendQueue {
+  readonly library: MessageLibrary
   readonly gateway: Gateway
   readonly counts = { sent: 0, failed: 0, interrupted: 0 }
   storageFailures = 0
@@ -49,6 +52,7 @@ export class SendQueue {
   private storageFault = false
 
   constructor(private db: DatabaseSync, private wa: WhatsApp, private config: Settings) {
+    this.library = new MessageLibrary(db, wa)
     this.gateway = new Gateway(config, this.capacityChanged)
     db.function('submission_pending', id => Number(this.submitting(String(id))))
     db.exec(`
@@ -73,6 +77,14 @@ export class SendQueue {
       CREATE TABLE IF NOT EXISTS readiness (id INTEGER PRIMARY KEY, checked INTEGER);
     `)
     transaction(db, () => {
+      for (const [table, column] of [
+        ['direct_sends', 'personalization'], ['channel_sends', 'personalization'],
+        ['direct_sends', 'submitted_message'], ['channel_send_results', 'submitted_message']
+      ]) {
+        if (!db.prepare(`PRAGMA table_info(${table})`).all().some(item => item.name === column)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`)
+        }
+      }
       if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'session_id')) {
         db.exec('ALTER TABLE tasks ADD COLUMN session_id TEXT')
       }
@@ -193,7 +205,10 @@ export class SendQueue {
   admit(input: Admission): Receipt
   admit(input: Admission): Receipt | Promise<Result> {
     const { owner, sessionId } = this.wa.account()
-    const { content, message, direct = false, deadline, scheduledAt } = input
+    const { message, direct = false, deadline, scheduledAt, resolvePlaceholders, timeZone = defaultZone } = input
+    // Os pedidos literais mantêm o hash de recibos anteriores à migração.
+    const content = resolvePlaceholders ? [...input.content, { resolvePlaceholders, timeZone }] : input.content
+    if (!resolvePlaceholders && Array.from(message).length > 4096) throw new ApiError(400, 'Máximo de 4096 caracteres.')
     const key = input.key && digest(input.key)
     const config = this.config
     const now = Date.now()
@@ -217,9 +232,12 @@ export class SendQueue {
         }
       }
       if (input.replayOnly) throw new ApiError(409, 'Recibo indisponível. Confirme a conversa.')
+      if (scheduledAt !== undefined && !schedule) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
       const { recipients, channel, sources } = input.expand()
       const total = recipients.length
       if (total > config.batchSize) throw new ApiError(429, `Máximo de ${config.batchSize} destinos por envio.`, 1)
+      const personalization = resolvePlaceholders
+        ? JSON.stringify(this.library.snapshot(message, timeZone, recipients)) : null
       db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)
       const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
       if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
@@ -245,13 +263,13 @@ export class SendQueue {
       const scheduledDate = schedule ? new Date(schedule).toISOString() : null
       db.prepare('INSERT INTO admissions VALUES (?,?)').run(owner, now)
       if (direct) {
-        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at)
-          VALUES (?,?,?,?,'pending',?,?)`).run(id, owner, recipients[0], message, date, scheduledDate)
+        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at,personalization)
+          VALUES (?,?,?,?,'pending',?,?,?)`).run(id, owner, recipients[0], message, date, scheduledDate, personalization)
       } else {
         if (!channel) db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
           VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
-        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,channel_name)
-          SELECT ?,id,'pending',?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, channel ?? id)
+        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,personalization,channel_name)
+          SELECT ?,id,'pending',?,?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, personalization, channel ?? id)
         const add = db.prepare("INSERT INTO channel_send_results(send_id,recipient,status) VALUES (?,?,'pending')")
         for (const to of recipients) add.run(id, to)
         if (sources?.length) {
@@ -413,7 +431,8 @@ export class SendQueue {
     if (!account || this.recovering || this.gateway.full || this.occupied >= this.config.concurrency) return this.schedule(Math.min(expiry, due))
     const delay = Math.max(this.gateway.delay, this.nextSend - now)
     if (delay) return this.schedule(Math.min(expiry, due, delay))
-    const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message FROM tasks t
+    const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message,
+        coalesce(d.personalization,s.personalization) AS personalization FROM tasks t
       LEFT JOIN direct_sends d ON d.id=t.id LEFT JOIN channel_sends s ON s.id=t.id
       WHERE t.phase='queued' AND t.owner=? AND (t.scheduled IS NULL OR t.scheduled<=?) AND NOT EXISTS
         (SELECT 1 FROM tasks a WHERE a.id=t.id AND a.phase<>'queued')
@@ -448,14 +467,23 @@ export class SendQueue {
       }
       const result = await this.gateway.call(account, 'send', () => {
         if (this.draining || this.stopped || signal.aborted || this.wa.account().owner !== owner) throw unavailable()
-        const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking'")
-          .run(task.id, task.recipient)
-        if (!change.changes || Date.now() >= task.expires) throw timeoutError()
+        const text = transaction(this.db, () => {
+          const message = task.personalization
+            ? resolveMessage(task.message, JSON.parse(task.personalization), task.recipient, submit.recipientName)
+            : task.message
+          const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking'")
+            .run(task.id, task.recipient)
+          if (!change.changes || Date.now() >= task.expires) throw timeoutError()
+          if (task.direct) this.db.prepare('UPDATE direct_sends SET submitted_message=? WHERE id=?').run(message, task.id)
+          else this.db.prepare('UPDATE channel_send_results SET submitted_message=? WHERE send_id=? AND recipient=?')
+            .run(message, task.id, task.recipient)
+          return message
+        })
         task.phase = 'submitting'
         const waiter = this.waiting.get(task.id)
         if (waiter) waiter.submitted = true
         this.nextSend = Date.now() + this.config.interval
-        const pending = submit()
+        const pending = submit(text)
         this.submissions.set(key, { id: task.id, promise: pending })
         // O timeout da API não cancela uma operação já entregue ao Baileys.
         const release = () => {

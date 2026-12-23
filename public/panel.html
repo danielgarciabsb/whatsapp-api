@@ -1,6 +1,10 @@
 <button class="plain" id="settings-back" hidden>← Voltar ao painel</button>
 <div class="row heading">
   <h1>Painel de ligação</h1>
+  <div id="library-links" role="navigation" aria-label="Mensagens">
+    <a class="plain" href="/templates">Mensagens predefinidas</a>
+    <a class="plain" href="/placeholders">Placeholders</a>
+  </div>
   <button class="primary" id="new-message" disabled>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-5 2 1.6-5A9 9 0 1 1 21 11ZM8 11h8m-4-4v8"/></svg>
     Nova mensagem
@@ -24,22 +28,50 @@
     <button class="outline" value="confirm"></button>
   </form>
 </dialog>
-<div id="dashboard">
-<p id="session-notice" role="status" hidden>A sessão mudou. Os rascunhos e a seleção foram limpos. Confirme a conta antes de voltar a enviar.</p>
-<p id="recovery" role="status" hidden></p>
-<p id="queue" role="status">A consultar a fila…</p>
-<section class="card pairing" id="pairing">
-  <div id="code"><img id="qr" hidden alt="QR Code para associar o WhatsApp"><span id="waiting">A aguardar o QR Code…</span></div>
-  <div>
-    <h2>Associar o WhatsApp</h2>
-    <ol>
-      <li>Abra o WhatsApp no telemóvel.</li>
-      <li>No menu ou nas definições, selecione <b>Dispositivos associados</b>.</li>
-      <li>Toque em <b>Associar um dispositivo</b> e leia o QR Code.</li>
-    </ol>
-    <small>O código é renovado automaticamente. Não o partilhe.</small>
-  </div>
-</section>
+<div id="library" hidden>
+  <section class="card directory" aria-labelledby="library-title">
+    <div class="row">
+      <h2 id="library-title"></h2>
+      <button class="primary" id="library-create" disabled></button>
+    </div>
+    <div class="controls">
+      <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input id="library-search" type="search" aria-label="Pesquisar por nome ou conteúdo" placeholder="Nome ou conteúdo"></div>
+      <button class="plain" id="library-refresh" aria-label="Atualizar lista"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+    </div>
+    <p id="library-info" role="status"></p>
+    <ul id="library-list"></ul>
+  </section>
+  <section class="card directory" id="automatic" aria-labelledby="automatic-title" hidden>
+    <h2 id="automatic-title">Placeholders automáticos</h2>
+    <small>Estes nomes estão reservados. Use chavetas duplas como {{nome}} para enviar {nome} literalmente.</small>
+    <ul id="automatic-list"></ul>
+  </section>
+</div>
+<dialog id="library-edit" aria-labelledby="library-edit-title">
+  <button class="modal-close" aria-label="Fechar"><svg aria-hidden="true"><use href="#x"/></svg></button>
+  <h2 id="library-edit-title"></h2>
+  <form id="library-form">
+    <label for="entry-name">Nome</label>
+    <div class="field"><input id="entry-name" required autocomplete="off"></div>
+    <div id="custom-fields">
+      <small id="name-rule">Comece por uma letra. Use letras minúsculas sem acentos, números e _ sem chavetas.</small>
+      <label for="entry-value">Valor</label>
+      <textarea id="entry-value" rows="5" required></textarea>
+      <small>O valor será inserido como texto, incluindo a formatação WhatsApp.</small>
+    </div>
+    <p id="library-error" role="alert" hidden></p>
+    <div class="actions">
+      <button class="plain" type="button" id="entry-cancel">Cancelar</button>
+      <button class="primary" type="submit">Guardar</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="library-picker" aria-labelledby="picker-title">
+  <button class="modal-close" aria-label="Fechar"><svg aria-hidden="true"><use href="#x"/></svg></button>
+  <h2 id="picker-title"></h2>
+  <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input id="picker-search" type="search" placeholder="Pesquisar" aria-label="Pesquisar" autofocus></div>
+  <div id="picker-list"></div>
+</dialog>
 <dialog id="composer" aria-labelledby="message-title">
   <button type="button" class="plain" id="compose-back" hidden>← Voltar ao painel</button>
   <div class="composer-tools">
@@ -48,6 +80,9 @@
   </div>
   <h2 id="message-title">Nova mensagem</h2>
   <form id="message-form" novalidate>
+    <label id="template-field" hidden>Nome da mensagem
+      <span class="field"><input id="template-name" autocomplete="off"></span>
+    </label>
     <div id="recipient" hidden><strong></strong><code></code></div>
     <ul id="batch-targets" hidden></ul>
     <div id="individual">
@@ -67,6 +102,10 @@
           <button type="button" class="plain" id="target-clear" hidden>Limpar seleção</button>
         </div>
       </div>
+    </div>
+    <div class="message-tools">
+      <button type="button" class="plain" id="choose-template" aria-haspopup="dialog">Escolher mensagem predefinida</button>
+      <button type="button" class="plain" id="insert-placeholder" aria-haspopup="dialog">Inserir placeholder</button>
     </div>
     <div class="row">
       <label for="message">Mensagem</label>
@@ -88,11 +127,14 @@
         <small id="emoji-empty" hidden>Sem emojis encontrados.</small>
       </div>
       <div id="message-preview" class="message-preview" hidden>
-        <small>Pré-visualização</small>
+        <small id="preview-label">Pré-visualização</small>
+        <select id="preview-to" aria-label="Destinatário da pré-visualização" hidden></select>
+        <small id="preview-error" role="alert" hidden></small>
         <p id="preview-content"></p>
       </div>
     </div>
-    <div class="row">
+    <button type="button" class="plain" id="save-template" aria-haspopup="dialog">Guardar como predefinida</button>
+    <div id="schedule-label" class="row">
       <label for="schedule">Agendar para</label>
       <small id="schedule-help">Opcional</small>
     </div>
@@ -106,6 +148,22 @@
     <small id="receipt" role="status"></small>
   </form>
 </dialog>
+<div id="dashboard">
+<p id="session-notice" role="status" hidden>A sessão mudou. Os rascunhos e a seleção foram limpos. Confirme a conta antes de voltar a enviar.</p>
+<p id="recovery" role="status" hidden></p>
+<p id="queue" role="status">A consultar a fila…</p>
+<section class="card pairing" id="pairing">
+  <div id="code"><img id="qr" hidden alt="QR Code para associar o WhatsApp"><span id="waiting">A aguardar o QR Code…</span></div>
+  <div>
+    <h2>Associar o WhatsApp</h2>
+    <ol>
+      <li>Abra o WhatsApp no telemóvel.</li>
+      <li>No menu ou nas definições, selecione <b>Dispositivos associados</b>.</li>
+      <li>Toque em <b>Associar um dispositivo</b> e leia o QR Code.</li>
+    </ol>
+    <small>O código é renovado automaticamente. Não o partilhe.</small>
+  </div>
+</section>
 <section class="card" id="selection-bar" hidden>
   <div class="row">
     <strong id="batch-count" aria-live="polite"></strong>

@@ -333,12 +333,13 @@ export class WhatsApp {
       }
     }
     check()
-    return async () => {
+    const submit = async (text = message) => {
       check()
-      const result = await socket.sendMessage(jid, { text: message, linkPreview: null })
+      const result = await socket.sendMessage(jid, { text, linkPreview: null })
       if (!result?.key.id) throw new ApiError(502, 'Envio sem identificador. Verifique a conversa.')
       return { id: result.key.id, name }
     }
+    return Object.assign(submit, { recipientName: name })
   }
 
   async logout() {
