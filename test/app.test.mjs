@@ -37,7 +37,7 @@ async function setup(t, config = {}) {
       async groupMetadata() { return metadata },
       async sendMessage(jid, content) {
         sent.push({ jid, content })
-        return { key: { id: 'msg-1' } }
+        return { key: { id: 'msg-' + sent.length } }
       },
       update(data) { this.ev.emit('connection.update', data) },
       open() {
@@ -328,6 +328,7 @@ test('Canal • isola a ligação anterior, cancela no logout e interrompe envio
   assert.equal(db.prepare('SELECT message FROM channel_sends').get().message, message)
   // Reproduz o esquema anterior para verificar a migração no arranque.
   db.exec('ALTER TABLE channel_sends DROP COLUMN message')
+  db.exec('ALTER TABLE channel_send_results DROP COLUMN name; ALTER TABLE send_sources DROP COLUMN name')
   db.exec("UPDATE channel_sends SET status='running',finished_at=NULL; UPDATE channel_send_results SET status='pending'")
   db.close()
   const restored = await buildApp(wa, token, path)
@@ -335,6 +336,7 @@ test('Canal • isola a ligação anterior, cancela no logout e interrompe envio
     const data = (await call(restored, 'GET', id + '/sends/' + sendId)).json()
     assert.equal(data.status, 'interrupted')
     assert.equal(data.message, null)
+    assert.ok(data.results.every(result => result.name === null))
     assert.ok(data.results.every(r => r.status === 'interrupted'))
     assert.deepEqual(sent, [])
     await call(restored, 'POST', id + '/send', { message })
@@ -362,6 +364,7 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   assert.equal((await list('?mode=person&q=joao'))[0].name, 'João')
   const direct = (await list('?q=reuniao'))[0]
   assert.equal(direct.messageId, 'msg-1')
+  assert.equal(direct.destinations[0].messageId, direct.messageId)
   assert.equal((await list('?status=failed'))[0].error, 'Número não registado no WhatsApp.')
   assert.equal((await list('?mode=group'))[0].name, metadata.subject)
   assert.equal((await get('/api/history?mode=bad')).statusCode, 400)
@@ -373,6 +376,11 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   gate.resolve([{ exists: true, jid: phone + '@s.whatsapp.net' }])
   await setImmediate()
   assert.equal((await list()).length, 4)
+  const sentChannel = (await list('?mode=channel&q=joao'))[0]
+  assert.equal(sentChannel.sendId, sendId)
+  assert.deepEqual(sentChannel.destinations.map(item => item.recipient), channel.recipients)
+  assert.equal(sentChannel.destinations[0].name, 'João')
+  assert.equal(sentChannel.destinations[2].name, metadata.subject)
   assert.equal((await list('?mode=channel&q=' + phone))[0].sendId, sendId)
   socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
   assert.deepEqual(await list(), [])
@@ -442,7 +450,13 @@ test('Seleção múltipla • valida conta e versão, elimina repetições e pre
   assert.equal(report.status, 'completed_with_errors')
   assert.deepEqual(report.results.map(r => r.status), ['sent', 'sent', 'failed'])
   assert.deepEqual(sent.map(r => r.jid), [phone + '@s.whatsapp.net', groupId])
-  assert.equal((await get('/api/history?mode=batch')).json().items[0].sendId, sendId)
+  await call(app, 'PUT', '/' + channelIds[1], { name: 'Novo nome', recipients: [phone] })
+  const history = (await get('/api/history?mode=batch&q=alterado')).json().items[0]
+  assert.equal(history.sendId, sendId)
+  assert.deepEqual(history.sources.map(item => item.name), ['Lista', 'Alterado'])
+  assert.deepEqual(history.destinations.map(item => item.recipient), [phone, groupId, '351900000001'])
+  assert.equal(history.destinations[2].status, 'failed')
+  assert.deepEqual(history.destinations.map(item => item.messageId), ['msg-1', 'msg-2', null])
   assert.equal((await call(app, 'GET', '')).json().length, 2)
   assert.equal((await call(app, 'GET', '/' + sendId)).statusCode, 404)
   socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }

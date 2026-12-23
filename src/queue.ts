@@ -82,6 +82,13 @@ export class SendQueue {
       if (!db.prepare('PRAGMA table_info(receipts)').all().some(column => column.name === 'submission')) {
         db.exec('ALTER TABLE receipts ADD COLUMN submission TEXT')
       }
+      if (!db.prepare('PRAGMA table_info(channel_send_results)').all().some(column => column.name === 'name')) {
+        db.exec('ALTER TABLE channel_send_results ADD COLUMN name TEXT')
+      }
+      if (!db.prepare('PRAGMA table_info(send_sources)').all().some(column => column.name === 'name')) {
+        db.exec(`ALTER TABLE send_sources ADD COLUMN name TEXT;
+          UPDATE send_sources SET name=(SELECT name FROM channels WHERE id=send_sources.channel)`)
+      }
       // Históricos anteriores à fila não permitem distinguir uma tentativa já submetida.
       db.exec(`UPDATE channel_send_results SET status='interrupted' WHERE status='pending'
           AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=send_id AND t.recipient=channel_send_results.recipient);
@@ -245,9 +252,12 @@ export class SendQueue {
           VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
         db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,channel_name)
           SELECT ?,id,'pending',?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, channel ?? id)
-        const add = db.prepare("INSERT INTO channel_send_results VALUES (?,?,'pending',NULL,NULL)")
+        const add = db.prepare("INSERT INTO channel_send_results(send_id,recipient,status) VALUES (?,?,'pending')")
         for (const to of recipients) add.run(id, to)
-        for (const source of new Set(sources ?? [])) db.prepare('INSERT INTO send_sources VALUES (?,?)').run(id, source)
+        if (sources?.length) {
+          const saveSource = db.prepare('INSERT INTO send_sources(id,channel,name) SELECT ?,id,name FROM channels WHERE id=? AND owner=?')
+          for (const source of new Set(sources)) saveSource.run(id, source, owner)
+        }
       }
       const expires = schedule ? schedule + config.ttl : (deadline ?? now + config.ttl)
       const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id) VALUES (?,?,?,?,?,?,?,?,?)')
@@ -300,8 +310,8 @@ export class SendQueue {
       if (task.sync) db.prepare('UPDATE receipts SET response=?,code=?,submission=? WHERE id=?')
         .run(error?.message ?? JSON.stringify({ id: result!.id }), error?.statusCode ?? 202, error?.submission ?? null, id)
     } else {
-      db.prepare('UPDATE channel_send_results SET status=?,message_id=?,error=? WHERE send_id=? AND recipient=?')
-        .run(status, result?.id ?? null, error?.message ?? null, id, recipient)
+      db.prepare('UPDATE channel_send_results SET status=?,message_id=?,error=?,name=? WHERE send_id=? AND recipient=?')
+        .run(status, result?.id ?? null, error?.message ?? null, result?.name ?? null, id, recipient)
       db.prepare(`UPDATE channel_sends SET finished_at=?,status=CASE
         WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='interrupted') THEN 'interrupted'
         WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='failed') THEN 'completed_with_errors'

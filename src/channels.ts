@@ -157,6 +157,7 @@ export class Channels {
 
   allHistory({ mode, status, q, offset }: HistoryQuery) {
     const owner = this.wa.account().owner
+    const term = normalize(q ?? '')
     const scheduledOnly = status === 'scheduled'
     const statusValue = scheduledOnly ? null : (status ?? null)
     const rows = this.db.prepare(`
@@ -172,11 +173,23 @@ export class Channels {
         AND (NOT ? OR (status='pending' AND scheduledAt IS NOT NULL))
         AND (? IS NULL OR instr(normalize(coalesce(name,'') || ' ' || target || ' ' || coalesce(message,'')), ?)
           OR (mode IN ('channel','batch') AND EXISTS (SELECT 1 FROM channel_send_results r
-            WHERE r.send_id=h.sendId AND instr(r.recipient, ?))))
+            WHERE r.send_id=h.sendId AND instr(normalize(coalesce(r.name,'') || ' ' || r.recipient), ?)))
+          OR (mode='batch' AND EXISTS (SELECT 1 FROM send_sources src
+            WHERE src.id=h.sendId AND instr(normalize(coalesce(src.name,src.channel)), ?))))
       ORDER BY createdAt DESC, sendId DESC LIMIT 31 OFFSET ?
     `).all(owner, owner, mode ?? null, mode ?? null, statusValue, statusValue, +scheduledOnly,
-      q || null, normalize(q ?? ''), q ?? '', Number(offset ?? 0))
-    return { items: rows.slice(0, 30), hasMore: rows.length > 30 }
+      q || null, term, term, term, Number(offset ?? 0))
+    const destinations = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId FROM channel_send_results
+      WHERE send_id=? ORDER BY rowid`)
+    const sources = this.db.prepare('SELECT channel AS id,name FROM send_sources WHERE id=? ORDER BY rowid')
+    const items = rows.slice(0, 30).map(row => ({
+      ...row,
+      destinations: row.mode === 'channel' || row.mode === 'batch'
+        ? destinations.all(row.sendId)
+        : [{ recipient: row.target, name: row.name, status: row.status, messageId: row.messageId }],
+      sources: row.mode === 'batch' ? sources.all(row.sendId) : []
+    }))
+    return { items, hasMore: rows.length > 30 }
   }
 
   deleteSend(id: string) {
@@ -215,7 +228,7 @@ export class Channels {
     if (!sendId) return this.db.prepare(query + ' ORDER BY rowid DESC').all(id)
     const send = this.db.prepare(query + ' AND id=?').get(id, sendId)
     if (!send) throw new ApiError(404, 'Envio inexistente.')
-    const results = this.db.prepare(`SELECT recipient,status,message_id AS messageId,error
+    const results = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,error
       FROM channel_send_results WHERE send_id=? ORDER BY rowid`).all(sendId)
     return { ...send, results }
   }

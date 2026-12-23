@@ -1660,6 +1660,7 @@
                         "additionalProperties": false,
                         "required": [
                           "recipient",
+                          "name",
                           "status",
                           "messageId",
                           "error"
@@ -1667,6 +1668,10 @@
                         "properties": {
                           "recipient": {
                             "type": "string"
+                          },
+                          "name": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "status": {
                             "type": "string",
@@ -1803,7 +1808,9 @@
                           "mode",
                           "target",
                           "messageId",
-                          "error"
+                          "error",
+                          "destinations",
+                          "sources"
                         ],
                         "properties": {
                           "sendId": {
@@ -1864,6 +1871,65 @@
                           "error": {
                             "type": "string",
                             "nullable": true
+                          },
+                          "destinations": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "recipient",
+                                "name",
+                                "status",
+                                "messageId"
+                              ],
+                              "properties": {
+                                "recipient": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "nullable": true
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "pending",
+                                    "running",
+                                    "completed",
+                                    "completed_with_errors",
+                                    "interrupted",
+                                    "sent",
+                                    "failed",
+                                    "scheduled"
+                                  ]
+                                },
+                                "messageId": {
+                                  "type": "string",
+                                  "nullable": true
+                                }
+                              }
+                            }
+                          },
+                          "sources": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "id",
+                                "name"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "nullable": true
+                                }
+                              }
+                            }
                           }
                         }
                       }
@@ -2971,6 +3037,7 @@
                         "additionalProperties": false,
                         "required": [
                           "recipient",
+                          "name",
                           "status",
                           "messageId",
                           "error"
@@ -2978,6 +3045,10 @@
                         "properties": {
                           "recipient": {
                             "type": "string"
+                          },
+                          "name": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "status": {
                             "type": "string",
