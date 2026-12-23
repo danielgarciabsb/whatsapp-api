@@ -213,6 +213,27 @@ function showError(element, error) {
     ? 'Não foi possível contactar o servidor.' : error.message
 }
 
+// O fundo e as margens internas do modal recebem eventos no próprio dialog.
+function backdropDialog(event) {
+  const dialog = event.target
+  if (!(dialog instanceof HTMLDialogElement) || !dialog.open) return null
+  const { left, right, top, bottom } = dialog.getBoundingClientRect()
+  return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+    ? dialog : null
+}
+
+let backdropStart = null
+document.addEventListener('pointerdown', event => {
+  backdropStart = backdropDialog(event)
+})
+document.addEventListener('click', event => {
+  const dialog = backdropStart
+  backdropStart = null
+  if (dialog && dialog === backdropDialog(event)) {
+    dialog.querySelector('.modal-close:not(#composer-expand)')?.click()
+  }
+})
+
 function showNotice(error) {
   showError($('#error'), error)
   $('#notice').showModal()
@@ -1934,17 +1955,26 @@ function messageIdLine(id) {
   return line
 }
 
+const historyTabs = { person: 'people-tab', group: 'groups-tab', channel: 'channels-tab' }
+
+function historyLabel(tag, mode, text, className = '') {
+  const label = element(tag, text, className)
+  if (historyTabs[mode]) label.prepend($('#' + historyTabs[mode] + ' svg').cloneNode(true))
+  return label
+}
+
 function historyTargets(send, names, { includeChannel = false, showMessageIds = true } = {}) {
   const targets = element('div', '', 'history-targets')
   const sources = includeChannel && send.mode === 'channel' ? [{ id: send.target, name: send.name }] : send.sources
   for (const source of sources ?? []) {
-    targets.append(element('span', 'Canal · ' + (source.name || source.id), 'history-source'))
+    targets.append(historyLabel('span', 'channel', 'Canal · ' + (source.name || source.id), 'history-source'))
   }
   for (const result of send.destinations ?? send.results) {
-    const prefix = result.recipient.endsWith('@g.us') ? 'Grupo · ' : ''
+    const mode = result.recipient.endsWith('@g.us') ? 'group' : 'person'
+    const prefix = mode === 'group' ? 'Grupo · ' : ''
     const status = result.status === 'sent' ? '' : ' · ' + sendLabels[result.status]
     const failed = ['failed', 'interrupted'].includes(result.status)
-    const target = element('span', prefix + destinationLabel(result, names) + status, failed ? 'history-error' : '')
+    const target = historyLabel('span', mode, prefix + destinationLabel(result, names) + status, failed ? 'history-error' : '')
     if (showMessageIds && result.messageId) target.append(messageIdLine(result.messageId))
     targets.append(target)
   }
@@ -1970,7 +2000,7 @@ function historyRow(send, names) {
   const scheduled = !!send.scheduledAt && !send.finishedAt
   const label = batch ? historyModes.batch : historyModes[send.mode] + ' · ' +
     (multiple ? send.name || send.target : destinationLabel(send.destinations[0], names))
-  info.append(element('strong', label))
+  info.append(historyLabel('strong', send.mode, label))
   if (send.total > 3) {
     const button = element('button', 'Destinatários (' + send.total + ')', 'history-recipients-button')
     button.setAttribute('aria-haspopup', 'dialog')
