@@ -49,7 +49,11 @@
     }
 
     get min() { return this._min }
-    set min(v) { this._min = v ? String(v) : '' }
+    set min(v) {
+      this._min = v ? String(v) : ''
+      if (this._open) { this._buildDays(); this._refresh() }
+      else if (this._field) this._refresh()
+    }
 
     connectedCallback() {
       if (this._built) return
@@ -128,7 +132,7 @@
 
     _wire() {
       this._trigger.addEventListener('click', () => this._toggle())
-      this._clear.addEventListener('click', () => { this._clearAll(); this._refresh() })
+      this._clear.addEventListener('click', () => this._clearAll())
       this.querySelector('.sp-prev').addEventListener('click', () => this._shift(-1))
       this.querySelector('.sp-next').addEventListener('click', () => this._shift(1))
       this._days.addEventListener('keydown', e => this._gridKey(e))
@@ -136,7 +140,7 @@
       this._minute.addEventListener('change', () => this._timeChanged())
       this.querySelector('.sp-clear-all').addEventListener('click', () => this._clearAll())
       this.querySelectorAll('.sp-preset').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
-      this._confirm.addEventListener('click', () => { this._commit(); this._close() })
+      this._confirm.addEventListener('click', () => { if (!this._commit()) return; this._close() })
       this._onDocDown = e => { if (!this.contains(e.target)) this._close() }
       this._onDocKey = e => { if (e.key === 'Escape') { e.preventDefault(); this._close() } }
       this._onScroll = event => {
@@ -156,10 +160,29 @@
     }
 
     _commit() {
-      if (this._sel && !this._invalidSelection()) {
-        this._value = toLocal(new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
-      }
+      if (!this._sel || this._invalidSelection()) return false
+      this._value = toLocal(new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
       this._refresh()
+      this.dispatchEvent(new Event('input', { bubbles: true }))
+      return true
+    }
+
+    _restoreDraft() {
+      if (this._value) {
+        const d = new Date(this._value)
+        if (!Number.isNaN(d.getTime())) {
+          this._sel = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), hh: d.getHours(), mm: d.getMinutes() }
+          this._pendingTime = { hh: d.getHours(), mm: d.getMinutes() }
+        } else {
+          this._sel = null
+          this._pendingTime = defaultTime(new Date())
+        }
+      } else {
+        this._sel = null
+        this._pendingTime = defaultTime(new Date())
+      }
+      if (this._hour) this._hour.value = String(this._pendingTime.hh)
+      if (this._minute) this._minute.value = String(this._pendingTime.mm)
     }
 
     _refresh() {
@@ -212,6 +235,8 @@
       if (!this._open) return
       this._open = false
       this._pop.hidden = true
+      this._restoreDraft()
+      this._refresh()
       document.removeEventListener('pointerdown', this._onDocDown)
       document.removeEventListener('keydown', this._onDocKey)
       document.removeEventListener('scroll', this._onScroll, true)
@@ -224,6 +249,9 @@
       this._value = ''
       this._sel = null
       if (this._open) this._close()
+      else this._restoreDraft()
+      this._refresh()
+      this.dispatchEvent(new Event('input', { bubbles: true }))
     }
 
     _preset(days) {
@@ -235,7 +263,6 @@
       this._minute.value = String(t.mm)
       this._sel = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), hh: t.hh, mm: t.mm }
       this._view = new Date(d.getFullYear(), d.getMonth(), 1)
-      this._commit()
       this._buildDays()
       this._refresh()
     }
@@ -296,8 +323,8 @@
       this._hour.value = String(t.hh)
       this._minute.value = String(t.mm)
       this._sel = { y, m, d, hh: t.hh, mm: t.mm }
-      this._commit()
       this._buildDays()
+      this._refresh()
     }
 
     _timeChanged() {
@@ -305,7 +332,7 @@
       if (this._sel) {
         this._sel.hh = this._pendingTime.hh
         this._sel.mm = this._pendingTime.mm
-        this._commit()
+        this._refresh()
       }
     }
 

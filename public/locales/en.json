@@ -343,7 +343,6 @@
     "failedToCloseTheConnection": "Failed to close the connection.",
     "failedToCloseSessionStorage": "Failed to close session storage.",
     "language": "Language",
-    "placeholderLanguage": "Placeholder language",
     "interfaceLanguage": "Interface language",
     "company": "company",
     "recipientOne": "{count} recipient",
@@ -405,7 +404,7 @@
     "selectAllGroups": "Select all groups",
     "searchChannels": "Search channels",
     "selectAllChannels": "Select all channels",
-    "messageNameOrNumber": "Message, name or number",
+    "messageNameOrNumber": "Message, name, number or ID",
     "searchHistory": "Search history",
     "sendType": "Send type",
     "sendStatus": "Send status",
@@ -459,7 +458,7 @@
     "next": "Next →",
     "channelName": "Channel name",
     "add": "Add",
-    "use8To15DigitsIncludingThe": "Use 8 to 15 digits including the country code, without +.",
+    "use8To15DigitsIncludingThe": "Use 8 to 15 digits including the country code. You can include +, 00 or spaces.",
     "backToHistory": "← History",
     "chooseDateAndTime": "Choose date and time",
     "clearSchedule": "Clear schedule",
@@ -482,7 +481,26 @@
     "removeSelection": "Remove {name} from selection",
     "channelDelete": "The channel “{name}” and all its history will be deleted. This cannot be undone.",
     "entryDelete": "You are about to delete “{name}” from this account. This cannot be undone.",
-    "replaceDraftText": "The current text will be replaced by “{name}”."
+    "replaceDraftText": "The current text will be replaced by “{name}”.",
+    "back": "Back",
+    "draftNotSent": "Draft not sent",
+    "draftRecoveryInfo": "The draft was kept only in this browser session.",
+    "resumeDraft": "Resume draft",
+    "discardDraft": "Discard draft",
+    "disconnectInterruptsPendingSends": "Disconnecting interrupts this account’s pending sends and scheduled messages.",
+    "checkResultsForSendsAlreadyStarted": "Check Results to review sends that had already started.",
+    "swaggerWarning": "These operations use the active WhatsApp account: sending messages and disconnecting have real effect. Confirming a submission does not prove delivery; check Results.",
+    "theRevisionsChangedReviewTheData": "The channel changed. Review the data and try saving again.",
+    "valueTooLong": "The value can have up to {max} characters.",
+    "valueMustBeVisible": "Enter visible text as the value.",
+    "reservedAliasEquivalence": "{alias} is equivalent to {canonical} · name reserved by the system.",
+    "batchLimitWithTotal": "Maximum of {max} destinations per send. The expanded selection has {total} unique destinations; reduce it before sending.",
+    "waitForPreviewBeforeSending": "Wait for the preview to confirm the text before sending.",
+    "customPlaceholderValuesChanged": "Custom values changed. Review the preview and confirm again.",
+    "sendAlreadyCompleted": "The send has already completed. Check the results.",
+    "onlyPendingScheduledSendsCanBeCanceled": "Only scheduled sends that are still pending can be canceled.",
+    "sendAlreadyBeingProcessedCheckResults": "The send is already being processed. Check the results.",
+    "savedTemplateHiddenByFilter": "Template saved, but the current search hides it. Clear the search to see it."
   },
   "guide": {
     "topic0": "System guide",
@@ -565,6 +583,6 @@
     "topic78": "Refresh the people list. Synchronization may be incomplete. Use New message to send by number.",
     "topic79": "Group without permission",
     "topic80": "Check membership and permissions in WhatsApp. Refresh the group list in the dashboard.",
-    "language": "Choose a language in Settings. The placeholder language in the editor controls dates and greetings, including scheduled messages. Your own text stays unchanged."
+    "language": "The language selected in Settings determines date and time formats and greetings, including in scheduled messages. Your own text stays unchanged."
   }
 }

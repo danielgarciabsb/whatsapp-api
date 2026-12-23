@@ -138,7 +138,10 @@ test('canais e seleção • capacidade após expandir, sem admissão parcial ou
   assert.equal(failure.statusCode, 429)
   assert.ok(failure.headers['retry-after'])
   assert.deepEqual((await request(path + '/sends')).json(), [])
-  assert.equal((await post(preview, { ...selection, recipients: ['351933333333'] })).statusCode, 429)
+  const oversized = await post(preview, { ...selection, recipients: ['351933333333'] })
+  assert.equal(oversized.statusCode, 400)
+  assert.equal(oversized.headers['retry-after'], undefined)
+  assert.equal(oversized.json().total, 3)
   assert.equal((await queue()).pending, 2)
 })
 

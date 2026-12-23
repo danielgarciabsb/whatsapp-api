@@ -78,6 +78,7 @@ export class Channels {
       );
     `)
     this.db.function('normalize', value => normalize(String(value)))
+    this.db.function('digits', value => String(value ?? '').replace(/[^0-9]/g, ''))
     const columns = this.db.prepare('PRAGMA table_info(channel_sends)').all()
     if (!columns.some(column => column.name === 'channel_name')) {
       this.db.exec('ALTER TABLE channel_sends ADD COLUMN channel_name TEXT')
@@ -184,7 +185,10 @@ export class Channels {
 
   allHistory({ mode, status, q, offset }: HistoryQuery) {
     const owner = this.wa.account().owner
+    const raw = q?.trim() ?? ''
     const term = normalize(q ?? '')
+    const phone = /^[+\d\s().-]+$/.test(raw) && /^[0-9]{7,15}$/.test(raw.replace(/[^0-9]/g, ''))
+      ? raw.replace(/[^0-9]/g, '') : null
     const scheduledOnly = status === 'scheduled'
     const statusValue = scheduledOnly ? null : (status ?? null)
     const rows = this.db.prepare(`
@@ -198,14 +202,21 @@ export class Channels {
       ) h
       WHERE (? IS NULL OR mode=?) AND (? IS NULL OR status=?)
         AND (NOT ? OR (status='pending' AND scheduledAt IS NOT NULL))
-        AND (? IS NULL OR instr(normalize(coalesce(name,'') || ' ' || target || ' ' || coalesce(message,'') || ' ' || coalesce(submittedMessage,'')), ?)
+        AND (? IS NULL OR (
+          instr(normalize(coalesce(name,'') || ' ' || target || ' ' || coalesce(message,'') || ' ' || coalesce(submittedMessage,'')), ?)
+          OR h.sendId = ?
+          OR (? IS NOT NULL AND mode IN ('person','channel','batch') AND (
+            (target NOT LIKE '%@g.us' AND digits(target) = ?)
+            OR (mode IN ('channel','batch') AND EXISTS (SELECT 1 FROM channel_send_results r
+              WHERE r.send_id=h.sendId AND r.recipient NOT LIKE '%@g.us' AND digits(r.recipient) = ?))))
           OR (mode IN ('channel','batch') AND EXISTS (SELECT 1 FROM channel_send_results r
             WHERE r.send_id=h.sendId AND instr(normalize(coalesce(r.name,'') || ' ' || r.recipient || ' ' || coalesce(r.submitted_message,'')), ?)))
           OR (mode='batch' AND EXISTS (SELECT 1 FROM send_sources src
-            WHERE src.id=h.sendId AND instr(normalize(coalesce(src.name,src.channel)), ?))))
+            WHERE src.id=h.sendId AND instr(normalize(coalesce(src.name,src.channel)), ?)))
+        ))
       ORDER BY createdAt DESC, sendId DESC LIMIT 31 OFFSET ?
     `).all(owner, owner, mode ?? null, mode ?? null, statusValue, statusValue, +scheduledOnly,
-      q || null, term, term, term, Number(offset ?? 0))
+      raw || null, term, raw, phone, phone, phone, term, term, Number(offset ?? 0))
     const destinations = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,submitted_message AS submittedMessage,error FROM channel_send_results
       WHERE send_id=? ORDER BY rowid`)
     const sources = this.db.prepare('SELECT channel AS id,name FROM send_sources WHERE id=? ORDER BY rowid')
@@ -236,23 +247,30 @@ export class Channels {
     })
   }
 
-  deleteSend(id: string) {
+  deleteSend(id: string, cancelOnly = false) {
     const owner = this.wa.account().owner
     return transaction(this.db, () => {
       const direct = this.db.prepare('SELECT finished_at,scheduled_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
       const row = direct ?? this.db.prepare(`SELECT s.finished_at,s.scheduled_at,c.is_batch FROM channel_sends s
         JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id)
       if (!row) throw new ApiError(404, 'Envio inexistente.')
-      if (this.queue.submitting(id)) throw new ApiError(409, 'Aguarde a conclusão do envio.')
-      if (!row.finished_at && !(row.scheduled_at && this.queue.cancel(id))) {
-        throw new ApiError(409, row.scheduled_at ? 'O envio já está a ser processado.' : 'Aguarde a conclusão do envio.')
+      if (cancelOnly) {
+        if (row.finished_at) throw new ApiError(409, 'O envio já foi concluído. Consulte os resultados.')
+        if (!row.scheduled_at) throw new ApiError(409, 'Só é possível cancelar envios agendados ainda pendentes.')
+        if (this.queue.submitting(id) || !this.queue.cancel(id)) {
+          throw new ApiError(409, 'O envio já está a ser processado. Consulte os resultados.')
+        }
+      } else {
+        if (this.queue.submitting(id)) throw new ApiError(409, 'Aguarde a conclusão do envio.')
+        if (!row.finished_at && !(row.scheduled_at && this.queue.cancel(id))) {
+          throw new ApiError(409, row.scheduled_at ? 'O envio já está a ser processado.' : 'Aguarde a conclusão do envio.')
+        }
       }
       if (row.is_batch) this.db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?').run(id)
       else this.db.prepare(direct ? 'DELETE FROM direct_sends WHERE id=?' : 'DELETE FROM channel_sends WHERE id=?').run(id)
       return { deleted: true }
     })
   }
-
   history(id: string, sendId?: string) {
     this.get(id)
     return this.report(id, sendId)
@@ -285,7 +303,9 @@ export class Channels {
     }
     if (!targets.size) throw new ApiError(400, 'Selecione pelo menos um destinatário.')
     if (targets.size > this.config.batchSize) {
-      throw new ApiError(429, `Máximo de ${this.config.batchSize} destinos por envio.`, 1)
+      const error = new ApiError(400, `Máximo de ${this.config.batchSize} destinos por envio.`)
+      error.total = targets.size
+      throw error
     }
     const list = [...targets]
     const version = createHash('sha256').update(JSON.stringify([owner, list])).digest('hex')

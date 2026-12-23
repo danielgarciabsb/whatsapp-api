@@ -343,7 +343,6 @@
     "failedToCloseTheConnection": "Impossible de rétablir la connexion.",
     "failedToCloseSessionStorage": "Échec de la fermeture de la session.",
     "language": "Langue",
-    "placeholderLanguage": "Langue des champs",
     "interfaceLanguage": "Langue de l’interface",
     "company": "entreprise",
     "recipientOne": "{count} destinataire",
@@ -405,7 +404,7 @@
     "selectAllGroups": "Sélectionner tous les groupes",
     "searchChannels": "Rechercher des canaux",
     "selectAllChannels": "Sélectionner tous les canaux",
-    "messageNameOrNumber": "Message, nom ou numéro",
+    "messageNameOrNumber": "Message, nom, numéro ou ID",
     "searchHistory": "Rechercher dans l’historique",
     "sendType": "Type d’envoi",
     "sendStatus": "État de l’envoi",
@@ -459,7 +458,7 @@
     "next": "Suivant →",
     "channelName": "Nom du canal",
     "add": "Ajouter",
-    "use8To15DigitsIncludingThe": "Utilisez entre 8 et 15 chiffres, y compris le code du pays, sans le symbole \"+\".",
+    "use8To15DigitsIncludingThe": "Utilisez entre 8 et 15 chiffres avec l’indicatif du pays. Vous pouvez inclure +, 00 ou des espaces.",
     "backToHistory": "← Historique",
     "chooseDateAndTime": "Choisir la date et l’heure",
     "clearSchedule": "Effacer la planification",
@@ -482,7 +481,26 @@
     "removeSelection": "Retirer {name} de la sélection",
     "channelDelete": "Le canal « {name} » et son historique seront définitivement supprimés.",
     "entryDelete": "Vous allez supprimer « {name} » de ce compte. Cette action est irréversible.",
-    "replaceDraftText": "Le texte actuel sera remplacé par “{name}”."
+    "replaceDraftText": "Le texte actuel sera remplacé par “{name}”.",
+    "back": "Retour",
+    "draftNotSent": "Brouillon non envoyé",
+    "draftRecoveryInfo": "Le brouillon a été conservé uniquement dans cette session du navigateur.",
+    "resumeDraft": "Reprendre le brouillon",
+    "discardDraft": "Supprimer le brouillon",
+    "disconnectInterruptsPendingSends": "La déconnexion interrompt les envois en attente et les messages programmés de ce compte.",
+    "checkResultsForSendsAlreadyStarted": "Consultez les résultats pour vérifier les envois déjà commencés.",
+    "swaggerWarning": "Ces opérations utilisent le compte WhatsApp actif : envoyer des messages et se déconnecter ont un effet réel. Confirmer un envoi ne prouve pas la livraison ; consultez les résultats.",
+    "theRevisionsChangedReviewTheData": "Le canal a changé. Vérifiez les données et réessayez d’enregistrer.",
+    "valueTooLong": "La valeur peut contenir jusqu’à {max} caractères.",
+    "valueMustBeVisible": "Saisissez un texte visible comme valeur.",
+    "reservedAliasEquivalence": "{alias} équivaut à {canonical} · nom réservé par le système.",
+    "batchLimitWithTotal": "Au maximum {max} destinataires par envoi. La sélection étendue contient {total} destinataires uniques ; réduisez-la avant l’envoi.",
+    "waitForPreviewBeforeSending": "Attendez l’aperçu pour confirmer le texte avant l’envoi.",
+    "customPlaceholderValuesChanged": "Les valeurs personnalisées ont changé. Consultez l’aperçu et confirmez à nouveau.",
+    "sendAlreadyCompleted": "L’envoi est déjà terminé. Consultez les résultats.",
+    "onlyPendingScheduledSendsCanBeCanceled": "Seuls les envois planifiés encore en attente peuvent être annulés.",
+    "sendAlreadyBeingProcessedCheckResults": "L’envoi est déjà en cours de traitement. Consultez les résultats.",
+    "savedTemplateHiddenByFilter": "Modèle enregistré, mais la recherche actuelle le masque. Effacez la recherche pour le voir."
   },
   "guide": {
     "topic0": "Guide d'utilisation",
@@ -565,6 +583,6 @@
     "topic78": "Actualisez la liste des contacts. La synchronisation peut être incomplète. Utilisez \"Nouveau message\" pour envoyer un message par numéro.",
     "topic79": "Groupe sans autorisation",
     "topic80": "Vérifiez les informations de l'adhésion et les autorisations dans WhatsApp. Actualisez la liste des groupes dans le tableau de bord.",
-    "language": "Choisissez la langue dans les paramètres. La langue des champs détermine les dates et les salutations, y compris pour les messages planifiés. Votre texte reste intact."
+    "language": "La langue choisie dans les paramètres détermine le format des dates et des heures ainsi que la langue des salutations, y compris pour les messages programmés. Votre texte reste inchangé."
   }
 }

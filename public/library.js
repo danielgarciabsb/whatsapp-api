@@ -1,4 +1,3 @@
-const messageLocale = () => $('#message-locale').value || i18n.locale
 const placeholderPath = () => '/api/placeholders?locale=' + encodeURIComponent(i18n.locale)
 // Biblioteca da conta ativa. Os dados e rascunhos só vivem nesta sessão do painel.
 let libraryData
@@ -31,7 +30,6 @@ function initLibrary() {
   $('#insert-placeholder').onclick = () => openPicker(false)
   $('#choose-template').onclick = () => openPicker(true)
   $('#save-template').onclick = () => editEntry(null, $('#message').value)
-  $('#message-locale').onchange = renderMessagePreview
   $('#preview-to').onchange = renderMessagePreview
 }
 
@@ -64,7 +62,7 @@ function showLibraryPage(keepSearch = false) {
   const title = libraryTitle()
   $('#library').hidden = !title
   $('#library-links').hidden = location.pathname === '/settings'
-  $('#new-message').hidden = !!title || location.pathname === '/settings'
+  $('#new-message').hidden = location.pathname === '/settings'
   for (const link of document.querySelectorAll('#library-links a')) {
     if (location.pathname === link.pathname) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
@@ -94,8 +92,10 @@ async function loadLibrary() {
     if (version !== libraryVersion) return
     libraryData = data
     renderLibrary()
+    return true
   } catch (error) {
     if (version === libraryVersion) showError(info, error)
+    return false
   } finally {
     if (version === libraryVersion) $('#library-refresh').disabled = false
   }
@@ -103,7 +103,29 @@ async function loadLibrary() {
 
 function matchesEntry(item, query) {
   const name = item.message ? item.name : '{' + item.name + '}'
-  return normalizeTargetSearch([name, item.message, item.value, item.description, item.example].join(' ')).includes(query)
+  const aliases = (item.aliases ?? []).map(alias => '{' + alias + '}')
+  return normalizeTargetSearch([name, ...aliases, item.message, item.value, item.description, item.example].join(' ')).includes(query)
+}
+
+function matchingAlias(item, query) {
+  if (!query || !item.aliases?.length) return null
+  if (normalizeTargetSearch('{' + item.name + '}').includes(query)) return null
+  return item.aliases.find(alias => alias !== item.name && normalizeTargetSearch('{' + alias + '}').includes(query)) ?? null
+}
+
+function reservedPlaceholder(name) {
+  if (!libraryData?.automatic) return null
+  return libraryData.automatic.find(item => item.aliases?.includes(name) || item.name === name) ?? null
+}
+
+const visibleValue = /^(?![\s\S]*[\u0000\p{Cs}])[\s\S]*[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u
+
+function updateValueCounter() {
+  const value = $('#entry-value').value
+  const length = Array.from(value).length
+  const counter = $('#value-count')
+  counter.textContent = i18n.number(length) + ' / ' + i18n.number(4096)
+  counter.classList.toggle('limit-reached', length > 4096)
 }
 
 function renderLibrary() {
@@ -117,16 +139,18 @@ function renderLibrary() {
   info.textContent = query ? tr('noResults') : templates
     ? tr('createAMessageToUseItAgain')
     : tr('createAPlaceholderToInsertTheSame')
-  $('#library-list').replaceChildren(...entries.map(item => libraryRow(item, templates)))
-  $('#automatic-list').replaceChildren(...automatic.map(item => libraryRow(item, false)))
+  $('#library-list').replaceChildren(...entries.map(item => libraryRow(item, templates, query)))
+  $('#automatic-list').replaceChildren(...automatic.map(item => libraryRow(item, false, query)))
 }
 
-function libraryRow(item, template) {
+function libraryRow(item, template, query = '') {
   const row = element('li', '', 'row')
   const info = element('div', '')
   const label = template ? item.name : '{' + item.name + '}'
   info.append(element('strong', label, template ? '' : 'placeholder'),
     element('small', item.message ?? item.value ?? item.description + ' · ' + item.example))
+  const alias = matchingAlias(item, query)
+  if (alias) info.append(element('small', tr('reservedAliasEquivalence', { alias: '{' + alias + '}', canonical: label }), 'history-error'))
   const actions = element('div', '', 'group-actions')
   row.append(info, actions)
   function action(title, run, style = 'plain') {
@@ -181,42 +205,88 @@ function editEntry(item, message) {
   const dialog = $('#library-edit')
   const form = $('#library-form')
   const field = $('#entry-name')
+  const value = $('#entry-value')
   const submit = $('#library-form [type=submit]')
   const current = session
   form.reset()
   submit.disabled = false
+  $('#library-error').hidden = true
+  value.setAttribute('aria-invalid', 'false')
   dialog.dataset.title = saveAs ? 'saveAsTemplate' : item ? 'editPlaceholder' : 'createPlaceholder'
   $('#library-edit-title').textContent = tr(dialog.dataset.title)
   $('#library-error').hidden = true
   $('#custom-fields').hidden = $('#entry-value').disabled = saveAs
   field.value = item?.name ?? ''
+  field.setAttribute('aria-invalid', 'false')
   field.placeholder = saveAs ? tr('paymentReminder') : tr('company')
   if (saveAs) {
     field.removeAttribute('pattern')
-    field.removeAttribute('aria-describedby')
   } else {
     field.pattern = '[a-z][a-z0-9_]*'
-    field.setAttribute('aria-describedby', 'name-rule')
   }
-  $('#entry-value').value = item?.value ?? ''
+  field.setAttribute('aria-describedby', saveAs ? 'library-error' : 'name-rule library-error')
+  value.value = item?.value ?? ''
+  updateValueCounter()
+  field.oninput = () => field.setAttribute('aria-invalid', 'false')
+  value.oninput = () => {
+    value.setAttribute('aria-invalid', 'false')
+    updateValueCounter()
+  }
   form.onsubmit = async event => {
     event.preventDefault()
     if (submit.disabled) return
     const invalid = form.querySelector(':invalid')
     if (invalid) {
+      invalid.setAttribute('aria-invalid', 'true')
       showError($('#library-error'), new Error(tr(invalid.validity.patternMismatch ? 'startWithALetterUseLowercaseLetters' : 'required')))
       invalid.focus()
       return
     }
-    submit.disabled = true
     const name = field.value.trim()
-    const body = saveAs ? { name, message } : { name, value: $('#entry-value').value, revision: item?.revision }
+    if (!saveAs) {
+      if (Array.from(value.value).length > 4096) {
+        $('#library-error').hidden = false
+        $('#library-error').textContent = tr('valueTooLong', { max: 4096 })
+        value.setAttribute('aria-invalid', 'true')
+        value.focus()
+        return
+      }
+      if (!visibleValue.test(value.value)) {
+        $('#library-error').hidden = false
+        $('#library-error').textContent = tr('valueMustBeVisible')
+        value.setAttribute('aria-invalid', 'true')
+        value.focus()
+        return
+      }
+      const reservedName = reservedPlaceholder(name)
+      if (reservedName && name !== item?.name) {
+        $('#library-error').hidden = false
+        $('#library-error').textContent = name === reservedName.name
+          ? tr('nameReservedByTheSystem')
+          : tr('reservedAliasEquivalence', { alias: name, canonical: reservedName.name })
+        field.setAttribute('aria-invalid', 'true')
+        field.focus()
+        return
+      }
+    }
+    submit.disabled = true
+    const body = saveAs ? { name, message } : { name, value: value.value, revision: item?.revision }
     try {
-      await request(saveAs ? '/api/templates' : '/api/placeholders' + (item ? '/' + item.id : ''), item ? 'PUT' : 'POST', body)
+      const response = await request(saveAs ? '/api/templates' : '/api/placeholders' + (item ? '/' + item.id : ''), item ? 'PUT' : 'POST', body)
       if (session !== current) return
+      const saved = saveAs ? await response.json().catch(() => null) : null
       dialog.close()
-      if (saveAs) $('#receipt').textContent = tr('messageTemplateSaved')
-      else {
+      if (saveAs) {
+        $('#receipt').textContent = tr('messageTemplateSaved')
+        if (location.pathname === '/templates') {
+          const loaded = await loadLibrary()
+          const query = normalizeTargetSearch($('#library-search').value)
+          if (loaded && saved && query && !matchesEntry(saved, query)) {
+            $('#library-info').hidden = false
+            $('#library-info').textContent = tr('savedTemplateHiddenByFilter')
+          }
+        }
+      } else {
         $('#library-search').value = ''
         await loadLibrary()
       }
@@ -246,8 +316,13 @@ async function saveTemplate() {
       { name: $('#template-name').value.trim(), message: $('#message').value, revision: item.revision })
     if (session !== current) return
     closeComposer()
-    $('#library-search').value = ''
-    await loadLibrary()
+    if (location.pathname === '/templates' && libraryTitle()) {
+      await loadLibrary()
+      renderLibrary()
+    } else {
+      $('#library-search').value = ''
+      if (libraryTitle()) await loadLibrary()
+    }
   } catch (error) {
     if (session === current) {
       showError($('#send-error'), error)
@@ -296,6 +371,8 @@ async function openPicker(templates, keepSearch = false) {
           const label = templates ? item.name : '{' + item.name + '}'
           const button = element('button', '')
           button.append(element('strong', label), element('small', item.message ?? item.value ?? item.description + ' · ' + item.example))
+          const alias = matchingAlias(item, query)
+          if (alias) button.append(element('small', tr('reservedAliasEquivalence', { alias: '{' + alias + '}', canonical: label }), 'history-error'))
           button.onclick = async () => {
             if (templates && $('#message').value && !await askConfirmation(tr('replaceDraft'),
               tr('replaceDraftText', { name: label }), tr('replace'))) return
@@ -320,6 +397,12 @@ function renderMessagePreview() {
   const version = ++previewVersion
   clearTimeout(previewTimer)
   const message = $('#message').value
+  const locale = i18n.locale
+  const destination = previewDestination()
+  if (previewMessage !== message || previewLocale !== locale || previewTo !== destination) {
+    resetMessagePreview()
+    if ($('#composer').open && typeof updateComposer === 'function') updateComposer(true)
+  }
   const content = $('#preview-content')
   const label = $('#preview-label')
   const select = $('#preview-to')
@@ -328,6 +411,12 @@ function renderMessagePreview() {
   error.hidden = true
   $('#message-preview').hidden = !message.trim()
   const personalized = hasPlaceholders(message)
+  if (!personalized && message.trim()) {
+    previewRevisions = {}
+    previewMessage = message
+    previewLocale = locale
+    previewTo = destination
+  }
   label.textContent = tr('preview')
   const channel = targetChannel
   const recipients = batchDraft?.targets ?? channel?.recipients
@@ -360,14 +449,23 @@ function renderMessagePreview() {
         to = select.value
       }
       if (!personalized) return
-      const result = await (await request('/api/messages/preview', 'POST', { message, to, locale: messageLocale(), timeZone: browserZone() })).json()
-      if (!current()) return
+      const result = await (await request('/api/messages/preview', 'POST', { message, to, locale, timeZone: browserZone() })).json()
+      const actualTo = to ?? ''
+      if (!current() || $('#message').value !== message || i18n.locale !== locale ||
+          previewDestination() !== actualTo) return
+      previewRevisions = result.placeholderRevisions ?? {}
+      previewMessage = message
+      previewLocale = locale
+      previewTo = actualTo
       label.textContent = (to ? tr('preview') : tr('exampleJoOSilva')) + ' · ' + i18n.number(result.length) + ' / ' + i18n.number(messageLimit)
       appendWhatsAppFormat(content, result.message)
+      if (typeof updateComposer === 'function') updateComposer(true)
     } catch (reason) {
       if (!current()) return
+      resetMessagePreview()
       label.textContent = tr('preview')
       showError(error, reason)
+      if (typeof updateComposer === 'function') updateComposer(true)
     }
   }, 300)
 }

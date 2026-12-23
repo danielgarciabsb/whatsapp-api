@@ -343,7 +343,6 @@
     "failedToCloseTheConnection": "No se pudo establecer la conexión.",
     "failedToCloseSessionStorage": "No se pudo cerrar el almacenamiento de sesión.",
     "language": "Idioma",
-    "placeholderLanguage": "Idioma de los marcadores",
     "interfaceLanguage": "Idioma de la interfaz",
     "company": "empresa",
     "recipientOne": "{count} destinatario",
@@ -405,7 +404,7 @@
     "selectAllGroups": "Seleccionar todos los grupos",
     "searchChannels": "Buscar canales",
     "selectAllChannels": "Seleccionar todos los canales",
-    "messageNameOrNumber": "Mensaje, nombre o número",
+    "messageNameOrNumber": "Mensaje, nombre, número o ID",
     "searchHistory": "Buscar en el historial",
     "sendType": "Tipo de envío",
     "sendStatus": "Estado del envío",
@@ -459,7 +458,7 @@
     "next": "Siguiente →",
     "channelName": "Nombre del canal",
     "add": "Añadir",
-    "use8To15DigitsIncludingThe": "Utilice entre 8 y 15 dígitos, incluyendo el código de país, sin el signo +.",
+    "use8To15DigitsIncludingThe": "Utilice entre 8 y 15 dígitos con el código de país. Puede incluir +, 00 o espacios.",
     "backToHistory": "← Historial",
     "chooseDateAndTime": "Elegir fecha y hora",
     "clearSchedule": "Borrar programación",
@@ -482,7 +481,26 @@
     "removeSelection": "Quitar {name} de la selección",
     "channelDelete": "El canal “{name}” y su historial se eliminarán definitivamente.",
     "entryDelete": "Vas a eliminar “{name}” de esta cuenta. Esta acción es irreversible.",
-    "replaceDraftText": "El texto actual se sustituirá por “{name}”."
+    "replaceDraftText": "El texto actual se sustituirá por “{name}”.",
+    "back": "Volver",
+    "draftNotSent": "Borrador no enviado",
+    "draftRecoveryInfo": "El borrador se guardó solo en esta sesión del navegador.",
+    "resumeDraft": "Reanudar borrador",
+    "discardDraft": "Descartar borrador",
+    "disconnectInterruptsPendingSends": "Desconectar interrumpe los envíos pendientes y los mensajes programados de esta cuenta.",
+    "checkResultsForSendsAlreadyStarted": "Consulte Resultados para revisar los envíos que ya habían comenzado.",
+    "swaggerWarning": "Estas operaciones usan la cuenta activa de WhatsApp: enviar mensajes y desconectar tienen efecto real. Confirmar un envío no prueba la entrega; consulte Resultados.",
+    "theRevisionsChangedReviewTheData": "El canal cambió. Revise los datos e intente guardar de nuevo.",
+    "valueTooLong": "El valor puede tener hasta {max} caracteres.",
+    "valueMustBeVisible": "Introduzca texto visible como valor.",
+    "reservedAliasEquivalence": "{alias} equivale a {canonical} · nombre reservado por el sistema.",
+    "batchLimitWithTotal": "Máximo de {max} destinos por envío. La selección expandida tiene {total} destinos únicos; redúzcala antes de enviar.",
+    "waitForPreviewBeforeSending": "Espere a la vista previa para confirmar el texto antes de enviar.",
+    "customPlaceholderValuesChanged": "Los valores personalizados cambiaron. Revise la vista previa y confirme de nuevo.",
+    "sendAlreadyCompleted": "El envío ya se completó. Consulte los resultados.",
+    "onlyPendingScheduledSendsCanBeCanceled": "Solo se pueden cancelar los envíos programados que aún están pendientes.",
+    "sendAlreadyBeingProcessedCheckResults": "El envío ya se está procesando. Consulte los resultados.",
+    "savedTemplateHiddenByFilter": "Plantilla guardada, pero la búsqueda actual la oculta. Borra la búsqueda para verla."
   },
   "guide": {
     "topic0": "Guía del sistema",
@@ -565,6 +583,6 @@
     "topic78": "Actualice la lista de contactos. La sincronización podría no ser completa. Utilice \"Nuevo mensaje\" para enviar un mensaje por número.",
     "topic79": "Grupo sin autorización",
     "topic80": "Verifique la membresía y los permisos en WhatsApp. Actualice la lista de grupos en el panel de control.",
-    "language": "Elige el idioma en Configuración. El idioma de los marcadores determina las fechas y los saludos, incluso en los mensajes programados. Tu texto se conserva."
+    "language": "El idioma elegido en Configuración determina el formato de las fechas y horas y el idioma de los saludos, incluso en los mensajes programados. El texto escrito no se traduce."
   }
 }

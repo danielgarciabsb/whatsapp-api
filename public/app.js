@@ -76,6 +76,8 @@ let groupId = null
 let sending = false
 let messageUnlockTimer
 let composerVersion = 0
+let lastRenderPath = location.pathname
+let fullpageDraft = null
 const pickedTargets = new Map()
 let pickerRevision = 0
 let targetOptions = []
@@ -89,6 +91,11 @@ const localInput = date => new Date(date.getTime() - date.getTimezoneOffset() * 
 const cooldown = new Map()
 let submission
 let checkingReceipt = false
+let acceptedPending = null
+let previewRevisions = null
+let previewMessage = ''
+let previewLocale = ''
+let previewTo = ''
 function scopeOf(path, method) {
   if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
   if (path === '/api/groups' || path === '/api/logout') return path
@@ -206,6 +213,11 @@ async function request(path, method = 'GET', payload, lookupKey) {
       error.safe = true
     }
     error.status = response.status
+    error.errorKey = body.errorKey
+    if (body.errorKey === 'batchLimit' && body.total !== undefined) {
+      error.total = body.total
+      error.message = tr('batchLimitWithTotal', { max: Number(body.params?.count) || 100, total: body.total })
+    }
     throw error
   }
   return response
@@ -238,12 +250,18 @@ document.addEventListener('click', event => {
   }
 })
 
-function showNotice(error) {
+function showNotice(error, action = null) {
   showError($('#error'), error)
+  const button = $('#notice-action')
+  if (button) {
+    button.hidden = !action
+    button.textContent = action?.label ?? ''
+    button.onclick = action ? () => { $('#notice').close(); action.run() } : null
+  }
   $('#notice').showModal()
 }
 
-function askConfirmation(title, description, action, requiresConnection = false, details = null, confirmFirst = false) {
+function askConfirmation(title, description, action, requiresConnection = false, details = null, confirmFirst = false, cancelLabel = null) {
   const dialog = $('#confirmation')
   $('#confirmation-title').textContent = title
   $('#confirmation-description').textContent = description
@@ -251,6 +269,7 @@ function askConfirmation(title, description, action, requiresConnection = false,
   const confirm = dialog.querySelector('[value=confirm]')
   const cancel = dialog.querySelector('.plain')
   confirm.textContent = action
+  cancel.textContent = cancelLabel || tr('cancel')
   if (confirmFirst) cancel.before(confirm)
   else cancel.after(confirm)
   dialog.toggleAttribute('data-requires-connection', requiresConnection)
@@ -299,12 +318,15 @@ $('#access').onsubmit = async event => {
     await render()
   } catch (error) {
     token = ''
+    loginView()
     showNotice(error)
   } finally {
     submit.disabled = false
-    submit.querySelector('span').textContent = tr('signIn')
   }
 }
+$('#notice').addEventListener('close', () => {
+  if (!$('#login').hidden) $('#token').focus()
+})
 
 function navigate(path) {
   if (location.pathname === path) return
@@ -323,6 +345,9 @@ $('#back').onclick = () => navigate('/')
 window.onpopstate = render
 
 async function render() {
+  const entering = location.pathname
+  if (lastRenderPath === '/compose' && entering !== '/compose' && $('#composer').open && !sending) captureDraft()
+  lastRenderPath = entering
   const current = ++generation
   clearTimeout(timer)
   const docs = location.pathname === '/docs'
@@ -342,6 +367,7 @@ async function render() {
     if (!(compose && dialog.id === 'composer')) dialog.close('cancel')
   }
   showLibraryPage()
+  updateDraftRecovery()
   $('#panel').hidden = docs
   $('#docs').hidden = !docs
   if (compose) {
@@ -369,6 +395,7 @@ async function render() {
   const tab = location.hash === '#swagger' ? $('#api-tab') : $('#system-tab')
   selectTab(tab)
   showDocumentation(tab)
+  void poll(current)
 }
 
 function selectTab(tab) {
@@ -462,6 +489,7 @@ async function loadGuide() {
 }
 
 async function loadSwagger() {
+  $('#swagger-warning').textContent = tr('swaggerWarning')
   if (swaggerLoading || $('#swagger .swagger-ui')) return
   swaggerLoading = true
   try {
@@ -499,7 +527,6 @@ async function loadSwagger() {
 
 function initPanel() {
   i18n.initLanguage($('#language'))
-  i18n.options($('#message-locale'))
   i18n.bind($('#panel'))
   applyPhoneLocale()
   initChannels()
@@ -509,9 +536,23 @@ function initPanel() {
   void localizeEmojis()
   initLibrary()
   initTargetPicker()
-  $('#batch-clear').onclick = clearSelection
+  $('#batch-clear').onclick = () => {
+    const activeTab = document.querySelector('#panel .tabs [role=tab][aria-selected="true"]')
+    clearSelection()
+    setTimeout(() => activeTab?.focus(), 0)
+  }
   $('#batch-review').onclick = reviewSelection
+  $('#batch-toggle').onclick = () => {
+    batchExpanded = $('#batch-toggle').getAttribute('aria-expanded') !== 'true'
+    syncBatchList()
+  }
   initSelectAll()
+  if (window.ResizeObserver) {
+    selectionObserver = new ResizeObserver(syncStickyOffset)
+    selectionObserver.observe($('#selection-bar'))
+    selectionObserver.observe($('#favorite-error'))
+  }
+  syncStickyOffset()
   initTabs($('#panel .tabs'), tab => {
     if (tab.id === 'channels-tab' && online) void loadChannels()
     if (tab.id === 'schedules-tab') void loadSchedules()
@@ -523,15 +564,31 @@ function initPanel() {
   $('#new-message').onclick = () => openComposer()
   $('#cancel').onclick = () => closeComposer()
   $('#composer-close').onclick = () => { if (!sending) closeComposer() }
+  $('#draft-resume').onclick = resumeDraft
+  $('#draft-discard').onclick = clearSavedDraft
   $('#composer-expand').onclick = () => {
     if (sending || !$('#composer').open) return
     closeEmojiPicker()
     navigate('/compose')
   }
-  $('#compose-back').onclick = () => { if (!sending) closeComposer() }
+  $('#compose-back').onclick = () => { if (!sending) closeComposer({ preserveDraft: true }) }
   $('#composer').onclose = () => {
     $('#composer .send-success')?.remove()
     if (online && !sending && !templateDraft && draftSession === sessionId) void recoverAttempt()
+  }
+  $('#new-message-after').onclick = () => {
+    if (sending) return
+    $('#composer').removeAttribute('data-completed')
+    $('#receipt-actions').hidden = true
+    closeComposer()
+    openComposer()
+  }
+  $('#go-schedules').onclick = () => {
+    if (sending) return
+    closeComposer()
+    if (location.pathname !== '/') navigate('/')
+    selectTab($('#schedules-tab'))
+    void loadSchedules()
   }
   $('#composer').oncancel = event => {
     if (sending) return event.preventDefault()
@@ -565,8 +622,11 @@ function initPanel() {
   $('#clear-history').onclick = clearHistory
   $('#logout').onclick = async () => {
     const current = session
+    const details = element('div', '', 'confirmation-details')
+    details.append(element('p', tr('disconnectInterruptsPendingSends')),
+      element('p', tr('checkResultsForSendsAlreadyStarted')))
     const confirmed = await askConfirmation(tr('disconnectThisAccount'),
-      tr('theLocalSessionWillBeDeletedScan'), tr('disconnect'))
+      tr('theLocalSessionWillBeDeletedScan'), tr('disconnect'), false, details)
     if (!confirmed || current !== session || $('#account').hidden || $('#logout').hidden) return
     clearTimeout(timer)
     ++generation
@@ -655,7 +715,8 @@ function syncFavorite(button) {
   const active = favorites.has(key)
   button.setAttribute('aria-pressed', String(active))
   button.title = active ? tr('removeFromFavorites') : tr('addToFavorites')
-  button.disabled = !favoritesReady || savingFavorites.has(key)
+  button.disabled = !favoritesReady
+  button.setAttribute('aria-disabled', String(savingFavorites.has(key)))
 }
 
 let favoriteNames = new Intl.Collator(i18n.locale, { sensitivity: 'base' })
@@ -706,18 +767,25 @@ async function loadFavorites() {
 }
 
 async function toggleFavorite(type, id) {
-  const current = favorites
   const key = favoriteKey(type, id)
+  if (!favoritesReady || savingFavorites.has(key)) return
+  const current = favorites
   const favorite = !favorites.has(key)
+  const focused = document.activeElement?.matches?.('.favorite') && document.activeElement.dataset.key === key
   savingFavorites.add(key)
   if (favorite) favorites.add(key)
   else favorites.delete(key)
   $('#favorite-error').hidden = true
   refreshFavorites(type)
+  const updated = document.querySelector('.favorite[data-key="' + CSS.escape(key) + '"]')
+  if (focused && updated) updated.focus()
+  let restoreAfterError = false
   try {
     await request('/api/favorites', 'PUT', { type, id, favorite })
   } catch (error) {
     if (current !== favorites) return
+    const active = document.activeElement
+    restoreAfterError = active?.matches?.('.favorite') && active.dataset.key === key
     if (favorite) favorites.delete(key)
     else favorites.add(key)
     refreshFavorites(type)
@@ -726,7 +794,10 @@ async function toggleFavorite(type, id) {
     if (current === favorites) {
       savingFavorites.delete(key)
       const button = document.querySelector('.favorite[data-key="' + CSS.escape(key) + '"]')
-      if (button) syncFavorite(button)
+      if (button) {
+        syncFavorite(button)
+        if (restoreAfterError) button.focus()
+      }
     }
   }
 }
@@ -747,6 +818,8 @@ function addSelection(info, mode, id, name, disabled = false) {
     renderSelection()
   }
   info.classList.add('selectable')
+  const selectArea = element('label', '', 'select-area')
+  selectArea.append(box)
   const star = element('button', '', 'favorite')
   star.type = 'button'
   star.dataset.key = favoriteKey(mode, id)
@@ -754,15 +827,37 @@ function addSelection(info, mode, id, name, disabled = false) {
   star.append(iconFor('star'))
   star.onclick = () => toggleFavorite(mode, id)
   syncFavorite(star)
-  info.prepend(box, star)
+  info.prepend(selectArea, star)
+}
+
+let batchExpanded = null
+let selectionObserver
+
+function syncStickyOffset() {
+  const bar = $('#selection-bar')
+  const error = $('#favorite-error')
+  const barOffset = bar && !bar.hidden ? Math.ceil(bar.getBoundingClientRect().height) + 16 : 0
+  const errorOffset = error && !error.hidden ? Math.ceil(error.getBoundingClientRect().height) + 12 : 0
+  document.documentElement.style.setProperty('--selection-offset', barOffset + 'px')
+  document.documentElement.style.setProperty('--sticky-offset', barOffset + errorOffset + 'px')
+}
+
+function syncBatchList() {
+  const expanded = batchExpanded ?? selection.size <= 3
+  $('#batch-toggle').setAttribute('aria-expanded', String(expanded))
+  $('#batch-list').hidden = !expanded
+  syncStickyOffset()
 }
 
 function renderSelection() {
   ++selectionVersion
-  $('#selection-bar').hidden = !selection.size
+  const hasSelection = !!selection.size
+  $('#selection-bar').hidden = !hasSelection
+  syncStickyOffset()
+  if (!hasSelection) batchExpanded = null
   $('#batch-count').textContent = tr('selected') + i18n.number(selection.size) + ')'
   $('#batch-list').replaceChildren()
-  for (const [id, item] of selection) {
+  for (const [index, [id, item]] of [...selection].entries()) {
     const chip = element('button', historyModes()[item.mode] + ' · ' + item.name + ' ×', 'plain')
     chip.setAttribute('aria-label', tr('removeSelection', { name: item.name }))
     chip.onclick = () => {
@@ -771,9 +866,14 @@ function renderSelection() {
         if (box.value === id) box.checked = false
       }
       renderSelection()
+      const chips = [...$('#batch-list').children]
+      const next = chips[Math.min(index, chips.length - 1)]
+        ?? document.querySelector('#panel .tabs [role=tab][aria-selected="true"]')
+      next?.focus()
     }
     $('#batch-list').append(chip)
   }
+  syncBatchList()
   syncSelectionControls()
 }
 
@@ -833,11 +933,15 @@ function availableTargets() {
   ]
 }
 
-function typedRecipient() {
-  const value = $('#target-search').value.trim()
-  if (!/^\+?[\d\s().-]+$/.test(value) && value !== '+') return null
-  const phone = normalizePhone(value)
+function phoneInput(value) {
+  const text = String(value ?? '').trim()
+  if (!/^\+?[\d\s().-]+$/.test(text)) return null
+  const phone = normalizePhone(text)
   return /^[1-9]\d{7,14}$/.test(phone) ? phone : ''
+}
+
+function typedRecipient() {
+  return phoneInput($('#target-search').value)
 }
 
 function filterTargets(query) {
@@ -890,6 +994,12 @@ function moveTargetActive(delta) {
   }
 }
 
+function phoneLabel(value) {
+  const phone = element('bdi', value)
+  phone.dir = 'ltr'
+  return phone
+}
+
 function renderTargetOptions() {
   const input = $('#target-search')
   const options = $('#target-options')
@@ -925,13 +1035,18 @@ function renderTargetOptions() {
     option.setAttribute('role', 'option')
     option.setAttribute('aria-selected', 'false')
     if (item.disabled) option.setAttribute('aria-disabled', 'true')
-    const name = element('span', item.name, 'target-name')
+    const name = element('span', '', 'target-name')
+    if (preferredItem) name.prepend(iconFor(symbols[item.mode]))
+    name.append(item.typed && !item.detail ? phoneLabel(item.name) : item.name)
     if (preferredItem) {
-      name.prepend(iconFor(symbols[item.mode]))
       option.setAttribute('aria-label', targetModeLabels()[item.mode] + ' · ' + item.name + ' ' + item.detail)
     }
     option.append(name)
-    if (item.detail) option.append(element('span', item.detail, 'target-detail'))
+    if (item.detail) {
+      const detail = element('span', '', 'target-detail')
+      detail.append(item.mode === 'person' ? phoneLabel(item.detail) : item.detail)
+      option.append(detail)
+    }
     option.onmousedown = event => event.preventDefault()
     option.onclick = () => { if (!item.disabled) chooseTarget(item) }
     option.onmouseenter = () => { if (!item.disabled) setTargetActive(index) }
@@ -988,8 +1103,15 @@ function renderPickedTargets() {
     chip.disabled = sending
     chip.title = label
     chip.setAttribute('aria-label', tr('remove') + label + (detail ? ' ' + detail : ''))
-    chip.append(icon, element('span', name))
-    if (detail) chip.append(element('small', detail))
+    chip.append(icon)
+    const nameNode = element('span', '')
+    nameNode.append(kind === 'number' ? phoneLabel(name) : name)
+    chip.append(nameNode)
+    if (detail) {
+      const detailNode = element('small', '')
+      detailNode.append(kind === 'person' ? phoneLabel(detail) : detail)
+      chip.append(detailNode)
+    }
     chip.append($('#composer-close svg').cloneNode(true))
     chip.onclick = () => {
       pickedTargets.delete(item.id)
@@ -1095,15 +1217,117 @@ function setComposerFullpage(full) {
   $('#compose-back').hidden = !full
 }
 
-function closeComposer() {
+function closeComposer({ preserveDraft = false } = {}) {
   const composer = $('#composer')
-  if (!composer.open) return
+  if (preserveDraft && composer.open && !sending) captureDraft()
+  else clearSavedDraft()
+  if (!composer.open) { updateDraftRecovery(); return }
   if (location.pathname === '/compose') {
     history.replaceState(null, '', '/')
+    lastRenderPath = '/'
     setComposerFullpage(false)
     document.title = 'WhatsApp API'
   }
   composer.close()
+  updateDraftRecovery()
+}
+
+function captureDraft() {
+  const message = $('#message').value
+  if (!message.trim() && !pickedTargets.size && !batchDraft && !groupId && !selectedPhone && !targetChannel && !templateDraft) return
+  if (sessionId && draftSession !== sessionId) return
+  fullpageDraft = {
+    session: sessionId,
+    message,
+    schedule: $('#schedule').value,
+    group: groupId ? (groups.find(item => item.id === groupId) ?? null) : null,
+    person: selectedPhone ? (contacts.find(item => item.phone === selectedPhone) ?? { phone: selectedPhone, name: '' }) : null,
+    channel: targetChannel ? (channels.find(item => item.id === targetChannel.id) ?? { ...targetChannel }) : null,
+    batch: batchDraft ? structuredClone(batchDraft) : null,
+    template: templateDraft ? structuredClone(templateDraft) : null,
+    picked: [...pickedTargets.values()].map(item => ({ ...item })),
+    search: $('#target-search').value
+  }
+}
+
+function clearSavedDraft() {
+  fullpageDraft = null
+  updateDraftRecovery()
+}
+
+function updateDraftRecovery() {
+  const banner = $('#draft-recovery')
+  const visible = !!fullpageDraft && fullpageDraft.session === sessionId && !$('#login').hidden === false
+  banner.hidden = !visible || location.pathname === '/compose' || $('#composer').open
+  if (!visible) return
+  $('#draft-recovery-info').textContent = tr('draftRecoveryInfo')
+  $('#draft-resume').textContent = tr('resumeDraft')
+  $('#draft-discard').textContent = tr('discardDraft')
+  $('#draft-recovery-title').textContent = tr('draftNotSent')
+}
+
+function resumeDraft() {
+  const draft = fullpageDraft
+  if (!draft || draft.session !== sessionId || !online) return
+  const template = draft.template ?? null
+  const group = draft.group ? groups.find(item => item.id === draft.group.id && item.canSend) ?? null : null
+  const person = draft.person ? contacts.find(item => item.phone === draft.person.phone) ?? (phoneInput(draft.person.phone) ? draft.person : null) : null
+  const channel = draft.channel ? channels.find(item => item.id === draft.channel.id) ?? null : null
+  if (template) openComposer(null, null, null, null, template)
+  else openComposer(group, person, channel)
+  if (!$('#composer').open) {
+    // O destino deixou de estar disponível; conserva o texto para escolher outro.
+    openComposer()
+    if (!$('#composer').open) return
+  }
+  const restored = new Map()
+  for (const item of draft.picked ?? []) {
+    if (item.mode === 'group') {
+      const live = groups.find(entry => entry.id === item.id && entry.canSend)
+      if (live) restored.set(live.id, { mode: 'group', id: live.id, name: live.name, detail: '', disabled: false })
+    } else if (item.mode === 'channel') {
+      const live = channels.find(entry => entry.id === item.id)
+      if (live) restored.set(live.id, {
+        mode: 'channel', id: live.id, name: live.name,
+        detail: i18n.plural('recipient', live.total), disabled: false, channel: live
+      })
+    } else if (phoneInput(item.id)) {
+      const name = contacts.find(entry => entry.phone === item.id)?.name ?? item.name ?? ''
+      restored.set(item.id, { mode: 'person', id: item.id, name, detail: '+' + item.id, disabled: false })
+    }
+  }
+  if (!restored.size && draft.batch) {
+    for (const id of draft.batch.recipients ?? []) {
+      const liveGroup = groups.find(entry => entry.id === id)
+      if (liveGroup) {
+        if (liveGroup.canSend) restored.set(id, { mode: 'group', id, name: liveGroup.name, detail: '', disabled: false })
+      } else if (phoneInput(id)) {
+        restored.set(id, {
+          mode: 'person', id, name: contacts.find(entry => entry.phone === id)?.name ?? '',
+          detail: '+' + id, disabled: false
+        })
+      }
+    }
+    for (const id of draft.batch.channelIds ?? []) {
+      const live = channels.find(entry => entry.id === id)
+      if (live) restored.set(id, {
+        mode: 'channel', id, name: live.name,
+        detail: i18n.plural('recipient', live.total), disabled: false, channel: live
+      })
+    }
+  }
+  for (const [id, item] of restored) pickedTargets.set(id, item)
+  $('#message').value = draft.message
+  $('#schedule').value = draft.schedule ?? ''
+  const search = draft.search ?? ''
+  fullpageDraft = null
+  if (pickedTargets.size) {
+    void syncPickedTargets()
+    $('#target-search').value = search
+  }
+  updateComposer()
+  updateDraftRecovery()
+  $('#message').focus()
 }
 
 function openComposer(group, person, channel, batch, template = null) {
@@ -1124,10 +1348,15 @@ function openComposer(group, person, channel, batch, template = null) {
   $('#message-title').textContent = recipient ? tr('sendMessage') : tr('newMessage')
   $('#recipient').hidden = !recipient
   $('#recipient strong').textContent = batch ? tr('multipleSelection') : recipient?.name ?? ''
-  $('#recipient code').textContent = batch ? i18n.plural('destination', batch.total) : channel ? i18n.plural('recipient', channel.total) : groupId ?? selectedPhone ?? ''
+  const recipientCode = $('#recipient code')
+  recipientCode.replaceChildren()
+  if (!batch && !channel && !groupId && selectedPhone) {
+    recipientCode.append(phoneLabel(selectedPhone))
+  } else {
+    recipientCode.textContent = batch ? i18n.plural('destination', batch.total) : channel ? i18n.plural('recipient', channel.total) : groupId ?? selectedPhone ?? ''
+  }
   $('#individual').hidden = !!recipient || !!template
   $('#message-form').reset()
-  $('#message-locale').value = ''
   templateDraft = template
   $('#template-field').hidden = !template
   $('#template-name').value = template?.name ?? ''
@@ -1141,27 +1370,50 @@ function openComposer(group, person, channel, batch, template = null) {
   $('#emoji-search').value = ''
   renderEmojiTabs()
   renderEmojiList('')
+  resetMessagePreview()
   $('#schedule').value = ''
+  $('#composer').removeAttribute('data-completed')
+  $('#receipt-actions').hidden = true
   $('#schedule').min = localInput(new Date(Date.now() + 60000))
   $('#receipt').textContent = ''
   $('#send-error').hidden = true
   setComposerFullpage(location.pathname === '/compose')
   updateComposer()
   $('#composer').showModal()
+  updateDraftRecovery()
   if (!template) void recoverAttempt()
   $(template ? '#template-name' : recipient ? '#message' : '#target-search').focus()
 }
 
-function updateComposer() {
+function previewDestination() {
+  const targets = batchDraft?.targets ?? targetChannel?.recipients
+  if (targets?.length > 1) return $('#preview-to').value || ''
+  return targets?.[0] ?? groupId ?? selectedPhone ?? typedRecipient() ?? ''
+}
+
+function previewIsCurrent(message) {
+  return previewRevisions !== null && previewMessage === message &&
+    previewLocale === i18n.locale && previewTo === previewDestination()
+}
+
+function resetMessagePreview() {
+  previewRevisions = null
+  previewMessage = ''
+  previewLocale = ''
+  previewTo = ''
+}
+
+function updateComposer(skipPreview = false) {
   const field = $('#message')
   const length = Array.from(field.value).length
-  $('#message-locale').disabled = sending
   $('#counter').textContent = i18n.number(length) + ' / ' + i18n.number(messageLimit)
   const allowed = !groupId || groups.some(group => group.id === groupId && group.canSend)
   const schedule = $('#schedule').value
   const scheduleInvalid = !!schedule && new Date(schedule).getTime() <= Date.now()
   const typed = typedRecipient()
   const hasRecipient = !!(groupId || selectedPhone || targetChannel || batchDraft || typed)
+  const previewMissing = hasRecipient && !templateDraft && hasPlaceholders(field.value) &&
+    !previewIsCurrent(field.value)
   const pendingSearch = pickedTargets.size && $('#target-search').value.trim()
   const reason = !online || draftSession !== sessionId ? tr('waitForWhatsappToConnectBeforeSending')
     : templateDraft ? ''
@@ -1170,7 +1422,8 @@ function updateComposer() {
     : typed && pickedTargets.has(typed) ? tr('thisNumberIsAlreadySelectedClearThe')
     : pendingSearch ? tr('chooseARecipientOrClearTheSearch')
     : scheduleInvalid ? tr('theScheduledDateMustBeInThe')
-    : !allowed ? tr('groupUnavailableOrPermissionToSendDenied') : ''
+    : !allowed ? tr('groupUnavailableOrPermissionToSendDenied')
+    : previewMissing ? tr('waitForPreviewBeforeSending') : ''
   $('#send-unavailable').textContent = reason
   $('#send-unavailable').hidden = !reason || sending || (online && !$('#send-error').hidden)
   field.readOnly = sending || (!templateDraft && !!messageUnlockTimer)
@@ -1184,11 +1437,12 @@ function updateComposer() {
   $('#choose-template').disabled = $('#insert-placeholder').disabled = field.readOnly
   $('#save-template').disabled = field.readOnly || !field.value.trim()
   $('#send').disabled = field.readOnly || (templateDraft ? !$('#template-name').value.trim() : !hasRecipient) || !!reason
+    || previewMissing
     || /[\u0000\p{Cs}]/u.test(field.value) || (length > messageLimit && !hasPlaceholders(field.value))
     || !/[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(field.value)
   $('#send').textContent = templateDraft ? (sending ? tr('saving') : tr('save')) : sending ? tr('sending') : schedule ? tr('schedule') : tr('send')
   for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = field.readOnly
-  renderMessagePreview()
+  if (!skipPreview) renderMessagePreview()
 }
 
 const formatMarkers = { bold: '*', italic: '_', strike: '~', mono: '```' }
@@ -1296,23 +1550,62 @@ function getEmojiGroups() {
 function renderEmojiTabs() {
   const groups = getEmojiGroups()
   if (!groups.some(group => group.id === emojiCategory)) emojiCategory = groups[0]?.id ?? ''
+  const active = document.activeElement
+  const focusedCategory = active?.matches?.('#emoji-tabs [role=tab]') ? active.dataset.category : null
   const tabs = groups.map(group => {
     const button = document.createElement('button')
     button.type = 'button'
     button.textContent = group.icon
     button.title = group.name
+    button.id = 'emoji-tab-' + group.id
+    button.dataset.category = group.id
     button.setAttribute('role', 'tab')
     button.setAttribute('aria-label', group.name)
+    button.setAttribute('aria-controls', 'emoji-list')
     button.setAttribute('aria-selected', String(group.id === emojiCategory))
-    button.onclick = () => {
-      emojiCategory = group.id
-      $('#emoji-search').value = ''
-      renderEmojiTabs()
-      renderEmojiList('')
+    button.tabIndex = group.id === emojiCategory ? 0 : -1
+    button.onclick = () => activateEmojiCategory(group.id, true)
+    button.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        activateEmojiCategory(group.id, true)
+        return
+      }
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+      const items = [...$('#emoji-tabs').children]
+      const index = items.indexOf(button)
+      const rtl = document.documentElement.dir === 'rtl'
+      let next = null
+      if (event.key === 'ArrowRight') next = index + (rtl ? -1 : 1)
+      else if (event.key === 'ArrowLeft') next = index + (rtl ? 1 : -1)
+      else if (event.key === 'Home') next = 0
+      else if (event.key === 'End') next = items.length - 1
+      event.preventDefault()
+      const target = items[(next + items.length) % items.length]
+      if (target) activateEmojiCategory(target.dataset.category, true)
     }
     return button
   })
-  $('#emoji-tabs').replaceChildren(...tabs)
+  const container = $('#emoji-tabs')
+  container.replaceChildren(...tabs)
+  if (focusedCategory && $('#composer').open && !$('#emoji-panel').hidden) {
+    const focused = tabs.find(tab => tab.dataset.category === focusedCategory)
+    if (focused) focused.focus()
+  }
+}
+
+function activateEmojiCategory(id, focus = false) {
+  const groups = getEmojiGroups()
+  const index = groups.findIndex(group => group.id === id)
+  if (index < 0) return
+  emojiCategory = groups[index].id
+  $('#emoji-search').value = ''
+  renderEmojiTabs()
+  renderEmojiList('')
+  if (focus) {
+    const selected = [...$('#emoji-tabs').children].find(tab => tab.getAttribute('aria-selected') === 'true')
+    selected?.focus()
+  }
 }
 
 function renderEmojiList(query = '') {
@@ -1345,6 +1638,8 @@ function renderEmojiList(query = '') {
     return button
   })
   const list = $('#emoji-list')
+  list.setAttribute('role', 'tabpanel')
+  list.setAttribute('aria-labelledby', 'emoji-tab-' + emojiCategory)
   list.replaceChildren(...buttons)
   list.scrollTop = 0
   $('#emoji-empty').hidden = !!buttons.length
@@ -1384,6 +1679,9 @@ function initEditor() {
     } else field.focus()
   }
   $('#emoji-search').oninput = event => renderEmojiList(event.target.value)
+  $('#emoji-search').onkeydown = event => {
+    if (event.key === 'Enter') event.preventDefault()
+  }
   panel.onkeydown = event => {
     if (event.key !== 'Escape') return
     event.preventDefault()
@@ -1459,7 +1757,15 @@ async function sendMessage(event) {
   updateComposer()
   if ($('#send').disabled || !$('#composer').open) return
   if (templateDraft) return saveTemplate()
-  const options = { locale: messageLocale(), resolvePlaceholders: true, timeZone: browserZone() }
+  const messageValue = $('#message').value
+  const revisions = previewIsCurrent(messageValue) ? previewRevisions : undefined
+  if (!templateDraft && hasPlaceholders(messageValue) && !revisions) {
+    showError($('#send-error'), new Error(tr('waitForPreviewBeforeSending')))
+    if (typeof renderMessagePreview === 'function') renderMessagePreview()
+    return
+  }
+  const options = { locale: i18n.locale, resolvePlaceholders: true, timeZone: browserZone(),
+    ...(revisions ? { placeholderRevisions: revisions } : {}) }
   const current = session
   sending = true
   $('#composer .send-success')?.remove()
@@ -1472,7 +1778,15 @@ async function sendMessage(event) {
     submission = null
     $('#schedule').value = ''
     $('#message').value = ''
+    $('#send-error').hidden = true
+    resetMessagePreview()
+    clearSavedDraft()
     $('#receipt').textContent = tr('messageScheduledFor') + new Date(scheduledAt).toLocaleString(i18n.locale) + ' · ID ' + sendId
+    const completed = $('#receipt-actions')
+    if (completed) {
+      $('#composer').setAttribute('data-completed', '')
+      completed.hidden = false
+    }
   }
   try {
     if (batchDraft) {
@@ -1483,18 +1797,23 @@ async function sendMessage(event) {
       })
       const result = await response.json()
       if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
-      if (current === session) clearAttempt()
-      if (current === session && batchDraft === draft && online) {
-        if (!pickedTargets.size) {
-          clearSelection()
+      if (current === session) {
+        const finish = () => {
+          if (current !== session || batchDraft !== draft) return
+          clearAttempt()
+          if (!pickedTargets.size) clearSelection()
+          resetTargetPicker()
           batchDraft = null
+          if (scheduledAt) scheduled(result.sendId)
+          else {
+            resetMessagePreview()
+            $('#message').value = ''
+            closeComposer()
+            showReports({ batch: true, name: tr('multipleSelection') }, result.sendId, { notifyOnSuccess: true })
+          }
         }
-        if (scheduledAt) scheduled(result.sendId)
-        else {
-          $('#message').value = ''
-          closeComposer()
-          showReports({ batch: true, name: tr('multipleSelection') }, result.sendId, { notifyOnSuccess: true })
-        }
+        if (online) finish()
+        else acceptedPending = { session: current, run: finish }
       }
       return
     }
@@ -1502,14 +1821,20 @@ async function sendMessage(event) {
       const channel = targetChannel
       const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value, version: channel.version, scheduledAt, ...options })
       if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
-      if (current === session) clearAttempt()
-      if (current === session && targetChannel === channel && online) {
-        if (scheduledAt) scheduled(result.sendId)
-        else {
-          $('#message').value = ''
-          closeComposer()
-          showReports(channel, result.sendId, { notifyOnSuccess: true })
+      if (current === session) {
+        const finish = () => {
+          if (current !== session || targetChannel !== channel) return
+          clearAttempt()
+          if (scheduledAt) scheduled(result.sendId)
+          else {
+            resetMessagePreview()
+            $('#message').value = ''
+            closeComposer()
+            showReports(channel, result.sendId, { notifyOnSuccess: true })
+          }
         }
+        if (online) finish()
+        else acceptedPending = { session: current, run: finish }
       }
       return
     }
@@ -1530,6 +1855,8 @@ async function sendMessage(event) {
     if (response.status !== 202 || !result?.id) throw new Error(tr('sendUnconfirmed'))
     clearAttempt()
     submission = null
+    resetMessagePreview()
+    clearSavedDraft()
     $('#receipt').textContent = tr('messageSubmittedId') + result.id
     showSendSuccess($('#composer'))
   } catch (error) {
@@ -1541,6 +1868,10 @@ async function sendMessage(event) {
       renderGroups()
     }
     showError($('#send-error'), error)
+    if (error.status === 409 && (error.errorKey === 'customPlaceholderValuesChanged' || /personalizados|placeholders? mudaram/i.test(error.message))) {
+      resetMessagePreview()
+      if (typeof renderMessagePreview === 'function') renderMessagePreview()
+    }
     if (error.safe && [502, 503, 504].includes(error.status)) {
       $('#send-error').textContent += tr('theMessageWasNeverSubmittedYouCan')
     } else if (!error.status || [502, 503, 504].includes(error.status)) {
@@ -1611,38 +1942,65 @@ async function poll(current) {
     changeSession(state.sessionId ?? null)
     if (state.status === 'connected' && !sessionId) throw new Error(tr('sessionUnavailable'))
     renderConnection(state)
+    if (location.pathname === '/docs') return
     if (!$('#account').hidden) {
-      const button = $('#clear-history')
-      if (state.status !== 'connected') button.disabled = true
-      else if (!button.hidden) {
+      if (state.status !== 'connected') setHistoryAvailability('offline')
+      else if (!$('#clear-history').hidden) {
         const version = clearHistoryVersion
-        const { canClear } = await request('/api/history/availability')
-          .then(response => response.json()).catch(() => ({ canClear: false }))
-        if (generation === current && version === clearHistoryVersion) button.disabled = !canClear
+        setHistoryAvailability('loading')
+        try {
+          const { canClear } = await (await request('/api/history/availability')).json()
+          if (generation === current && version === clearHistoryVersion) {
+            setHistoryAvailability(canClear ? 'available' : 'empty')
+          }
+        } catch (error) {
+          if (generation === current && version === clearHistoryVersion) {
+            const message = error instanceof TypeError || error.name === 'TimeoutError'
+              ? tr('couldNotReachTheServer') : error.message
+            setHistoryAvailability('error', message)
+          }
+        }
       }
       return
     }
     if (state.status === 'connected') {
-      if (!sending && (!online || checkingReceipt)) void recoverAttempt()
+      const wasOffline = !online
+      let acceptedHandled = false
       if (!online) {
         online = true
+        if (acceptedPending && acceptedPending.session === session) {
+          const run = acceptedPending.run
+          acceptedPending = null
+          acceptedHandled = true
+          run()
+        }
         void loadFavorites()
         if (libraryTitle()) void loadLibrary()
         $('#batch-review').disabled = false
         if (!$('#history').hidden) void loadHistory()
         $('#new-channel').disabled = false
         if (!$('#channel-list').hidden) void loadChannels()
-        if (!$('#schedules').hidden) void loadSchedules()
+        if (!$('#schedules').hidden) void loadSchedules(scheduleOffset)
         $('#new-message').disabled = false
         if (location.pathname === '/compose' && !$('#composer').open) openComposer()
         else if ($('#composer').open) updateComposer()
-        // Com uma só vaga de consulta, carregar primeiro o separador visível.
+        if ($('#editor').open) {
+          editorReady = false
+          updateEditorAvailability()
+        }
         const initial = session
-        if ($('#people').hidden) void loadGroups(current)
-        else void loadContacts().then(() => {
-          if (online && generation === current && initial === session) return loadGroups(current)
-        })
+        if ($('#editor').open) {
+          void prepareChannelEditor(current)
+        } else if (!$('#people').hidden || !$('#channel-list').hidden) {
+          // Com uma só vaga de consulta, carregar primeiro os dados do separador visível.
+          void loadContacts().then(() => {
+            if (online && generation === current && initial === session) void loadGroups(current)
+          })
+        } else void loadGroups(current)
+      } else if ($('#editor').open && !editorReady && !editorConflict && !editorLoading) {
+        void prepareChannelEditor(current)
       } else if (!$('#people').hidden && Date.now() >= nextRefresh) void loadContacts()
+      if (!sending && !acceptedHandled && (wasOffline || checkingReceipt)) void recoverAttempt()
     } else {
       if (online) clearRecipients(true)
       if (location.pathname === '/compose' && !$('#composer').open) navigate('/')
@@ -1680,12 +2038,18 @@ function changeSession(id) {
   if ($('#composer').open || $('#editor').open || selection.size) $('#session-notice').hidden = false
   session.abort()
   resetLibrarySession()
+  try { if (sessionId) sessionStorage.removeItem(pendingSlot()) } catch {}
   session = new AbortController()
   sessionId = id
   checkingReceipt = false
   $('#recovery').hidden = true
   $('#recovery').textContent = ''
-  draftSession = submission = null
+  draftSession = submission = acceptedPending = null
+  fullpageDraft = null
+  updateDraftRecovery()
+  resetMessagePreview()
+  $('#composer').removeAttribute('data-completed')
+  $('#receipt-actions')?.setAttribute('hidden', '')
   selectedPhone = groupId = targetChannel = batchDraft = editing = null
   sending = false
   clearTimeout(messageUnlockTimer)
@@ -1693,7 +2057,6 @@ function changeSession(id) {
   closeComposer()
   $('#confirmation').close('cancel')
   $('#message-form').reset()
-  $('#message-locale').value = ''
   resetTargetPicker()
   $('#save-channel').disabled = false
   for (const selector of ['#recipient strong', '#recipient code', '#receipt', '#send-error',
@@ -1702,7 +2065,7 @@ function changeSession(id) {
 }
 
 function clearRecipients(temporary = false) {
-  $('#clear-history').disabled = true
+  setHistoryAvailability('offline')
   $('#clear-history-result').close()
   online = false
   favorites = new Set()
@@ -1732,15 +2095,17 @@ async function loadContacts() {
   if (!contacts.length) $('#contact-empty').textContent = tr('loadingContacts')
   try {
     const result = await (await request('/api/contacts')).json()
-    if (requestId !== contactRequest) return
+    if (requestId !== contactRequest) return false
     $('#contact-filter').disabled = false
     if (!$('#contact-empty').hidden || JSON.stringify(result) !== JSON.stringify(contacts)) {
       contacts = result
       renderContacts()
       if (pickedTargets.size && $('#composer').open) renderPickedTargets()
     }
+    return true
   } catch (error) {
     if (requestId === contactRequest) showError($('#contact-empty'), error)
+    return false
   } finally {
     if (requestId === contactRequest) {
       nextRefresh = Date.now() + 10000
@@ -1785,12 +2150,14 @@ async function loadGroups(current) {
   $('#empty').textContent = tr('loadingGroups')
   try {
     const result = await (await request('/api/groups')).json()
-    if (!online || generation !== current || previous !== session) return
+    if (!online || generation !== current || previous !== session) return false
     groups = result
     $('#filter').disabled = false
     renderGroups()
+    return true
   } catch (error) {
     if (online && generation === current && previous === session) showError($('#empty'), error)
+    return false
   } finally {
     if (online && generation === current && previous === session) $('#reload').disabled = false
   }
@@ -1847,10 +2214,19 @@ async function channelRequest(path, method, data) {
 function resetChannels(temporary) {
   ++listVersion
   ++reportVersion
+  ++editorLoadId
+  editorLoading = false
   clearTimeout(reportTimer)
   $('#new-channel').disabled = true
   $('#channel-filter').value = ''
   $('#confirmation[data-requires-connection]')?.close('cancel')
+  if (temporary && $('#editor').open) {
+    channelsLoaded = false
+    editorReady = false
+    $('#batch-review').disabled = true
+    updateEditorAvailability()
+    return
+  }
   $('#editor').close()
   $('#reports').close()
   $('#channel-form').reset()
@@ -1871,6 +2247,9 @@ function initChannels() {
   $('#new-channel').onclick = () => editChannel()
   $('#channel-filter').oninput = renderChannels
   $('#search-target').oninput = renderChoices
+  $('#search-target').onkeydown = event => {
+    if (event.key === 'Enter') event.preventDefault()
+  }
   $('#cancel-edit').onclick = () => $('#editor').close()
   $('#editor-close').onclick = () => $('#editor').close()
   $('#close-report').onclick = () => $('#reports').close()
@@ -1884,6 +2263,7 @@ function initChannels() {
   }
   $('#channel-form').onsubmit = async event => {
     event.preventDefault()
+    if (!online || editorConflict || !editorReady) return updateEditorAvailability()
     const current = session
     const name = $('#channel-name').value.trim()
     if ($('#manual').value.trim() && !addPhone()) return
@@ -1895,16 +2275,17 @@ function initChannels() {
       await channelRequest(editing ? '/' + editing.id : '', editing ? 'PUT' : 'POST',
         { name, recipients: [...chosen], revision: editing?.revision })
       if (current !== session) return
+      editorConflict = false
       $('#editor').close()
       $('#channel-filter').value = ''
       if (online) await loadChannels()
     } catch (error) {
       if (current === session) {
         showError($('#edit-error'), error)
-        if (error.status === 409) void loadChannels()
+        if (error.status === 409) { editorConflict = true; void loadChannels() }
       }
     } finally {
-      if (current === session) $('#save-channel').disabled = false
+      if (current === session) updateEditorAvailability()
     }
   }
 }
@@ -1998,8 +2379,89 @@ function renderChannels() {
   refreshTargetOptions()
 }
 
+let editorConflict = false
+let editorReady = true
+let editorLoading = false
+let editorLoadId = 0
+function updateEditorAvailability() {
+  const save = $('#save-channel')
+  if (!save) return
+  save.disabled = sending || !online || editorConflict || !editorReady
+  const error = $('#edit-error')
+  if (editorConflict) {
+    error.hidden = false
+    error.textContent = tr('theRevisionsChangedReviewTheData')
+  } else if (!online && $('#editor').open) {
+    error.hidden = false
+    error.textContent = tr('waitForWhatsappToConnectBeforeSending')
+  } else if (!editorReady && $('#editor').open) {
+    error.hidden = false
+    error.textContent = tr('loading')
+  } else if ([tr('waitForWhatsappToConnectBeforeSending'), tr('theRevisionsChangedReviewTheData'), tr('loading')].includes(error.textContent)) {
+    error.hidden = true
+    error.textContent = ''
+  }
+}
+async function validateChannelEditor() {
+  if (!$('#editor').open) return false
+  if (!editing) {
+    editorConflict = false
+    updateEditorAvailability()
+    return true
+  }
+  try {
+    const latest = await channelRequest('/' + editing.id)
+    if (!editing || !$('#editor').open) return false
+    if (latest.revision !== editing.revision) {
+      editorConflict = true
+      updateEditorAvailability()
+      return false
+    }
+    editorConflict = false
+    editing = { ...editing, ...latest, recipients: editing.recipients }
+    updateEditorAvailability()
+    return true
+  } catch (error) {
+    if (editing && $('#editor').open && error.status === 404) {
+      editorConflict = true
+      updateEditorAvailability()
+    }
+    return false
+  }
+}
+
+async function prepareChannelEditor(current) {
+  if (!online || generation !== current || !$('#editor').open || editorLoading || editorConflict) return
+  const loadId = ++editorLoadId
+  const initial = session
+  editorLoading = true
+  editorReady = false
+  updateEditorAvailability()
+  try {
+    const contactsLoaded = await loadContacts()
+    if (loadId !== editorLoadId || !(online && generation === current && initial === session && $('#editor').open)) return
+    const groupsLoaded = await loadGroups(current)
+    if (loadId !== editorLoadId || !(online && generation === current && initial === session && $('#editor').open)) return
+    if (!contactsLoaded || !groupsLoaded) return
+    const valid = await validateChannelEditor()
+    if (loadId !== editorLoadId || !(online && generation === current && initial === session && $('#editor').open)) return
+    editorReady = valid
+    if (valid) renderChoices()
+    updateEditorAvailability()
+  } finally {
+    if (loadId === editorLoadId) {
+      editorLoading = false
+      updateEditorAvailability()
+    }
+  }
+}
+
 function editChannel(channel) {
+  ++editorLoadId
+  editorLoading = false
   editing = channel
+  editorConflict = false
+  editorReady = online
   chosen = new Set(channel?.recipients)
   $('#channel-form').reset()
   $('#editor-title').textContent = channel ? tr('editChannel') : tr('createChannel')
@@ -2007,12 +2469,13 @@ function editChannel(channel) {
   $('#edit-error').hidden = true
   $('#editor').showModal()
   renderChoices()
+  updateEditorAvailability()
   if (Date.now() >= nextRefresh) void loadContacts()
 }
 
 function addPhone() {
-  const phone = normalizePhone($('#manual').value)
-  if (!/^[1-9][0-9]{7,14}$/.test(phone)) {
+  const phone = phoneInput($('#manual').value)
+  if (!phone) {
     showError($('#edit-error'), new Error(tr('invalidInternationalNumber')))
     return false
   }
@@ -2027,6 +2490,14 @@ let recipientOrder = new Intl.Collator(i18n.locale, { sensitivity: 'base', numer
 
 function renderChoices() {
   if (!$('#editor').open) return
+  const active = document.activeElement
+  const activeList = active?.closest?.('#chosen, #choices')
+  const focused = active?.matches?.('input[type=checkbox]') && activeList ? {
+    list: activeList.id,
+    to: active.closest('label')?.dataset.to,
+    index: [...activeList.querySelectorAll('input[type=checkbox]:enabled')].indexOf(active),
+    checked: active.checked
+  } : null
   const options = new Map(contacts.map(person => [person.phone, person.name]))
   for (const group of groups) options.set(group.id, group.name)
   const blocked = new Set(groups.filter(group => !group.canSend).map(group => group.id))
@@ -2046,6 +2517,7 @@ function renderChoices() {
     const text = (name ? name + ' · ' : '') + to
     if (!selected && !text.toLocaleLowerCase(i18n.locale).includes(query)) continue
     const label = element('label', text + (blocked.has(to) ? tr('noPermissionSuffix') : ''))
+    label.dataset.to = to
     const checkbox = document.createElement('input')
     checkbox.type = 'checkbox'
     checkbox.checked = selected
@@ -2059,6 +2531,22 @@ function renderChoices() {
     if (to.endsWith('@g.us')) label.append(element('span', tr('group'), 'recipient-type'))
     $(selected ? '#chosen' : '#choices').append(label)
   }
+  if (focused) restoreChoiceFocus(focused)
+}
+
+function restoreChoiceFocus(focused) {
+  const chosenInputs = [...$('#chosen').querySelectorAll('input[type=checkbox]:not(:disabled)')]
+  const choiceInputs = [...$('#choices').querySelectorAll('input[type=checkbox]:not(:disabled)')]
+  const find = (inputs, to) => inputs.find(input => input.closest('label')?.dataset.to === to)
+  let target = null
+  if (focused.list === 'choices') {
+    if (focused.checked) target = choiceInputs[Math.min(focused.index, choiceInputs.length - 1)] ?? null
+    else target = find(choiceInputs, focused.to) ?? choiceInputs[Math.min(focused.index, choiceInputs.length - 1)] ?? null
+  } else {
+    if (!focused.checked) target = chosenInputs[Math.min(focused.index, chosenInputs.length - 1)] ?? choiceInputs[0] ?? null
+    else target = find(chosenInputs, focused.to) ?? chosenInputs[Math.min(focused.index, chosenInputs.length - 1)] ?? null
+  }
+  ;(target ?? $('#search-target')).focus()
 }
 
 const sendLabels = () => ({
@@ -2115,34 +2603,48 @@ function resetHistory() {
 }
 
 let scheduleVersion = 0
+let scheduleOffset = 0
 
 function initSchedules() {
-  $('#schedule-refresh').onclick = () => loadSchedules()
+  $('#schedule-refresh').onclick = () => loadSchedules(scheduleOffset)
+  $('#schedule-prev').onclick = () => loadSchedules(scheduleOffset - 30)
+  $('#schedule-next').onclick = () => loadSchedules(scheduleOffset + 30)
 }
 
 function resetSchedules() {
   ++scheduleVersion
+  scheduleOffset = 0
+  $('#schedule-pages').hidden = true
   $('#schedule-count').textContent = ''
   $('#schedule-items').replaceChildren()
   $('#schedule-info').hidden = false
   $('#schedule-info').textContent = tr('linkWhatsappToSeeScheduledMessages')
 }
 
-async function loadSchedules() {
+async function loadSchedules(offset = 0) {
   const version = ++scheduleVersion
   const info = $('#schedule-info')
   const list = $('#schedule-items')
   if (!online || $('#schedules').hidden) return
   try {
-    const { items, hasMore } = await (await request('/api/history?status=scheduled')).json()
+    const query = new URLSearchParams({ status: 'scheduled', offset })
+    const { items, hasMore } = await (await request('/api/history?' + query)).json()
     if (version !== scheduleVersion) return
+    if (!items.length && offset) return loadSchedules(Math.max(0, offset - 30))
+    scheduleOffset = offset
     $('#schedule-count').textContent = items.length ? '(' + i18n.number(items.length) + (hasMore ? '+' : '') + ')' : ''
     info.hidden = !!items.length
     info.textContent = tr('noScheduledMessagesUseScheduleForWhen')
     list.replaceChildren(...items.map(scheduleRow))
+    $('#schedule-pages').hidden = !offset && !hasMore
+    $('#schedule-prev').disabled = !offset
+    $('#schedule-next').disabled = !hasMore
+    $('#schedule-page').textContent = tr('page') + i18n.number(offset / 30 + 1)
   } catch (error) {
     if (version !== scheduleVersion) return
+    scheduleOffset = 0
     list.replaceChildren()
+    $('#schedule-pages').hidden = true
     showError(info, error)
   }
 }
@@ -2160,6 +2662,14 @@ function scheduleRow(send) {
   if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
     info.append(element('small', tr('originalText')))
   }
+  const names = historyNames()
+  if (send.total > 3) {
+    const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
+    button.setAttribute('aria-haspopup', 'dialog')
+    button.setAttribute('aria-controls', 'history-recipients')
+    button.onclick = () => showHistoryRecipients(send)
+    info.append(button)
+  } else if (multiple) info.append(historyTargets(send, names, { includeChannel: true, showMessageIds: false }))
   info.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
   if (send.submittedMessage && send.submittedMessage !== send.message) {
     const original = element('details', '')
@@ -2167,14 +2677,27 @@ function scheduleRow(send) {
     info.append(original)
   }
   const actions = element('div', '', 'group-actions')
-  const remove = element('button', tr('cancel'), 'outline')
+  const remove = element('button', tr('cancelScheduledMessageLabel'), 'outline')
   remove.onclick = () => deleteHistory(send, label)
   actions.append(remove)
+  row.dataset.sendId = send.sendId
   row.append(info, actions)
   return row
 }
 
 let clearHistoryVersion = 0
+function setHistoryAvailability(state, message = '') {
+  const button = $('#clear-history')
+  const help = $('#clear-history-help')
+  if (!button) return
+  button.dataset.state = state
+  button.disabled = state !== 'available'
+  if (!help) return
+  help.hidden = state === 'empty' || state === 'available'
+  help.textContent = state === 'loading' ? tr('loading')
+    : state === 'offline' ? tr('linkWhatsappToViewHistory')
+    : state === 'error' ? message : state === 'available' ? tr('available') : ''
+}
 
 async function clearHistory() {
   const current = session
@@ -2192,7 +2715,7 @@ async function clearHistory() {
   try {
     const { deleted } = await (await request('/api/history', 'DELETE')).json()
     if (!active()) return
-    button.disabled = true
+    setHistoryAvailability('empty')
     $('#clear-history-title').textContent = deleted ? tr('historyDeletedSuccessfully') : tr('noRecordsToDelete')
     status.textContent = deleted === 0 ? tr('thisAccountHasNoFinishedSendsIn')
       : i18n.plural('deleted', deleted)
@@ -2202,6 +2725,21 @@ async function clearHistory() {
   } finally {
     button.hidden = false
   }
+}
+
+function scheduledConfirmationDetails(send) {
+  const box = element('div', '', 'confirmation-scheduled')
+  box.append(element('small', tr('scheduledPrefix') + new Date(send.scheduledAt).toLocaleString(i18n.locale)))
+  const names = historyNames()
+  if (send.total > 3) {
+    const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
+    button.setAttribute('aria-haspopup', 'dialog')
+    button.setAttribute('aria-controls', 'history-recipients')
+    button.onclick = () => showHistoryRecipients(send)
+    box.append(button)
+  } else box.append(historyTargets(send, names, { includeChannel: true, showMessageIds: false }))
+  box.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
+  return box
 }
 
 async function deleteHistory(send, label) {
@@ -2214,17 +2752,29 @@ async function deleteHistory(send, label) {
       tr('theRecordAndResultsWillBeDeleted')
   const confirmed = await askConfirmation(scheduled ? tr('cancelScheduledMessage') : tr('deleteThisSend'),
     description, scheduled ? tr('cancelScheduledMessageLabel') : tr('deleteSendHistory'), true,
-    scheduled ? null : historyTargets(send, historyNames()))
+    scheduled ? scheduledConfirmationDetails(send) : historyTargets(send, historyNames()), false,
+    scheduled ? tr('back') : null)
   if (!confirmed || !online || session !== current) return false
   try {
-    await request('/api/history/' + send.sendId, 'DELETE')
+    await request('/api/history/' + send.sendId + (scheduled ? '?cancel=1' : ''), 'DELETE')
     if (session === current && online) {
       if (!$('#history').hidden) void loadHistory(historyOffset)
-      if (!$('#schedules').hidden) void loadSchedules()
+      if (!$('#schedules').hidden) void loadSchedules(scheduleOffset)
     }
     return true
   } catch (error) {
-    if (session === current) showNotice(error)
+    if (session === current) {
+      if (error.status === 409 && scheduled) {
+        const channel = send.mode === 'batch' ? { batch: true, name: tr('multipleSelection') }
+          : send.mode === 'channel' ? { id: send.target, name: send.name || send.target }
+          : { direct: { name: send.name }, name: send.name || send.target || tr('person') }
+        const report = () => showReports(channel, send.sendId)
+        showNotice(new Error(error.message + ' ' + tr('checkResultsForSendsAlreadyStarted')),
+          $('#notice-action') ? { label: tr('results'), run: report } : null)
+        if (!$('#history').hidden) void loadHistory(historyOffset)
+        if (!$('#schedules').hidden) void loadSchedules(scheduleOffset)
+      } else showNotice(error)
+    }
     return false
   }
 }
@@ -2300,6 +2850,7 @@ function historyRow(send, names) {
     const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
     button.setAttribute('aria-haspopup', 'dialog')
     button.setAttribute('aria-controls', 'history-recipients')
+    button.dataset.historyAction = 'recipients'
     button.onclick = () => showHistoryRecipients(send)
     info.append(button)
   } else if (multiple) {
@@ -2322,16 +2873,43 @@ function historyRow(send, names) {
   info.append(sendId)
   const actions = element('div', '', 'group-actions')
   const details = element('button', tr('results'), 'plain')
+  details.dataset.historyAction = 'results'
   details.onclick = () => showReports(multiple
     ? { id: send.target, name: send.name, batch }
     : { name: label, direct: send }, send.sendId)
   actions.append(details)
   const remove = element('button', scheduled ? tr('cancel') : tr('delete'), 'outline')
+  remove.dataset.historyAction = 'delete'
   remove.disabled = !send.finishedAt && !scheduled
   remove.onclick = () => deleteHistory(send, label)
   actions.append(remove)
+  row.dataset.sendId = send.sendId
   row.append(info, actions)
   return row
+}
+
+function restoreHistoryFocus(focus, rows) {
+  if (!focus) return
+  const row = rows.find(item => item.dataset.sendId === focus.sendId)
+  if (row) {
+    const selector = {
+      results: '[data-history-action="results"]',
+      delete: '[data-history-action="delete"]',
+      recipients: '[data-history-action="recipients"]',
+      original: 'details summary'
+    }[focus.action] ?? 'button, summary'
+    const target = row.querySelector(selector) ?? row.querySelector('button, summary')
+    target?.focus()
+    return
+  }
+  const nextRow = rows[Math.min(focus.index, rows.length - 1)]
+  if (nextRow) {
+    nextRow.querySelector('button, summary')?.focus()
+    return
+  }
+  const info = $('#history-info')
+  info.tabIndex = -1
+  info.focus()
 }
 
 async function loadHistory(offset = 0) {
@@ -2344,6 +2922,13 @@ async function loadHistory(offset = 0) {
   const mode = $('#history-mode').value
   const status = $('#history-status').value
   const q = $('#history-search').value.trim()
+  const active = document.activeElement
+  const activeRow = active?.closest?.('#history-items > li')
+  const focus = activeRow ? {
+    sendId: activeRow.dataset.sendId,
+    index: [...list.children].indexOf(activeRow),
+    action: active.dataset.historyAction || (active.matches?.('summary') ? 'original' : null)
+  } : null
   if (mode) query.set('mode', mode)
   if (status) query.set('status', status)
   if (q) query.set('q', q)
@@ -2359,13 +2944,31 @@ async function loadHistory(offset = 0) {
       const current = items.find(send => send.sendId === dialog.dataset.sendId)
       if (current) showHistoryRecipients(current)
     }
+    const currentList = $('#history-items')
+    const openOriginal = new Set([...currentList.children]
+      .filter(row => row.querySelector?.('details[open]'))
+      .map(row => row.dataset.sendId))
     const names = historyNames()
-    list.replaceChildren(...items.map(send => historyRow(send, names)))
+    const rows = items.map(send => historyRow(send, names))
+    for (const row of rows) {
+      if (openOriginal.has(row.dataset.sendId)) row.querySelector('details')?.setAttribute('open', '')
+    }
+    list.replaceChildren(...rows)
+    if (focus) restoreHistoryFocus(focus, rows)
     $('#history-pages').hidden = !offset && !hasMore
     $('#history-prev').disabled = !offset
     $('#history-next').disabled = !hasMore
     $('#history-page').textContent = tr('page') + i18n.number(offset / 30 + 1)
-    if (items.some(item => !item.finishedAt)) historyTimer = setTimeout(() => loadHistory(offset), 2000)
+    const upcoming = items.filter(item => !item.finishedAt)
+    let nextPoll = Infinity
+    for (const item of upcoming) {
+      if (item.status === 'running' || !item.scheduledAt) nextPoll = Math.min(nextPoll, 2000)
+      else if (item.scheduledAt) {
+        const due = new Date(item.scheduledAt).getTime() - Date.now()
+        nextPoll = Math.min(nextPoll, Math.max(2000, due))
+      }
+    }
+    if (nextPoll !== Infinity) historyTimer = setTimeout(() => loadHistory(offset), Math.min(nextPoll, 2147483647))
   } catch (error) {
     if (version !== historyVersion) return
     list.replaceChildren()
@@ -2512,6 +3115,7 @@ document.addEventListener('localechange', () => {
     $('#target-search').placeholder = tr(pickedTargets.size ? 'addRecipient' : 'nameOrPhoneNumber')
     renderPickedTargets()
     refreshTargetOptions()
-    updateComposer()
+    if (typeof renderMessagePreview === 'function') renderMessagePreview()
+    updateComposer(true)
   }
 })

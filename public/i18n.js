@@ -70,14 +70,14 @@ const i18n = (() => {
       const token = '{' + (current().fields.nome ?? base.fields.nome).name + '}'
       help.textContent = text('reservedHelp', { token, escaped: '{' + token + '}' })
     }
-    const option = document.querySelector('#message-locale option[value=""]')
-    if (option) option.textContent = text('interfaceLanguage') + ' · ' + current().label
+    const phoneRule = document.querySelector('[data-phone-rule]')
+    if (phoneRule) phoneRule.textContent = text('use8To15DigitsIncludingThe')
   }
   function options(select) {
     for (const code of codes) select.add(new Option(catalogs[code].label, code))
   }
   apply()
-  return { get locale() { return locale }, text, plural, number, bind, options, error,
+  return { get locale() { return locale }, text, plural, number, bind, error,
     initLanguage(select) {
       options(select)
       select.value = locale

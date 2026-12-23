@@ -343,7 +343,6 @@
     "failedToCloseTheConnection": "De verbinding kon niet worden gesloten.",
     "failedToCloseSessionStorage": "Fout bij het sluiten van de sessieopslag.",
     "language": "Taal",
-    "placeholderLanguage": "Taal voor velden",
     "interfaceLanguage": "Interfacetaal",
     "company": "bedrijf",
     "recipientOne": "{count} ontvanger",
@@ -405,7 +404,7 @@
     "selectAllGroups": "Alle groepen selecteren",
     "searchChannels": "Kanalen zoeken",
     "selectAllChannels": "Alle kanalen selecteren",
-    "messageNameOrNumber": "Bericht, naam of nummer",
+    "messageNameOrNumber": "Bericht, naam, nummer of ID",
     "searchHistory": "Geschiedenis doorzoeken",
     "sendType": "Verzendtype",
     "sendStatus": "Verzendstatus",
@@ -459,7 +458,7 @@
     "next": "Volgende →",
     "channelName": "Kanaalnaam",
     "add": "Toevoegen",
-    "use8To15DigitsIncludingThe": "Gebruik 8 tot 15 cijfers met de landcode, zonder +.",
+    "use8To15DigitsIncludingThe": "Gebruik 8 tot 15 cijfers met de landcode. U mag +, 00 of spaties gebruiken.",
     "backToHistory": "← Geschiedenis",
     "chooseDateAndTime": "Datum en tijd kiezen",
     "clearSchedule": "Planning wissen",
@@ -482,7 +481,26 @@
     "removeSelection": "Verwijder {name} uit de selectie",
     "channelDelete": "Het kanaal ‘{name}’ en de geschiedenis worden definitief verwijderd.",
     "entryDelete": "Je verwijdert ‘{name}’ definitief uit dit account.",
-    "replaceDraftText": "De huidige tekst wordt vervangen door “{name}”."
+    "replaceDraftText": "De huidige tekst wordt vervangen door “{name}”.",
+    "back": "Terug",
+    "draftNotSent": "Concept niet verzonden",
+    "draftRecoveryInfo": "Het concept is alleen in deze browsersessie bewaard.",
+    "resumeDraft": "Concept hervatten",
+    "discardDraft": "Concept verwijderen",
+    "disconnectInterruptsPendingSends": "Verbreken onderbreekt openstaande verzendingen en geplande berichten van dit account.",
+    "checkResultsForSendsAlreadyStarted": "Bekijk resultaten om verzendingen te controleren die al waren begonnen.",
+    "swaggerWarning": "Deze bewerkingen gebruiken het actieve WhatsApp-account: berichten verzenden en verbreken hebben echt effect. Een inzending bevestigen bewijst geen aflevering; bekijk resultaten.",
+    "theRevisionsChangedReviewTheData": "Het kanaal is gewijzigd. Controleer de gegevens en probeer opnieuw op te slaan.",
+    "valueTooLong": "De waarde mag maximaal {max} tekens bevatten.",
+    "valueMustBeVisible": "Voer zichtbare tekst in als waarde.",
+    "reservedAliasEquivalence": "{alias} is gelijk aan {canonical} · naam gereserveerd door het systeem.",
+    "batchLimitWithTotal": "Maximaal {max} bestemmingen per verzending. De uitgebreide selectie heeft {total} unieke bestemmingen; verklein deze vóór het verzenden.",
+    "waitForPreviewBeforeSending": "Wacht op het voorbeeld om de tekst te bevestigen voordat je verzendt.",
+    "customPlaceholderValuesChanged": "Aangepaste waarden zijn gewijzigd. Controleer het voorbeeld en bevestig opnieuw.",
+    "sendAlreadyCompleted": "De verzending is al voltooid. Bekijk de resultaten.",
+    "onlyPendingScheduledSendsCanBeCanceled": "Alleen geplande verzendingen die nog in behandeling zijn, kunnen worden geannuleerd.",
+    "sendAlreadyBeingProcessedCheckResults": "De verzending wordt al verwerkt. Bekijk de resultaten.",
+    "savedTemplateHiddenByFilter": "Sjabloon opgeslagen, maar de huidige zoekopdracht verbergt het. Wis de zoekopdracht om het te zien."
   },
   "guide": {
     "topic0": "Handleiding",
@@ -565,6 +583,6 @@
     "topic78": "Verfris de lijst met personen. De synchronisatie kan onvolledig zijn. Gebruik \"Nieuwe bericht\" om te verzenden via nummer.",
     "topic79": "Groep zonder toestemming",
     "topic80": "Controleer lidmaatschappen en permissies in WhatsApp. Verfris de lijst met groepen in het dashboard.",
-    "language": "Kies de taal in Instellingen. De taal voor velden bepaalt de datums en begroetingen, ook bij geplande berichten. Je eigen tekst blijft ongewijzigd."
+    "language": "De taal in de instellingen bepaalt de datum- en tijdnotatie en de taal van de begroeting, ook voor geplande berichten. Je eigen tekst blijft ongewijzigd."
   }
 }

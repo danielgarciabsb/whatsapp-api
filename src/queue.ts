@@ -237,9 +237,16 @@ export class SendQueue {
       if (scheduledAt !== undefined && !schedule) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
       const message = this.library.text(body)
       if (!resolvePlaceholders && Array.from(message).length > 4096) throw new ApiError(400, 'Máximo de 4096 caracteres.')
+      if (resolvePlaceholders && body.placeholderRevisions !== undefined) {
+        this.library.checkPlaceholderRevisions(message, body.placeholderRevisions)
+      }
       const { recipients, channel, sources } = input.expand()
       const total = recipients.length
-      if (total > config.batchSize) throw new ApiError(429, `Máximo de ${config.batchSize} destinos por envio.`, 1)
+      if (total > config.batchSize) {
+        const error = new ApiError(400, `Máximo de ${config.batchSize} destinos por envio.`)
+        error.total = total
+        throw error
+      }
       const personalization = resolvePlaceholders
         ? JSON.stringify(this.library.snapshot(message, timeZone, recipients, locale)) : null
       db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)

@@ -343,7 +343,6 @@
     "failedToCloseTheConnection": "Falha ao encerrar a ligação.",
     "failedToCloseSessionStorage": "Falha ao fechar o armazenamento da sessão.",
     "language": "Idioma",
-    "placeholderLanguage": "Idioma de preenchimento",
     "interfaceLanguage": "Idioma da interface",
     "company": "empresa",
     "recipientOne": "{count} destinatário",
@@ -405,7 +404,7 @@
     "selectAllGroups": "Selecionar todos os grupos",
     "searchChannels": "Pesquisar canais",
     "selectAllChannels": "Selecionar todos os canais",
-    "messageNameOrNumber": "Mensagem, nome ou número",
+    "messageNameOrNumber": "Mensagem, nome, número ou ID",
     "searchHistory": "Pesquisar histórico",
     "sendType": "Tipo de envio",
     "sendStatus": "Estado do envio",
@@ -459,7 +458,7 @@
     "next": "Seguinte →",
     "channelName": "Nome do canal",
     "add": "Adicionar",
-    "use8To15DigitsIncludingThe": "Use 8 a 15 dígitos com indicativo, sem +.",
+    "use8To15DigitsIncludingThe": "Use 8 a 15 dígitos com indicativo. Pode incluir +, 00 ou espaços.",
     "backToHistory": "← Histórico",
     "chooseDateAndTime": "Escolher data e hora",
     "clearSchedule": "Limpar agendamento",
@@ -482,7 +481,26 @@
     "removeSelection": "Remover {name} da seleção",
     "channelDelete": "O canal “{name}” e todo o histórico de envios serão apagados. Esta ação é irreversível.",
     "entryDelete": "Vai excluir “{name}” desta conta. Esta ação é irreversível.",
-    "replaceDraftText": "O texto atual será substituído por “{name}”."
+    "replaceDraftText": "O texto atual será substituído por “{name}”.",
+    "back": "Voltar",
+    "draftNotSent": "Rascunho não enviado",
+    "draftRecoveryInfo": "O rascunho ficou guardado apenas nesta sessão do navegador.",
+    "resumeDraft": "Retomar rascunho",
+    "discardDraft": "Descartar rascunho",
+    "disconnectInterruptsPendingSends": "Desconectar interrompe os envios pendentes e os agendamentos desta conta.",
+    "checkResultsForSendsAlreadyStarted": "Consulte Resultados para conferir os envios que já tinham começado.",
+    "swaggerWarning": "Estas operações usam a conta WhatsApp ativa: enviar mensagens e desconectar tem efeito real. Confirmar uma submissão não prova a entrega; consulte Resultados.",
+    "theRevisionsChangedReviewTheData": "O canal mudou. Reveja os dados e tente guardar novamente.",
+    "valueTooLong": "O valor pode ter até {max} caracteres.",
+    "valueMustBeVisible": "Introduza texto visível no valor.",
+    "reservedAliasEquivalence": "{alias} equivale a {canonical} · nome reservado pelo sistema.",
+    "batchLimitWithTotal": "Máximo de {max} destinos por envio. A seleção expandida tem {total} destinos únicos; reduza antes de enviar.",
+    "waitForPreviewBeforeSending": "Aguarde a pré-visualização para confirmar o texto antes de enviar.",
+    "customPlaceholderValuesChanged": "Os valores personalizados mudaram. Reveja a pré-visualização e confirme novamente.",
+    "sendAlreadyCompleted": "O envio já foi concluído. Consulte os resultados.",
+    "onlyPendingScheduledSendsCanBeCanceled": "Só é possível cancelar envios agendados ainda pendentes.",
+    "sendAlreadyBeingProcessedCheckResults": "O envio já está a ser processado. Consulte os resultados.",
+    "savedTemplateHiddenByFilter": "Mensagem predefinida guardada, mas a pesquisa atual oculta-a. Limpe a pesquisa para a ver."
   },
   "guide": {
     "topic0": "Guia do sistema",
@@ -565,6 +583,6 @@
     "topic78": "Atualize a lista de pessoas. A sincronização pode ser parcial. Use Nova mensagem para enviar pelo número.",
     "topic79": "Grupo sem permissão",
     "topic80": "Confirme a participação e as permissões no WhatsApp. Atualize a lista de grupos no painel.",
-    "language": "Escolha o idioma em Configurações. No editor, o idioma de preenchimento controla as datas e saudações, incluindo nos agendamentos. O texto escrito não é traduzido."
+    "language": "O idioma escolhido em Configurações determina o formato das datas e horas e o idioma das saudações, incluindo nas mensagens agendadas. O texto escrito não é traduzido."
   }
 }

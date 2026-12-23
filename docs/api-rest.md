@@ -114,7 +114,7 @@ wa_api "$base/api/messages/preview" -H 'Content-Type: application/json' \
 
 `GET /api/placeholders?locale=en` devolve os 13 nomes automáticos em inglês, com descrições e exemplos. A pesquisa com `filterAutomatic=true` usa esse catálogo. Os registos personalizados mantêm os nomes e valores originais.
 
-Passe `locale` no corpo de `POST /api/messages/preview`, `/api/messages/send`, `/api/messages/async`, `/api/messages/batch` ou `/api/channels/{id}/send`. Aceitam-se `pt-PT` (predefinição), `pt-BR`, `en`, `es`, `fr`, `de`, `it` e `nl`. Um código não suportado devolve HTTP 400. O idioma determina a apresentação das datas, horas, meses, dias da semana e saudações. O fuso horário é independente.
+Passe `locale` no corpo de `POST /api/messages/preview`, `/api/messages/send`, `/api/messages/async`, `/api/messages/batch` ou `/api/channels/{id}/send`. Aceitam-se `pt-PT` (predefinição), `pt-BR`, `en`, `es`, `fr`, `de`, `it`, `nl`, `zh` (chinês simplificado), `hi` (hindi), `ar` (árabe), `bn` (bengali), `ru` (russo), `id` (indonésio) e `ur` (urdu). Um código não suportado devolve HTTP 400. O idioma determina a apresentação das datas, horas, meses, dias da semana e saudações. O fuso horário é independente.
 
 ```json
 {"to":"351912345678","message":"{greeting}, {firstname}!","resolvePlaceholders":true,"locale":"en","timeZone":"Europe/Lisbon"}

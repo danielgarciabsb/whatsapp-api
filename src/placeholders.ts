@@ -11,19 +11,27 @@ for (const language of Object.values(catalogs)) {
   }
 }
 export const reserved = new Set(aliases.keys())
+export const canonicalFields = canonical
+export function aliasNames(id: string) {
+  return Object.entries(catalogs).flatMap(([, language]) => {
+    const field = language.fields[id]
+    return field ? [field.name] : []
+  })
+}
 
 export function automaticFor(locale = fallback, custom = new Set<string>()) {
   const examples = { ...clock('UTC', new Date('2026-12-23T14:35Z'), locale),
     nome: 'João Silva', primeironome: 'João', numero: '351912345678', numero_formatado: '+351 912 345 678' }
   return canonical.map(id => {
     const { name, description } = catalog(locale).fields[id] ?? catalogs[fallback].fields[id]
-    return { name: custom.has(name) ? id : name, description, example: examples[id as keyof typeof examples] }
+    return { name: custom.has(name) ? id : name, description, example: examples[id as keyof typeof examples],
+      aliases: aliasNames(id) }
   })
 }
 
 export const defaultZone = 'Europe/Lisbon'
-export type Personalization = { locale?: string, resolvePlaceholders?: boolean, timeZone?: string }
-export type Snapshot = { locale?: string, timeZone: string, values: Record<string, string> }
+export type Personalization = { locale?: string, resolvePlaceholders?: boolean, timeZone?: string, placeholderRevisions?: Record<string, string> }
+export type Snapshot = { locale?: string, timeZone: string, values: Record<string, string>, revisions?: Record<string, string> }
 export const visibleText = String.raw`^(?![\s\S]*[\u0000\p{Cs}])[\s\S]*[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]`
 const visible = new RegExp(visibleText, 'u')
 const tokens = /\{\{([^{}]*)\}\}|\{([^{}]*)\}/gu

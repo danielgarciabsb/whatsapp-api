@@ -11,6 +11,16 @@
   </button>
 </div>
 
+<section class="card row" id="draft-recovery" aria-labelledby="draft-recovery-title" hidden>
+  <div>
+    <h2 id="draft-recovery-title">Rascunho não enviado</h2>
+    <p id="draft-recovery-info" role="status">O rascunho ficou guardado apenas nesta sessão do navegador.</p>
+  </div>
+  <div class="actions">
+    <button type="button" class="plain" id="draft-discard">Descartar</button>
+    <button type="button" class="primary" id="draft-resume">Retomar</button>
+  </div>
+</section>
 <section class="card row" id="account" aria-labelledby="account-title" hidden>
   <div>
     <h2 id="account-title">Conta WhatsApp</h2>
@@ -27,10 +37,13 @@
     <h2 id="history-settings-title">Histórico de envios</h2>
     <p>Remove os registos locais dos envios terminados, incluindo falhas.</p>
   </div>
-  <button type="button" class="outline" id="clear-history" disabled>
-    <span>Excluir todo o histórico</span>
-    <span>Nenhum histórico para excluir</span>
-  </button>
+  <div class="actions">
+    <button type="button" class="outline" id="clear-history" data-state="offline" disabled>
+      <span>Excluir todo o histórico</span>
+      <span>Nenhum histórico para excluir</span>
+    </button>
+    <small id="clear-history-help" role="status">Associe o WhatsApp para consultar o histórico.</small>
+  </div>
 </section>
 <dialog id="clear-history-result" aria-labelledby="clear-history-title" aria-describedby="clear-history-status">
   <h2 id="clear-history-title"></h2>
@@ -78,8 +91,9 @@
     <div id="custom-fields">
       <small id="name-rule">Comece por uma letra. Use letras minúsculas sem acentos, números e _ sem chavetas.</small>
       <label for="entry-value">Valor</label>
-      <textarea id="entry-value" rows="5" required></textarea>
-      <small>O valor será inserido como texto, incluindo a formatação WhatsApp.</small>
+      <textarea id="entry-value" rows="5" required aria-describedby="value-rule value-count library-error"></textarea>
+      <small id="value-rule">O valor será inserido como texto, incluindo a formatação WhatsApp. Aceita 4096 caracteres visíveis.</small>
+      <small id="value-count" aria-live="polite"></small>
     </div>
     <p id="library-error" role="alert" hidden></p>
     <div class="actions">
@@ -145,7 +159,7 @@
       <div id="emoji-panel" class="emoji-panel" role="dialog" aria-label="Escolher emoji" hidden>
         <div id="emoji-tabs" class="emoji-tabs" role="tablist" aria-label="Categorias de emojis"></div>
         <input type="search" id="emoji-search" placeholder="Pesquisar emoji" aria-label="Pesquisar emoji" autocomplete="off">
-        <div id="emoji-list" role="group" aria-label="Emojis"></div>
+        <div id="emoji-list" role="tabpanel" aria-label="Emojis"></div>
         <small id="emoji-empty" hidden>Sem emojis encontrados.</small>
       </div>
       <div id="message-preview" class="message-preview" hidden>
@@ -155,9 +169,6 @@
         <p id="preview-content"></p>
       </div>
     </div>
-    <label class="locale-field">Idioma de preenchimento
-      <select id="message-locale"><option value="">Idioma da interface</option></select>
-    </label>
     <button type="button" class="plain" id="save-template" aria-haspopup="dialog">Guardar como predefinida</button>
     <div id="schedule-label" class="row">
       <label for="schedule">Agendar para</label>
@@ -171,6 +182,10 @@
       <button type="submit" class="primary" id="send" disabled>Enviar</button>
     </div>
     <small id="receipt" role="status"></small>
+    <div id="receipt-actions" class="actions" hidden>
+      <button type="button" class="plain" id="go-schedules">Ver agendamentos</button>
+      <button type="button" class="primary" id="new-message-after">Nova mensagem</button>
+    </div>
   </form>
 </dialog>
 <template id="send-success-template">
@@ -197,7 +212,10 @@
 </section>
 <section class="card" id="selection-bar" hidden>
   <div class="row">
-    <strong id="batch-count" aria-live="polite"></strong>
+    <button type="button" class="plain batch-toggle" id="batch-toggle" aria-expanded="true" aria-controls="batch-list">
+      <strong id="batch-count" aria-live="polite"></strong>
+      <svg aria-hidden="true"><use href="#chevron-down"/></svg>
+    </button>
     <button class="plain" id="batch-clear">Limpar seleção</button>
     <button class="primary" id="batch-review">Enviar aos selecionados</button>
   </div>
@@ -269,6 +287,11 @@
   </div>
   <p id="schedule-info" role="status">Associe o WhatsApp para consultar os agendamentos.</p>
   <ul id="schedule-items"></ul>
+  <div class="row" id="schedule-pages" hidden>
+    <button class="plain" id="schedule-prev">← Anterior</button>
+    <small id="schedule-page"></small>
+    <button class="plain" id="schedule-next">Seguinte →</button>
+  </div>
 </section>
 <section id="history" class="card directory" role="tabpanel" aria-labelledby="history-tab" hidden>
   <div class="row">
@@ -277,7 +300,7 @@
   </div>
   <div class="history-filters">
     <div class="field"><svg><use href="#search"/></svg>
-      <input type="search" id="history-search" maxlength="256" placeholder="Mensagem, nome ou número" aria-label="Pesquisar histórico">
+      <input type="search" id="history-search" maxlength="256" placeholder="Mensagem, nome, número ou ID" aria-label="Pesquisar histórico">
     </div>
     <select id="history-mode" aria-label="Tipo de envio">
       <option value="">Todos os tipos</option>
@@ -315,7 +338,7 @@
       <div class="field"><input id="manual" type="tel" inputmode="tel" placeholder="Ex.: +351 912 345 678" aria-label="Número internacional"></div>
       <button type="button" class="plain" id="add-phone">Adicionar</button>
     </div>
-    <small>Use 8 a 15 dígitos com indicativo, sem +.</small>
+    <small data-phone-rule>Use 8 a 15 dígitos com indicativo. Pode incluir +, 00 ou espaços.</small>
     <h3 id="selection" aria-live="polite"></h3>
     <div id="chosen"></div>
     <div class="field"><input id="search-target" type="search" placeholder="Nome ou número" aria-label="Pesquisar destinatários"></div>

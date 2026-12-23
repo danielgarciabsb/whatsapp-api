@@ -32,8 +32,9 @@ const optional = (properties: Record<string, unknown>, keys: string[]) => ({
 })
 const failure = optional({
   error: string, errorKey: string,
+  total: { type: 'integer' },
   params: optional({ count: { type: 'number' }, detail: string }, ['count', 'detail'])
-}, ['errorKey', 'params'])
+}, ['errorKey', 'params', 'total'])
 const sendFailure = { ...failure, properties: { ...failure.properties,
   submission: { ...string, enum: ['not_submitted', 'unknown'], description: 'Só not_submitted permite nova tentativa com outra chave sem risco de duplicação.' }
 } }
@@ -80,6 +81,8 @@ const message = { type: 'string', pattern: visibleText, examples: ['Olá!'],
 const options = {
   locale: { type: 'string', enum: locales, description: 'Idioma de preenchimento. Por omissão, pt-PT.' },
   resolvePlaceholders: { ...boolean, description: 'Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message.' },
+  placeholderRevisions: { type: 'object', additionalProperties: { type: 'string' },
+    description: 'Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão.' },
   timeZone: { ...string, description: 'Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon.' }
 }
 function messageBody(required: Record<string, unknown>, extras: Record<string, unknown>) {
@@ -169,7 +172,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.setErrorHandler((error: Error & { statusCode?: number, code?: string }, _, reply) => {
     if (error instanceof ApiError) {
       if (error.retryAfter) reply.header('Retry-After', error.retryAfter)
-      return reply.code(error.statusCode).send({ ...failureDetails(error.message), submission: error.submission })
+      return reply.code(error.statusCode).send({ ...failureDetails(error.message), ...(error.total !== undefined ? { total: error.total } : {}), submission: error.submission })
     }
     if (isStorageError(error)) {
       queue.storageFailures++
@@ -340,7 +343,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total, scheduledAt: nullable }
     const { library } = queue
     const submittedMessage = { ...nullable, description: 'Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos.' }
-    const automaticItem = object({ name: string, description: string, example: string })
+    const automaticItem = object({ name: string, description: string, example: string,
+      aliases: { type: 'array', items: string, description: 'Nomes reservados deste campo nos restantes idiomas.' } })
     const editRevision = { ...string, description: 'Revisão atual obrigatória para alterar ou excluir.' }
     for (const kind of ['templates', 'placeholders'] as const) {
       const templates = kind === 'templates'
@@ -368,7 +372,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         const custom = req.query.q ? library.list('placeholders') : items
         const automatic = automaticFor(req.query.locale, new Set(custom.map(row => String(row.name))))
         const fields = req.query.filterAutomatic === 'true'
-          ? automatic.filter(item => normalize('{' + item.name + '} ' + item.description + ' ' + item.example).includes(term))
+          ? automatic.filter(item => normalize('{' + item.name + '} ' + item.aliases.map(alias => '{' + alias + '}').join(' ')
+            + ' ' + item.description + ' ' + item.example).includes(term))
           : automatic
         return { automatic: fields, custom: items }
       })
@@ -400,7 +405,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { summary: 'Pré-visualizar sem enviar. Omita o destino para usar dados de exemplo.',
         description: 'Preenche os placeholders à hora atual. Use um destino do canal ou da seleção para rever o texto individual.',
         body: messageBody({}, { to: destination, timeZone: options.timeZone, locale: options.locale }),
-        response: { ...responses(object({ message: string, length: count })), 409: conflict } }
+        response: { ...responses(object({ message: string, length: count, placeholderRevisions: { type: 'object', additionalProperties: { type: 'string' } } })), 409: conflict } }
     }, async req => {
       const { to, timeZone } = req.body
       const account = wa.account()
@@ -420,7 +425,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       }
       if (account.signal.aborted || account.sessionId !== wa.account().sessionId) throw new ApiError(409, 'A sessão mudou.')
       const text = resolveMessage(message, data, to ?? '351912345678', to ? name : 'João Silva')
-      return { message: text, length: Array.from(text).length }
+      return { message: text, length: Array.from(text).length, placeholderRevisions: data.revisions ?? {} }
     })
 
     type Direct = { Body: MessageSource & Personalization & { to: string } }
@@ -516,10 +521,13 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { tags: ['Histórico'], summary: 'Excluir todos os envios terminados e os resultados locais da conta',
         response: responses(object({ deleted: count })) }
     }, async () => write(() => channels.clearHistory()))
-    protectedApp.delete<{ Params: { sendId: string } }>('/api/history/:sendId', {
-      schema: { tags: ['Histórico'], summary: 'Cancelar um agendamento pendente ou excluir um envio terminado e os resultados locais',
-        params: object({ sendId: string }), response: { ...responses(object({ deleted: boolean })), 409: conflict } }
-    }, async req => write(() => channels.deleteSend(req.params.sendId)))
+    protectedApp.delete<{ Params: { sendId: string }, Querystring: { cancel?: string } }>('/api/history/:sendId', {
+      schema: { tags: ['Histórico'], summary: 'Cancelar um agendamento pendente (cancel=1) ou excluir um envio terminado e os resultados locais',
+        description: 'Com cancel=1, só um agendamento ainda pendente é cancelado e um envio iniciado ou concluído devolve 409. Sem cancel, um envio terminado é excluído conforme o contrato anterior.',
+        params: object({ sendId: string }),
+        querystring: { type: 'object', additionalProperties: false, properties: { cancel: { ...string, enum: ['1'], description: 'Intentar apenas o cancelamento de um agendamento pendente.' } } },
+        response: { ...responses(object({ deleted: boolean })), 409: conflict } }
+    }, async req => write(() => channels.deleteSend(req.params.sendId, req.query.cancel === '1')))
     type Route = { Params: { id: string } }
     protectedApp.get<Search>(base, {
       schema: { tags, summary: 'Listar canais da conta', querystring: search('Parte do nome ou ID do canal.'),

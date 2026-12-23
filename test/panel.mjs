@@ -925,7 +925,13 @@ test('editor • formata texto, insere emojis e mostra pré-visualização', asy
   await page.click('#emoji-tabs button[aria-label="Comida e bebida"]')
   assert.ok(await page.isVisible('#emoji-panel'))
   assert.equal(await page.getAttribute('#emoji-tabs button[aria-label="Comida e bebida"]', 'aria-selected'), 'true')
-  await page.fill('#emoji-search', 'feliz')
+  for (const query of ['sem-resultados-xyz', 'feliz']) {
+    await page.fill('#emoji-search', query)
+    await page.press('#emoji-search', 'Enter')
+    assert.ok(await page.isVisible('#emoji-panel'))
+    assert.equal(await page.inputValue('#message'), 'Olá _mundo_')
+    assert.deepEqual(sent, [])
+  }
   assert.ok(await page.locator('#emoji-list button').count() > 0)
   await page.locator('#emoji-list button').first().click()
   assert.equal(await page.inputValue('#message'), 'Olá _mundo_😀')
@@ -1168,7 +1174,8 @@ test('nova mensagem • ignora pré-visualização antiga e agenda a seleção a
   assert.ok(await page.isHidden('.send-success'))
   assert.equal(await page.evaluate(() => window.sounds.length), 0)
   assert.deepEqual(sent, [])
-  await page.click('#target-clear')
+  assert.ok(await page.isVisible('#receipt-actions'))
+  await page.click('#new-message-after')
   assert.ok(await page.isEnabled('#target-search'))
   assert.ok(await page.isDisabled('#send'))
 })
@@ -1392,6 +1399,16 @@ test('disposição • o calendário continua aberto ao deslocar a lista dentro 
   await page.click('.sp-confirm')
   assert.ok(await popup.isHidden())
   assert.ok(await page.isVisible('.sp-clear'))
+  const scheduled = await page.locator('#schedule').evaluate(el => el.value)
+  assert.ok(scheduled)
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="7"]')
+  await page.keyboard.press('Escape')
+  assert.ok(await page.isVisible('#composer'))
+  assert.equal(await page.locator('#schedule').evaluate(el => el.value), scheduled)
+  assert.equal(await page.textContent('#send'), 'Agendar')
+  await page.click('.sp-clear')
+  assert.equal(await page.textContent('#send'), 'Enviar')
 })
 
 test('disposição • filtros do histórico aproveitam a largura disponível', async t => {
@@ -1683,10 +1700,15 @@ for (const mobile of [false, true]) test('i18n • interface language in setting
   await page.click('#settings-back')
   await page.click('#new-message')
   await page.fill('#message', 'Olá {name}')
-  await page.selectOption('#message-locale', 'es')
+  assert.equal(await page.locator('#message-locale').count(), 0)
   assert.ok(await page.isHidden('#language'))
   assert.equal(await page.inputValue('#message'), 'Olá {name}')
-  assert.equal(await page.inputValue('#message-locale'), 'es')
+  await page.fill('#message', '{greeting}, {name}')
+  await page.waitForSelector('#preview-content:text("Bon")')
+  await page.click('#composer-expand')
+  await page.waitForURL('**/compose')
+  assert.equal(await page.locator('#message-locale').count(), 0)
+  await page.waitForSelector('#preview-content:text("Bon")')
   assert.match(await page.getAttribute('#manual', 'placeholder'), /\+44/)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   await page.reload()
@@ -1744,8 +1766,8 @@ test('i18n • localized form hints, guide, library, picker and send', async t =
   await page.fill('#message', '{missing}')
   await page.waitForSelector('#preview-error:text("Unknown placeholders: {missing}")')
   await page.fill('#message', '{greeting}, {firstname}!')
-  await page.selectOption('#message-locale', 'es')
-  await page.waitForSelector('#preview-content:text("Buen")')
+  assert.equal(await page.locator('#message-locale').count(), 0)
+  await page.waitForSelector('#preview-content:text("Good ")')
   const preview = await page.textContent('#preview-content')
   await page.click('#send')
   await page.waitForSelector('#receipt:text("msg-1")')
@@ -1758,8 +1780,9 @@ test('i18n • unsupported browser, local emoji search and long translations on 
   const { page } = await setup(t, true, {}, 'ja-JP')
   assert.equal(await page.getAttribute('html', 'lang'), 'pt-PT')
   await page.setViewportSize({ width: 320, height: 640 })
-  for (const locale of ['de', 'nl', 'fr', 'es', 'it', 'pt-BR', 'en']) {
+  for (const locale of ['zh', 'hi', 'ar', 'bn', 'ru', 'ur', 'id', 'de', 'nl', 'fr', 'es', 'it', 'pt-BR', 'en']) {
     await changeLanguage(page, locale)
+    assert.equal(await page.getAttribute('html', 'dir'), ['ar', 'ur'].includes(locale) ? 'rtl' : 'ltr')
     await checkWidth(page)
     await page.click('#new-message')
     await checkWidth(page)
@@ -1786,4 +1809,115 @@ test('i18n • multiple recipients use the language chosen in settings', async t
   await page.click('#cancel')
   await page.click('#settings')
   assert.equal(await page.inputValue('#language'), 'en')
+})
+
+test('Nova mensagem fica à direita do título nas duas páginas da biblioteca', async t => {
+  const { page } = await setup(t, false, {}, 'pt-BR')
+  for (const path of ['/templates', '/placeholders']) {
+    await page.click(`#library-links [href="${path}"]`)
+    await page.waitForSelector(`#library-links [href="${path}"][aria-current]`)
+    for (const width of [1280, 740, 360]) {
+      await page.setViewportSize({ width, height: 800 })
+      const title = await page.locator('#panel h1').boundingBox()
+      const button = await page.locator('#new-message').boundingBox()
+      const row = await page.locator('#panel .heading').boundingBox()
+      assert.ok(button && button.x >= title.x + title.width)
+      assert.ok(Math.abs(button.x + button.width - row.x - row.width) < 1)
+      assert.ok(Math.abs(button.y + button.height / 2 - title.y - title.height / 2) < 1)
+      await checkWidth(page)
+    }
+    await page.click('#new-message')
+    await page.waitForSelector('#composer[open] #target-search')
+    await page.click('#composer-close')
+    assert.equal(new URL(page.url()).pathname, path)
+  }
+})
+
+test('O teclado percorre membros disponíveis sem contar grupos bloqueados', async t => {
+  const { page } = await setup(t)
+  await page.click('#channels-tab')
+  await page.click('#new-channel')
+  await page.fill('#channel-name', 'Equipa')
+  assert.equal(await page.locator('#choices input').first().isDisabled(), true)
+  const available = page.locator('#choices input:enabled')
+  await available.first().focus()
+  for (let count = 1; count <= 3; count++) {
+    await page.keyboard.press('Space')
+    assert.equal(await page.locator('#chosen input').count(), count)
+    const next = count === 3 ? page.locator('#search-target') : available.first()
+    assert.ok(await next.evaluate(el => el === document.activeElement))
+  }
+  await page.locator('#chosen input').first().press('Space')
+  assert.ok(await page.locator('#chosen input:focus').isVisible())
+  await page.fill('#search-target', 'Projeto')
+  for (const selector of ['#choices input', '#cancel-edit', '#save-channel']) {
+    await page.keyboard.press('Tab')
+    assert.ok(await page.locator(selector + ':focus').isVisible(), selector)
+  }
+})
+
+test('Aviso em RTL antes das operações do Swagger por ligação e por separador', async t => {
+  const { page, token } = await setup(t, true, {}, 'ar')
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(new URL('/docs#swagger', page.url()).href)
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  const warning = page.locator('#swagger-warning')
+  await page.waitForSelector('#swagger .opblock-summary')
+  assert.ok(await warning.isVisible())
+  assert.equal(await warning.textContent(), await page.evaluate(() => tr('swaggerWarning')))
+  assert.equal(await warning.evaluate(el => getComputedStyle(el).direction), 'rtl')
+  await page.click('#system-tab')
+  await page.waitForSelector('#system-docs [data-guide="topic6"]')
+  await page.click('#api-tab')
+  const box = await warning.boundingBox()
+  assert.ok(box.x >= 0 && box.x + box.width <= 320)
+  assert.ok(box.y + box.height <= (await page.locator('.opblock-summary').first().boundingBox()).y)
+  await page.focus('#api-tab')
+  for (let i = 0; i < 30 && !await page.locator('.opblock-summary:focus-within').count(); i++) {
+    await page.keyboard.press('Tab')
+  }
+  assert.ok(await page.locator('.opblock-summary').first().evaluate(el => el.contains(document.activeElement)))
+})
+
+test('Em RTL o sinal + aparece à esquerda dos dígitos na sugestão e na seleção', async t => {
+  const { page } = await setup(t, true, {}, 'ur')
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.click('#new-message')
+  await page.fill('#target-search', 'Ana')
+  const checkPhone = async selector => {
+    const number = page.locator(selector + ' bdi')
+    assert.equal(await number.innerText(), '+351900000000')
+    assert.ok(await number.evaluate(el => {
+      const range = document.createRange()
+      const left = index => {
+        range.setStart(el.firstChild, index)
+        range.setEnd(el.firstChild, index + 1)
+        return range.getBoundingClientRect().left
+      }
+      return left(0) < left(1)
+    }))
+  }
+  await checkPhone('#target-options .target-detail')
+  await page.click('#target-options [role=option]')
+  await checkPhone('#picked-targets')
+  await checkWidth(page)
+})
+
+test('O toque na margem junto à estrela seleciona apenas o contacto em RTL', async t => {
+  const { page } = await setup(t, true, {}, 'ar')
+  await page.setViewportSize({ width: 320, height: 700 })
+  const row = page.locator('#contacts li').first()
+  const area = row.locator('.select-area')
+  const box = row.locator('.select-target')
+  const bounds = await area.boundingBox()
+  assert.ok(bounds.width >= 44 && bounds.height >= 44)
+  for (const position of [{ x: 4, y: 4 }, { x: 40, y: 40 }, { x: 22, y: 22 }]) {
+    await area.tap({ position })
+    assert.ok(await box.isChecked())
+    assert.equal(await row.locator('.favorite').getAttribute('aria-pressed'), 'false')
+    assert.ok(await page.isHidden('#composer'))
+    await box.press('Space')
+    assert.ok(!await box.isChecked())
+  }
 })

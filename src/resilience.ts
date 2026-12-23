@@ -4,6 +4,7 @@ import type { WhatsApp } from './whatsapp.ts'
 
 export class ApiError extends Error {
   submission?: 'not_submitted' | 'unknown'
+  total?: number
   constructor(public statusCode: number, message: string, public retryAfter?: number) {
     super(message)
   }
