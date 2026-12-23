@@ -73,6 +73,8 @@ let draftSession
 let generation = 0
 let groupId = null
 let sending = false
+let messageUnlockTimer
+let composerVersion = 0
 const pickedTargets = new Map()
 let pickerRevision = 0
 let targetOptions = []
@@ -500,6 +502,7 @@ function initPanel() {
   }
   $('#compose-back').onclick = () => { if (!sending) closeComposer() }
   $('#composer').onclose = () => {
+    $('#composer .send-success')?.remove()
     if (online && !sending && !templateDraft && draftSession === sessionId) void recoverAttempt()
   }
   $('#composer').oncancel = event => {
@@ -970,6 +973,7 @@ function openComposer(group, person, channel, batch, template = null) {
     return showNotice(new Error('Atualize os destinatários antes de enviar.'))
   }
   $('#session-notice').hidden = true
+  ++composerVersion
   draftSession = sessionId
   submission = null
   groupId = group?.id ?? null
@@ -1028,19 +1032,21 @@ function updateComposer() {
     : !allowed ? 'Grupo indisponível ou sem permissão de envio.' : ''
   $('#send-unavailable').textContent = reason
   $('#send-unavailable').hidden = !reason || sending || (online && !$('#send-error').hidden)
-  field.readOnly = $('#cancel').disabled = $('#composer-close').disabled = sending
+  field.readOnly = sending || (!templateDraft && !!messageUnlockTimer)
+  $('#cancel').disabled = $('#composer-close').disabled = sending
   $('#target-search').disabled = sending || $('#individual').hidden
   $('#target-clear').disabled = sending
   for (const chip of $('#picked-targets').children) chip.disabled = sending
   $('#composer-expand').hidden = !!templateDraft || location.pathname === '/compose'
   $('#composer-expand').disabled = $('#compose-back').disabled = sending
-  $('#choose-template').disabled = $('#insert-placeholder').disabled = $('#template-name').readOnly = sending
-  $('#save-template').disabled = sending || !field.value.trim()
-  $('#send').disabled = sending || (templateDraft ? !$('#template-name').value.trim() : !hasRecipient) || !!reason
+  $('#template-name').readOnly = sending
+  $('#choose-template').disabled = $('#insert-placeholder').disabled = field.readOnly
+  $('#save-template').disabled = field.readOnly || !field.value.trim()
+  $('#send').disabled = field.readOnly || (templateDraft ? !$('#template-name').value.trim() : !hasRecipient) || !!reason
     || /[\u0000\p{Cs}]/u.test(field.value) || (length > messageLimit && !hasPlaceholders(field.value))
     || !/[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(field.value)
   $('#send').textContent = templateDraft ? (sending ? 'A guardar…' : 'Guardar') : sending ? 'A enviar…' : schedule ? 'Agendar' : 'Enviar'
-  for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = sending
+  for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = field.readOnly
   renderMessagePreview()
 }
 
@@ -1243,6 +1249,52 @@ function initEditor() {
   renderEmojiList('')
 }
 
+let sendAudio
+
+// O navegador pode exigir que o áudio seja ativado durante o clique em Enviar.
+function prepareSendSound() {
+  if (!window.AudioContext) return
+  try {
+    sendAudio ??= new AudioContext()
+    if (sendAudio.state !== 'running') sendAudio.resume().catch(() => {})
+  } catch {
+    // O envio continua mesmo quando o dispositivo não permite áudio.
+  }
+}
+
+function playSendSound() {
+  if (sendAudio?.state !== 'running') return
+  const tone = sendAudio.createOscillator()
+  const volume = sendAudio.createGain()
+  const now = sendAudio.currentTime
+  tone.frequency.setValueAtTime(550, now)
+  tone.frequency.exponentialRampToValueAtTime(880, now + 0.075)
+  volume.gain.setValueAtTime(0, now)
+  volume.gain.linearRampToValueAtTime(0.12, now + 0.008)
+  volume.gain.exponentialRampToValueAtTime(0.0001, now + 0.14)
+  tone.connect(volume).connect(sendAudio.destination)
+  tone.start(now)
+  tone.stop(now + 0.14)
+}
+
+function showSendSuccess(dialog) {
+  const version = composerVersion
+  clearTimeout(messageUnlockTimer)
+  messageUnlockTimer = setTimeout(() => {
+    messageUnlockTimer = undefined
+    if (version === composerVersion) $('#message').value = ''
+    if ($('#composer').open) updateComposer()
+  }, 3000)
+  const notice = $('#send-success-template').content.firstElementChild.cloneNode(true)
+  dialog.append(notice)
+  setTimeout(() => notice.remove(), 1500)
+  try {
+    playSendSound()
+  } catch {
+    // Uma falha de reprodução não altera o resultado do envio.
+  }
+}
+
 async function sendMessage(event) {
   event.preventDefault()
   updateComposer()
@@ -1251,10 +1303,12 @@ async function sendMessage(event) {
   const options = { resolvePlaceholders: true, timeZone: browserZone() }
   const current = session
   sending = true
+  $('#composer .send-success')?.remove()
   $('#receipt').textContent = ''
   $('#send-error').hidden = true
   updateComposer()
   const scheduledAt = $('#schedule').value ? new Date($('#schedule').value).toISOString() : undefined
+  if (!scheduledAt) prepareSendSound()
   const scheduled = sendId => {
     submission = null
     $('#schedule').value = ''
@@ -1280,7 +1334,7 @@ async function sendMessage(event) {
         else {
           $('#message').value = ''
           closeComposer()
-          showReports({ batch: true, name: 'Seleção múltipla' }, result.sendId)
+          showReports({ batch: true, name: 'Seleção múltipla' }, result.sendId, { notifyOnSuccess: true })
         }
       }
       return
@@ -1295,7 +1349,7 @@ async function sendMessage(event) {
         else {
           $('#message').value = ''
           closeComposer()
-          showReports(channel, result.sendId)
+          showReports(channel, result.sendId, { notifyOnSuccess: true })
         }
       }
       return
@@ -1318,7 +1372,7 @@ async function sendMessage(event) {
     clearAttempt()
     submission = null
     $('#receipt').textContent = 'Mensagem submetida · ID ' + result.id
-    $('#message').value = ''
+    showSendSuccess($('#composer'))
   } catch (error) {
     if (current !== session) return
     if (error.status === 409 && targetChannel) void loadChannels()
@@ -1454,6 +1508,8 @@ function changeSession(id) {
   draftSession = submission = null
   selectedPhone = groupId = targetChannel = batchDraft = editing = null
   sending = false
+  clearTimeout(messageUnlockTimer)
+  messageUnlockTimer = undefined
   closeComposer()
   $('#confirmation').close('cancel')
   $('#message-form').reset()
@@ -2099,10 +2155,11 @@ async function loadHistory(offset = 0) {
   }
 }
 
-async function showReports(channel, sendId) {
+async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   const version = ++reportVersion
   clearTimeout(reportTimer)
   const dialog = $('#reports')
+  dialog.querySelector('.send-success')?.remove()
   const remove = $('#delete-report')
   remove.hidden = true
   remove.onclick = null
@@ -2154,6 +2211,7 @@ async function showReports(channel, sendId) {
       }
       const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
       progress.textContent = historyStatus(data) + ' · ' + done + ' / ' + data.total
+      if (notifyOnSuccess && data.status === 'completed') showSendSuccess(dialog)
       if (data.results.some(result => result.submittedMessage && result.submittedMessage !== data.message)) {
         list.append(element('small', 'Texto original'))
       }

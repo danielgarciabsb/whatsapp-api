@@ -5,9 +5,9 @@
     <a class="plain" href="/templates">Mensagens predefinidas</a>
     <a class="plain" href="/placeholders">Placeholders</a>
   </div>
-  <button class="primary" id="new-message" disabled>
+  <button class="primary" id="new-message" aria-label="Nova mensagem" disabled>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-5 2 1.6-5A9 9 0 1 1 21 11ZM8 11h8m-4-4v8"/></svg>
-    Nova mensagem
+    <span>Nova<span class="long-label"> mensagem</span></span>
   </button>
 </div>
 
@@ -33,10 +33,10 @@
     <div class="row">
       <h2 id="library-title"></h2>
       <button class="primary" id="library-create" disabled></button>
-    </div>
-    <div class="controls">
-      <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input id="library-search" type="search" aria-label="Pesquisar por nome ou conteúdo" placeholder="Nome ou conteúdo"></div>
-      <button class="plain" id="library-refresh" aria-label="Atualizar lista"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+      <div class="controls">
+        <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input id="library-search" type="search" aria-label="Pesquisar por nome ou conteúdo" placeholder="Nome ou conteúdo"></div>
+        <button class="plain" id="library-refresh" aria-label="Atualizar lista"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+      </div>
     </div>
     <p id="library-info" role="status"></p>
     <ul id="library-list"></ul>
@@ -148,6 +148,12 @@
     <small id="receipt" role="status"></small>
   </form>
 </dialog>
+<template id="send-success-template">
+  <div class="send-success" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><path pathLength="1" d="m5 12 4.5 4.5L19 7"/></svg>
+    Envio realizado
+  </div>
+</template>
 <div id="dashboard">
 <p id="session-notice" role="status" hidden>A sessão mudou. Os rascunhos e a seleção foram limpos. Confirme a conta antes de voltar a enviar.</p>
 <p id="recovery" role="status" hidden></p>
@@ -182,10 +188,10 @@
 <section class="card directory" id="people" role="tabpanel" aria-labelledby="people-tab">
   <div class="row">
     <h2>Contactos <span id="contact-count"></span></h2>
-  </div>
-  <div class="controls">
-    <div class="field"><svg><use href="#search"/></svg><input type="search" id="contact-filter" aria-label="Pesquisar contactos" placeholder="Nome ou número" disabled></div>
-    <button class="plain" id="contact-reload" aria-label="Atualizar contactos" title="Atualizar contactos" disabled><svg><use href="#refresh"/></svg></button>
+    <div class="controls">
+      <div class="field"><svg><use href="#search"/></svg><input type="search" id="contact-filter" aria-label="Pesquisar contactos" placeholder="Nome ou número" disabled></div>
+      <button class="plain" id="contact-reload" aria-label="Atualizar contactos" title="Atualizar contactos" disabled><svg><use href="#refresh"/></svg></button>
+    </div>
   </div>
   <label class="select-all"><input type="checkbox" id="contacts-select-all" aria-label="Selecionar todos os contactos" disabled>Selecionar todos</label>
   <p id="contact-empty" role="status">Associe o WhatsApp para consultar os contactos.</p>
@@ -219,8 +225,13 @@
   </template>
 </section>
 <section class="card directory" id="channel-list" role="tabpanel" aria-labelledby="channels-tab" hidden>
-  <div class="row"><h2>Canais</h2><button class="primary" id="new-channel" disabled>Criar canal</button></div>
-  <div class="field"><svg><use href="#search"/></svg><input type="search" id="channel-filter" placeholder="Pesquisar canais" aria-label="Pesquisar canais"></div>
+  <div class="row">
+    <h2>Canais</h2>
+    <button class="primary" id="new-channel" disabled>Criar canal</button>
+    <div class="controls">
+      <div class="field"><svg><use href="#search"/></svg><input type="search" id="channel-filter" placeholder="Pesquisar canais" aria-label="Pesquisar canais"></div>
+    </div>
+  </div>
   <label class="select-all"><input type="checkbox" id="channels-select-all" aria-label="Selecionar todos os canais" disabled>Selecionar todos</label>
   <p id="channel-info" role="status">Associe o WhatsApp para consultar os canais.</p>
   <ul id="channels"></ul>

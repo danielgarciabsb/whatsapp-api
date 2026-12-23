@@ -61,7 +61,7 @@ function showLibraryPage() {
   const title = libraryTitle()
   $('#library').hidden = !title
   $('#library-links').hidden = location.pathname === '/settings'
-  $('#new-message').hidden = !!title
+  $('#new-message').hidden = !!title || location.pathname === '/settings'
   for (const link of document.querySelectorAll('#library-links a')) {
     if (location.pathname === link.pathname) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
