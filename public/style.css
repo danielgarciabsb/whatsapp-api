@@ -340,7 +340,7 @@ dialog p { margin: var(--space-2) 0 }
 #back, #settings-back { color: var(--green) }
 #settings-back { margin-bottom: var(--space-1) }
 #clear-history:disabled span:first-child, #clear-history:enabled span:last-child { display: none }
-#account, #history-settings { flex-wrap: wrap; gap: var(--space-3) }
+#account, #language-settings, #history-settings { flex-wrap: wrap; gap: var(--space-3) }
 #account p, #history-settings p { color: var(--muted) }
 @media (max-width: 700px) {
   .welcome { grid-template-columns: 1fr; max-width: 440px }
@@ -702,14 +702,12 @@ nav { flex-wrap: wrap }
 [dir=rtl] :is(#picker-list button, .target-option, .directory) { text-align: start }
 [dir=rtl] :is(.sp-nav, #back svg) { transform: scaleX(-1) }
 [dir=rtl] :is(code, input[type=tel], #token, .placeholder) { direction: ltr; unicode-bidi: isolate }
-#exit svg, .language-control svg { display: none }
+#exit svg { display: none }
 @media (max-width: 720px) {
   #exit { padding: 0; margin: 0; width: 44px; border: 0 }
   #exit span { display: none }
-  #exit svg, .language-control svg { display: block }
-  .language-control { width: 44px; height: 44px }
-  #language { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
-  #message-locale { width: 100% }
+  #exit svg { display: block }
+  #language, #message-locale { width: 100% }
 }
 @media (max-width: 400px) {
   nav { padding-inline: 4px; gap: 0 }
@@ -719,12 +717,6 @@ nav { flex-wrap: wrap }
 @media (max-width: 335px) {
   .brand-group:has(#status:not([hidden])) .brand span { display: none }
 }
-.language-control { position: relative; display: grid; place-items: center; color: var(--action) }
-.language-control:focus-within { outline: 2px solid var(--green); border-radius: 50% }
-.composer-tools .language-control { width: 44px; height: 44px }
-.composer-tools .language-control svg { display: block }
-.composer-tools #language { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
-.language-control svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8 }
 #composer .locale-field { margin-top: var(--space-2) }
 @media (max-width: 720px) {
   nav { flex-wrap: nowrap }

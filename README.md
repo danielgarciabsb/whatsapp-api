@@ -54,7 +54,7 @@ O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de
 
 ### Idioma da aplicação e das mensagens
 
-O painel escolhe o idioma do navegador na primeira visita. Use o seletor junto ao tema para alterar a preferência neste navegador. Em ecrãs pequenos, toque no globo. A escolha fica em `localStorage` e mantém a sessão e os rascunhos. A região usada para interpretar números nacionais continua a ser a do navegador.
+O painel escolhe o idioma do navegador na primeira visita. Altere o idioma da interface em Configurações. A escolha fica em `localStorage` e mantém a sessão e os rascunhos. A região usada para interpretar números nacionais continua a ser a do navegador.
 
 O editor usa o idioma da interface para preencher datas, horas e saudações. Pode escolher outro em **Idioma de preenchimento**. Por exemplo, com inglês e uma mensagem enviada às 14h, `{greeting}, {primeironome}!` produz `Good afternoon, João!`. O texto livre, os nomes e os valores personalizados permanecem iguais. A fila guarda o idioma escolhido ao agendar.
 

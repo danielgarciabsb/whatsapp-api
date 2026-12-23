@@ -565,6 +565,6 @@
     "topic78": "Actualice la lista de contactos. La sincronización podría no ser completa. Utilice \"Nuevo mensaje\" para enviar un mensaje por número.",
     "topic79": "Grupo sin autorización",
     "topic80": "Verifique la membresía y los permisos en WhatsApp. Actualice la lista de grupos en el panel de control.",
-    "language": "Elige el idioma junto al botón de tema. El idioma de los marcadores determina las fechas y los saludos, incluso en los mensajes programados. Tu texto se conserva."
+    "language": "Elige el idioma en Configuración. El idioma de los marcadores determina las fechas y los saludos, incluso en los mensajes programados. Tu texto se conserva."
   }
 }
