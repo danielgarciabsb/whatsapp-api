@@ -1,3 +1,5 @@
+import { automatic, references, resolveMessage, visibleText, type Personalization } from './placeholders.ts'
+import type { Entry } from './library.ts'
 import { Channels, type ChannelInput, type Selection, type HistoryQuery } from './channels.ts'
 import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
@@ -56,7 +58,7 @@ function quota(req: FastifyRequest) {
   if (req.method === 'POST' && sendRoutes.has(path)) return 'ipSends'
   if (path === '/api/logout') return 'logout'
   if (path === '/api/groups') return 'groups'
-  if (['PUT', 'DELETE'].includes(req.method) || (req.method === 'POST' && path === '/api/channels')) return 'admin'
+  if (['PUT', 'DELETE'].includes(req.method) || (req.method === 'POST' && ['/api/channels', '/api/templates', '/api/placeholders'].includes(path))) return 'admin'
   return 'queries'
 }
 
@@ -65,16 +67,18 @@ const destination = {
   pattern: '^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$',
   examples: ['351912345678']
 }
-const message = { type: 'string', maxLength: 4096,
-  description: 'Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.',
-  pattern: String.raw`^(?![\s\S]*[\u0000\p{Cs}])[\s\S]*[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]`, examples: ['Olá!'] }
+const message = { type: 'string', pattern: visibleText, examples: ['Olá!'],
+  description: 'Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.' }
+const options = {
+  resolvePlaceholders: { ...boolean, description: 'Preencher {nome} e outros placeholders. Por omissão, o texto é literal.' },
+  timeZone: { ...string, description: 'Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon.' }
+}
 const scheduledAt = { type: 'string', description: 'Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato.' }
 const parseScheduledAt = (value: unknown): number | undefined => {
   if (value === undefined || value === null || value === '') return undefined
   if (typeof value !== 'string') throw new ApiError(400, 'Data de agendamento inválida.')
   const ms = Date.parse(value)
   if (!Number.isFinite(ms)) throw new ApiError(400, 'Data de agendamento inválida.')
-  if (ms <= Date.now()) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
   return ms
 }
 
@@ -175,6 +179,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     ['/style.css', css, asset('style.css')],
     ['/theme.js', js, asset('theme.js')],
     ['/app.js', js, asset('app.js')],
+    ['/library.js', js, asset('library.js')],
     ['/datepicker.js', js, asset('datepicker.js')],
     ['/emojis.js', js, asset('emojis.js')],
     ['/phone-lib.js', js, phoneLib],
@@ -185,7 +190,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   for (const [url, type, content] of assets) {
     app.get(url, { schema: hidden }, async (_, reply) => reply.type(type).send(content))
   }
-  for (const url of ['/', '/settings', '/compose']) {
+  for (const url of ['/', '/settings', '/compose', '/templates', '/placeholders']) {
     app.get(url, { schema: hidden }, async (_, reply) => reply.type(html).send(login))
   }
 
@@ -260,8 +265,71 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const channel = { id: string, name: string, total, version: string, revision, createdAt: string, updatedAt: string }
     const detail = responses(object({ ...channel, recipients }))
     const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total, scheduledAt: nullable }
-    type Direct = { Body: { to: string, message: string } }
-    const direct = { headers: sendHeaders, body: object({ to: destination, message }) }
+    const { library } = queue
+    const submittedMessage = { ...nullable, description: 'Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos.' }
+    const automaticItem = object({ name: string, description: string, example: string })
+    const editRevision = { ...string, description: 'Revisão atual obrigatória para alterar ou excluir.' }
+    for (const kind of ['templates', 'placeholders'] as const) {
+      const templates = kind === 'templates'
+      const tags = [templates ? 'Mensagens predefinidas' : 'Placeholders']
+      const label = templates ? 'mensagem predefinida' : 'placeholder'
+      const path = '/api/' + kind
+      const itemPath = path + '/:id'
+      const fields = templates ? { name: { ...string, pattern: visibleText }, message }
+        : { name: { ...string, pattern: '^[a-z][a-z0-9_]*$' }, value: { ...string, pattern: visibleText, maxLength: 4096 } }
+      const record = object({ ...fields, id: string, revision: editRevision, createdAt: string, updatedAt: string })
+      const list = { type: 'array', items: record }
+      type Edit = { Params: { id: string }, Body: Entry }
+      protectedApp.get<{ Querystring: { q?: string } }>(path, { schema: {
+        tags, summary: 'Pesquisar ' + tags[0].toLowerCase(), querystring: optional({ q: string }, ['q']),
+        response: responses(templates ? list : object({ automatic: { type: 'array', items: automaticItem }, custom: list }))
+      } }, async req => {
+        const items = library.list(kind, req.query.q)
+        return templates ? items : { automatic, custom: items }
+      })
+      protectedApp.post<{ Body: Entry }>(path, { schema: {
+        tags, summary: 'Criar ' + label, body: object(fields), response: { ...responses(record, 201), 409: conflict }
+      } }, async (req, reply) => reply.code(201).send(await write(() => library.save(kind, req.body))))
+      protectedApp.get<Route>(itemPath, { schema: {
+        tags, summary: 'Consultar ' + label, params, response: responses(record)
+      } }, async req => library.get(kind, req.params.id))
+      protectedApp.put<Edit>(itemPath, { schema: {
+        tags, summary: 'Editar ' + label, params, body: object({ ...fields, revision: editRevision }),
+        response: { ...responses(record), 409: conflict }
+      } }, async req => write(() => library.save(kind, req.body, req.params.id)))
+      protectedApp.delete<Route & { Querystring: { revision: string } }>(itemPath, { schema: {
+        tags, summary: 'Excluir ' + label, params, querystring: object({ revision: editRevision }),
+        response: { ...responses(object({ deleted: boolean })), 409: conflict }
+      } }, async req => write(() => library.remove(kind, req.params.id, req.query.revision)))
+    }
+
+    protectedApp.post<{ Body: { message: string, to?: string, timeZone?: string } }>('/api/messages/preview', {
+      schema: { summary: 'Pré-visualizar sem enviar. Omita o destino para usar dados de exemplo.',
+        body: optional({ message, to: destination, timeZone: options.timeZone }, ['to', 'timeZone']),
+        response: responses(object({ message: string, length: count })) }
+    }, async req => {
+      const { message, to, timeZone } = req.body
+      const account = wa.account()
+      const data = library.snapshot(message, timeZone, to ? [to] : [])
+      let name: string | undefined
+      const names = references(message)
+      if (to && (names.has('nome') || names.has('primeironome'))) {
+        if (to.endsWith('@g.us')) {
+          const groups = await queue.gateway.shared(account, 'groups', () => wa.groups())
+          name = groups.find(group => group.id === to)?.name
+          if (!name) throw new ApiError(404, 'Grupo indisponível.')
+        } else {
+          const contacts = await queue.gateway.shared(account, 'contacts', () => wa.contacts())
+          name = contacts.find(person => person.phone === to)?.name
+        }
+      }
+      if (account.signal.aborted || account.sessionId !== wa.account().sessionId) throw new ApiError(409, 'A sessão mudou.')
+      const text = resolveMessage(message, data, to ?? '351912345678', to ? name : 'João Silva')
+      return { message: text, length: Array.from(text).length }
+    })
+
+    type Direct = { Body: Personalization & { to: string, message: string } }
+    const direct = { headers: sendHeaders, body: optional({ to: destination, message, ...options }, Object.keys(options)) }
     protectedApp.get('/api/messages/receipt', {
       schema: { summary: 'Recuperar o recibo da conta sem voltar a enviar',
         headers: { ...sendHeaders, required: ['Idempotency-Key'] },
@@ -276,10 +344,10 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         } }, summary: 'Submeter texto e aguardar o ID do WhatsApp',
         description: 'Prazo total de 20 segundos por omissão. Um resultado incerto exige verificação manual.', response: accepted(object({ id: string })) }
     }, async (req, reply) => {
-      const { to, message } = req.body
+      const { to, message, resolvePlaceholders, timeZone } = req.body
       const result = await write(() => queue.admit({
         replayOnly: req.headers['idempotency-replay-only'] === '1',
-        key: keyOf(req), content: ['sync', to, message], direct: true, message,
+        key: keyOf(req), content: ['sync', to, message], direct: true, message, resolvePlaceholders, timeZone,
         deadline: Date.now() + config.syncTimeout - Math.floor(reply.elapsedTime), expand: () => ({ recipients: [to] })
       }))
       return reply.code(202).send({ id: result.id })
@@ -288,16 +356,16 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { ...direct, body: { ...direct.body, properties: { ...direct.body.properties, scheduledAt } },
         summary: 'Agendar texto para pessoa ou grupo', response: accepted(optional(receipt, ['scheduledAt'])) }
     }, async (req, reply) => {
-      const { to, message } = req.body
+      const { to, message, resolvePlaceholders, timeZone } = req.body
       const scheduledAtMs = parseScheduledAt(req.body.scheduledAt)
       return reply.code(202).send(await write(() => queue.admit({
-        key: keyOf(req), content: ['async', to, message, scheduledAtMs], direct: true, message, scheduledAt: scheduledAtMs,
+        key: keyOf(req), content: ['async', to, message, scheduledAtMs], direct: true, message, resolvePlaceholders, timeZone, scheduledAt: scheduledAtMs,
         expand: () => ({ recipients: [to] })
       })))
     })
     protectedApp.get<{ Params: { sendId: string } }>('/api/messages/async/:sendId', {
       schema: { summary: 'Consultar um envio direto', params: object({ sendId: string }),
-        response: responses(object({ sendId: string, recipient: string, messageId: nullable, error: nullable,
+        response: responses(object({ sendId: string, recipient: string, messageId: nullable, error: nullable, message: string, submittedMessage,
           scheduledAt: nullable, createdAt: string, finishedAt: nullable,
           status: { ...string, enum: ['pending','running','sent','failed','interrupted'] } })) }
     }, async req => channels.directHistory(req.params.sendId))
@@ -308,7 +376,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     }
     const results = { type: 'array', items: object({
       recipient: string, name: nullable, status: { type: 'string', enum: ['pending', 'sent', 'failed', 'interrupted'] },
-      messageId: nullable, error: nullable
+      messageId: nullable, error: nullable, submittedMessage
     }) }
     const selection = {
       recipients: { type: 'array', items: destination },
@@ -319,9 +387,9 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { summary: 'Rever destinos únicos de uma seleção múltipla', body: object(selection),
         response: responses(object({ recipients, version: string })) }
     }, async req => channels.preview(req.body))
-    protectedApp.post<{ Body: Selection & { message: string, version: string, scheduledAt?: string } }>(batch, {
+    protectedApp.post<{ Body: Selection & Personalization & { message: string, version: string, scheduledAt?: string } }>(batch, {
       schema: { headers: sendHeaders, summary: 'Enviar à seleção revista',
-        body: { ...object({ ...selection, version: string, message }), properties: { ...selection, version: string, message, scheduledAt } },
+        body: { ...object({ ...selection, version: string, message }), properties: { ...selection, version: string, message, scheduledAt, ...options } },
         response: accepted(optional(receipt, ['scheduledAt'])) }
     }, async (req, reply) => reply.code(202).send(await write(() => channels.submitBatch(req.body, req.body.message, req.body.version, keyOf(req), parseScheduledAt(req.body.scheduledAt)))))
     protectedApp.get<{ Params: { sendId: string } }>(batch + '/:sendId', {
@@ -331,8 +399,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const mode = { type: 'string', enum: ['person', 'group', 'channel', 'batch'] }
     const historyStatus = { type: 'string', enum: [...report.status.enum, 'sent', 'failed', 'scheduled'] }
     const historyItem = object({
-      ...report, status: historyStatus, mode, target: string, name: nullable, messageId: nullable, error: nullable,
-      destinations: { type: 'array', items: object({ recipient: string, name: nullable, status: historyStatus, messageId: nullable }) },
+      ...report, submittedMessage, status: historyStatus, mode, target: string, name: nullable, messageId: nullable, error: nullable,
+      destinations: { type: 'array', items: object({ recipient: string, name: nullable, status: historyStatus, messageId: nullable, submittedMessage, error: nullable }) },
       sources: { type: 'array', items: object({ id: string, name: nullable }) }
     })
     protectedApp.get<{ Querystring: HistoryQuery }>('/api/history', {
@@ -367,11 +435,11 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { tags, summary: 'Excluir canal e histórico', params,
         querystring: { type: 'object', properties: { revision } }, response: { ...responses(object({ deleted: boolean })), 409: conflict } }
     }, async req => write(() => channels.remove(req.params.id, req.query.revision)))
-    protectedApp.post<Route & { Body: { message: string, version?: string, scheduledAt?: string } }>(item + '/send', {
+    protectedApp.post<Route & { Body: Personalization & { message: string, version?: string, scheduledAt?: string } }>(item + '/send', {
       schema: { tags, headers: sendHeaders, summary: 'Enviar de forma assíncrona ao canal', params,
-        body: { ...object({ message }), properties: { message, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' }, scheduledAt } },
+        body: { ...object({ message }), properties: { message, ...options, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' }, scheduledAt } },
         response: accepted(optional(receipt, ['scheduledAt'])) }
-    }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body.message, keyOf(req), req.body.version, parseScheduledAt(req.body.scheduledAt)))))
+    }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body.message, keyOf(req), req.body.version, parseScheduledAt(req.body.scheduledAt), req.body))))
     protectedApp.get<Route>(item + '/sends', {
       schema: { tags, summary: 'Listar envios do canal', params, response: responses({ type: 'array', items: object(report) }) }
     }, async req => channels.history(req.params.id))

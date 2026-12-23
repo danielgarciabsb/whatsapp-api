@@ -743,3 +743,34 @@ test('consulta partilhada expirada mantém a vaga até o serviço responder', as
   assert.equal((await request('/api/groups')).statusCode, 200)
   assert.equal(calls, 2)
 })
+
+test('personalização • admissões concorrentes mantêm uma única cópia por destino após edição do valor', async t => {
+  const { wa, post, request, queue } = await setup(t, { ipSends: 100, accountSends: 100 })
+  const custom = (await post('/api/placeholders', { name: 'empresa', value: 'Inicial' })).json()
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  const submitted = []
+  wa.prepare = async to => {
+    await gate.promise
+    return async text => {
+      submitted.push(text)
+      return { id: 'm-' + to }
+    }
+  }
+  const recipients = Array.from({ length: 100 }, (_, i) => String(+phone + i))
+  const selection = { recipients, channelIds: [] }
+  const { version } = (await post('/api/messages/batch/preview', selection)).json()
+  const body = { ...selection, version, message: '{empresa} {numero}', resolvePlaceholders: true }
+  const responses = await many(50, () => post('/api/messages/batch', body, 'same-batch'))
+  const receipt = responses[0].json()
+  assert.equal(receipt.total, 100)
+  assert.ok(responses.every(r => r.statusCode === 202 && r.json().sendId === receipt.sendId))
+  assert.equal((await request('/api/placeholders/' + custom.id, 'PUT', {
+    name: custom.name, value: 'Alterada', revision: custom.revision
+  })).statusCode, 200)
+  gate.resolve()
+  await until(async () => (await queue()).state === 'idle')
+  assert.deepEqual(submitted, recipients.map(to => 'Inicial ' + to))
+  const report = (await request('/api/messages/batch/' + receipt.sendId)).json()
+  assert.deepEqual(report.results.map(result => result.submittedMessage), submitted)
+})

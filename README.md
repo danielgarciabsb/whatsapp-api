@@ -44,13 +44,23 @@ A lista mostra os contactos sincronizados pelo WhatsApp com nome e número dispo
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
-Escreva até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
+O texto preenchido admite até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
 Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em `sessionStorage` apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.
 
 Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
 
 O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi submetida, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
+
+### Mensagens predefinidas e placeholders
+
+1. Em **Placeholders** (`/placeholders`), crie `empresa` com o valor `Minha Empresa`. Consulte os campos automáticos e copie os que quiser utilizar.
+2. Em **Mensagens predefinidas** (`/templates`), escolha **Criar mensagem** e guarde, por exemplo, `{saudacao}, {primeironome}! Hoje é {data}. — {empresa}`.
+3. Escolha **Usar mensagem** ou **Escolher mensagem predefinida** no editor. Pode alterar a cópia e conferir o resultado para cada destinatário. **Guardar como predefinida** cria um modelo a partir de um rascunho.
+
+O painel preenche também mensagens livres, com o fuso horário do navegador. Use `{{nome}}` para enviar `{nome}` literalmente. Para grupos, use o nome do grupo e retire os placeholders de telefone. A biblioteca pertence à conta e permanece após desconectar. A fila guarda os valores personalizados ao aceitar cada envio. A hora e a data são calculadas no momento da submissão de cada mensagem.
+
+Na API, o preenchimento é opcional. Envie `"resolvePlaceholders": true` e, se necessário, `"timeZone": "Europe/Lisbon"`. Consulte os [campos disponíveis e exemplos de pré-visualização](docs/api-rest.md#mensagens-predefinidas-e-placeholders).
 
 ### Enviar a vários destinos
 
@@ -62,7 +72,7 @@ O envio fica em **Histórico → Seleção múltipla** com um resultado por dest
 
 ### Histórico de envios
 
-Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Em canais, **Resultados** abre o detalhe por destinatário.
+Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
 
 **Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
 
@@ -82,6 +92,11 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/qrcode` | `qrcode` em data URL PNG ou `null` |
 | GET | `/api/contacts` | Lista de contactos com `name` e `phone` (indicativo e número sem `+`) |
 | GET | `/api/groups` | Lista com `id`, `name` e `canSend` |
+| GET, POST | `/api/templates` | Pesquisar ou criar mensagens predefinidas |
+| GET, PUT, DELETE | `/api/templates/{id}` | Consultar, editar ou excluir uma mensagem predefinida |
+| GET, POST | `/api/placeholders` | Consultar o catálogo ou criar um placeholder personalizado |
+| GET, PUT, DELETE | `/api/placeholders/{id}` | Consultar, editar ou excluir um placeholder personalizado |
+| POST | `/api/messages/preview` | Texto preenchido e comprimento, sem envio |
 | GET | `/api/messages/receipt` | Consulta o resultado pela `Idempotency-Key` sem enviar |
 | POST | `/api/messages/send` | HTTP 202 com `{"id":"…"}` |
 | POST | `/api/messages/async` | Recibo com `sendId`, `status` e `total` |
@@ -126,7 +141,7 @@ whatsapp_api "$base/api/messages/send" \
   -d '{"to":"120363012345678901@g.us","message":"Bom dia, pessoal!"}'
 ```
 
-O campo `message` aceita até 4096 caracteres e deve conter texto visível. O identificador devolvido confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar. Se houver erro ou timeout, verifique a conversa antes de repetir para evitar duplicados.
+O campo `message` aceita até 4096 pontos de código Unicode após preenchimento e deve conter texto visível. O identificador devolvido confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar. Se houver erro ou timeout, verifique a conversa antes de repetir para evitar duplicados.
 
 Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X POST "$base/api/logout"`.
 

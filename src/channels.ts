@@ -1,4 +1,5 @@
 import { instanceLock, transaction } from './storage.ts'
+import type { Personalization } from './placeholders.ts'
 import { SendQueue } from './queue.ts'
 import type { Settings } from './config.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -148,7 +149,7 @@ export class Channels {
   }
 
   directHistory(id: string) {
-    const row = this.db.prepare(`SELECT id AS sendId,recipient,status,message_id AS messageId,error,
+    const row = this.db.prepare(`SELECT id AS sendId,recipient,status,message_id AS messageId,error,message,submitted_message AS submittedMessage,
       scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt FROM direct_sends WHERE owner=? AND id=?`)
       .get(this.wa.account().owner, id)
     if (!row) throw new ApiError(404, 'Envio inexistente.')
@@ -163,30 +164,30 @@ export class Channels {
     const rows = this.db.prepare(`
       SELECT * FROM (
         SELECT id AS sendId, CASE WHEN recipient LIKE '%@g.us' THEN 'group' ELSE 'person' END AS mode,
-          recipient AS target, name, message, status, 1 AS total, created_at AS createdAt,
+          recipient AS target, name, message, submitted_message AS submittedMessage, status, 1 AS total, created_at AS createdAt,
           scheduled_at AS scheduledAt, finished_at AS finishedAt, message_id AS messageId, error FROM direct_sends WHERE owner=?
         UNION ALL
-        SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, s.status, s.total, s.created_at,
+        SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, NULL, s.status, s.total, s.created_at,
           s.scheduled_at, s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=?
       ) h
       WHERE (? IS NULL OR mode=?) AND (? IS NULL OR status=?)
         AND (NOT ? OR (status='pending' AND scheduledAt IS NOT NULL))
-        AND (? IS NULL OR instr(normalize(coalesce(name,'') || ' ' || target || ' ' || coalesce(message,'')), ?)
+        AND (? IS NULL OR instr(normalize(coalesce(name,'') || ' ' || target || ' ' || coalesce(message,'') || ' ' || coalesce(submittedMessage,'')), ?)
           OR (mode IN ('channel','batch') AND EXISTS (SELECT 1 FROM channel_send_results r
-            WHERE r.send_id=h.sendId AND instr(normalize(coalesce(r.name,'') || ' ' || r.recipient), ?)))
+            WHERE r.send_id=h.sendId AND instr(normalize(coalesce(r.name,'') || ' ' || r.recipient || ' ' || coalesce(r.submitted_message,'')), ?)))
           OR (mode='batch' AND EXISTS (SELECT 1 FROM send_sources src
             WHERE src.id=h.sendId AND instr(normalize(coalesce(src.name,src.channel)), ?))))
       ORDER BY createdAt DESC, sendId DESC LIMIT 31 OFFSET ?
     `).all(owner, owner, mode ?? null, mode ?? null, statusValue, statusValue, +scheduledOnly,
       q || null, term, term, term, Number(offset ?? 0))
-    const destinations = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId FROM channel_send_results
+    const destinations = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,submitted_message AS submittedMessage,error FROM channel_send_results
       WHERE send_id=? ORDER BY rowid`)
     const sources = this.db.prepare('SELECT channel AS id,name FROM send_sources WHERE id=? ORDER BY rowid')
     const items = rows.slice(0, 30).map(row => ({
       ...row,
       destinations: row.mode === 'channel' || row.mode === 'batch'
         ? destinations.all(row.sendId)
-        : [{ recipient: row.target, name: row.name, status: row.status, messageId: row.messageId }],
+        : [{ recipient: row.target, name: row.name, status: row.status, messageId: row.messageId, submittedMessage: row.submittedMessage, error: row.error }],
       sources: row.mode === 'batch' ? sources.all(row.sendId) : []
     }))
     return { items, hasMore: rows.length > 30 }
@@ -228,7 +229,7 @@ export class Channels {
     if (!sendId) return this.db.prepare(query + ' ORDER BY rowid DESC').all(id)
     const send = this.db.prepare(query + ' AND id=?').get(id, sendId)
     if (!send) throw new ApiError(404, 'Envio inexistente.')
-    const results = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,error
+    const results = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,error,submitted_message AS submittedMessage
       FROM channel_send_results WHERE send_id=? ORDER BY rowid`).all(sendId)
     return { ...send, results }
   }
@@ -248,9 +249,10 @@ export class Channels {
     return { recipients: list, version }
   }
 
-  submitBatch(selection: Selection, message: string, version: string, key?: string, scheduledAt?: number) {
+  submitBatch(selection: Selection & Personalization, message: string, version: string, key?: string, scheduledAt?: number) {
     const { recipients, channelIds } = selection
     return this.queue.admit({
+      resolvePlaceholders: selection.resolvePlaceholders, timeZone: selection.timeZone,
       key, content: ['batch', recipients, channelIds, version, message, scheduledAt], message, scheduledAt,
       expand: () => {
         const preview = this.preview(selection)
@@ -260,8 +262,9 @@ export class Channels {
     })
   }
 
-  submit(id: string, message: string, key?: string, version?: string, scheduledAt?: number) {
+  submit(id: string, message: string, key?: string, version?: string, scheduledAt?: number, options?: Personalization) {
     return this.queue.admit({
+      resolvePlaceholders: options?.resolvePlaceholders, timeZone: options?.timeZone,
       key, content: version === undefined ? ['channel', id, message, scheduledAt] : ['channel', id, message, version, scheduledAt],
       message, scheduledAt,
       expand: () => {

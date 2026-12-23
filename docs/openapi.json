@@ -449,6 +449,1124 @@
         }
       }
     },
+    "/api/templates": {
+      "get": {
+        "summary": "Pesquisar mensagens predefinidas",
+        "tags": [
+          "Mensagens predefinidas"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "q",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "message",
+                      "id",
+                      "revision",
+                      "createdAt",
+                      "updatedAt"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]"
+                      },
+                      "message": {
+                        "type": "string",
+                        "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                        "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
+                        "example": "Olá!"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "description": "Revisão atual obrigatória para alterar ou excluir."
+                      },
+                      "createdAt": {
+                        "type": "string"
+                      },
+                      "updatedAt": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Criar mensagem predefinida",
+        "tags": [
+          "Mensagens predefinidas"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "message"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]"
+                  },
+                  "message": {
+                    "type": "string",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
+                    "example": "Olá!"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "message",
+                    "id",
+                    "revision",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]"
+                    },
+                    "message": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                      "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
+                      "example": "Olá!"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Revisão atual obrigatória para alterar ou excluir."
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/{id}": {
+      "get": {
+        "summary": "Consultar mensagem predefinida",
+        "tags": [
+          "Mensagens predefinidas"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "message",
+                    "id",
+                    "revision",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]"
+                    },
+                    "message": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                      "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
+                      "example": "Olá!"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Revisão atual obrigatória para alterar ou excluir."
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Editar mensagem predefinida",
+        "tags": [
+          "Mensagens predefinidas"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "message",
+                  "revision"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]"
+                  },
+                  "message": {
+                    "type": "string",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
+                    "example": "Olá!"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "description": "Revisão atual obrigatória para alterar ou excluir."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "message",
+                    "id",
+                    "revision",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]"
+                    },
+                    "message": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                      "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
+                      "example": "Olá!"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Revisão atual obrigatória para alterar ou excluir."
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Excluir mensagem predefinida",
+        "tags": [
+          "Mensagens predefinidas"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "description": "Revisão atual obrigatória para alterar ou excluir."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "deleted"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/placeholders": {
+      "get": {
+        "summary": "Pesquisar placeholders",
+        "tags": [
+          "Placeholders"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "q",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "automatic",
+                    "custom"
+                  ],
+                  "properties": {
+                    "automatic": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "name",
+                          "description",
+                          "example"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "example": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "custom": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "name",
+                          "value",
+                          "id",
+                          "revision",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]*$"
+                          },
+                          "value": {
+                            "type": "string",
+                            "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                            "maxLength": 4096
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "revision": {
+                            "type": "string",
+                            "description": "Revisão atual obrigatória para alterar ou excluir."
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Criar placeholder",
+        "tags": [
+          "Placeholders"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "value"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  },
+                  "value": {
+                    "type": "string",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "maxLength": 4096
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "value",
+                    "id",
+                    "revision",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                      "maxLength": 4096
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Revisão atual obrigatória para alterar ou excluir."
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/placeholders/{id}": {
+      "get": {
+        "summary": "Consultar placeholder",
+        "tags": [
+          "Placeholders"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "value",
+                    "id",
+                    "revision",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                      "maxLength": 4096
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Revisão atual obrigatória para alterar ou excluir."
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Editar placeholder",
+        "tags": [
+          "Placeholders"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "value",
+                  "revision"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  },
+                  "value": {
+                    "type": "string",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "maxLength": 4096
+                  },
+                  "revision": {
+                    "type": "string",
+                    "description": "Revisão atual obrigatória para alterar ou excluir."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "value",
+                    "id",
+                    "revision",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                      "maxLength": 4096
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Revisão atual obrigatória para alterar ou excluir."
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Excluir placeholder",
+        "tags": [
+          "Placeholders"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "description": "Revisão atual obrigatória para alterar ou excluir."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "deleted"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/messages/preview": {
+      "post": {
+        "summary": "Pré-visualizar sem enviar. Omita o destino para usar dados de exemplo.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "message"
+                ],
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
+                    "example": "Olá!"
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "Número internacional sem + ou identificador do grupo",
+                    "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                    "example": "351912345678"
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message",
+                    "length"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "length": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/messages/receipt": {
       "get": {
         "summary": "Recuperar o recibo da conta sem voltar a enviar",
@@ -579,10 +1697,17 @@
                   },
                   "message": {
                     "type": "string",
-                    "maxLength": 4096,
-                    "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
                     "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
                     "example": "Olá!"
+                  },
+                  "resolvePlaceholders": {
+                    "type": "boolean",
+                    "description": "Preencher {nome} e outros placeholders. Por omissão, o texto é literal."
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
                   }
                 }
               }
@@ -851,10 +1976,17 @@
                   },
                   "message": {
                     "type": "string",
-                    "maxLength": 4096,
-                    "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
                     "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
                     "example": "Olá!"
+                  },
+                  "resolvePlaceholders": {
+                    "type": "boolean",
+                    "description": "Preencher {nome} e outros placeholders. Por omissão, o texto é literal."
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
                   },
                   "scheduledAt": {
                     "type": "string",
@@ -1133,6 +2265,8 @@
                     "recipient",
                     "messageId",
                     "error",
+                    "message",
+                    "submittedMessage",
                     "scheduledAt",
                     "createdAt",
                     "finishedAt",
@@ -1152,6 +2286,14 @@
                     "error": {
                       "type": "string",
                       "nullable": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "submittedMessage": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos."
                     },
                     "scheduledAt": {
                       "type": "string",
@@ -1329,14 +2471,21 @@
                   },
                   "message": {
                     "type": "string",
-                    "maxLength": 4096,
-                    "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
                     "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
                     "example": "Olá!"
                   },
                   "scheduledAt": {
                     "type": "string",
                     "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                  },
+                  "resolvePlaceholders": {
+                    "type": "boolean",
+                    "description": "Preencher {nome} e outros placeholders. Por omissão, o texto é literal."
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
                   }
                 }
               }
@@ -1663,7 +2812,8 @@
                           "name",
                           "status",
                           "messageId",
-                          "error"
+                          "error",
+                          "submittedMessage"
                         ],
                         "properties": {
                           "recipient": {
@@ -1689,6 +2839,11 @@
                           "error": {
                             "type": "string",
                             "nullable": true
+                          },
+                          "submittedMessage": {
+                            "type": "string",
+                            "nullable": true,
+                            "description": "Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos."
                           }
                         }
                       }
@@ -1805,6 +2960,7 @@
                           "message",
                           "createdAt",
                           "finishedAt",
+                          "submittedMessage",
                           "mode",
                           "target",
                           "messageId",
@@ -1852,6 +3008,11 @@
                             "type": "string",
                             "nullable": true
                           },
+                          "submittedMessage": {
+                            "type": "string",
+                            "nullable": true,
+                            "description": "Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos."
+                          },
                           "mode": {
                             "type": "string",
                             "enum": [
@@ -1881,7 +3042,9 @@
                                 "recipient",
                                 "name",
                                 "status",
-                                "messageId"
+                                "messageId",
+                                "submittedMessage",
+                                "error"
                               ],
                               "properties": {
                                 "recipient": {
@@ -1905,6 +3068,15 @@
                                   ]
                                 },
                                 "messageId": {
+                                  "type": "string",
+                                  "nullable": true
+                                },
+                                "submittedMessage": {
+                                  "type": "string",
+                                  "nullable": true,
+                                  "description": "Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos."
+                                },
+                                "error": {
                                   "type": "string",
                                   "nullable": true
                                 }
@@ -2583,10 +3755,17 @@
                 "properties": {
                   "message": {
                     "type": "string",
-                    "maxLength": 4096,
-                    "description": "Texto Unicode válido com conteúdo visível, sem NUL. Máximo de 4096 pontos de código.",
                     "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
                     "example": "Olá!"
+                  },
+                  "resolvePlaceholders": {
+                    "type": "boolean",
+                    "description": "Preencher {nome} e outros placeholders. Por omissão, o texto é literal."
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
                   },
                   "version": {
                     "type": "string",
@@ -3040,7 +4219,8 @@
                           "name",
                           "status",
                           "messageId",
-                          "error"
+                          "error",
+                          "submittedMessage"
                         ],
                         "properties": {
                           "recipient": {
@@ -3066,6 +4246,11 @@
                           "error": {
                             "type": "string",
                             "nullable": true
+                          },
+                          "submittedMessage": {
+                            "type": "string",
+                            "nullable": true,
+                            "description": "Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos."
                           }
                         }
                       }

@@ -41,13 +41,23 @@ A lista mostra os contactos sincronizados pelo WhatsApp com nome e número dispo
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
-Escreva até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
+O texto preenchido pode ter até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
 Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em `sessionStorage` apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.
 
 Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
 
 O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi submetida, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
+
+### Mensagens predefinidas e placeholders
+
+Na página **Placeholders** (`/placeholders`), consulte ou copie os campos automáticos. Crie os seus valores comuns à conta, como `empresa` ou `assinatura`. Pode escrever várias linhas, links e formatação WhatsApp. A lista identifica os modelos que impedem excluir ou renomear um campo.
+
+Em **Mensagens predefinidas** (`/templates`), crie, pesquise, duplique, edite e exclua modelos. Experimente `Olá, {primeironome}! — {empresa}` e confirme a pré-visualização com dados de exemplo. **Usar mensagem** abre uma cópia no formulário de envio. O editor em janela ou página inteira permite inserir campos, escolher uma mensagem ou guardar o texto atual como modelo. Confirme a substituição de um rascunho antes de continuar.
+
+Em canais e seleções, escolha um dos destinos na pré-visualização. Os [placeholders de telefone](api-rest.md#pré-visualizar-e-enviar) são incompatíveis com grupos. Use chavetas duplas como `{{nome}}` para preservar as chavetas simples na mensagem.
+
+Ao agendar, o servidor guarda o fuso do navegador, o texto original e os valores personalizados usados. A pré-visualização usa a hora atual. A data, a hora e a saudação finais correspondem à submissão de cada destinatário. Em **Histórico**, consulte o texto original e a mensagem submetida. Em lotes, abra **Resultados** para conferir falhas individuais.
 
 ### Canais e relatórios
 
@@ -72,7 +82,7 @@ O envio fica em **Histórico → Seleção múltipla** com um resultado por dest
 
 ### Histórico de envios
 
-Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Em canais, **Resultados** abre o detalhe por destinatário.
+Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
 
 **Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
 
@@ -102,6 +112,8 @@ flowchart TD
 | [WhatsApp](../src/whatsapp.ts) | Gere associação, QR, reconexão, contactos, grupos e validação de cada envio. |
 | [Contactos](../src/contacts.ts) | Associa identificadores a números e mantém a cópia local de contactos por conta. |
 | [Canais](../src/channels.ts) | Gere listas, seleções e histórico da conta. |
+| [Biblioteca](../src/library.ts) | Guarda modelos e valores personalizados por conta e verifica revisões e dependências. |
+| [Placeholders](../src/placeholders.ts) | Identifica campos, valida o texto e preenche mensagens na pré-visualização e no envio. |
 | [Fila](../src/queue.ts) | Admite cada envio numa transação, guarda as tentativas e retoma os destinos elegíveis. |
 | [Resiliência](../src/resilience.ts) | Consolida consultas, limita a duração e suspende chamadas após falhas. |
 | [Interface](../public/app.js) | Controla acesso, navegação, pesquisa, modais e atualização de estado e progresso. |
@@ -119,7 +131,7 @@ O envio direto devolve o identificador de submissão. Para um canal, o servidor 
 | Ficheiro | Conteúdo | Ao desconectar |
 | --- | --- | --- |
 | `data/session.sqlite` | Credenciais, chaves, identificador da associação em `panel_session` e contactos em `panel_contacts` | A sessão anterior e os contactos são removidos. O serviço prepara uma nova sessão. |
-| `data/channels.sqlite` | Envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results`, fila em `tasks`, origens em `send_sources`, quotas em `admissions` e idempotência em `receipts` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
+| `data/channels.sqlite` | Modelos em `message_templates`, valores em `custom_placeholders`, envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results`, fila em `tasks`, origens em `send_sources`, quotas em `admissions` e idempotência em `receipts` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
 
 Antes de recuperar a fila ou iniciar o WhatsApp, o processo abre uma transação exclusiva em `data/channels.sqlite.instance.sqlite`. A segunda instância recusa o arranque. O SQLite liberta o bloqueio quando o processo termina, incluindo após uma falha abrupta. Nunca apague o ficheiro enquanto o serviço estiver ativo.
 
@@ -127,7 +139,7 @@ O serviço cria e atualiza as tabelas no arranque. A fila guarda o identificador
 
 Na sincronização de contactos, o serviço remove os sufixos de dispositivo, como `:0`, dos identificadores de telefone e dos identificadores locais (LID). Uma alteração comunicada pelo Baileys substitui a associação anterior e reúne duplicados. As respostas tardias da pesquisa de números só preenchem associações ainda em falta. Ao listar contactos, procura novamente os números em falta e guarda os que o Baileys conseguir resolver.
 
-Os canais são associados ao identificador normalizado da conta. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
+Os canais, modelos e placeholders são associados ao identificador normalizado da conta. A migração SQLite é automática e mantém os dados anteriores. O texto submetido por destinatário só fica disponível para novos envios. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
 
 - Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual. As fases `queued` e `checking` antecedem a chamada de envio. O serviço grava `submitting` antes de a iniciar. No arranque, interrompe submissões incertas, envios síncronos incompletos, trabalhos expirados e históricos antigos sem fase registada.
 - **Para fazer uma cópia**, pare a instância e copie o diretório de dados completo do ambiente em uso, incluindo os ficheiros auxiliares SQLite existentes. Proteja a cópia como protegeria as credenciais e as mensagens.
