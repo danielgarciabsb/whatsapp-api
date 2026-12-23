@@ -8,7 +8,7 @@ Aplicação local para associar **uma conta** por QR Code e enviar texto para n�
 
 | Guia | Conteúdo |
 | --- | --- |
-| [API REST](docs/api-rest.md) | 26 operações, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
+| [API REST](docs/api-rest.md) | 38 operações, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
 | [Sistema](docs/sistema.md) | Instalação, painel, arquitetura, SQLite, cópias de segurança, Docker e Kubernetes |
 | [OpenAPI 3.0.3](docs/openapi.json) | Ficheiro para importar no Postman ou noutra ferramenta de integração |
 | [Swagger local](http://localhost:3000/docs#swagger) | Especificação interativa do serviço em execução |
@@ -60,7 +60,7 @@ O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de
 
 O painel preenche também mensagens livres, com o fuso horário do navegador. Use `{{nome}}` para enviar `{nome}` literalmente. Para grupos, use o nome do grupo e retire os placeholders de telefone. A biblioteca pertence à conta e permanece após desconectar. A fila guarda os valores personalizados ao aceitar cada envio. A hora e a data são calculadas no momento da submissão de cada mensagem.
 
-Na API, o preenchimento é opcional. Envie `"resolvePlaceholders": true` e, se necessário, `"timeZone": "Europe/Lisbon"`. Consulte os [campos disponíveis e exemplos de pré-visualização](docs/api-rest.md#mensagens-predefinidas-e-placeholders).
+Na API, envie `templateId` para usar um modelo com preenchimento automático. Para texto livre em `message`, o preenchimento é opcional. Envie `"resolvePlaceholders": true` e, se necessário, `"timeZone": "Europe/Lisbon"`. Consulte os [campos disponíveis e exemplos de pré-visualização](docs/api-rest.md#mensagens-predefinidas-e-placeholders).
 
 ### Enviar a vários destinos
 
@@ -94,9 +94,13 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/groups` | Lista com `id`, `name` e `canSend` |
 | GET, POST | `/api/templates` | Pesquisar ou criar mensagens predefinidas |
 | GET, PUT, DELETE | `/api/templates/{id}` | Consultar, editar ou excluir uma mensagem predefinida |
+| POST | `/api/templates/{id}/duplicate` | Duplicar uma mensagem predefinida |
 | GET, POST | `/api/placeholders` | Consultar o catálogo ou criar um placeholder personalizado |
 | GET, PUT, DELETE | `/api/placeholders/{id}` | Consultar, editar ou excluir um placeholder personalizado |
 | POST | `/api/messages/preview` | Texto preenchido e comprimento, sem envio |
+| POST | `/api/messages/batch/preview` | Destinos únicos e versão da seleção |
+| POST | `/api/messages/batch` | Envia ou agenda a seleção revista |
+| GET | `/api/messages/batch/{sendId}` | Progresso e resultados por destinatário |
 | GET | `/api/messages/receipt` | Consulta o resultado pela `Idempotency-Key` sem enviar |
 | POST | `/api/messages/send` | HTTP 202 com `{"id":"…"}` |
 | POST | `/api/messages/async` | Recibo com `sendId`, `status` e `total` |
@@ -104,7 +108,7 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/queue` | Ocupação, capacidade e estado da fila e do circuito |
 | GET | `/metrics` | Métricas Prometheus em texto |
 | GET | `/api/history` | Histórico filtrado de pessoas, grupos e canais |
-| DELETE | `/api/history/{sendId}` | Exclui um registo terminado |
+| DELETE | `/api/history/{sendId}` | Cancela um agendamento pendente ou exclui um registo terminado |
 | POST | `/api/logout` | `remoteLogoutRequested` indica se houve pedido remoto |
 | GET | `/docs` | Guia do sistema e Swagger UI |
 | GET | `/docs/json` | Especificação OpenAPI |

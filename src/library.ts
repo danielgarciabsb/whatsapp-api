@@ -7,6 +7,14 @@ import type { WhatsApp } from './whatsapp.ts'
 
 export type Collection = 'templates' | 'placeholders'
 export type Entry = { name: string, revision?: string } & ({ message: string } | { value: string })
+export type MessageSource =
+  | { message: string, templateId?: never, templateRevision?: never }
+  | { message?: never, templateId: string, templateRevision?: string }
+
+// A identidade do pedido é independente de alterações posteriores ao modelo.
+export function messageKey({ message, templateId, templateRevision }: MessageSource) {
+  return message ?? { templateId, templateRevision }
+}
 const tables = { templates: 'message_templates', placeholders: 'custom_placeholders' }
 const field = { templates: 'message', placeholders: 'value' }
 const select = (kind: Collection) => `SELECT id, name, content AS ${field[kind]}, revision,
@@ -31,15 +39,34 @@ export class MessageLibrary {
   }
 
   list(kind: Collection, q = '') {
+    const term = q.trim()
+    const name = kind === 'placeholders' && /[{}]/.test(term) ? "'{' || name || '}'" : 'name'
     return this.db.prepare(select(kind) + `
-      AND (? = '' OR instr(normalize(name || ' ' || content),normalize(?))) ORDER BY updated_at DESC,rowid DESC`)
-      .all(this.wa.account().owner, q, q)
+      AND (? = '' OR instr(normalize(${name} || ' ' || content),normalize(?))) ORDER BY updated_at DESC,rowid DESC`)
+      .all(this.wa.account().owner, term, term)
   }
 
   get(kind: Collection, id: string) {
     const item = this.db.prepare(select(kind) + ' AND id=?').get(this.wa.account().owner, id)
     if (!item) throw new ApiError(404, kind === 'templates' ? 'Mensagem predefinida inexistente.' : 'Placeholder inexistente.')
     return item
+  }
+
+  private template(id: string, revision?: string) {
+    const item = this.get('templates', id)
+    if (revision !== undefined && item.revision !== revision) {
+      throw new ApiError(409, 'A mensagem predefinida mudou. Volte a consultar o modelo.')
+    }
+    return item
+  }
+
+  text(source: MessageSource) {
+    return source.message ?? String(this.template(source.templateId, source.templateRevision).message)
+  }
+
+  duplicate(id: string, input: { name?: string, revision?: string }) {
+    const original = this.template(id, input.revision)
+    return this.save('templates', { name: input.name ?? original.name + ' (cópia)', message: String(original.message) })
   }
 
   private check(kind: Collection, id: string, revision?: string, newName?: string) {

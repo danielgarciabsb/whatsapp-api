@@ -146,6 +146,17 @@
     "/api/queue": {
       "get": {
         "summary": "Ocupação e processamento da fila",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -233,6 +244,17 @@
     "/api/status": {
       "get": {
         "summary": "Consultar ligação",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -298,6 +320,17 @@
     "/api/qrcode": {
       "get": {
         "summary": "Obter o QR Code em PNG (data URL) ou null",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -344,6 +377,26 @@
     "/api/contacts": {
       "get": {
         "summary": "Listar contactos sincronizados com número de telefone",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Parte do nome ou número, incluindo números formatados."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -396,6 +449,26 @@
     "/api/groups": {
       "get": {
         "summary": "Listar os grupos da conta",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Parte do nome ou ID do grupo."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -462,7 +535,17 @@
             },
             "in": "query",
             "name": "q",
-            "required": false
+            "required": false,
+            "description": "Parte do nome ou texto da mensagem."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -566,6 +649,152 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "message",
+                    "id",
+                    "revision",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]"
+                    },
+                    "message": {
+                      "type": "string",
+                      "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                      "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
+                      "example": "Olá!"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "Revisão atual obrigatória para alterar ou excluir."
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/{id}/duplicate": {
+      "post": {
+        "summary": "Duplicar uma mensagem predefinida",
+        "tags": [
+          "Mensagens predefinidas"
+        ],
+        "description": "Envie {} para copiar o texto e acrescentar “ (cópia)” ao nome. A cópia tem ID e revisão próprios.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "description": "Revisão esperada do original."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "201": {
             "description": "Default Response",
@@ -667,6 +896,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -780,6 +1018,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -890,6 +1137,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -967,7 +1223,30 @@
             },
             "in": "query",
             "name": "q",
-            "required": false
+            "required": false,
+            "description": "Nome com ou sem chavetas ou parte do valor personalizado."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "filterAutomatic",
+            "required": false,
+            "description": "Com true, aplicar q também ao nome, descrição e exemplo dos campos automáticos."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -1102,6 +1381,17 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "201": {
             "description": "Default Response",
@@ -1202,6 +1492,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -1313,6 +1612,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -1422,6 +1730,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -1489,38 +1806,93 @@
     "/api/messages/preview": {
       "post": {
         "summary": "Pré-visualizar sem enviar. Omita o destino para usar dados de exemplo.",
+        "description": "Preenche os placeholders à hora atual. Use um destino do canal ou da seleção para rever o texto individual.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "message"
-                ],
-                "properties": {
-                  "message": {
-                    "type": "string",
-                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
-                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
-                    "example": "Olá!"
+                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "oneOf": [
+                  {
+                    "title": "Texto livre",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "string",
+                        "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                        "examples": [
+                          "Olá!"
+                        ],
+                        "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "to": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "examples": [
+                          "351912345678"
+                        ]
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      }
+                    }
                   },
-                  "to": {
-                    "type": "string",
-                    "description": "Número internacional sem + ou identificador do grupo",
-                    "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
-                    "example": "351912345678"
-                  },
-                  "timeZone": {
-                    "type": "string",
-                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                  {
+                    "title": "Mensagem predefinida",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "templateId"
+                    ],
+                    "properties": {
+                      "templateId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id de uma mensagem de GET /api/templates da conta ligada."
+                      },
+                      "templateRevision": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "revision do modelo revisto. Se mudou, a API devolve 409."
+                      },
+                      "to": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "examples": [
+                          "351912345678"
+                        ]
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      }
+                    }
                   }
-                }
+                ]
               }
             }
-          }
+          },
+          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -1541,6 +1913,26 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
                 }
               }
             }
@@ -1578,7 +1970,7 @@
             "in": "header",
             "name": "X-WhatsApp-Session",
             "required": false,
-            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           },
           {
             "schema": {
@@ -1682,37 +2074,85 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "to",
-                  "message"
-                ],
-                "properties": {
-                  "to": {
-                    "type": "string",
-                    "description": "Número internacional sem + ou identificador do grupo",
-                    "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
-                    "example": "351912345678"
+                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "oneOf": [
+                  {
+                    "title": "Texto livre",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "to",
+                      "message"
+                    ],
+                    "properties": {
+                      "to": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "examples": [
+                          "351912345678"
+                        ]
+                      },
+                      "message": {
+                        "type": "string",
+                        "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                        "examples": [
+                          "Olá!"
+                        ],
+                        "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      }
+                    }
                   },
-                  "message": {
-                    "type": "string",
-                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
-                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
-                    "example": "Olá!"
-                  },
-                  "resolvePlaceholders": {
-                    "type": "boolean",
-                    "description": "Preencher {nome} e outros placeholders. Por omissão, o texto é literal."
-                  },
-                  "timeZone": {
-                    "type": "string",
-                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                  {
+                    "title": "Mensagem predefinida",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "to",
+                      "templateId"
+                    ],
+                    "properties": {
+                      "to": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "examples": [
+                          "351912345678"
+                        ]
+                      },
+                      "templateId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id de uma mensagem de GET /api/templates da conta ligada."
+                      },
+                      "templateRevision": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "revision do modelo revisto. Se mudou, a API devolve 409."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      }
+                    }
                   }
-                }
+                ]
               }
             }
-          }
+          },
+          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -1722,7 +2162,7 @@
             "in": "header",
             "name": "X-WhatsApp-Session",
             "required": false,
-            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           },
           {
             "schema": {
@@ -1767,8 +2207,36 @@
               }
             }
           },
+          "404": {
+            "description": "Modelo, canal ou destinatário inexistente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
+                    }
+                  },
+                  "description": "Modelo, canal ou destinatário inexistente."
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Conflito de sessão, chave ou versão.",
+            "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
             "headers": {
               "X-Session-Changed": {
                 "schema": {
@@ -1798,7 +2266,7 @@
                       "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de sessão, chave ou versão."
+                  "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
                 }
               }
             }
@@ -1955,47 +2423,99 @@
     },
     "/api/messages/async": {
       "post": {
-        "summary": "Agendar texto para pessoa ou grupo",
+        "summary": "Enviar em segundo plano ou agendar para pessoa ou grupo",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "to",
-                  "message"
-                ],
-                "properties": {
-                  "to": {
-                    "type": "string",
-                    "description": "Número internacional sem + ou identificador do grupo",
-                    "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
-                    "example": "351912345678"
+                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "oneOf": [
+                  {
+                    "title": "Texto livre",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "to",
+                      "message"
+                    ],
+                    "properties": {
+                      "to": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "examples": [
+                          "351912345678"
+                        ]
+                      },
+                      "message": {
+                        "type": "string",
+                        "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                        "examples": [
+                          "Olá!"
+                        ],
+                        "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                      }
+                    }
                   },
-                  "message": {
-                    "type": "string",
-                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
-                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
-                    "example": "Olá!"
-                  },
-                  "resolvePlaceholders": {
-                    "type": "boolean",
-                    "description": "Preencher {nome} e outros placeholders. Por omissão, o texto é literal."
-                  },
-                  "timeZone": {
-                    "type": "string",
-                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
-                  },
-                  "scheduledAt": {
-                    "type": "string",
-                    "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                  {
+                    "title": "Mensagem predefinida",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "to",
+                      "templateId"
+                    ],
+                    "properties": {
+                      "to": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "examples": [
+                          "351912345678"
+                        ]
+                      },
+                      "templateId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id de uma mensagem de GET /api/templates da conta ligada."
+                      },
+                      "templateRevision": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "revision do modelo revisto. Se mudou, a API devolve 409."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                      }
+                    }
                   }
-                }
+                ]
               }
             }
-          }
+          },
+          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -2005,7 +2525,7 @@
             "in": "header",
             "name": "X-WhatsApp-Session",
             "required": false,
-            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           },
           {
             "schema": {
@@ -2053,8 +2573,36 @@
               }
             }
           },
+          "404": {
+            "description": "Modelo, canal ou destinatário inexistente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
+                    }
+                  },
+                  "description": "Modelo, canal ou destinatário inexistente."
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Conflito de sessão, chave ou versão.",
+            "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
             "headers": {
               "X-Session-Changed": {
                 "schema": {
@@ -2084,7 +2632,7 @@
                       "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de sessão, chave ou versão."
+                  "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
                 }
               }
             }
@@ -2250,6 +2798,15 @@
             "in": "path",
             "name": "sendId",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -2379,6 +2936,17 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -2441,56 +3009,123 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "recipients",
-                  "channelIds",
-                  "version",
-                  "message"
-                ],
-                "properties": {
-                  "recipients": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "description": "Número internacional sem + ou identificador do grupo",
-                      "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
-                      "example": "351912345678"
+                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "oneOf": [
+                  {
+                    "title": "Texto livre",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "recipients",
+                      "channelIds",
+                      "version",
+                      "message"
+                    ],
+                    "properties": {
+                      "recipients": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "description": "Número internacional sem + ou identificador do grupo",
+                          "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                          "examples": [
+                            "351912345678"
+                          ]
+                        }
+                      },
+                      "channelIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string",
+                        "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                        "examples": [
+                          "Olá!"
+                        ],
+                        "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      }
                     }
                   },
-                  "channelIds": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "format": "uuid"
+                  {
+                    "title": "Mensagem predefinida",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "recipients",
+                      "channelIds",
+                      "version",
+                      "templateId"
+                    ],
+                    "properties": {
+                      "recipients": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "description": "Número internacional sem + ou identificador do grupo",
+                          "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                          "examples": [
+                            "351912345678"
+                          ]
+                        }
+                      },
+                      "channelIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "templateId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id de uma mensagem de GET /api/templates da conta ligada."
+                      },
+                      "templateRevision": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "revision do modelo revisto. Se mudou, a API devolve 409."
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      }
                     }
-                  },
-                  "version": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string",
-                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
-                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
-                    "example": "Olá!"
-                  },
-                  "scheduledAt": {
-                    "type": "string",
-                    "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
-                  },
-                  "resolvePlaceholders": {
-                    "type": "boolean",
-                    "description": "Preencher {nome} e outros placeholders. Por omissão, o texto é literal."
-                  },
-                  "timeZone": {
-                    "type": "string",
-                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
                   }
-                }
+                ]
               }
             }
-          }
+          },
+          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -2500,7 +3135,7 @@
             "in": "header",
             "name": "X-WhatsApp-Session",
             "required": false,
-            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           },
           {
             "schema": {
@@ -2548,8 +3183,36 @@
               }
             }
           },
+          "404": {
+            "description": "Modelo, canal ou destinatário inexistente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
+                    }
+                  },
+                  "description": "Modelo, canal ou destinatário inexistente."
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Conflito de sessão, chave ou versão.",
+            "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
             "headers": {
               "X-Session-Changed": {
                 "schema": {
@@ -2579,7 +3242,7 @@
                       "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de sessão, chave ou versão."
+                  "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
                 }
               }
             }
@@ -2745,6 +3408,15 @@
             "in": "path",
             "name": "sendId",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -2931,6 +3603,15 @@
             "in": "query",
             "name": "offset",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -3138,7 +3819,7 @@
     },
     "/api/history/{sendId}": {
       "delete": {
-        "summary": "Excluir um envio terminado e os respetivos resultados locais",
+        "summary": "Cancelar um agendamento pendente ou excluir um envio terminado e os resultados locais",
         "tags": [
           "Histórico"
         ],
@@ -3150,6 +3831,15 @@
             "in": "path",
             "name": "sendId",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -3219,6 +3909,26 @@
         "summary": "Listar canais da conta",
         "tags": [
           "Canal"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Parte do nome ou ID do canal."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
         ],
         "responses": {
           "200": {
@@ -3327,6 +4037,17 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "201": {
             "description": "Default Response",
@@ -3420,6 +4141,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -3550,6 +4280,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -3672,6 +4411,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -3747,38 +4495,83 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "message"
-                ],
-                "properties": {
-                  "message": {
-                    "type": "string",
-                    "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
-                    "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.",
-                    "example": "Olá!"
+                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "oneOf": [
+                  {
+                    "title": "Texto livre",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "string",
+                        "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                        "examples": [
+                          "Olá!"
+                        ],
+                        "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "version": {
+                        "type": "string",
+                        "description": "Versão opcional dos destinatários devolvida pelo canal."
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                      }
+                    }
                   },
-                  "resolvePlaceholders": {
-                    "type": "boolean",
-                    "description": "Preencher {nome} e outros placeholders. Por omissão, o texto é literal."
-                  },
-                  "timeZone": {
-                    "type": "string",
-                    "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
-                  },
-                  "version": {
-                    "type": "string",
-                    "description": "Versão opcional dos destinatários devolvida pelo canal."
-                  },
-                  "scheduledAt": {
-                    "type": "string",
-                    "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                  {
+                    "title": "Mensagem predefinida",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "templateId"
+                    ],
+                    "properties": {
+                      "templateId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id de uma mensagem de GET /api/templates da conta ligada."
+                      },
+                      "templateRevision": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "revision do modelo revisto. Se mudou, a API devolve 409."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "version": {
+                        "type": "string",
+                        "description": "Versão opcional dos destinatários devolvida pelo canal."
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                      }
+                    }
                   }
-                }
+                ]
               }
             }
-          }
+          },
+          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -3796,7 +4589,7 @@
             "in": "header",
             "name": "X-WhatsApp-Session",
             "required": false,
-            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir."
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           },
           {
             "schema": {
@@ -3844,8 +4637,36 @@
               }
             }
           },
+          "404": {
+            "description": "Modelo, canal ou destinatário inexistente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
+                    }
+                  },
+                  "description": "Modelo, canal ou destinatário inexistente."
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Conflito de sessão, chave ou versão.",
+            "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
             "headers": {
               "X-Session-Changed": {
                 "schema": {
@@ -3875,7 +4696,7 @@
                       "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de sessão, chave ou versão."
+                  "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
                 }
               }
             }
@@ -4044,6 +4865,15 @@
             "in": "path",
             "name": "id",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -4152,6 +4982,15 @@
             "in": "path",
             "name": "sendId",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
           }
         ],
         "responses": {
@@ -4285,6 +5124,17 @@
     "/api/logout": {
       "post": {
         "summary": "Apagar a sessão local e iniciar um novo vínculo",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
