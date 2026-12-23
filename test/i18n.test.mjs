@@ -9,7 +9,7 @@ const fallback = catalogs['pt-PT']
 const variables = text => text.match(/\{[a-z]+\}/g)?.sort() ?? []
 
 test('all catalogs share keys and interpolation variables', () => {
-  for (const code of ['pt-PT', 'pt-BR', 'en', 'es', 'fr', 'de', 'it', 'nl']) assert.ok(catalogs[code])
+  for (const code of ['pt-PT', 'pt-BR', 'en', 'es', 'fr', 'de', 'it', 'nl', 'zh', 'hi', 'ar', 'bn', 'ru', 'ur', 'id']) assert.ok(catalogs[code])
   for (const [locale, catalog] of Object.entries(catalogs)) {
     for (const section of ['ui', 'guide', 'fields', 'greetings']) {
       assert.deepEqual(Object.keys(catalog[section]).sort(), Object.keys(fallback[section]).sort(), locale)

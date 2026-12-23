@@ -343,7 +343,6 @@
     "failedToCloseTheConnection": "Die Verbindung konnte nicht hergestellt werden.",
     "failedToCloseSessionStorage": "Fehler beim Schließen des Sitzungsspeichers.",
     "language": "Sprache",
-    "placeholderLanguage": "Platzhaltersprache",
     "interfaceLanguage": "Oberflächensprache",
     "company": "firma",
     "recipientOne": "{count} Empfänger",
@@ -405,7 +404,7 @@
     "selectAllGroups": "Alle Gruppen auswählen",
     "searchChannels": "Kanäle suchen",
     "selectAllChannels": "Alle Kanäle auswählen",
-    "messageNameOrNumber": "Nachricht, Name oder Nummer",
+    "messageNameOrNumber": "Nachricht, Name, Nummer oder ID",
     "searchHistory": "Verlauf durchsuchen",
     "sendType": "Versandart",
     "sendStatus": "Versandstatus",
@@ -459,7 +458,7 @@
     "next": "Weiter →",
     "channelName": "Kanalname",
     "add": "Hinzufügen",
-    "use8To15DigitsIncludingThe": "Verwenden Sie 8 bis 15 Ziffern, einschließlich des Landescodes, ohne das Pluszeichen.",
+    "use8To15DigitsIncludingThe": "Verwenden Sie 8 bis 15 Ziffern einschließlich der Ländervorwahl. Sie können +, 00 oder Leerzeichen verwenden.",
     "backToHistory": "← Verlauf",
     "chooseDateAndTime": "Datum und Uhrzeit auswählen",
     "clearSchedule": "Planung löschen",
@@ -482,7 +481,26 @@
     "removeSelection": "{name} aus der Auswahl entfernen",
     "channelDelete": "Der Kanal „{name}“ und sein Verlauf werden endgültig gelöscht.",
     "entryDelete": "Du löschst „{name}“ endgültig aus diesem Konto.",
-    "replaceDraftText": "Der aktuelle Text wird ersetzt durch “{name}”."
+    "replaceDraftText": "Der aktuelle Text wird ersetzt durch “{name}”.",
+    "back": "Zurück",
+    "draftNotSent": "Entwurf nicht gesendet",
+    "draftRecoveryInfo": "Der Entwurf wurde nur in dieser Browsersitzung aufbewahrt.",
+    "resumeDraft": "Entwurf fortsetzen",
+    "discardDraft": "Entwurf verwerfen",
+    "disconnectInterruptsPendingSends": "Beim Trennen werden ausstehende Sendungen und geplante Nachrichten dieses Kontos unterbrochen.",
+    "checkResultsForSendsAlreadyStarted": "Prüfen Sie die Ergebnisse für Sendungen, die bereits begonnen hatten.",
+    "swaggerWarning": "Diese Vorgänge nutzen das aktive WhatsApp-Konto: Nachrichten senden und trennen wirkt wirklich. Eine bestätigte Übermittlung beweist keine Zustellung; prüfen Sie die Ergebnisse.",
+    "theRevisionsChangedReviewTheData": "Der Kanal wurde geändert. Prüfen Sie die Daten und versuchen Sie erneut zu speichern.",
+    "valueTooLong": "Der Wert darf höchstens {max} Zeichen enthalten.",
+    "valueMustBeVisible": "Geben Sie sichtbaren Text als Wert ein.",
+    "reservedAliasEquivalence": "{alias} entspricht {canonical} · vom System reservierter Name.",
+    "batchLimitWithTotal": "Höchstens {max} Ziele pro Sendung. Die erweiterte Auswahl enthält {total} eindeutige Ziele; verkleinern Sie sie vor dem Senden.",
+    "waitForPreviewBeforeSending": "Warten Sie auf die Vorschau, um den Text vor dem Senden zu bestätigen.",
+    "customPlaceholderValuesChanged": "Die benutzerdefinierten Werte haben sich geändert. Prüfen Sie die Vorschau und bestätigen Sie erneut.",
+    "sendAlreadyCompleted": "Der Versand ist bereits abgeschlossen. Prüfen Sie die Ergebnisse.",
+    "onlyPendingScheduledSendsCanBeCanceled": "Nur noch ausstehende geplante Sendungen können storniert werden.",
+    "sendAlreadyBeingProcessedCheckResults": "Der Versand wird bereits verarbeitet. Prüfen Sie die Ergebnisse.",
+    "savedTemplateHiddenByFilter": "Vorlage gespeichert, aber die aktuelle Suche blendet sie aus. Leeren Sie die Suche, um sie zu sehen."
   },
   "guide": {
     "topic0": "Systemhandbuch",
@@ -565,6 +583,6 @@
     "topic78": "Aktualisieren Sie die Liste der Personen. Die Synchronisierung ist möglicherweise nicht vollständig. Verwenden Sie \"Neue Nachricht\", um eine Nachricht an eine bestimmte Person zu senden.",
     "topic79": "Gruppe ohne Erlaubnis",
     "topic80": "Überprüfen Sie die Mitgliedschaft und Berechtigungen in WhatsApp. Aktualisieren Sie die Gruppenliste im Dashboard.",
-    "language": "Wählen Sie die Sprache in den Einstellungen. Die Platzhaltersprache bestimmt das Datumsformat und die Begrüßung auch bei geplanten Nachrichten. Ihr Text bleibt unverändert."
+    "language": "Die Sprache in den Einstellungen bestimmt das Datums- und Zeitformat sowie die Sprache der Begrüßung, auch bei geplanten Nachrichten. Ihr eigener Text bleibt unverändert."
   }
 }

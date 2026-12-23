@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { references, reserved, snapshot } from './placeholders.ts'
+import { canonicalFields, references, reserved, snapshot } from './placeholders.ts'
 import { ApiError } from './resilience.ts'
 import { transaction } from './storage.ts'
 import type { WhatsApp } from './whatsapp.ts'
@@ -34,8 +34,30 @@ export class MessageLibrary {
 
   snapshot(message: string, timeZone?: string, recipients: string[] = [], locale?: string) {
     const { owner } = this.wa.account()
-    const find = this.db.prepare('SELECT content FROM custom_placeholders WHERE owner=? AND name=?')
-    return snapshot(message, timeZone, recipients, key => find.get(owner, key)?.content as string | undefined, locale)
+    const rows = this.db.prepare('SELECT name,content,revision FROM custom_placeholders WHERE owner=?')
+      .all(owner).map(row => ({ name: String(row.name), content: String(row.content), revision: String(row.revision) }))
+    const custom = new Map(rows.map(row => [row.name, row]))
+    const data = snapshot(message, timeZone, recipients, key => custom.get(key)?.content, locale)
+    const revisions: Record<string, string> = {}
+    for (const key of references(message)) {
+      if (canonicalFields.includes(key)) continue
+      const row = custom.get(key)
+      if (row) revisions[key] = row.revision
+    }
+    return { ...data, revisions }
+  }
+
+  checkPlaceholderRevisions(message: string, revisions: Record<string, string>) {
+    const { owner } = this.wa.account()
+    const find = this.db.prepare('SELECT revision FROM custom_placeholders WHERE owner=? AND name=?')
+    for (const key of references(message)) {
+      if (canonicalFields.includes(key)) continue
+      const current = (find.get(owner, key) as { revision?: string } | undefined)?.revision
+      const expected = Object.hasOwn(revisions, key) ? revisions[key] : undefined
+      if (String(current ?? '') !== String(expected ?? '')) {
+        throw new ApiError(409, 'Os valores personalizados mudaram. Reveja a prévia e confirme novamente.')
+      }
+    }
   }
 
   list(kind: Collection, q = '') {

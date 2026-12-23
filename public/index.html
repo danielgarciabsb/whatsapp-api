@@ -97,7 +97,7 @@
         <button role="tab" id="api-tab" aria-controls="api-docs" aria-selected="false" tabindex="-1">API REST (Swagger)</button>
       </div>
       <div id="system-docs" role="tabpanel" aria-labelledby="system-tab"></div>
-      <div id="api-docs" role="tabpanel" aria-labelledby="api-tab" hidden><div id="swagger"></div></div>
+      <div id="api-docs" role="tabpanel" aria-labelledby="api-tab" hidden><p id="swagger-warning" class="swagger-warning" role="note"></p><div id="swagger"></div></div>
     </section>
   </main>
   <dialog id="notice" aria-labelledby="notice-title" aria-describedby="error">
@@ -105,6 +105,7 @@
     <p id="error"></p>
     <form method="dialog" class="actions">
       <button class="modal-close" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+      <button type="button" id="notice-action" class="outline" hidden></button>
       <button class="outline" autofocus>Fechar</button>
     </form>
   </dialog>

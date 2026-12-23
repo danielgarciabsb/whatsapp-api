@@ -343,7 +343,6 @@
     "failedToCloseTheConnection": "Impossibile stabilire la connessione.",
     "failedToCloseSessionStorage": "Impossibile chiudere lo spazio di archiviazione della sessione.",
     "language": "Lingua",
-    "placeholderLanguage": "Lingua dei segnaposto",
     "interfaceLanguage": "Lingua dell’interfaccia",
     "company": "azienda",
     "recipientOne": "{count} destinatario",
@@ -405,7 +404,7 @@
     "selectAllGroups": "Seleziona tutti i gruppi",
     "searchChannels": "Cerca canali",
     "selectAllChannels": "Seleziona tutti i canali",
-    "messageNameOrNumber": "Messaggio, nome o numero",
+    "messageNameOrNumber": "Messaggio, nome, numero o ID",
     "searchHistory": "Cerca nella cronologia",
     "sendType": "Tipo di invio",
     "sendStatus": "Stato invio",
@@ -459,7 +458,7 @@
     "next": "Successiva →",
     "channelName": "Nome del canale",
     "add": "Aggiungi",
-    "use8To15DigitsIncludingThe": "Utilizzare da 8 a 15 cifre, compreso il codice del paese, senza il simbolo \"+\".",
+    "use8To15DigitsIncludingThe": "Utilizza da 8 a 15 cifre con il prefisso del paese. Puoi includere +, 00 o spazi.",
     "backToHistory": "← Cronologia",
     "chooseDateAndTime": "Scegli data e ora",
     "clearSchedule": "Cancella programmazione",
@@ -482,7 +481,26 @@
     "removeSelection": "Rimuovi {name} dalla selezione",
     "channelDelete": "Il canale “{name}” e la sua cronologia verranno eliminati definitivamente.",
     "entryDelete": "Stai per eliminare “{name}” da questo account. L’azione è irreversibile.",
-    "replaceDraftText": "Il testo attuale sarà sostituito da “{name}”."
+    "replaceDraftText": "Il testo attuale sarà sostituito da “{name}”.",
+    "back": "Indietro",
+    "draftNotSent": "Bozza non inviata",
+    "draftRecoveryInfo": "La bozza è stata conservata solo in questa sessione del browser.",
+    "resumeDraft": "Riprendi bozza",
+    "discardDraft": "Elimina bozza",
+    "disconnectInterruptsPendingSends": "La disconnessione interrompe gli invii in sospeso e i messaggi programmati di questo account.",
+    "checkResultsForSendsAlreadyStarted": "Controlla i risultati per verificare gli invii già avviati.",
+    "swaggerWarning": "Queste operazioni usano l’account WhatsApp attivo: inviare messaggi e disconnettersi hanno effetto reale. Confermare un invio non prova la consegna; controlla i risultati.",
+    "theRevisionsChangedReviewTheData": "Il canale è cambiato. Controlla i dati e riprova a salvare.",
+    "valueTooLong": "Il valore può contenere fino a {max} caratteri.",
+    "valueMustBeVisible": "Inserisci testo visibile come valore.",
+    "reservedAliasEquivalence": "{alias} equivale a {canonical} · nome riservato dal sistema.",
+    "batchLimitWithTotal": "Massimo {max} destinatari per invio. La selezione estesa contiene {total} destinatari unici; riducila prima dell’invio.",
+    "waitForPreviewBeforeSending": "Attendi l’anteprima per confermare il testo prima di inviare.",
+    "customPlaceholderValuesChanged": "I valori personalizzati sono cambiati. Rivedi l’anteprima e conferma di nuovo.",
+    "sendAlreadyCompleted": "L’invio è già stato completato. Controlla i risultati.",
+    "onlyPendingScheduledSendsCanBeCanceled": "È possibile annullare solo gli invii pianificati ancora in attesa.",
+    "sendAlreadyBeingProcessedCheckResults": "L’invio è già in fase di elaborazione. Controlla i risultati.",
+    "savedTemplateHiddenByFilter": "Modello salvato, ma la ricerca attuale lo nasconde. Cancella la ricerca per vederlo."
   },
   "guide": {
     "topic0": "Guida all'utilizzo del sistema",
@@ -565,6 +583,6 @@
     "topic78": "Aggiorna la lista dei contatti. La sincronizzazione potrebbe non essere completa. Utilizza \"Nuovo messaggio\" per inviare un messaggio al numero di telefono.",
     "topic79": "Gruppo senza autorizzazione",
     "topic80": "Verificare i membri e i permessi su WhatsApp. Aggiornare l'elenco dei gruppi nel pannello di controllo.",
-    "language": "Scegli la lingua nelle impostazioni. La lingua dei segnaposto determina le date e i saluti anche nei messaggi programmati. Il tuo testo rimane invariato."
+    "language": "La lingua scelta nelle impostazioni determina il formato di data e ora e la lingua dei saluti, anche nei messaggi programmati. Il testo digitato non viene tradotto."
   }
 }

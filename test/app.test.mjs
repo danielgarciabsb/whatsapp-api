@@ -366,6 +366,9 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   await send({ to: '351900000000', message: 'Falha' })
   assert.equal((await list('?mode=person&q=joao'))[0].name, 'João')
   const direct = (await list('?q=reuniao'))[0]
+  assert.deepEqual(await list('?q=' + direct.sendId), [direct])
+  assert.deepEqual(await list('?mode=group&q=' + direct.sendId), [])
+  assert.deepEqual(await list('?q=%2B351%20(912)%20345-678'), [direct])
   assert.equal(direct.messageId, 'msg-1')
   assert.equal(direct.destinations[0].messageId, direct.messageId)
   assert.equal((await list('?status=failed'))[0].error, 'Número não registado no WhatsApp.')
@@ -375,12 +378,17 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   const gate = Promise.withResolvers()
   socket.onWhatsApp = () => gate.promise
   const { sendId } = (await call(app, 'POST', id + '/send', { message })).json()
+  assert.equal((await remove(sendId + '?cancel=1')).statusCode, 409)
   assert.equal((await remove(sendId)).statusCode, 409)
   gate.resolve([{ exists: true, jid: phone + '@s.whatsapp.net' }])
   await setImmediate()
   assert.equal((await list()).length, 4)
   const sentChannel = (await list('?mode=channel&q=joao'))[0]
   assert.equal(sentChannel.sendId, sendId)
+  for (const key of [sendId, direct.sendId]) {
+    assert.equal((await remove(key + '?cancel=1')).statusCode, 409)
+    assert.equal((await list('?q=' + key))[0].sendId, key)
+  }
   assert.deepEqual(sentChannel.destinations.map(item => item.recipient), channel.recipients)
   assert.equal(sentChannel.destinations[0].name, 'João')
   assert.equal(sentChannel.destinations[2].name, metadata.subject)
@@ -456,6 +464,7 @@ test('Seleção múltipla • valida conta e versão, elimina repetições e pre
   await call(app, 'PUT', '/' + channelIds[1], { name: 'Novo nome', recipients: [phone] })
   const history = (await get('/api/history?mode=batch&q=alterado')).json().items[0]
   assert.equal(history.sendId, sendId)
+  assert.deepEqual((await get('/api/history?q=' + sendId)).json().items, [history])
   assert.deepEqual(history.sources.map(item => item.name), ['Lista', 'Alterado'])
   assert.deepEqual(history.destinations.map(item => item.recipient), [phone, groupId, '351900000001'])
   assert.equal(history.destinations[2].status, 'failed')
@@ -463,6 +472,7 @@ test('Seleção múltipla • valida conta e versão, elimina repetições e pre
   assert.equal((await call(app, 'GET', '')).json().length, 2)
   assert.equal((await call(app, 'GET', '/' + sendId)).statusCode, 404)
   socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
+  assert.deepEqual((await get('/api/history?q=' + sendId)).json().items, [])
   assert.equal((await get(base + '/' + sendId)).statusCode, 404)
   socket.open()
   assert.equal((await app.inject({ method: 'DELETE', url: '/api/history/' + sendId, headers })).statusCode, 200)
@@ -864,7 +874,8 @@ test('personalização • prévia, texto literal, valores não recursivos, grup
   const groupPreview = await post('/api/messages/preview', { message: '{nome}', to: groupId })
   assert.equal(groupPreview.json().message, metadata.subject)
   assert.deepEqual(sent, [])
-  const first = await post('/api/messages/send', request, 'key')
+  const reviewed = { ...request, placeholderRevisions: preview.placeholderRevisions }
+  const first = await post('/api/messages/send', reviewed, 'key')
   assert.equal(first.statusCode, 202)
   assert.equal(sent[0].content.text, phone + ' ' + phone + ' {nome} ' + custom.value + ' +351 912 345 678')
   const history = (await get('/api/history?q=ola')).json().items[0]
@@ -872,7 +883,9 @@ test('personalização • prévia, texto literal, valores não recursivos, grup
   assert.equal(history.message, request.message)
   await app.inject({ method: 'PUT', url: '/api/placeholders/' + item.id, headers,
     payload: { ...custom, value: 'Nova', revision: item.revision } })
-  assert.deepEqual((await post('/api/messages/send', request, 'key')).json(), first.json())
+  assert.deepEqual((await post('/api/messages/send', reviewed, 'key')).json(), first.json())
+  assert.equal((await post('/api/messages/send', reviewed, 'new-key')).statusCode, 409)
+  assert.equal(sent.length, 1)
   assert.equal((await post('/api/messages/send', { ...request, timeZone: 'UTC' }, 'key')).statusCode, 409)
   await send(request)
   assert.match(sent[1].content.text, /Nova/)

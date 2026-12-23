@@ -56,6 +56,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -118,6 +121,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -169,6 +175,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -284,6 +293,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -376,6 +388,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -448,6 +463,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -536,6 +554,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -629,6 +650,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -715,6 +739,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -875,6 +902,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -986,6 +1016,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -1112,6 +1145,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -1147,6 +1183,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -1279,6 +1318,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -1314,6 +1356,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -1422,6 +1467,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -1561,6 +1609,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -1596,6 +1647,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -1687,6 +1741,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -1722,6 +1779,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -1764,14 +1824,21 @@
             "schema": {
               "type": "string",
               "enum": [
+                "ar",
+                "bn",
                 "de",
                 "en",
                 "es",
                 "fr",
+                "hi",
+                "id",
                 "it",
                 "nl",
                 "pt-BR",
-                "pt-PT"
+                "pt-PT",
+                "ru",
+                "ur",
+                "zh"
               ]
             },
             "in": "query",
@@ -1823,7 +1890,8 @@
                         "required": [
                           "name",
                           "description",
-                          "example"
+                          "example",
+                          "aliases"
                         ],
                         "properties": {
                           "name": {
@@ -1834,6 +1902,13 @@
                           },
                           "example": {
                             "type": "string"
+                          },
+                          "aliases": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Nomes reservados deste campo nos restantes idiomas."
                           }
                         }
                       }
@@ -1898,6 +1973,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -2022,6 +2100,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -2057,6 +2138,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -2164,6 +2248,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -2301,6 +2388,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -2336,6 +2426,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -2427,6 +2520,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -2462,6 +2558,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -2526,14 +2625,21 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       }
@@ -2572,14 +2678,21 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       }
@@ -2612,7 +2725,8 @@
                   "additionalProperties": false,
                   "required": [
                     "message",
-                    "length"
+                    "length",
+                    "placeholderRevisions"
                   ],
                   "properties": {
                     "message": {
@@ -2620,6 +2734,12 @@
                     },
                     "length": {
                       "type": "integer"
+                    },
+                    "placeholderRevisions": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
                     }
                   }
                 }
@@ -2642,6 +2762,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -2678,6 +2801,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -2781,6 +2907,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -2816,6 +2945,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -2877,20 +3009,34 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       },
                       "resolvePlaceholders": {
                         "type": "boolean",
                         "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
                       "timeZone": {
                         "type": "string",
@@ -2928,20 +3074,34 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       },
                       "resolvePlaceholders": {
                         "type": "boolean",
                         "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
                       "timeZone": {
                         "type": "string",
@@ -3025,6 +3185,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -3076,6 +3239,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -3129,6 +3295,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -3172,6 +3341,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -3217,6 +3389,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -3261,6 +3436,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -3304,6 +3482,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -3372,20 +3553,34 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       },
                       "resolvePlaceholders": {
                         "type": "boolean",
                         "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
                       "timeZone": {
                         "type": "string",
@@ -3427,20 +3622,34 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       },
                       "resolvePlaceholders": {
                         "type": "boolean",
                         "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
                       "timeZone": {
                         "type": "string",
@@ -3531,6 +3740,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -3582,6 +3794,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -3635,6 +3850,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -3678,6 +3896,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -3723,6 +3944,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -3767,6 +3991,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -3810,6 +4037,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -3948,6 +4178,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -4065,6 +4298,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -4143,20 +4379,34 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       },
                       "resolvePlaceholders": {
                         "type": "boolean",
                         "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
                       "timeZone": {
                         "type": "string",
@@ -4213,20 +4463,34 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       },
                       "resolvePlaceholders": {
                         "type": "boolean",
                         "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
                       "timeZone": {
                         "type": "string",
@@ -4313,6 +4577,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -4364,6 +4631,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -4417,6 +4687,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -4460,6 +4733,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -4505,6 +4781,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -4549,6 +4828,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -4592,6 +4874,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -4766,6 +5051,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -5053,6 +5341,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -5125,6 +5416,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -5201,6 +5495,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -5224,11 +5521,24 @@
     },
     "/api/history/{sendId}": {
       "delete": {
-        "summary": "Cancelar um agendamento pendente ou excluir um envio terminado e os resultados locais",
+        "summary": "Cancelar um agendamento pendente (cancel=1) ou excluir um envio terminado e os resultados locais",
         "tags": [
           "Histórico"
         ],
+        "description": "Com cancel=1, só um agendamento ainda pendente é cancelado e um envio iniciado ou concluído devolve 409. Sem cancel, um envio terminado é excluído conforme o contrato anterior.",
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "in": "query",
+            "name": "cancel",
+            "required": false,
+            "description": "Intentar apenas o cancelamento de um agendamento pendente."
+          },
           {
             "schema": {
               "type": "string"
@@ -5284,6 +5594,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -5319,6 +5632,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -5431,6 +5747,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -5575,6 +5894,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -5694,6 +6016,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -5850,6 +6175,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -5885,6 +6213,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -5976,6 +6307,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -6011,6 +6345,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -6065,20 +6402,34 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       },
                       "resolvePlaceholders": {
                         "type": "boolean",
                         "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
                       "timeZone": {
                         "type": "string",
@@ -6115,20 +6466,34 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "ar",
+                          "bn",
                           "de",
                           "en",
                           "es",
                           "fr",
+                          "hi",
+                          "id",
                           "it",
                           "nl",
                           "pt-BR",
-                          "pt-PT"
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
                         ],
                         "description": "Idioma de preenchimento. Por omissão, pt-PT."
                       },
                       "resolvePlaceholders": {
                         "type": "boolean",
                         "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
                       "timeZone": {
                         "type": "string",
@@ -6231,6 +6596,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -6282,6 +6650,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -6335,6 +6706,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -6378,6 +6752,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -6423,6 +6800,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -6467,6 +6847,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -6510,6 +6893,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -6643,6 +7029,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
@@ -6821,6 +7210,9 @@
                     "errorKey": {
                       "type": "string"
                     },
+                    "total": {
+                      "type": "integer"
+                    },
                     "params": {
                       "type": "object",
                       "additionalProperties": false,
@@ -6892,6 +7284,9 @@
                     },
                     "errorKey": {
                       "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
                     },
                     "params": {
                       "type": "object",
