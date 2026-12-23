@@ -41,6 +41,7 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/templates` | 200 | Lista de mensagens predefinidas da conta |
 | POST | `/api/templates` | 201 | Mensagem predefinida criada |
 | GET, PUT, DELETE | `/api/templates/{id}` | 200 | Consultar, alterar ou excluir o modelo |
+| POST | `/api/templates/{id}/duplicate` | 201 | Duplicar uma mensagem predefinida |
 | GET | `/api/placeholders` | 200 | Catálogo de campos automáticos e personalizados |
 | POST | `/api/placeholders` | 201 | Placeholder personalizado criado |
 | GET, PUT, DELETE | `/api/placeholders/{id}` | 200 | Consultar, alterar ou excluir o placeholder personalizado |
@@ -65,8 +66,10 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/channels/{id}/sends` | 200 | Histórico do mais recente para o mais antigo |
 | GET | `/api/channels/{id}/sends/{sendId}` | 200 | Envio com resultados por destinatário |
 | GET | `/api/history` | 200 | Envios de pessoas, grupos e canais da conta ligada |
-| DELETE | `/api/history/{sendId}` | 200 | Excluir um registo terminado e os seus resultados locais |
+| DELETE | `/api/history/{sendId}` | 200 | Cancelar um agendamento pendente ou excluir um registo terminado e os seus resultados locais |
 | POST | `/api/logout` | 200 | Resultado do pedido de desconexão remota |
+
+Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` para pesquisar por nome, número ou identificador. A pesquisa ignora acentos e aceita números formatados.
 
 ## Mensagens predefinidas e placeholders
 
@@ -85,17 +88,17 @@ wa_api "$base/api/messages/preview" -H 'Content-Type: application/json' \
 {"message":"Olá, João! — Minha Empresa","length":26}
 ```
 
-- `GET /api/templates?q=boas` pesquisa por nome ou conteúdo. `GET /api/placeholders?q=empresa` devolve `automatic` com nome, descrição e exemplo e `custom` com os registos personalizados filtrados por nome ou valor. Omita `q` para obter todos.
-- Cada registo guardado inclui `id`, `name`, `createdAt`, `updatedAt`, `revision` e o campo `message` ou `value`. Para duplicar um modelo, envie o nome e o texto num novo POST.
+- `GET /api/templates?q=boas` pesquisa por nome ou conteúdo. `GET /api/placeholders?q=empresa` devolve `automatic` com nome, descrição e exemplo e `custom` com os registos personalizados filtrados por nome ou valor. Acrescente `filterAutomatic=true` para filtrar também os campos automáticos. A pesquisa aceita nomes com chavetas, como `?q=%7Bempresa%7D`. Omita `q` para obter todos.
+- Cada registo guardado inclui `id`, `name`, `createdAt`, `updatedAt`, `revision` e o campo `message` ou `value`. Para duplicar, faça POST em `/api/templates/{id}/duplicate` com `{}` ou indique `name` e, opcionalmente, a `revision` do original. A cópia recebe ID e revisão próprios.
 - Para editar, envie os campos de criação e a última `revision` por PUT no caminho do registo. Para excluir, use DELETE com `?revision=…`. A resposta de exclusão é `{"deleted":true}`. Uma revisão desatualizada devolve 409. Volte a consultar o registo antes de editar. Um registo de outra conta devolve 404.
 - Indique o nome personalizado sem chavetas. O padrão é `^[a-z][a-z0-9_]*$`. Nomes duplicados e reservados devolvem 409. Enquanto algum modelo utilizar o campo, a API recusa a exclusão ou mudança de nome com 409 e identifica os modelos dependentes. Pode alterar o valor a qualquer momento.
 - O valor aceita texto visível com até 4096 pontos de código, quebras de linha, links, formatação e emojis. O servidor insere-o uma única vez por ocorrência. Por exemplo, um valor contendo `{data}` mantém esse texto literalmente.
 
 ### Pré-visualizar e enviar
 
-`POST /api/messages/preview` exige `message` e aceita `to` e `timeZone`. A resposta inclui o texto preenchido e `length` em pontos de código Unicode. Sem `to`, usa João Silva e 351912345678. Para pré-visualizar um canal ou seleção, use em `to` um dos destinos devolvidos pelo canal ou por `/api/messages/batch/preview`. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
+`POST /api/messages/preview` exige `message` ou `templateId` e aceita `to` e `timeZone`. A resposta inclui o texto preenchido e `length` em pontos de código Unicode. Sem `to`, usa João Silva e 351912345678. Para pré-visualizar um canal ou seleção, use em `to` um dos destinos devolvidos pelo canal ou por `/api/messages/batch/preview`. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
 
-Para usar um modelo, copie o campo `message` original para o pedido de envio. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `false`) e `timeZone` (fuso IANA, por omissão `Europe/Lisbon`). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
+Na prévia e em todos os envios, escolha apenas uma fonte, `message` ou `templateId`. Para usar um modelo, envie o seu `id` em `templateId`. Inclua `templateRevision` com a revisão consultada para receber 409 se o modelo tiver mudado. Para editar apenas esta mensagem, envie o texto alterado em `message`. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `true` com `templateId` e `false` com `message`) e `timeZone` (fuso IANA, por omissão `Europe/Lisbon`). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
 
 ```json
 {"to":"351912345678","message":"Olá, {primeironome}! — {empresa}","resolvePlaceholders":true,"timeZone":"Europe/Lisbon"}

@@ -1,5 +1,6 @@
 import { instanceLock, transaction } from './storage.ts'
 import type { Personalization } from './placeholders.ts'
+import { messageKey, type MessageSource } from './library.ts'
 import { SendQueue } from './queue.ts'
 import type { Settings } from './config.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -9,7 +10,7 @@ import { ApiError, type WhatsApp } from './whatsapp.ts'
 export type ChannelInput = { name: string, recipients: string[], revision?: string }
 export type Selection = { recipients: string[], channelIds: string[] }
 export type HistoryQuery = { mode?: string, status?: string, q?: string, offset?: string }
-const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+export const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 const versionOf = (recipients: string[]) => createHash('sha256').update(JSON.stringify(recipients)).digest('hex')
 
@@ -98,7 +99,7 @@ export class Channels {
       FROM channels c WHERE owner=? AND is_batch=0 ORDER BY updated_at DESC`).all(this.wa.account().owner)
       .map(({ targets, ...row }) => {
         const recipients: string[] = JSON.parse(String(targets))
-        return { ...row, ...versions(String(row.name), recipients) }
+        return { ...row, id: String(row.id), name: String(row.name), ...versions(String(row.name), recipients) }
       })
   }
 
@@ -249,24 +250,24 @@ export class Channels {
     return { recipients: list, version }
   }
 
-  submitBatch(selection: Selection & Personalization, message: string, version: string, key?: string, scheduledAt?: number) {
-    const { recipients, channelIds } = selection
+  submitBatch(body: Selection & Personalization & MessageSource & { version: string }, key?: string, scheduledAt?: number) {
+    const { recipients, channelIds, version } = body
     return this.queue.admit({
-      resolvePlaceholders: selection.resolvePlaceholders, timeZone: selection.timeZone,
-      key, content: ['batch', recipients, channelIds, version, message, scheduledAt], message, scheduledAt,
+      key, content: ['batch', recipients, channelIds, version, messageKey(body), scheduledAt], body, scheduledAt,
       expand: () => {
-        const preview = this.preview(selection)
+        const preview = this.preview(body)
         if (preview.version !== version) throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja a seleção.')
         return { recipients: preview.recipients, sources: channelIds }
       }
     })
   }
 
-  submit(id: string, message: string, key?: string, version?: string, scheduledAt?: number, options?: Personalization) {
+  submit(id: string, body: MessageSource & Personalization & { version?: string }, key?: string, scheduledAt?: number) {
+    const { version } = body
+    const message = messageKey(body)
     return this.queue.admit({
-      resolvePlaceholders: options?.resolvePlaceholders, timeZone: options?.timeZone,
       key, content: version === undefined ? ['channel', id, message, scheduledAt] : ['channel', id, message, version, scheduledAt],
-      message, scheduledAt,
+      body, scheduledAt,
       expand: () => {
         const channel = this.get(id)
         if (version !== undefined && version !== channel.version) {

@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { retryBusy, isBusy, transaction } from './storage.ts'
 import type { Settings } from './config.ts'
 import { ApiError, Gateway, isStorageError, timeoutError, unavailable, type Account } from './resilience.ts'
-import { MessageLibrary } from './library.ts'
+import { MessageLibrary, type MessageSource } from './library.ts'
 import { defaultZone, resolveMessage, type Personalization } from './placeholders.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
@@ -15,8 +15,8 @@ type Task = {
 type Result = { id: string, name?: string }
 type Receipt = { sendId: string, status: 'pending', total: number, scheduledAt?: string }
 type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, error?: ApiError }
-type Admission = Personalization & {
-  key?: string, replayOnly?: boolean, content: unknown[], message: string, direct?: boolean, deadline?: number,
+type Admission = {
+  key?: string, replayOnly?: boolean, content: unknown[], body: MessageSource & Personalization, direct?: boolean, deadline?: number,
   scheduledAt?: number,
   expand: () => { recipients: string[], channel?: string, sources?: string[] }
 }
@@ -205,10 +205,10 @@ export class SendQueue {
   admit(input: Admission): Receipt
   admit(input: Admission): Receipt | Promise<Result> {
     const { owner, sessionId } = this.wa.account()
-    const { message, direct = false, deadline, scheduledAt, resolvePlaceholders, timeZone = defaultZone } = input
+    const { body, direct = false, deadline, scheduledAt } = input
+    const { resolvePlaceholders = body.templateId !== undefined, timeZone = defaultZone } = body
     // Os pedidos literais mantêm o hash de recibos anteriores à migração.
     const content = resolvePlaceholders ? [...input.content, { resolvePlaceholders, timeZone }] : input.content
-    if (!resolvePlaceholders && Array.from(message).length > 4096) throw new ApiError(400, 'Máximo de 4096 caracteres.')
     const key = input.key && digest(input.key)
     const config = this.config
     const now = Date.now()
@@ -233,6 +233,8 @@ export class SendQueue {
       }
       if (input.replayOnly) throw new ApiError(409, 'Recibo indisponível. Confirme a conversa.')
       if (scheduledAt !== undefined && !schedule) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
+      const message = this.library.text(body)
+      if (!resolvePlaceholders && Array.from(message).length > 4096) throw new ApiError(400, 'Máximo de 4096 caracteres.')
       const { recipients, channel, sources } = input.expand()
       const total = recipients.length
       if (total > config.batchSize) throw new ApiError(429, `Máximo de ${config.batchSize} destinos por envio.`, 1)

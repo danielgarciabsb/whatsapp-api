@@ -82,7 +82,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 28)
+  assert.equal(Object.keys(spec.paths).length, 29)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -970,4 +970,30 @@ test('agendamento • retoma com o valor confirmado e calcula a data e o contact
   } finally {
     await restored.close()
   }
+})
+
+test('REST • duplicar, rever e enviar modelos e pesquisar o catálogo', async t => {
+  const { app, socket, sent, get, send } = await setup(t)
+  socket.open()
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers, payload })
+  const model = (await post('/api/templates', { name: 'Olá', message: 'Olá {nome}' })).json()
+  const duplicate = '/api/templates/' + model.id + '/duplicate'
+  const copy = (await post(duplicate, {})).json()
+  assert.equal(copy.name, 'Olá (cópia)')
+  assert.equal(copy.message, model.message)
+  assert.notEqual(copy.id, model.id)
+  assert.notEqual(copy.revision, model.revision)
+  assert.equal((await post(duplicate, { revision: copy.revision })).statusCode, 409)
+  const source = { templateId: model.id, templateRevision: model.revision }
+  assert.equal((await post('/api/messages/preview', source)).json().message, 'Olá João Silva')
+  assert.equal((await send({ to: phone, ...source, message: 'extra' })).statusCode, 400)
+  assert.equal((await send({ to: phone, ...source, templateRevision: copy.revision })).statusCode, 409)
+  assert.equal((await send({ to: phone, ...source })).statusCode, 202)
+  assert.equal((await send({ to: phone, ...source, resolvePlaceholders: false })).statusCode, 202)
+  assert.deepEqual(sent.map(row => row.content.text), ['Olá ' + phone, model.message])
+  const catalog = (await get('/api/placeholders?q=%7Bnome%7D&filterAutomatic=true')).json()
+  assert.deepEqual(catalog.automatic.map(field => field.name), ['nome'])
+  const channel = (await post('/api/channels', { name: 'Reunião', recipients: [phone] })).json()
+  assert.deepEqual((await get('/api/channels?q=reuniao')).json().map(row => row.id), [channel.id])
+  assert.deepEqual((await get('/api/channels?q=outro')).json(), [])
 })
