@@ -319,7 +319,7 @@ test('pesquisa contactos por nome e número e envia para a pessoa selecionada', 
   assert.equal(await page.textContent('#contacts strong'), 'João <Teste>')
   await page.fill('#contact-filter', '+351 912')
   assert.equal(await page.locator('#contacts li').count(), 1)
-  await page.tap('#contacts button')
+  await page.tap('#contacts button.primary')
   assert.equal(await page.textContent('#recipient code'), phone)
   assert.ok(await page.isHidden('#target-search'))
   await page.fill('#message', 'Olá')
@@ -1409,7 +1409,7 @@ test('disposição • filtros do histórico aproveitam a largura disponível', 
 test('visual • o primeiro botão de envio é pintado por inteiro nos dois temas', async t => {
   const { page } = await setup(t, true)
   await page.waitForSelector('#queue .badge')
-  const button = page.locator('#contacts li:first-child button')
+  const button = page.locator('#contacts li:first-child button.primary')
   for (const [colorScheme, tint] of [['light', [228, 248, 238]], ['dark', [22, 63, 53]]]) {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
     const box = await button.boundingBox()
@@ -1440,7 +1440,7 @@ test('disposição • nomes longos não ocultam ações nem alargam a seleção
     assert.ok(await page.locator(selector).evaluate(node => node.scrollWidth <= node.clientWidth), selector)
   }
   await page.click('#batch-list button')
-  await page.click('#contacts li button')
+  await page.click('#contacts li button.primary')
   await checkWidth(page)
   await page.click('#cancel')
 })
@@ -1465,4 +1465,147 @@ test('disposição • o calendário mantém espaço para a sexta semana e para 
   assert.ok(calendar.y >= 0 && calendar.y + calendar.height <= field.y)
   await page.click('.sp-confirm')
   assert.ok(await page.isHidden('.sp-popover'))
+})
+
+test('Favoritos • estrelas, persistência, pesquisa e envio no telemóvel', async t => {
+  const { page, token, sent } = await setup(t, true)
+  const headers = { Authorization: 'Bearer ' + token }
+  await page.request.post(new URL('/api/channels', page.url()).href, { headers, data: { name: 'Equipa', recipients: [phone] } })
+  await page.waitForSelector('#contacts li')
+  const stars = ['#contacts', '#groups', '#channels']
+  const toggle = async (list, active) => {
+    const selector = list + ' li:first-child .favorite'
+    await page.tap(selector)
+    await page.waitForSelector(selector + '[aria-pressed="' + active + '"]:enabled')
+    assert.equal(await page.isChecked(list + ' li:first-child input'), false)
+    await checkWidth(page)
+  }
+  assert.equal(await page.locator('#contacts .favorite').count(), 2)
+  await page.click('#new-message')
+  await page.click('#target-search')
+  await page.getByText('Ainda sem favoritos').waitFor()
+  await page.click('#cancel')
+  for (const theme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: theme })
+    await toggle(stars[0], true)
+    assert.equal(await page.locator('#contacts .favorite svg').first().evaluate(svg => getComputedStyle(svg).fill), 'rgb(250, 204, 21)')
+    await toggle(stars[0], false)
+    assert.equal(await page.locator('#contacts .favorite svg').first().evaluate(svg => getComputedStyle(svg).fill), 'none')
+  }
+  await toggle(stars[0], true)
+  for (const list of stars.slice(1)) {
+    await page.click(list + '-tab')
+    await toggle(list, true)
+    await toggle(list, false)
+    await toggle(list, true)
+  }
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#contacts .favorite[aria-pressed=true]')
+  await page.click('#new-message')
+  const search = page.locator('#target-search')
+  await search.click()
+  await page.waitForSelector('.target-option:has-text("Equipa")')
+  assert.equal(await page.locator('#composer .favorite').count(), 0)
+  assert.deepEqual(await page.locator('.target-group').allTextContents(), ['⭐ Favoritos', 'Contactos', 'Grupos'])
+  assert.deepEqual(await page.locator('.target-name').allTextContents(), ['Equipa', 'João <Teste>', group.name, 'Ana', 'Avisos'])
+  assert.deepEqual(await page.locator('.target-option use').evaluateAll(nodes => nodes.map(n => n.getAttribute('href'))), ['#broadcast', '#person', '#team'])
+  await search.fill(phone)
+  assert.deepEqual(await page.locator('.target-group').allTextContents(), ['⭐ Favoritos'])
+  assert.equal(await page.locator('.target-option').count(), 1)
+  await page.click('.target-option')
+  await page.fill('#message', 'Individual')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  await page.click('#cancel')
+  await page.click('#new-message')
+  for (const name of ['joao', 'projeto']) {
+    await search.fill(name)
+    await page.click('.target-option')
+  }
+  await page.waitForSelector('#target-summary:text("2")')
+  await page.fill('#message', 'Vários')
+  await page.click('#send')
+  await page.waitForFunction(() => document.querySelector('#progress').textContent.includes('Concluído'))
+  assert.deepEqual(sent.map(item => item.to), [phone, phone, group.id])
+})
+
+test('Favoritos • repõe a estrela se a gravação falhar', async t => {
+  const { page } = await setup(t)
+  await page.waitForSelector('#contacts .favorite:enabled')
+  await page.route('**/api/favorites', route => route.fulfill({ status: 500, json: { error: 'Erro ao guardar' } }))
+  await page.click('#contacts .favorite')
+  await page.waitForSelector('#favorite-error:visible')
+  assert.equal(await page.getAttribute('#contacts .favorite:enabled', 'aria-pressed'), 'false')
+})
+
+test('Favoritos • mantém as permissões e o Enter no número mesmo quando coincide com um ID', async t => {
+  const { page } = await setup(t)
+  await page.click('#groups-tab')
+  for (const row of ['first', 'last']) {
+    const star = '#groups li:' + row + '-child .favorite'
+    await page.click(star)
+    await page.waitForSelector(star + '[aria-pressed=true]:enabled')
+  }
+  await page.click('#new-message')
+  await page.click('#target-search')
+  assert.equal(await page.textContent('.target-name'), 'Avisos')
+  assert.equal(await page.getAttribute('.target-option', 'aria-disabled'), 'true')
+  await page.fill('#target-search', '120363012345')
+  assert.deepEqual(await page.locator('.target-group').allTextContents(), ['⭐ Favoritos', 'Usar número'])
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await page.locator('#picked-targets span').allTextContents(), ['+120363012345'])
+})
+
+test('Favoritos • excluir o último canal enquanto o filtro muda limpa os favoritos', async t => {
+  const { page, token } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, { headers, data: { name: 'Equipa', recipients: [phone] } })).json()
+  await page.click('#channels-tab')
+  await page.click('#channels .favorite')
+  await page.waitForSelector('#channels .favorite[aria-pressed=true]:enabled')
+  const pending = new Promise(resolve => page.route(url + '/' + channel.id + '**', resolve, { times: 1 }))
+  await page.click('#channels button:text("Excluir")')
+  await page.click('#confirmation [value=confirm]')
+  const request = await pending
+  await page.fill('#channel-filter', 'Outro')
+  await request.continue()
+  await page.waitForSelector('#channel-info:text("Crie um canal")')
+  await page.click('#new-message')
+  await page.click('#target-search')
+  assert.match(await page.textContent('#target-options'), /Ainda sem favoritos/)
+})
+
+test('Favoritos • ordena no topo das três listas e recupera a posição original', async t => {
+  const { page, token } = await setup(t)
+  for (const name of ['Água', 'Zebra']) {
+    const response = await page.request.post(new URL('/api/channels', page.url()).href, {
+      headers: { Authorization: 'Bearer ' + token }, data: { name, recipients: [phone] }
+    })
+    assert.ok(response.ok())
+  }
+  for (const [tab, list, first, second] of [
+    ['people', 'contacts', 'João <Teste>', 'Ana'],
+    ['groups', 'groups', group.name, 'Avisos'],
+    ['channels', 'channels', 'Zebra', 'Água']
+  ]) {
+    await page.click('#' + tab + '-tab')
+    const rows = page.locator('#' + list + ' li')
+    const names = () => rows.locator('strong').allTextContents()
+    const toggle = async (name, active) => {
+      const row = rows.filter({ hasText: name })
+      await row.locator('.favorite').click()
+      await row.locator('.favorite[aria-pressed="' + active + '"]:enabled').waitFor()
+    }
+    await rows.nth(1).waitFor()
+    assert.deepEqual(await names(), [first, second])
+    await toggle(second, true)
+    assert.deepEqual(await names(), [second, first])
+    await toggle(first, true)
+    assert.deepEqual(await names(), [second, first])
+    await toggle(second, false)
+    assert.deepEqual(await names(), [first, second])
+  }
 })

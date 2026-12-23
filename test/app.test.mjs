@@ -70,7 +70,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   const { app, get } = await setup(t)
   await assert.rejects(() => buildApp({}, ''), /API_TOKEN/)
   for (const url of ['/panel', '/docs', '/docs/guide', '/docs/json', '/api/qrcode', '/api/status',
-    '/metrics', '/api/queue', '/api/messages/async/id', '/api/channels', '/api/channels/id/send', '/api/groups', '/api/contacts', '/api/messages/send', '/api/logout']) {
+    '/metrics', '/api/favorites', '/api/queue', '/api/messages/async/id', '/api/channels', '/api/channels/id/send', '/api/groups', '/api/contacts', '/api/messages/send', '/api/logout']) {
     const method = url.endsWith('logout') || url.endsWith('send') ? 'POST' : 'GET'
     for (const authorization of ['', 'Bearer ' + 'x'.repeat(64)]) {
       const result = await app.inject({ url, method, headers: { authorization } })
@@ -82,7 +82,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 29)
+  assert.equal(Object.keys(spec.paths).length, 30)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -996,4 +996,35 @@ test('REST • duplicar, rever e enviar modelos e pesquisar o catálogo', async 
   const channel = (await post('/api/channels', { name: 'Reunião', recipients: [phone] })).json()
   assert.deepEqual((await get('/api/channels?q=reuniao')).json().map(row => row.id), [channel.id])
   assert.deepEqual((await get('/api/channels?q=outro')).json(), [])
+})
+
+test('Favoritos • estado idempotente por conta, validação e exclusão do canal', async t => {
+  const { app, wa, socket, get } = await setup(t)
+  const url = '/api/favorites'
+  const list = async () => (await get(url)).json()
+  const put = (payload, extra) => app.inject({ method: 'PUT', url, headers: { ...headers, ...extra }, payload })
+  assert.equal((await get(url)).statusCode, 503)
+  socket.open()
+  assert.deepEqual(await list(), [])
+  const channel = (await app.inject({ method: 'POST', url: '/api/channels', headers,
+    payload: { name: 'Equipa', recipients: [phone] } })).json()
+  const entries = [{ type: 'person', id: phone }, { type: 'group', id: groupId }, { type: 'channel', id: channel.id }]
+  const person = { ...entries[0], favorite: true }
+  assert.equal((await put(person, { 'x-whatsapp-session': 'old' })).statusCode, 409)
+  assert.equal((await put({ ...person, type: 'group' })).statusCode, 400)
+  assert.equal((await put({ ...person, favorite: 'false' })).statusCode, 400)
+  for (const entry of entries) {
+    for (const favorite of [true, true, false, false, true]) {
+      assert.equal((await put({ ...entry, favorite })).statusCode, 200)
+      assert.equal((await list()).filter(item => item.id === entry.id).length, Number(favorite))
+    }
+  }
+  const account = wa.account.bind(wa)
+  wa.account = () => ({ ...account(), owner: 'other' })
+  assert.deepEqual(await list(), [])
+  assert.equal((await put({ ...entries[2], favorite: true })).statusCode, 404)
+  wa.account = account
+  assert.equal((await list()).length, 3)
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/channels/' + channel.id, headers })).statusCode, 200)
+  assert.deepEqual((await list()).sort((a, b) => a.id.localeCompare(b.id)), [entries[1], entries[0]])
 })

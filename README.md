@@ -90,6 +90,8 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | --- | --- | --- |
 | GET | `/api/status` | `status`, `paired`, `qrAvailable` e `sessionId` |
 | GET | `/api/qrcode` | `qrcode` em data URL PNG ou `null` |
+| GET | `/api/favorites` | Favoritos da conta WhatsApp ligada |
+| PUT | `/api/favorites` | Adicionar ou remover uma pessoa, grupo ou canal dos favoritos |
 | GET | `/api/contacts` | Lista de contactos com `name` e `phone` (indicativo e número sem `+`) |
 | GET | `/api/groups` | Lista com `id`, `name` e `canSend` |
 | GET, POST | `/api/templates` | Pesquisar ou criar mensagens predefinidas |

@@ -1,6 +1,6 @@
 import { automatic, references, resolveMessage, visibleText, type Personalization } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
-import { Channels, normalize, type ChannelInput, type Selection, type HistoryQuery } from './channels.ts'
+import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type HistoryQuery } from './channels.ts'
 import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -288,6 +288,22 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       }
     }, async req => filterTargets(await queue.gateway.shared(wa.account(), 'groups', () => wa.groups()),
       req.query.q, group => [group.name, group.id]))
+    const favoriteKey = { type: { ...string, enum: ['person', 'group', 'channel'] }, id: string }
+    const favoriteState = object({ ...favoriteKey, favorite: boolean })
+    protectedApp.get('/api/favorites', { schema: {
+      tags: ['Favoritos'], summary: 'Listar favoritos da conta', headers: sessionHeaders,
+      response: responses({ type: 'array', items: object(favoriteKey) })
+    } }, async () => channels.favorites())
+    protectedApp.put<{ Body: Favorite }>('/api/favorites', { schema: {
+      tags: ['Favoritos'], summary: 'Adicionar ou remover um favorito da conta', headers: sessionHeaders,
+      body: { ...favoriteState, oneOf: [
+        { properties: { type: { enum: ['person'] }, id: { ...string, pattern: '^[1-9][0-9]{7,14}$' } } },
+        { properties: { type: { enum: ['group'] }, id: { ...string, pattern: '^[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us$' } } },
+        { properties: { type: { enum: ['channel'] }, id: { ...string, format: 'uuid' } } }
+      ] },
+      response: responses(favoriteState)
+    } }, async req => write(() => channels.setFavorite(req.body)))
+
     const base = '/api/channels'
     const item = base + '/:id'
     const params = object({ id: string })

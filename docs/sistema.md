@@ -34,6 +34,7 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 
 ### Pessoas e grupos
 
+- Em **Pessoas**, **Grupos** e **Canais**, toque na estrela para adicionar ou remover um favorito. Em cada lista, os favoritos sobem para o topo por ordem alfabética. Os restantes mantêm a ordem original. Em **Nova mensagem**, os favoritos aparecem primeiro, por ordem alfabética e com o ícone de cada tipo, mesmo durante a pesquisa. Para ver alterações feitas noutro dispositivo, volte a carregar o painel da mesma conta e instância.
 - Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem** e introduza o número com indicativo internacional. Use 8 a 15 dígitos, sem `+`, espaços ou zero inicial.
 - Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
 

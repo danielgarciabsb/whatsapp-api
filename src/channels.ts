@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
 
 export type ChannelInput = { name: string, recipients: string[], revision?: string }
+export type Favorite = { type: 'person' | 'group' | 'channel', id: string, favorite: boolean }
 export type Selection = { recipients: string[], channelIds: string[] }
 export type HistoryQuery = { mode?: string, status?: string, q?: string, offset?: string }
 export const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -47,6 +48,10 @@ export class Channels {
         scheduled_at TEXT, finished_at TEXT, message_id TEXT, error TEXT
       );
       CREATE INDEX IF NOT EXISTS direct_owner ON direct_sends(owner, created_at);
+      CREATE TABLE IF NOT EXISTS favorites (
+        owner TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL,
+        PRIMARY KEY(owner, type, id)
+      );
       CREATE TABLE IF NOT EXISTS channels (
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -103,6 +108,21 @@ export class Channels {
       })
   }
 
+  favorites() {
+    return this.db.prepare('SELECT type,id FROM favorites WHERE owner=?').all(this.wa.account().owner)
+  }
+
+  setFavorite({ type, id, favorite }: Favorite) {
+    const { owner } = this.wa.account()
+    if (favorite) {
+      if (type === 'channel') this.get(id)
+      this.db.prepare('INSERT OR IGNORE INTO favorites(owner,type,id) VALUES (?,?,?)').run(owner, type, id)
+    } else {
+      this.db.prepare('DELETE FROM favorites WHERE owner=? AND type=? AND id=?').run(owner, type, id)
+    }
+    return { type, id, favorite }
+  }
+
   get(id: string) {
     const row = this.db.prepare('SELECT id,name,created_at AS createdAt,updated_at AS updatedAt FROM channels WHERE owner=? AND is_batch=0 AND id=?')
       .get(this.wa.account().owner, id)
@@ -144,6 +164,7 @@ export class Channels {
       const active = this.db.prepare(`SELECT 1 FROM channel_sends s WHERE (finished_at IS NULL OR submission_pending(s.id))
         AND (channel_id=? OR EXISTS (SELECT 1 FROM send_sources WHERE id=s.id AND channel=?))`).get(id, id)
       if (active) throw new ApiError(409, 'O canal tem envios ativos.')
+      this.setFavorite({ type: 'channel', id, favorite: false })
       this.db.prepare('DELETE FROM channels WHERE id=?').run(id)
       return { deleted: true }
     })

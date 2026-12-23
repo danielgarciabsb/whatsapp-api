@@ -79,7 +79,7 @@ nav a { color: inherit; text-decoration: none }
 #settings { margin-right: var(--space-2) }
 #exit { border-left: 1px solid var(--line); padding-left: var(--space-4); margin-left: var(--space-2) }
 .icons { position: absolute; width: 0; height: 0 }
-:is(a,button,.field,.badge) svg:not(.brand svg), :where(#history-items strong,.history-targets) svg {
+:is(a,button,.field,.badge) svg:not(.brand svg), :where(#history-items strong,.history-targets,.target-name) svg {
   width: 20px; height: 20px; stroke: currentColor; fill: none;
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; flex: none;
 }
@@ -442,7 +442,7 @@ dialog p { margin: var(--space-2) 0 }
 @media (max-width: 510px) {
   nav { padding-inline: var(--space-2); gap: 2px }
   .brand { font-size: 16px; white-space: nowrap; gap: 5px }
-  #groups button svg { display: none }
+  #groups .group-actions button svg { display: none }
   #groups button { font-size: 13px }
   .brand span { margin-left: -1px }
   #exit { padding-left: 6px; min-height: 44px }
@@ -502,7 +502,14 @@ dialog p { margin: var(--space-2) 0 }
 [data-theme=dark] #swagger .swagger-ui svg { fill: currentColor }
 [data-theme=dark] #swagger .swagger-ui :is(.prop-type,.markdown code,.renderedMarkdown code) { color: var(--accent) }
 
-.selectable { position: relative; padding-left: 32px }
+.target-name svg { vertical-align: middle; margin-right: 6px; color: var(--muted) }
+.selectable { position: relative; padding-left: 68px; min-height: 44px }
+.directory .favorite {
+  position: absolute; top: 50%; left: 22px; transform: translateY(-50%);
+  width: 44px; height: 44px; padding: 0; color: var(--muted);
+}
+.directory .favorite[aria-pressed=true] svg { fill: #facc15; stroke: #b78104 }
+[data-theme=dark] .favorite[aria-pressed=true] svg { stroke: #facc15 }
 .directory .select-target {
   position: absolute; left: 0; top: 50%; transform: translateY(-50%);
   width: 19px; height: 19px; margin: 0; cursor: pointer; accent-color: var(--green);

@@ -36,6 +36,8 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | --- | --- | --- | --- |
 | GET | `/api/status` | 200 | Estado da ligação, associação e disponibilidade do QR |
 | GET | `/api/qrcode` | 200 | Imagem PNG em data URL ou valor nulo |
+| GET | `/api/favorites` | 200 | Lista de pares `type` e `id` da conta ligada |
+| PUT | `/api/favorites` | 200 | Definir o estado de favorito e devolver o estado gravado |
 | GET | `/api/contacts` | 200 | Contactos sincronizados com nome e número |
 | GET | `/api/groups` | 200 | Grupos com permissão de envio indicada por `canSend` |
 | GET | `/api/templates` | 200 | Lista de mensagens predefinidas da conta |
@@ -70,6 +72,18 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | POST | `/api/logout` | 200 | Resultado do pedido de desconexão remota |
 
 Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` para pesquisar por nome, número ou identificador. A pesquisa ignora acentos e aceita números formatados.
+
+## Favoritos
+
+Os favoritos ficam em SQLite, separados por conta WhatsApp. Use `person` com o número internacional sem `+`, `group` com o identificador terminado em `@g.us` ou `channel` com o UUID de um canal da conta. Excluir o canal remove também o favorito.
+
+```bash
+wa_api "$base/api/favorites" -X PUT -H 'Content-Type: application/json' \
+  -d '{"type":"person","id":"351912345678","favorite":true}'
+wa_api "$base/api/favorites"
+```
+
+Envie `favorite: false` para remover. Repetir o pedido mantém o mesmo estado. Ambos os pedidos aceitam o cabeçalho `X-WhatsApp-Session` para rejeitar uma sessão desatualizada com HTTP 409. Marcar um grupo como favorito mantém as permissões de envio existentes.
 
 ## Mensagens predefinidas e placeholders
 
