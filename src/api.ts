@@ -170,12 +170,14 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   const login = asset('index.html')
   const panel = asset('panel.html')
   const guide = asset('guide.html')
+  const phoneLib = readFileSync(require.resolve('libphonenumber-js').replace(/index\.cjs$/, 'bundle/libphonenumber-js.min.js'))
   const assets = [
     ['/style.css', css, asset('style.css')],
     ['/theme.js', js, asset('theme.js')],
     ['/app.js', js, asset('app.js')],
     ['/datepicker.js', js, asset('datepicker.js')],
     ['/emojis.js', js, asset('emojis.js')],
+    ['/phone-lib.js', js, phoneLib],
     ['/phone.svg', 'image/svg+xml', asset('phone.svg')],
     ['/swagger.css', css, readFileSync(require.resolve('swagger-ui-dist/swagger-ui.css'))],
     ['/swagger.js', js, readFileSync(require.resolve('swagger-ui-dist/swagger-ui-bundle.js'))]
@@ -305,7 +307,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       status: { type: 'string', enum: ['pending', 'running', 'completed', 'completed_with_errors', 'interrupted'] }
     }
     const results = { type: 'array', items: object({
-      recipient: string, status: { type: 'string', enum: ['pending', 'sent', 'failed', 'interrupted'] },
+      recipient: string, name: nullable, status: { type: 'string', enum: ['pending', 'sent', 'failed', 'interrupted'] },
       messageId: nullable, error: nullable
     }) }
     const selection = {
@@ -329,7 +331,9 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const mode = { type: 'string', enum: ['person', 'group', 'channel', 'batch'] }
     const historyStatus = { type: 'string', enum: [...report.status.enum, 'sent', 'failed', 'scheduled'] }
     const historyItem = object({
-      ...report, status: historyStatus, mode, target: string, name: nullable, messageId: nullable, error: nullable
+      ...report, status: historyStatus, mode, target: string, name: nullable, messageId: nullable, error: nullable,
+      destinations: { type: 'array', items: object({ recipient: string, name: nullable, status: historyStatus, messageId: nullable }) },
+      sources: { type: 'array', items: object({ id: string, name: nullable }) }
     })
     protectedApp.get<{ Querystring: HistoryQuery }>('/api/history', {
       schema: {

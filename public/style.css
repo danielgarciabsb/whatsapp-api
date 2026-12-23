@@ -15,7 +15,7 @@
   --danger: #a63321;
   --warning: #825416;
   --green: #008457;
-  --muted: #587069;
+  --muted: #4c655e;
   --line: #dce6e2;
 }
 [data-theme="dark"] {
@@ -44,13 +44,14 @@ header { background: var(--surface); border-bottom: 1px solid var(--line) }
 nav, .brand, #settings, #docs-link, .row, .controls, .field, .badge, #panel button, #login button, #exit {
   display: flex; align-items: center; gap: 10px;
 }
-nav { max-width: 1170px; padding: 0 32px; height: 80px; margin: auto }
+nav { max-width: 1040px; padding: 0 24px; height: 80px; margin: auto }
 nav a { color: inherit; text-decoration: none }
 .brand { font-size: 21px; font-weight: 720; letter-spacing: -.8px }
 .brand span { color: var(--green); margin-left: -5px }
 .brand svg { width: 39px; height: 39px; margin-right: 2px }
 #docs-link, .plain { font-weight: 600; font-size: 14px; color: var(--action) }
-.brand { margin-right: auto }
+.brand-group { display: flex; align-items: center; gap: 12px; margin-right: auto; min-width: 0 }
+.brand { margin-right: 0 }
 #settings, #docs-link { min-height: 44px; gap: 8px }
 #settings { margin-right: 10px }
 #exit { border-left: 1px solid var(--line); padding-left: 20px; margin-left: 10px }
@@ -95,7 +96,7 @@ button:disabled { opacity: .55; cursor: default }
 }
 .plain { padding: 7px 4px }
 #docs-link:hover, .plain:enabled:hover { color: var(--green) }
-#reveal { color: inherit; position: relative }
+#reveal { width: 44px; height: 44px; flex: none; margin-right: -8px; color: var(--action); position: relative }
 #reveal[aria-pressed=true]::after { content: ''; position: absolute; width: 22px; height: 2px; background: currentColor; transform: rotate(45deg) }
 #access .primary { margin: 20px 0 18px; width: 100%; height: 52px }
 .primary {
@@ -107,7 +108,7 @@ button:disabled { opacity: .55; cursor: default }
 #access small { display: block; text-align: center; font-size: 13px }
 #access code { background: var(--subtle); border-radius: 4px; padding: 2px 4px; color: var(--action) }
 [role=alert] { color: var(--danger); font-size: 14px; margin: 12px 0 }
-#panel, #docs { max-width: 980px; margin: 48px auto; padding: 0 24px }
+#panel, #docs { max-width: 1040px; margin: 36px auto; padding: 0 24px }
 .row { justify-content: space-between }
 .heading { margin: 0 0 24px; gap: 16px; flex-wrap: wrap }
 #new-message { flex: none }
@@ -118,7 +119,15 @@ button:disabled { opacity: .55; cursor: default }
 #status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor }
 #status:not(.connected) { color: var(--warning); background: #fff1d2 }
 #panel .card, dialog { padding: 28px 32px; border-radius: 16px }
-#panel .card { margin-bottom: 20px }
+#panel .card { margin-bottom: 20px; box-shadow: 0 4px 16px #083a2409 }
+#panel .tabs button { font-size: 15px; gap: 7px }
+#panel .tabs button:hover { color: var(--accent) }
+#contacts .primary, #groups .primary:enabled {
+  background: var(--tint); color: var(--accent); box-shadow: none;
+}
+#contacts .primary:hover, #groups .primary:enabled:hover { background: var(--accent); color: var(--surface) }
+#contact-reload, #reload { min-width: 44px; min-height: 44px; border-radius: 10px }
+:is(#contact-reload,#reload):enabled:hover { background: var(--subtle) }
 .pairing { display: flex; align-items: center; gap: 40px }
 h2 { font-size: 21px; letter-spacing: -.55px }
 #code { flex: none; width: 248px; height: 248px; border: 1px solid var(--line); border-radius: 14px; display: grid; place-items: center; overflow: hidden; color: var(--muted); font-size: 14px }
@@ -128,7 +137,7 @@ ol li { padding-left: 4px; margin: 10px 0 }
 ol li::marker { font-weight: 700; color: var(--green) }
 .outline { color: var(--danger); border: 1px solid #e8bbb1; border-radius: 9px; font-size: 14px; font-weight: 600; padding: 10px 16px }
 .outline:hover { background: #fff4f1 }
-.directory input { font-size: 14px; height: 40px }
+.directory input { font-size: 16px; height: 44px }
 #count, #contact-count { color: var(--muted); font-size: 16px; font-weight: 500 }
 .directory .field { flex: 1 }
 .directory p { text-align: center; padding: 34px 0 10px; font-size: 15px }
@@ -176,7 +185,53 @@ dialog p { margin: 12px 0 20px }
 #composer input:user-invalid { color: var(--danger) }
 #recipient, #individual, #composer .row, .actions { margin-top: 20px }
 #recipient { background: var(--tint); border-radius: 10px; padding: 12px 16px }
-#phone-help { display: block }
+#composer .field:has(input:disabled) { opacity: .6; background: var(--subtle); }
+#target-search::-webkit-search-cancel-button { -webkit-appearance: none; }
+.picked-section:has(#picked-targets:empty) { display: none }
+.target-picker { position: relative }
+#target-search::placeholder { font-size: 14px }
+.picked-section { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
+#picked-targets { max-height: 180px; overflow: auto }
+#panel #picked-targets button {
+  width: 100%; min-height: 44px; padding: 8px 12px; text-align: left;
+  color: var(--text); font-size: 14px; font-weight: 600; overflow-wrap: anywhere;
+}
+#picked-targets button + button { border-top: 1px solid var(--line) }
+#picked-targets span { flex: 1; min-width: 0 }
+#picked-targets small { font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums }
+#picked-targets button:hover { background: var(--subtle) }
+#picked-targets button:focus-visible { outline-offset: -3px }
+#picked-targets button svg { width: 16px; height: 16px; color: var(--muted) }
+#picked-targets button svg:first-child { color: var(--accent) }
+.target-summary-row:has(#target-summary:not(:empty)) {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 12px; background: var(--page); border-top: 1px solid var(--line);
+}
+#target-clear { flex: none; min-height: 44px; font-size: 13px; color: var(--accent) }
+@media (max-width: 510px) {
+  #panel #picked-targets button:has(small) {
+    display: grid; grid-template-columns: auto 1fr auto; gap: 0 10px;
+  }
+  #picked-targets button:has(small) svg { grid-row: 1 / 3 }
+  #picked-targets button:has(small) svg:last-child { grid-column: 3 }
+  #picked-targets small { grid-column: 2 }
+}
+.target-options {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 2;
+  max-height: 220px; overflow: auto; padding: 6px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px #083a2420;
+}
+.target-group { padding: 6px 8px 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.target-option {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px;
+  flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+}
+.target-option:hover, .target-option[aria-selected=true] { background: var(--subtle); }
+.target-option[aria-disabled=true] { opacity: .55; cursor: default; }
+.target-name { min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+.target-detail { color: var(--muted); font-size: 12px; }
+.target-empty { padding: 9px 10px; color: var(--muted); font-size: 14px; }
 #message {
   display: block; background: var(--field); margin-top: 6px; width: 100%; min-height: 100px; resize: vertical;
   padding: 12px 15px; color: inherit; font: inherit; border: 1px solid var(--border); border-radius: 10px;
@@ -254,25 +309,12 @@ dialog p { margin: 12px 0 20px }
   .pairing, .directory>.row { flex-direction: column; gap: 18px }
   .directory>.row { align-items: flex-start; flex-wrap: wrap }
   .heading { gap: 12px 6px }
-  #new-message, #contacts button, .group-actions { width: 100% }
+  #new-message, .group-actions { width: 100% }
   .group-actions { justify-content: space-between; gap: 8px }
   #groups .primary { padding-inline: 10px }
   .controls { width: 100% }
   #code { max-width: 100%; height: auto; aspect-ratio: 1 }
 }
-@media (max-width: 620px) {
-  #settings { margin: 0; width: 44px }
-  #settings span { display: none }
-}
-@media (max-width: 510px) {
-  #docs-link span { display: none }
-  #docs-link { width: 44px; justify-content: center }
-  nav { gap: 6px; padding: 0 12px }
-  .brand { font-size: 16px }
-  #groups button svg { display: none }
-  #groups button { font-size: 13px }
-}
-
 #channel-list .field, #channel-form .field, #channel-form .row, #all-sends { margin-top: 14px }
 #channels .group-actions { align-items: center; gap: 10px }
 #channels button, #results button, #close-report, #all-sends { min-height: 40px }
@@ -302,27 +344,71 @@ dialog p { margin: 12px 0 20px }
   border: 1px solid var(--border); border-radius: 10px; padding: 10px;
 }
 #history-items small { display: block }
+.history-targets { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 }
+.history-targets span {
+  max-width: 100%; padding: 4px 8px; border-radius: 6px; font-size: 13px;
+  background: var(--subtle); color: var(--action); overflow-wrap: anywhere;
+}
+.history-targets .history-source { color: var(--accent); background: var(--tint); font-weight: 600 }
+#history-items .group-actions { align-self: flex-start }
 #history-items .report-message { margin: 6px 0 }
-#history-items .history-error { color: var(--danger) }
+.history-targets .history-error, #history-items .history-error { color: var(--danger) }
+.history-recipients-button {
+  min-height: 30px; margin-block: 5px; padding: 3px 9px; border-radius: 7px;
+  background: var(--tint); color: var(--accent); font-size: 12px; font-weight: 600;
+}
+.history-recipients-button:hover { box-shadow: inset 0 0 0 1px currentColor }
+#history-recipients { width: min(94%, 520px) }
+#history-recipients-list { margin-top: 16px; max-height: 60dvh; overflow: auto }
+#history-recipients .history-targets { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0 }
+#history-recipients .history-targets span { padding: 10px 12px; font-size: 14px }
+#panel :is(.message-id, .send-id) { display: block; font-size: 12px; overflow-wrap: anywhere; margin-top: 2px }
+#panel :is(.message-id, .send-id) code { display: inline; font-size: inherit; color: var(--action) }
+#confirmation-details { max-height: 32dvh; overflow: auto }
+#confirmation-details .history-targets { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0 }
 #delete-report { margin: 18px 0 0 auto }
 @media (max-width: 600px) {
   .history-filters>* { width: 100% }
-  #panel .tabs button { min-width: 0; font-size: 13px; padding: 0 2px }
+
   #history>.row { flex-direction: row; align-items: center; gap: 6px }
 }
 
-#theme-toggle { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 50% }
+#theme-toggle { display: grid; place-items: center; flex: 0 0 44px; height: 44px; border-radius: 50% }
 #theme-toggle:hover { background: var(--subtle) }
 :root:not([data-theme=dark]) .sun, [data-theme=dark] .moon { display: none }
-@media (max-width: 385px) {
-  nav { padding-inline: 8px; gap: 2px }
-  .brand { white-space: nowrap; gap: 5px }
-  .brand span { margin-left: -1px }
-  #settings, #docs-link, #theme-toggle { width: 38px; flex-basis: 38px }
-  #exit { padding-left: 6px }
+@media (max-width: 850px) {
+  #settings span, #docs-link span { display: none }
+  #settings, #docs-link { width: 44px; justify-content: center; margin: 0 }
 }
-@media (max-width: 340px) {
-  .brand svg { display: none }
+@media (max-width: 700px) {
+  #panel .tabs { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 4px }
+  #panel .tabs button { grid-column: span 2; font-size: 14px; padding: 0 2px }
+  #panel .tabs button:nth-child(n+4) { grid-column: span 3 }
+  .brand-group { flex-direction: column; align-items: flex-start; gap: 2px }
+  nav:has(#status:not([hidden])) { height: auto; padding-block: 9px }
+  #status { font-size: 12px; padding: 2px 8px }
+}
+@media (max-width: 510px) {
+  nav { padding-inline: 8px; gap: 2px }
+  .brand { font-size: 16px; white-space: nowrap; gap: 5px }
+  #groups button svg { display: none }
+  #groups button { font-size: 13px }
+  .brand span { margin-left: -1px }
+  #exit { padding-left: 6px; min-height: 44px }
+  #panel { margin-top: 20px }
+  #panel .card { padding: 16px }
+  #contacts button.primary { width: 44px; padding: 0 }
+  #contacts button span { display: none }
+  #contacts li>div:first-child { min-width: 0 }
+}
+@media (max-width: 380px) {
+  .brand-group:has(#status:not([hidden])) .brand svg { display: none }
+  #panel .tabs button { font-size: 13px; gap: 4px }
+  #panel .tabs button svg { width: 16px; height: 16px }
+}
+@media (max-width: 760px) and (max-height: 720px) {
+  .art { display: none }
+  #login { padding-block: 16px }
 }
 
 [data-theme=dark] .primary { color: #08251d }
@@ -358,6 +444,12 @@ dialog p { margin: 12px 0 20px }
   width: 19px; height: 19px; margin: 0; cursor: pointer; accent-color: var(--green);
 }
 .select-target:disabled { cursor: default }
+.select-all {
+  display: flex; align-items: center; gap: 8px; width: fit-content;
+  margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--action); cursor: pointer;
+}
+.directory .select-all input { width: 18px; height: 18px; margin: 0; accent-color: var(--green); cursor: inherit }
+.select-all:has(input:disabled) { opacity: .55; cursor: default }
 #panel #selection-bar { padding: 14px 18px }
 #selection-bar .row { flex-wrap: wrap }
 #batch-count { margin-right: auto }
@@ -399,7 +491,14 @@ dialog p { margin: 12px 0 20px }
   #docs .tabs button { font-size: 13px }
   .guide-topics details { padding-inline: 16px }
 }
-#queue { font-size: 0.9rem; margin-bottom: 16px; overflow-wrap: anywhere }
+#queue {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  padding: 12px 18px; margin-bottom: 18px; font-size: 14px; font-variant-numeric: tabular-nums;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+}
+#queue strong { color: var(--text) }
+#queue .badge { margin-right: auto; padding: 3px 10px }
+#queue b { flex-basis: 100%; color: var(--warning) }
 
 /* Seletor de data e hora (Material Design 3) */
 schedule-picker { display: block; margin-top: 8px; }

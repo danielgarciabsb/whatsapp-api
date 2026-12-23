@@ -10,7 +10,7 @@ import { ApiError } from '../dist/whatsapp.js'
 const phone = '351912345678'
 const group = { id: '120363012345678901@g.us', name: 'Projeto <teste>', canSend: true }
 
-async function setup(t, mobile = false, config = {}) {
+async function setup(t, mobile = false, config = {}, locale = '') {
   const token = randomBytes(32).toString('hex')
   const sent = []
   const wa = {
@@ -31,9 +31,12 @@ async function setup(t, mobile = false, config = {}) {
   t.after(() => app.close())
   const browser = await chromium.launch()
   t.after(() => browser.close())
-  const page = await browser.newPage(mobile
-    ? { viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true }
-    : { viewport: { width: 1280, height: 800 } })
+  const page = await browser.newPage({
+    ...(mobile
+      ? { viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true }
+      : { viewport: { width: 1280, height: 800 } }),
+    ...(locale ? { locale } : {})
+  })
   page.setDefaultTimeout(8000)
   await page.goto(url)
   const nativeDialogs = []
@@ -58,11 +61,14 @@ test('computador • valida o número e o texto, submete uma única vez e mostra
   await checkWidth(page)
   await page.click('#new-message')
   await page.fill('#message', 'Olá')
-  for (const invalid of ['', '+351912345678', '1234567', '012345678', '1234567890123456', group.id]) {
-    await page.fill('#phone', invalid)
+  for (const invalid of ['', '1234567', '012345678', '1234567890123456', group.id]) {
+    await page.fill('#target-search', invalid)
     assert.ok(await page.isDisabled('#send'))
   }
-  await page.fill('#phone', phone)
+  await page.fill('#target-search', '+351 abc (912) 345-678 xyz')
+  assert.ok(await page.isDisabled('#send'))
+  await page.fill('#target-search', '+351 (912) 345-678')
+  assert.ok(await page.isEnabled('#send'))
   await page.fill('#message', '  \n')
   assert.ok(await page.isDisabled('#send'))
   const message = '😀' + 'x'.repeat(4095)
@@ -84,7 +90,7 @@ test('computador • valida o número e o texto, submete uma única vez e mostra
   assert.ok(await page.isDisabled('#send'))
   pending.resolve()
   await page.waitForSelector('#receipt:text("msg-1")')
-  assert.equal(await page.inputValue('#phone'), phone)
+  assert.equal(await page.inputValue('#target-search'), '+351 (912) 345-678')
   assert.deepEqual(sent, [{ to: phone, message }])
   await page.fill('#message', 'Segunda mensagem')
   await page.click('#send')
@@ -98,7 +104,7 @@ test('computador • valida o número e o texto, submete uma única vez e mostra
   await page.keyboard.press('ArrowLeft')
   await page.click('#new-message')
   assert.equal(await page.inputValue('#message'), '')
-  assert.equal(await page.inputValue('#phone'), '')
+  assert.equal(await page.inputValue('#target-search'), '')
   await page.click('#cancel')
 })
 
@@ -117,7 +123,7 @@ test('telemóvel • envia para o grupo selecionado e respeita as permissões', 
   await checkWidth(page)
   assert.equal(await page.textContent('#recipient strong'), group.name)
   assert.equal(await page.textContent('#recipient code'), group.id)
-  assert.ok(await page.isHidden('#phone'))
+  assert.ok(await page.isHidden('#target-search'))
   const message = 'Olá!\nBom dia.'
   await page.fill('#message', message)
   await page.tap('#send')
@@ -148,7 +154,7 @@ test('telemóvel • envia para o grupo selecionado e respeita as permissões', 
 test('preserva o texto após erros e bloqueia o envio se a ligação cair', async t => {
   const { page, wa, sent } = await setup(t)
   await page.click('#new-message')
-  await page.fill('#phone', phone)
+  await page.fill('#target-search', phone)
   await page.fill('#message', 'Rascunho')
   wa.prepare = async () => { throw new ApiError(404, 'Número não registado.') }
   await page.click('#send')
@@ -159,7 +165,7 @@ test('preserva o texto após erros e bloqueia o envio se a ligação cair', asyn
   await page.click('#send')
   await page.waitForSelector('#send-error')
   assert.match(await page.textContent('#send-error'), /contactar o servidor/)
-  assert.equal(await page.inputValue('#phone'), phone)
+  assert.equal(await page.inputValue('#target-search'), phone)
   wa.status = 'disconnected'
   await page.waitForSelector('#send-unavailable')
   assert.ok(await page.isDisabled('#new-message'))
@@ -181,7 +187,7 @@ test('pesquisa contactos por nome e número e envia para a pessoa selecionada', 
   assert.equal(await page.locator('#contacts li').count(), 1)
   await page.tap('#contacts button')
   assert.equal(await page.textContent('#recipient code'), phone)
-  assert.ok(await page.isHidden('#phone'))
+  assert.ok(await page.isHidden('#target-search'))
   await page.fill('#message', 'Olá')
   await page.tap('#send')
   await page.waitForSelector('#receipt:text("msg-1")')
@@ -240,7 +246,7 @@ for (const mobile of [false, true]) {
     await page.click('#all-sends')
     assert.equal(await page.textContent('#results button .report-message'), 'Teste')
     await page.click('#results button')
-    await page.waitForSelector('#results small:text("msg-2")')
+    await page.waitForSelector('#results .message-id code:text("msg-2")')
     assert.equal(await page.textContent('#results > .report-message'), 'Teste')
     await page.click('#close-report')
     for (const cancel of ['button', 'escape']) {
@@ -313,10 +319,16 @@ for (const mobile of [false, true]) {
     }
     await post('messages/send', { to: phone, message: 'Olá <teste>' })
     await post('messages/send', { to: group.id, message: 'Outra' })
-    const channel = await post('channels', { name: 'Equipa', recipients: [phone] })
-    await post('channels/' + channel.id + '/send', { message: 'Canal' })
+    const channel = await post('channels', { name: 'Equipa', recipients: [phone, group.id, '351911111111'] })
+    const { sendId } = await post('channels/' + channel.id + '/send', { message: 'Canal' })
     await page.click('#history-tab')
     await page.waitForSelector('#history-items li:nth-child(3)')
+    assert.equal(await page.locator('#history-items .history-targets span').count(), 3)
+    const sendIds = await page.locator('#history-items .send-id code').allTextContents()
+    assert.equal(new Set(sendIds).size, 3)
+    assert.ok(sendIds.includes(sendId))
+    assert.equal(await page.locator('#history-items .message-id').count(), 0)
+    assert.equal(await page.locator('#history-items .history-recipients-button').count(), 0)
     await checkWidth(page)
     await page.selectOption('#history-mode', 'group')
     await page.waitForSelector('#history-items li:only-child:has-text("Outra")')
@@ -324,6 +336,7 @@ for (const mobile of [false, true]) {
     await page.fill('#history-search', 'ola')
     await page.waitForSelector('#history-items li:only-child:has-text("Olá <teste>")')
     await page.click('#history-items .outline')
+    assert.equal(await page.textContent('#confirmation-details code'), 'msg-1')
     await page.click('#confirmation [value=cancel]')
     await page.click('#history-items .outline')
     await page.click('#confirmation [value=confirm]')
@@ -331,7 +344,10 @@ for (const mobile of [false, true]) {
     await page.fill('#history-search', '')
     await page.selectOption('#history-status', 'completed')
     await page.click('#history-items .plain')
+    assert.equal(await page.textContent('#delete-report'), 'Excluir histórico de envio')
     await page.click('#delete-report')
+    assert.deepEqual(await page.locator('#confirmation-details code').allTextContents(), ['msg-3', 'msg-4', 'msg-5'])
+    await checkWidth(page)
     await page.click('#confirmation [value=confirm]')
     await page.waitForSelector('#reports', { state: 'hidden' })
     await page.waitForSelector('#history-info:visible')
@@ -407,10 +423,66 @@ for (const mobile of [false, true]) {
     assert.ok(await page.isHidden('#selection-bar'))
     await page.click('#history-tab')
     await page.selectOption('#history-mode', 'batch')
+    const button = page.getByRole('button', { name: 'Destinatários (4)' })
+    const ids = ['msg-1', 'msg-2', 'msg-3', 'msg-4']
+    await button.waitFor({ state: 'visible' })
+    assert.ok(await button.evaluate(node => node.offsetHeight < 40))
+    assert.equal(await page.locator('#history-items .message-id').count(), 0)
+    assert.equal(await page.locator('#history-items .send-id').count(), 1)
+    assert.match(await page.textContent('#history-items .send-id'), /^ID do envio [a-f0-9-]{36}$/)
+    await button.click()
+    assert.deepEqual(await page.locator('#history-recipients .message-id code').allTextContents(), ids)
+    assert.equal(await page.locator('#history-items .history-targets').count(), 0)
+    const targets = page.locator('#history-recipients[open] .history-targets')
+    assert.equal(await targets.locator('span').count(), 6)
+    for (const label of ['Canal · Equipa', 'Canal · Projeto', 'João <Teste> · +' + phone,
+      'Ana · +351900000000', 'Grupo · Projeto <teste> · ' + group.id, '+351911111111']) {
+      assert.ok((await targets.textContent()).includes(label), label)
+    }
+    await checkWidth(page)
+    if (mobile) await page.tap('#history-recipients .modal-close')
+    else await page.keyboard.press('Escape')
+    assert.ok(await page.isHidden('#history-recipients'))
     await page.click('#history-items .plain')
     await page.waitForSelector('#progress:text("4 / 4")')
+    assert.deepEqual(await page.locator('#results .message-id code').allTextContents(), ids)
+    await page.click('#delete-report')
+    assert.deepEqual(await page.locator('#confirmation-details .message-id code').allTextContents(), ids)
+    await checkWidth(page)
+    await page.click('#confirmation [value=cancel]')
   })
 }
+
+test('Seleção múltipla • selecionar todos respeita filtros e permissões', async t => {
+  const { page, token } = await setup(t)
+  const response = await page.request.post(new URL('/api/channels', page.url()).href,
+    { headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] } })
+  assert.ok(response.ok())
+  await page.check('#contacts-select-all')
+  assert.equal(await page.textContent('#batch-count'), 'Selecionados (2)')
+  assert.ok(await page.isChecked('#contacts-select-all'))
+  await page.fill('#contact-filter', 'Ana')
+  assert.ok(await page.isChecked('#contacts-select-all'))
+  await page.uncheck('#contacts-select-all')
+  assert.equal(await page.textContent('#batch-count'), 'Selecionados (1)')
+  await page.fill('#contact-filter', '')
+  assert.equal(await page.evaluate(() => document.querySelector('#contacts-select-all').indeterminate), true)
+  await page.check('#contacts-select-all')
+  await page.click('#groups-tab')
+  await page.check('#groups-select-all')
+  assert.equal(await page.textContent('#batch-count'), 'Selecionados (3)')
+  assert.ok(await page.isChecked('#groups-select-all'))
+  await page.fill('#filter', 'Avisos')
+  assert.ok(await page.isDisabled('#groups-select-all'))
+  await page.fill('#filter', '')
+  await page.click('#channels-tab')
+  await page.check('#channels-select-all')
+  assert.equal(await page.textContent('#batch-count'), 'Selecionados (4)')
+  await checkWidth(page)
+  await page.click('#batch-clear')
+  assert.ok(await page.isHidden('#selection-bar'))
+  assert.ok(!await page.isChecked('#channels-select-all'))
+})
 
 test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia pelo endereço', async t => {
   const { page, token } = await setup(t)
@@ -455,7 +527,7 @@ test('fila • mostra ocupação, aguarda Retry-After e preserva a chave do rasc
     return route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, json: { error: 'Fila cheia.' } })
   })
   await page.click('#new-message')
-  await page.fill('#phone', phone)
+  await page.fill('#target-search', phone)
   await page.fill('#message', 'Rascunho')
   await page.click('#send')
   await page.waitForSelector('#send-error:text("Aguarde 1 s")')
@@ -469,7 +541,7 @@ test('fila • mostra ocupação, aguarda Retry-After e preserva a chave do rasc
 
 async function compose(page, message = 'Rascunho') {
   await page.click('#new-message')
-  await page.fill('#phone', phone)
+  await page.fill('#target-search', phone)
   await page.fill('#message', message)
 }
 
@@ -485,7 +557,7 @@ test('troca de sessão entre consultas bloqueia o formulário anterior no servid
   await page.waitForSelector('#composer', { state: 'hidden' })
   assert.ok(await page.isVisible('#session-notice'))
   assert.equal(await page.inputValue('#message'), '')
-  assert.equal(await page.inputValue('#phone'), '')
+  assert.equal(await page.inputValue('#target-search'), '')
   assert.ok(await page.isHidden('#selection-bar'))
   assert.deepEqual(sent, [])
 })
@@ -651,7 +723,7 @@ test('canal • o painel recusa guardar e excluir com revisão desatualizada', a
 test('editor • formata texto, insere emojis e mostra pré-visualização', async t => {
   const { page, sent } = await setup(t, true)
   await page.click('#new-message')
-  await page.fill('#phone', phone)
+  await page.fill('#target-search', phone)
   await page.fill('#message', 'Olá mundo')
   const selectWord = () => page.evaluate(() => {
     const field = document.querySelector('#message')
@@ -687,6 +759,107 @@ test('editor • formata texto, insere emojis e mostra pré-visualização', asy
   assert.deepEqual(sent, [{ to: phone, message: 'Olá _mundo_😀' }])
 })
 
+test('localidade • Brasil acrescenta 55 ao DDD e número sem duplicar o indicativo', async t => {
+  const { page, sent } = await setup(t, false, {}, 'pt-BR')
+  assert.equal(await page.getAttribute('#manual', 'placeholder'), 'Ex.: +55 (11) 91234-5678')
+  await page.click('#new-message')
+  await page.fill('#target-search', '(11) 91234-5678')
+  await page.fill('#message', 'Olá')
+  assert.ok(await page.isEnabled('#send'))
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.equal(sent[0].to, '5511912345678')
+  await page.fill('#target-search', '55 11 91234-5678')
+  await page.fill('#message', 'Olá novamente')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-2")')
+  assert.equal(sent[1].to, '5511912345678')
+})
+
+test('localidade • Portugal acrescenta 351 e respeita indicativo explícito', async t => {
+  const { page, sent } = await setup(t, false, {}, 'pt-PT')
+  assert.equal(await page.getAttribute('#manual', 'placeholder'), 'Ex.: +351 912 345 678')
+  await page.click('#new-message')
+  await page.fill('#target-search', '912 345 678')
+  await page.fill('#message', 'Olá')
+  assert.ok(await page.isEnabled('#send'))
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.equal(sent[0].to, '351912345678')
+  await page.fill('#target-search', '+55 (11) 91234-5678')
+  await page.fill('#message', 'Brasil')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-2")')
+  assert.equal(sent[1].to, '5511912345678')
+})
+
+test('compositor • pesquisa e seleciona contacto, grupo ou canal', async t => {
+  const { page, sent, token } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const channelsUrl = new URL('/api/channels', page.url()).href
+  assert.equal((await page.request.post(channelsUrl, { headers, data: { name: 'Equipa', recipients: [phone] } })).status(), 201)
+  await page.waitForSelector('#contacts li')
+  await page.waitForSelector('#groups li', { state: 'attached' })
+  await page.click('#new-message')
+  const search = page.locator('#target-search')
+  assert.equal(await page.locator('input#phone').count(), 0)
+  assert.equal(await page.textContent('label[for=target-search]'), 'Contacto, grupo, canal ou número')
+  await search.click()
+  await page.waitForSelector('#target-options [role=option]')
+  await search.fill('joao')
+  await page.waitForSelector('#target-options [role=option]')
+  assert.equal(await page.locator('#target-options [role=option]').count(), 1)
+  assert.match(await page.textContent('#target-options [role=option]'), /João <Teste>/)
+  await page.locator('#target-options [role=option]').click()
+  assert.equal(await page.textContent('#picked-targets small'), '+' + phone)
+  assert.equal(await page.textContent('#picked-targets span'), 'João <Teste>')
+  assert.ok(await page.isHidden('#target-clear'))
+  await page.click('#picked-targets button')
+  assert.ok(await page.isHidden('#target-clear'))
+  assert.equal(await page.inputValue('#target-search'), '')
+  await search.focus()
+  await search.fill('avisos')
+  await page.waitForSelector('#target-options [role=option]')
+  assert.equal(await page.getAttribute('#target-options [role=option]', 'aria-disabled'), 'true')
+  await page.locator('#target-options [role=option]').dispatchEvent('click')
+  assert.equal(await page.inputValue('#target-search'), 'avisos')
+  assert.ok(await page.isHidden('#target-clear'))
+  await search.fill('projeto')
+  await page.waitForSelector('#target-options [role=option]')
+  await page.keyboard.press('Enter')
+  assert.equal(await page.textContent('#picked-targets span'), 'Projeto <teste>')
+  assert.ok(await page.isEnabled('#target-search'))
+  await page.fill('#message', 'Olá grupo')
+  assert.ok(await page.isEnabled('#send'))
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.deepEqual(sent, [{ to: group.id, message: 'Olá grupo' }])
+  await page.click('#cancel')
+  await page.click('#new-message')
+  await search.focus()
+  await search.fill('equipa')
+  await page.waitForSelector('#target-options [role=option]:has-text("Equipa")')
+  await page.locator('#target-options [role=option]').click()
+  assert.equal(await page.textContent('#picked-targets span'), 'Equipa')
+  assert.ok(await page.isEnabled('#target-search'))
+  await page.fill('#message', 'Olá canal')
+  await page.click('#send')
+  await page.waitForSelector('#reports[open]')
+  await page.waitForSelector('#progress:text("Concluído")')
+  assert.deepEqual(sent.map(item => item.to), [group.id, phone])
+  await page.click('#close-report')
+  await page.click('#new-message')
+  await search.focus()
+  await search.fill('equipa')
+  await page.waitForSelector('#target-options [role=option]:has-text("Equipa")')
+  await page.locator('#target-options [role=option]').click()
+  assert.ok(await page.isEnabled('#target-search'))
+  await page.click('#picked-targets button')
+  assert.ok(await page.isEnabled('#target-search'))
+  assert.equal(await page.inputValue('#target-search'), '')
+  await page.click('#cancel')
+})
+
 test('compositor • expande para /compose, preserva e edita o rascunho e volta ao painel', async t => {
   const { page } = await setup(t)
   await compose(page, 'Rascunho')
@@ -700,7 +873,7 @@ test('compositor • expande para /compose, preserva e edita o rascunho e volta 
   assert.equal(new URL(page.url()).pathname, '/compose')
   assert.equal(await page.title(), 'Nova mensagem • WhatsApp API')
   assert.equal(await page.inputValue('#message'), 'Rascunho')
-  assert.equal(await page.inputValue('#phone'), phone)
+  assert.equal(await page.inputValue('#target-search'), phone)
   assert.ok(await page.isHidden('#composer-expand'))
   assert.ok(await page.isVisible('#compose-back'))
   const box = await page.locator('#composer').boundingBox()
@@ -730,4 +903,134 @@ test('telemóvel • /compose abre página inteira após autenticação e Escape
   await page.keyboard.press('Escape')
   await page.waitForSelector('#composer', { state: 'hidden' })
   assert.equal(new URL(page.url()).pathname, '/')
+})
+
+test('painel • estado e separadores cabem sem sobreposição em ecrãs estreitos', async t => {
+  const { page } = await setup(t, true)
+  for (const width of [320, 360, 390, 600, 701, 851]) {
+    await page.setViewportSize({ width, height: 640 })
+    await checkWidth(page)
+    const status = await page.locator('#status').boundingBox()
+    const theme = await page.locator('#theme-toggle').boundingBox()
+    assert.ok(status.x + status.width <= theme.x, 'Estado sobreposto a ' + width + ' px')
+    const tabsFit = await page.locator('#panel .tabs button').evaluateAll(tabs =>
+      tabs.every(tab => tab.scrollWidth <= tab.clientWidth && tab.clientHeight >= 44))
+    assert.ok(tabsFit, 'Separadores sem espaço a ' + width + ' px')
+  }
+})
+
+for (const mobile of [false, true]) {
+  test('nova mensagem • vários destinatários no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
+    const { page, sent, token } = await setup(t, mobile)
+    await page.request.post(new URL('/api/channels', page.url()).href, {
+      headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+    })
+    await page.waitForSelector('#contacts li')
+    await page.click('#new-message')
+    const pick = async term => {
+      await page.fill('#target-search', term)
+      await page.locator('#target-options [role=option]').first().click()
+    }
+    await pick('joao')
+    await page.fill('#message', 'Para todos')
+    await pick('ana')
+    await page.waitForSelector('#target-summary:text("2 destinos únicos")')
+    assert.equal(await page.locator('.target-picker .field button').count(), 0)
+    assert.equal(await page.locator('#individual input').count(), 1)
+    assert.ok(await page.isVisible('#picked-targets'))
+    assert.ok(await page.isVisible('#target-clear'))
+    await checkWidth(page)
+    await page.fill('#target-search', 'joao')
+    assert.equal(await page.locator('#target-options [role=option]').count(), 0)
+    await page.keyboard.press('Escape')
+    await page.click('#picked-targets button:last-child')
+    assert.equal(await page.textContent('#picked-targets small'), '+' + phone)
+    assert.equal(await page.inputValue('#message'), 'Para todos')
+    await pick('ana')
+    await pick('equipa')
+    await pick('projeto')
+    await page.waitForSelector('#target-summary:text("3 destinos únicos")')
+    assert.equal(await page.locator('#picked-targets button').count(), 4)
+    await checkWidth(page)
+    await page.click('#send')
+    await page.waitForSelector('#progress:text("Concluído")')
+    assert.deepEqual(sent.map(item => item.to).sort(), [phone, '351900000000', group.id].sort())
+    await page.click('#close-report')
+    await page.click('#new-message')
+    assert.equal(await page.locator('#picked-targets button').count(), 0)
+  })
+}
+
+test('nova mensagem • ignora pré-visualização antiga e agenda a seleção atual', async t => {
+  const { page, sent } = await setup(t)
+  await page.waitForSelector('#contacts li')
+  await page.click('#new-message')
+  const pick = async term => {
+    await page.fill('#target-search', term)
+    await page.keyboard.press('Enter')
+  }
+  await pick('ana')
+  await page.fill('#message', 'Mais tarde')
+  const pending = new Promise(resolve => page.route('**/batch/preview', resolve, { times: 1 }))
+  await pick('joao')
+  const route = await pending
+  assert.ok(await page.isDisabled('#send'))
+  await page.click('#picked-targets button:last-child')
+  await route.fulfill({ json: { version: 'antiga', recipients: [phone, '351900000000'] } })
+  await page.fill('#target-search', 'joao')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('#target-summary:text("2 destinos únicos")')
+  await page.locator('#schedule').evaluate(field => {
+    const date = new Date(Date.now() + 3600000)
+    date.setMinutes(date.getMinutes() - date.getTimezoneOffset())
+    field.value = date.toISOString().slice(0, 16)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await page.click('#send:text("Agendar")')
+  await page.waitForSelector('#receipt:text("Mensagem agendada")')
+  assert.deepEqual(sent, [])
+  await page.click('#target-clear')
+  assert.ok(await page.isEnabled('#target-search'))
+  assert.ok(await page.isDisabled('#send'))
+})
+
+for (const mobile of [false, true]) {
+  test('número não guardado • envio direto pela pesquisa no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
+    const { page, sent } = await setup(t, mobile, {}, 'pt-PT')
+    await page.click('#new-message')
+    await page.fill('#target-search', '913 456 789')
+    await page.fill('#message', 'Número novo')
+    await page.click('#send')
+    await page.waitForSelector('#receipt:text("msg-1")')
+    assert.deepEqual(sent, [{ to: '351913456789', message: 'Número novo' }])
+    await page.fill('#message', 'Segunda mensagem')
+    await page.fill('#target-search', '912')
+    await page.keyboard.press('Enter')
+    assert.ok(await page.isDisabled('#send'))
+    assert.equal(await page.locator('#picked-targets button').count(), 0)
+    await page.fill('#target-search', '+55 (11) 91234-5678')
+    await page.keyboard.press('Enter')
+    assert.equal(await page.textContent('#picked-targets span'), '+5511912345678')
+    await page.fill('#target-search', '913 456 789')
+    assert.ok(await page.isDisabled('#send'))
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('#target-summary:text("2 destinos únicos")')
+    await page.click('#send')
+    await page.waitForSelector('#progress:text("Concluído")')
+    assert.deepEqual(sent.slice(1).map(item => item.to).sort(), ['351913456789', '5511912345678'])
+  })
+}
+
+test('destinos • distingue contactos guardados de números novos pelo ícone', async t => {
+  const { page } = await setup(t, false, {}, 'pt-PT')
+  await page.waitForSelector('#contacts li')
+  await page.click('#new-message')
+  for (const number of ['912 345 678', '00351 900 000 000', '+351 913 456 789']) {
+    await page.fill('#target-search', number)
+    await page.keyboard.press('Enter')
+  }
+  const icons = page.locator('#picked-targets button svg:first-child use')
+  assert.deepEqual(await icons.evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))),
+    ['#person', '#person', '#handset'])
+  assert.match(await page.getAttribute('#picked-targets button:last-child', 'aria-label'), /Número não guardado/)
 })

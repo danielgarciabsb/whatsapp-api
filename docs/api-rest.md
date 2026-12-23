@@ -290,7 +290,7 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 
 ## Histórico de envios
 
-`GET /api/history` devolve `items` por data decrescente, em páginas de 30, e `hasMore`. Cada item contém `sendId`, `mode`, `target` (telefone, ID do grupo, ID do canal ou ID do envio múltiplo), `name` quando disponível, `message`, `status`, `total`, `createdAt`, `scheduledAt`, `finishedAt`, `messageId` e `error`. Campos sem valor são nulos. Para um canal, consulte os resultados por destinatário em `/api/channels/{target}/sends/{sendId}`.
+`GET /api/history` devolve `items` por data decrescente, em páginas de 30, e `hasMore`. Cada item contém `sendId`, `mode`, `target` (telefone, ID do grupo, ID do canal ou ID do envio múltiplo), `name` quando disponível, `message`, `status`, `total`, `createdAt`, `scheduledAt`, `finishedAt`, `messageId` e `error`. Campos sem valor são nulos. A lista `destinations` indica o número ou ID do grupo (`recipient`), o nome disponível (`name`), o estado (`status`) e o ID da mensagem devolvido pelo WhatsApp (`messageId`, nulo se indisponível) de cada destino. Em seleções múltiplas, `sources` identifica os canais usados por `id` e `name`. Nos restantes envios, a lista fica vazia. Para um canal, consulte os resultados por destinatário em `/api/channels/{target}/sends/{sendId}`.
 
 | Parâmetro opcional | Valores |
 | --- | --- |
