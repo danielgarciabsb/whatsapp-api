@@ -51,6 +51,11 @@ async function setup(t, mobile = false, config = {}, locale = '') {
   return { page, wa, sent, token }
 }
 
+async function clickOutside(page, mobile) {
+  if (mobile) await page.touchscreen.tap(4, 4)
+  else await page.mouse.click(4, 4)
+}
+
 async function checkWidth(page) {
   assert.ok(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('dialog[open]')]
     .every(element => element.scrollWidth <= element.clientWidth)))
@@ -85,6 +90,8 @@ test('computador • valida o número e o texto, submete uma única vez e mostra
   }
   await page.click('#send')
   await page.evaluate(() => document.querySelector('#message-form').requestSubmit())
+  await clickOutside(page, false)
+  assert.ok(await page.isVisible('#composer'))
   await page.keyboard.press('Escape')
   assert.ok(await page.isVisible('#composer'))
   assert.ok(await page.isDisabled('#send'))
@@ -201,6 +208,23 @@ test('pesquisa contactos por nome e número e envia para a pessoa selecionada', 
 })
 
 for (const mobile of [false, true]) {
+  test('Modais • clique no fundo fecha apenas o modal ativo ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
+    const { page } = await setup(t, mobile)
+    await page.click('#new-message')
+    await page.locator('#notice').evaluate(dialog => dialog.showModal())
+    await clickOutside(page, mobile)
+    assert.ok(await page.isHidden('#notice'))
+    assert.ok(await page.isVisible('#composer'))
+    await page.locator('#composer').click({ position: { x: 12, y: 12 } })
+    assert.ok(await page.isVisible('#composer'))
+    await clickOutside(page, mobile)
+    assert.ok(await page.isHidden('#composer'))
+    await page.click('#channels-tab')
+    await page.click('#new-channel')
+    await clickOutside(page, mobile)
+    assert.ok(await page.isHidden('#editor'))
+  })
+
   test('Canal • criar, editar, enviar e consultar histórico ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
     const { page, wa, sent } = await setup(t, mobile)
     await page.click('#channels-tab')
@@ -248,14 +272,16 @@ for (const mobile of [false, true]) {
     await page.click('#results button')
     await page.waitForSelector('#results .message-id code:text("msg-2")')
     assert.equal(await page.textContent('#results > .report-message'), 'Teste')
-    await page.click('#close-report')
-    for (const cancel of ['button', 'escape']) {
+    await clickOutside(page, mobile)
+    assert.ok(await page.isHidden('#reports'))
+    for (const cancel of ['button', 'escape', 'outside']) {
       await page.click('#channels button:text("Excluir")')
       await page.waitForSelector('#confirmation[open]')
       assert.match(await page.textContent('#confirmation-description'), /Equipa.*histórico/)
       assert.ok(await page.isVisible('#confirmation [value=cancel]:focus'))
       await checkWidth(page)
       if (cancel === 'escape') await page.keyboard.press('Escape')
+      else if (cancel === 'outside') await clickOutside(page, mobile)
       else await page.click('#confirmation [value=cancel]')
       await page.waitForSelector('#channels button:enabled:text("Excluir")')
     }
@@ -324,6 +350,10 @@ for (const mobile of [false, true]) {
     await page.click('#history-tab')
     await page.waitForSelector('#history-items li:nth-child(3)')
     assert.equal(await page.locator('#history-items .history-targets span').count(), 3)
+    const icons = selector => page.locator(selector + ' svg use').evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute('href')).sort())
+    assert.deepEqual(await icons('#history-items strong'), ['#broadcast', '#person', '#team'])
+    assert.deepEqual(await icons('#history-items .history-targets'), ['#person', '#person', '#team'])
     const sendIds = await page.locator('#history-items .send-id code').allTextContents()
     assert.equal(new Set(sendIds).size, 3)
     assert.ok(sendIds.includes(sendId))
@@ -440,6 +470,9 @@ for (const mobile of [false, true]) {
       assert.ok((await targets.textContent()).includes(label), label)
     }
     await checkWidth(page)
+    await clickOutside(page, mobile)
+    assert.ok(await page.isHidden('#history-recipients'))
+    await button.click()
     if (mobile) await page.tap('#history-recipients .modal-close')
     else await page.keyboard.press('Escape')
     assert.ok(await page.isHidden('#history-recipients'))

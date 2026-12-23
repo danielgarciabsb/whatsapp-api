@@ -17,6 +17,7 @@
   --green: #008457;
   --muted: #4c655e;
   --line: #dce6e2;
+  --send-id: #707579;
 }
 [data-theme="dark"] {
   color-scheme: dark;
@@ -34,6 +35,7 @@
   --green: #57dfaa;
   --muted: #abc2be;
   --line: #304448;
+  --send-id: #a4adb1;
 }
 * { box-sizing: border-box }
 body, h1, h2, p, ul { margin: 0 }
@@ -56,7 +58,7 @@ nav a { color: inherit; text-decoration: none }
 #settings { margin-right: 10px }
 #exit { border-left: 1px solid var(--line); padding-left: 20px; margin-left: 10px }
 .icons { position: absolute; width: 0; height: 0 }
-:is(a,button,.field,.badge) svg:not(.brand svg) {
+:is(a,button,.field,.badge) svg:not(.brand svg), :where(#history-items strong,.history-targets) svg {
   width: 20px; height: 20px; stroke: currentColor; fill: none;
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; flex: none;
 }
@@ -344,6 +346,10 @@ dialog p { margin: 12px 0 20px }
   border: 1px solid var(--border); border-radius: 10px; padding: 10px;
 }
 #history-items small { display: block }
+#history-items strong svg, .history-targets svg {
+  width: 1.2em; height: 1.2em; vertical-align: -0.22em; margin-right: 6px;
+}
+#history-items strong svg { color: var(--accent) }
 .history-targets { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 }
 .history-targets span {
   max-width: 100%; padding: 4px 8px; border-radius: 6px; font-size: 13px;
@@ -363,7 +369,10 @@ dialog p { margin: 12px 0 20px }
 #history-recipients .history-targets { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0 }
 #history-recipients .history-targets span { padding: 10px 12px; font-size: 14px }
 #panel :is(.message-id, .send-id) { display: block; font-size: 12px; overflow-wrap: anywhere; margin-top: 2px }
-#panel :is(.message-id, .send-id) code { display: inline; font-size: inherit; color: var(--action) }
+#panel :is(.message-id, .send-id) code { display: inline; font-size: inherit }
+#panel .message-id code { color: var(--action) }
+#panel .send-id { color: var(--send-id) }
+#panel .send-id code { display: inline-block; max-width: 100%; color: inherit }
 #confirmation-details { max-height: 32dvh; overflow: auto }
 #confirmation-details .history-targets { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0 }
 #delete-report { margin: 18px 0 0 auto }
