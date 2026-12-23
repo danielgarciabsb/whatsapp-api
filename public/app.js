@@ -79,6 +79,7 @@ const pickedTargets = new Map()
 let pickerRevision = 0
 let targetOptions = []
 let targetActive = -1
+const symbols = { person: 'person', number: 'handset', group: 'team', channel: 'broadcast' }
 const targetModeLabels = { number: 'Número não guardado', person: 'Contacto', group: 'Grupo', channel: 'Canal' }
 const targetGroupLabels = { person: 'Contactos', group: 'Grupos', channel: 'Canais' }
 const messageLimit = 4096
@@ -610,6 +611,95 @@ function initSelectAll() {
   }
 }
 
+const favoriteKey = (type, id) => type + ':' + id
+let favorites = new Set()
+let favoritesReady = false
+const savingFavorites = new Set()
+
+function iconFor(symbol) {
+  const icon = $('#composer-close svg').cloneNode(true)
+  icon.querySelector('use').setAttribute('href', '#' + symbol)
+  return icon
+}
+
+function syncFavorite(button) {
+  const key = button.dataset.key
+  const active = favorites.has(key)
+  button.setAttribute('aria-pressed', String(active))
+  button.title = active ? 'Remover dos favoritos' : 'Adicionar aos favoritos'
+  button.disabled = !favoritesReady || savingFavorites.has(key)
+}
+
+const favoriteNames = new Intl.Collator('pt', { sensitivity: 'base' })
+
+function favoritesFirst(items, type) {
+  const preferred = []
+  const others = []
+  for (const item of items) {
+    const key = favoriteKey(type ?? item.mode, item.phone ?? item.id)
+    if (favorites.has(key)) preferred.push(item)
+    else others.push(item)
+  }
+  preferred.sort((a, b) => favoriteNames.compare(a.name, b.name))
+  return { ordered: preferred.concat(others), count: preferred.length }
+}
+
+function refreshFavorites(type) {
+  if ((!type || type === 'person') && contacts.length) renderContacts()
+  if ((!type || type === 'group') && groups.length) renderGroups()
+  if ((!type || type === 'channel') && channels.length) renderChannels()
+  refreshTargetOptions()
+}
+
+async function loadFavorites() {
+  const current = favorites
+  const errorBox = $('#favorite-error')
+  errorBox.hidden = true
+  try {
+    const data = await (await request('/api/favorites')).json()
+    if (current !== favorites) return
+    for (const { type, id } of data) favorites.add(favoriteKey(type, id))
+    favoritesReady = true
+    if (favorites.size) refreshFavorites()
+    else {
+      document.querySelectorAll('.favorite').forEach(syncFavorite)
+      refreshTargetOptions()
+    }
+  } catch (error) {
+    if (current !== favorites) return
+    showError(errorBox, error)
+    const retry = element('button', 'Voltar a carregar favoritos', 'plain')
+    retry.onclick = loadFavorites
+    errorBox.append(retry)
+  }
+}
+
+async function toggleFavorite(type, id) {
+  const current = favorites
+  const key = favoriteKey(type, id)
+  const favorite = !favorites.has(key)
+  savingFavorites.add(key)
+  if (favorite) favorites.add(key)
+  else favorites.delete(key)
+  $('#favorite-error').hidden = true
+  refreshFavorites(type)
+  try {
+    await request('/api/favorites', 'PUT', { type, id, favorite })
+  } catch (error) {
+    if (current !== favorites) return
+    if (favorite) favorites.delete(key)
+    else favorites.add(key)
+    refreshFavorites(type)
+    showError($('#favorite-error'), error)
+  } finally {
+    if (current === favorites) {
+      savingFavorites.delete(key)
+      const button = document.querySelector('.favorite[data-key="' + CSS.escape(key) + '"]')
+      if (button) syncFavorite(button)
+    }
+  }
+}
+
 function addSelection(info, mode, id, name, disabled = false) {
   const box = document.createElement('input')
   box.className = 'select-target'
@@ -626,7 +716,14 @@ function addSelection(info, mode, id, name, disabled = false) {
     renderSelection()
   }
   info.classList.add('selectable')
-  info.prepend(box)
+  const star = element('button', '', 'favorite')
+  star.type = 'button'
+  star.dataset.key = favoriteKey(mode, id)
+  star.setAttribute('aria-label', 'Favorito · ' + name)
+  star.append(iconFor('star'))
+  star.onclick = () => toggleFavorite(mode, id)
+  syncFavorite(star)
+  info.prepend(box, star)
 }
 
 function renderSelection() {
@@ -776,9 +873,16 @@ function renderTargetOptions() {
   }
   targetActive = -1
   options.replaceChildren()
+  const { ordered, count } = favoritesFirst(targetOptions)
+  targetOptions = ordered
+  const heading = element('div', '⭐ Favoritos', 'target-group')
+  heading.setAttribute('role', 'presentation')
+  options.append(heading)
+  if (favoritesReady && !favorites.size) options.append(element('div', 'Ainda sem favoritos', 'target-empty'))
   let lastMode = ''
   for (const [index, item] of targetOptions.entries()) {
-    if (item.typed || item.mode !== lastMode) {
+    const preferredItem = index < count
+    if (!preferredItem && (item.typed || item.mode !== lastMode)) {
       const heading = element('div', item.typed ? 'Usar número' : targetGroupLabels[item.mode], 'target-group')
       heading.setAttribute('role', 'presentation')
       options.append(heading)
@@ -790,7 +894,12 @@ function renderTargetOptions() {
     option.setAttribute('role', 'option')
     option.setAttribute('aria-selected', 'false')
     if (item.disabled) option.setAttribute('aria-disabled', 'true')
-    option.append(element('span', item.name, 'target-name'))
+    const name = element('span', item.name, 'target-name')
+    if (preferredItem) {
+      name.prepend(iconFor(symbols[item.mode]))
+      option.setAttribute('aria-label', targetModeLabels[item.mode] + ' · ' + item.name + ' ' + item.detail)
+    }
+    option.append(name)
     if (item.detail) option.append(element('span', item.detail, 'target-detail'))
     option.onmousedown = event => event.preventDefault()
     option.onclick = () => { if (!item.disabled) chooseTarget(item) }
@@ -805,8 +914,8 @@ function renderTargetOptions() {
   }
   options.hidden = false
   input.setAttribute('aria-expanded', 'true')
-  const selectable = targetOptions.findIndex(item => !item.disabled)
-  if (selectable >= 0 && (phone === null || targetOptions[selectable].typed)) setTargetActive(selectable)
+  const selectable = targetOptions.findIndex(item => phone === null ? !item.disabled : item.typed)
+  if (selectable >= 0) setTargetActive(selectable)
   else input.removeAttribute('aria-activedescendant')
 }
 
@@ -833,7 +942,6 @@ function resetTargetPicker() {
 
 function renderPickedTargets() {
   const names = new Map(contacts.map(contact => [contact.phone, contact.name]))
-  const symbols = { person: 'person', number: 'handset', group: 'team', channel: 'broadcast' }
   const list = $('#picked-targets')
   list.replaceChildren()
   for (const item of pickedTargets.values()) {
@@ -844,10 +952,9 @@ function renderPickedTargets() {
     const label = targetModeLabels[kind] + ' · ' + name
     const chip = document.createElement('button')
     chip.type = 'button'
-    const icon = $('#composer-close svg').cloneNode(true)
+    const icon = iconFor(symbols[kind])
     chip.disabled = sending
     chip.title = label
-    icon.querySelector('use').setAttribute('href', '#' + symbols[kind])
     chip.setAttribute('aria-label', 'Remover ' + label + (detail ? ' ' + detail : ''))
     chip.append(icon, element('span', name))
     if (detail) chip.append(element('small', detail))
@@ -1449,6 +1556,7 @@ async function poll(current) {
       if (!sending && (!online || checkingReceipt)) void recoverAttempt()
       if (!online) {
         online = true
+        void loadFavorites()
         if (libraryTitle()) void loadLibrary()
         $('#batch-review').disabled = false
         if (!$('#history').hidden) void loadHistory()
@@ -1522,6 +1630,10 @@ function changeSession(id) {
 
 function clearRecipients(temporary = false) {
   online = false
+  favorites = new Set()
+  favoritesReady = false
+  savingFavorites.clear()
+  $('#favorite-error').hidden = true
   resetLibrary()
   resetChannels(temporary)
   resetHistory()
@@ -1567,8 +1679,8 @@ function renderContacts() {
   const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   const query = normalize($('#contact-filter').value.trim())
   const digits = query.replace(/[+ ()-]/g, '')
-  const matches = contacts.filter(person => normalize(person.name).includes(query)
-    || (digits && person.phone.includes(digits)))
+  const { ordered: matches } = favoritesFirst(contacts.filter(person => normalize(person.name).includes(query)
+    || (digits && person.phone.includes(digits))), 'person')
   $('#contact-count').textContent = online ? '(' + matches.length + ')' : ''
   $('#contact-empty').hidden = matches.length > 0
   $('#contact-empty').textContent = !online ? 'Associe o WhatsApp para consultar os contactos.'
@@ -1580,7 +1692,7 @@ function renderContacts() {
     addSelection(row.querySelector('li > div'), 'person', person.phone, person.name)
     row.querySelector('strong').textContent = person.name
     row.querySelector('code').textContent = '+' + person.phone
-    const send = row.querySelector('button')
+    const send = row.querySelector('.primary')
     send.setAttribute('aria-label', 'Enviar mensagem para ' + person.name)
     send.title = send.getAttribute('aria-label')
     send.onclick = () => openComposer(null, person)
@@ -1613,7 +1725,7 @@ function renderGroups() {
   renderChoices()
   if ($('#composer').open) updateComposer()
   const query = $('#filter').value.toLocaleLowerCase('pt').trim()
-  const matches = groups.filter(group => group.name.toLocaleLowerCase('pt').includes(query))
+  const { ordered: matches } = favoritesFirst(groups.filter(group => group.name.toLocaleLowerCase('pt').includes(query)), 'group')
   $('#count').textContent = online ? '(' + matches.length + ')' : ''
   $('#empty').hidden = matches.length > 0
   $('#empty').textContent = online ? 'Nenhum grupo encontrado.' : 'Associe o WhatsApp para consultar os grupos.'
@@ -1751,7 +1863,7 @@ function element(tag, text, className = '') {
 
 function renderChannels() {
   const query = $('#channel-filter').value.trim().toLowerCase()
-  const matches = channels.filter(channel => channel.name.toLowerCase().includes(query) || channel.id.includes(query))
+  const { ordered: matches } = favoritesFirst(channels.filter(channel => channel.name.toLowerCase().includes(query) || channel.id.includes(query)), 'channel')
   $('#channel-info').hidden = !!matches.length
   $('#channel-info').textContent = !online ? 'Associe o WhatsApp para consultar os canais.'
     : channels.length ? 'Nenhum canal encontrado.' : 'Crie um canal para reunir pessoas e grupos.'
@@ -1797,7 +1909,10 @@ function renderChannels() {
       const confirmed = await askConfirmation('Excluir canal?',
         'O canal “' + channel.name + '” e todo o histórico de envios serão apagados. Esta ação é irreversível.', 'Excluir canal', true)
       if (!confirmed || !online || !row.isConnected) return
+      const current = favorites
       await channelRequest('/' + channel.id + '?revision=' + encodeURIComponent(channel.revision), 'DELETE')
+      if (current !== favorites) return
+      favorites.delete(favoriteKey('channel', channel.id))
       if (online) await loadChannels()
     })
     action('Enviar mensagem', () => openComposer(null, null, channel), 'primary')
