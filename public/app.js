@@ -77,6 +77,7 @@ let generation = 0
 let groupId = null
 let sending = false
 let messageUnlockTimer
+let scheduleExpiryTimer
 let lastRenderPath = location.pathname
 let fullpageDraft = null
 const pickedTargets = new Map()
@@ -607,6 +608,7 @@ function initPanel() {
   $('#composer').onclose = () => {
     if (!$('#composer').open) {
       $('#schedule').close()
+      clearTimeout(scheduleExpiryTimer)
       acceptedPending = null
     }
     updateDraftRecovery()
@@ -1527,7 +1529,14 @@ function updateComposer(skipPreview = false) {
   const allowed = !needsGroups || (!directory.groups.error && (!groupId || canSendToGroup(groupId)) &&
     !targets?.some(id => id.endsWith('@g.us') && !canSendToGroup(id)))
   const schedule = $('#schedule').value
-  const scheduleInvalid = !!schedule && new Date(schedule).getTime() <= Date.now()
+  const timeLeft = schedule ? Date.parse(schedule) - Date.now() : 0
+  const scheduleInvalid = !!schedule && !(timeLeft > 0)
+  clearTimeout(scheduleExpiryTimer)
+  if (timeLeft > 0 && !sending) {
+    scheduleExpiryTimer = setTimeout(() => {
+      if ($('#composer').open) updateComposer(true)
+    }, Math.min(timeLeft, 2147483647))
+  }
   const typed = typedRecipient()
   const hasRecipient = !!(groupId || selectedPhone || targetChannel || batchDraft || typed)
   const previewMissing = hasRecipient && !templateDraft && hasPlaceholders(field.value) &&

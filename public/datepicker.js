@@ -212,10 +212,15 @@
       return this._sel?.y === this._view.getFullYear() && this._sel.m === this._view.getMonth()
     }
 
-    _selectionError() {
-      if (!this._selectionVisible()) return ''
+    _selectionDate() {
+      if (!this._selectionVisible()) return null
       const { y, m, d, hh, mm } = this._sel
-      const c = new Date(y, m, d, hh, mm)
+      return new Date(y, m, d, hh, mm)
+    }
+
+    _selectionError(c = this._selectionDate()) {
+      if (!c) return ''
+      const { d, hh, mm } = this._sel
       // Date avança automaticamente uma hora local inexistente na mudança de fuso.
       if (c.getDate() !== d || c.getHours() !== hh || c.getMinutes() !== mm) return tr('invalidScheduledDate')
       const min = this._min ? new Date(this._min) : null
@@ -258,8 +263,13 @@
         this._valueEl.setAttribute('data-empty', '')
         this._clear.hidden = true
       }
+      clearTimeout(this._expiryTimer)
       if (!this._pop.hidden) {
-        const error = this._selectionError()
+        const date = this._selectionDate()
+        const error = this._selectionError(date)
+        if (date && !error) {
+          this._expiryTimer = setTimeout(() => this._refresh(), Math.min(date.getTime() - Date.now(), 2147483647))
+        }
         this._error.textContent = error
         this._error.hidden = !error
         this._confirm.disabled = !this._selectionVisible() || !!error
