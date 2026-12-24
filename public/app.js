@@ -2664,11 +2664,15 @@ const sendLabels = () => ({
 
 const historyModes = () => ({ person: tr('person'), group: tr('group'), channel: tr('channel'), batch: tr('multipleSelection') })
 
+function pendingSchedule(send) {
+  return !!send.scheduledAt && send.status === 'pending' && !send.finishedAt
+}
+
 function historyStatus(send) {
   if (!send.scheduledAt) return sendLabels()[send.status]
   const when = new Date(send.scheduledAt).toLocaleString(i18n.locale)
-  if (!send.finishedAt) return tr('scheduledPrefix') + when
-  if (send.status === 'failed' || send.status === 'interrupted') return sendLabels()[send.status] + tr('scheduledFor') + when
+  if (pendingSchedule(send)) return tr('scheduledPrefix') + when
+  if (!['sent', 'completed'].includes(send.status)) return sendLabels()[send.status] + tr('scheduledFor') + when
   return sendLabels()[send.status] + tr('sentAsScheduled') + when
 }
 let historyVersion = 0
@@ -2686,11 +2690,17 @@ function initHistory() {
   }
   $('#history-status').add(new Option(tr('scheduled'), 'scheduled'))
   $('#history-search').oninput = () => {
+    historyOffset = 0
+    $('#history-pages').hidden = true
     stopHistory()
     historyTimer = setTimeout(() => loadHistory(), 300)
   }
-  $('#history-mode').onchange = $('#history-status').onchange = () => loadHistory()
-  $('#history-refresh').onclick = () => loadHistory()
+  $('#history-mode').onchange = $('#history-status').onchange = () => {
+    historyOffset = 0
+    $('#history-pages').hidden = true
+    void loadHistory()
+  }
+  $('#history-refresh').onclick = () => loadHistory(historyOffset)
   $('#history-prev').onclick = () => loadHistory(historyOffset - 30)
   $('#history-next').onclick = () => loadHistory(historyOffset + 30)
 }
@@ -2703,6 +2713,7 @@ function stopHistory() {
 function resetHistory() {
   $('#history-recipients').close()
   stopHistory()
+  historyOffset = 0
   $('#history-search').value = $('#history-mode').value = $('#history-status').value = ''
   $('#history-items').replaceChildren()
   $('#history-pages').hidden = true
@@ -2895,9 +2906,9 @@ function scheduledConfirmationDetails(send) {
   return box
 }
 
-async function deleteHistory(send, label) {
+async function deleteHistory(send, label, reportSource) {
   const current = session
-  const scheduled = !!send.scheduledAt && !send.finishedAt
+  const scheduled = pendingSchedule(send)
   const description = scheduled
     ? label + ' · ' + new Date(send.scheduledAt).toLocaleString(i18n.locale) + tr('theMessageWillBeCanceledAndRemoved')
     : label + ' · ' + new Date(send.createdAt).toLocaleString(i18n.locale) +
@@ -2921,7 +2932,7 @@ async function deleteHistory(send, label) {
         const channel = send.mode === 'batch' ? { batch: true, name: tr('multipleSelection') }
           : send.mode === 'channel' ? { id: send.target, name: send.name || send.target }
           : { direct: { name: send.name }, name: send.name || send.target || tr('person') }
-        const report = () => showReports(channel, send.sendId)
+        const report = () => showReports(reportSource ?? channel, send.sendId)
         showNotice(new Error(error.message + ' ' + tr('checkResultsForSendsAlreadyStarted')),
           $('#notice-action') ? { label: tr('results'), run: report } : null)
         if (!$('#history').hidden) void loadHistory(historyOffset)
@@ -2995,7 +3006,7 @@ function historyRow(send, names) {
   const info = element('div', '')
   const batch = send.mode === 'batch'
   const multiple = send.mode === 'channel' || batch
-  const scheduled = !!send.scheduledAt && !send.finishedAt
+  const scheduled = pendingSchedule(send)
   const label = batch ? historyModes().batch : historyModes()[send.mode] + ' · ' +
     (multiple ? send.name || send.target : destinationLabel(send.destinations[0], names))
   info.append(historyLabel('strong', send.mode, label))
@@ -3075,20 +3086,13 @@ async function loadHistory(offset = 0) {
   const mode = $('#history-mode').value
   const status = $('#history-status').value
   const q = $('#history-search').value.trim()
-  const active = document.activeElement
-  const activeRow = active?.closest?.('#history-items > li')
-  const focus = activeRow ? {
-    sendId: activeRow.dataset.sendId,
-    index: [...list.children].indexOf(activeRow),
-    action: active.dataset.historyAction || (active.matches?.('summary') ? 'original' : null)
-  } : null
   if (mode) query.set('mode', mode)
   if (status) query.set('status', status)
   if (q) query.set('q', q)
   try {
     const { items, hasMore } = await (await request('/api/history?' + query)).json()
     if (version !== historyVersion) return
-    if (!items.length && offset) return loadHistory(0)
+    if (!items.length && offset) return loadHistory(Math.max(0, offset - 30))
     historyOffset = offset
     info.hidden = !!items.length
     info.textContent = mode || status || q ? tr('noMessagesMatchTheseFilters') : tr('noMessagesYet')
@@ -3106,6 +3110,13 @@ async function loadHistory(offset = 0) {
     for (const row of rows) {
       if (openOriginal.has(row.dataset.sendId)) row.querySelector('details')?.setAttribute('open', '')
     }
+    const active = document.activeElement
+    const activeRow = active?.closest?.('#history-items > li')
+    const focus = activeRow ? {
+      sendId: activeRow.dataset.sendId,
+      index: [...list.children].indexOf(activeRow),
+      action: active.dataset.historyAction || (active.matches?.('summary') ? 'original' : null)
+    } : null
     list.replaceChildren(...rows)
     if (focus) restoreHistoryFocus(focus, rows)
     $('#history-pages').hidden = !offset && !hasMore
@@ -3177,10 +3188,10 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
         return
       }
       $('#report-title').textContent = data.name ?? channel.name
-      remove.hidden = !data.finishedAt && !(data.scheduledAt && !data.finishedAt)
-      remove.textContent = data.scheduledAt && !data.finishedAt ? tr('cancelScheduledMessageLabel') : tr('deleteSendHistory')
+      remove.hidden = !data.finishedAt && !pendingSchedule(data)
+      remove.textContent = pendingSchedule(data) ? tr('cancelScheduledMessageLabel') : tr('deleteSendHistory')
       remove.onclick = async () => {
-        if (await deleteHistory(data, channel.name) && current()) {
+        if (await deleteHistory(data, channel.name, channel) && current()) {
           if (!channel.batch && !channel.direct && $('#history').hidden) await showReports(channel)
           else dialog.close()
         }
@@ -3200,7 +3211,7 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
         if (result.error) row.append(element('small', i18n.error(result)))
         list.append(row)
       }
-      const scheduledFuture = data.scheduledAt && new Date(data.scheduledAt) > new Date() && !data.finishedAt
+      const scheduledFuture = pendingSchedule(data) && new Date(data.scheduledAt) > new Date()
       if (!data.finishedAt) {
         const delay = scheduledFuture ? new Date(data.scheduledAt).getTime() - Date.now() : 2000
         reportTimer = setTimeout(refresh, Math.min(2147483647, Math.max(2000, delay)))

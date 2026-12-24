@@ -1169,3 +1169,25 @@ test('locale • compatibilidade de recibos literais e da predefinição pt-PT',
   assert.equal(sent[0].content.text, '{greeting}')
   assert.match(sent[1].content.text, /^Bo(m dia|a tarde|a noite)$/)
 })
+
+test('agendamento • não cancela nem apaga um canal no intervalo entre destinatários', async t => {
+  const { app, socket, sent, get } = await setup(t, { interval: 5000 })
+  socket.open()
+  const { id } = (await call(app, 'POST', '', { name: 'Lista', recipients: [phone, groupId] })).json()
+  const scheduledAt = new Date(Date.now() + 300).toISOString()
+  const receipt = await call(app, 'POST', '/' + id + '/send', { message, scheduledAt })
+  assert.equal(receipt.statusCode, 202, receipt.body)
+  const { sendId } = receipt.json()
+  const deadline = Date.now() + 3000
+  while (!sent.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(sent.length, 1)
+  const report = async () => (await get('/api/channels/' + id + '/sends/' + sendId)).json()
+  const first = await report()
+  assert.equal(first.status, 'running')
+  assert.deepEqual(first.results.map(item => item.status), ['sent', 'pending'])
+  for (const suffix of ['?cancel=1', '']) {
+    const response = await app.inject({ method: 'DELETE', url: '/api/history/' + sendId + suffix, headers })
+    assert.equal(response.statusCode, 409, response.body)
+    assert.deepEqual(await report(), first)
+  }
+})
