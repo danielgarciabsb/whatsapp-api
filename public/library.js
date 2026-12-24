@@ -81,7 +81,7 @@ function showLibraryPage(keepSearch = false) {
 }
 
 async function loadLibrary() {
-  if (!online || !libraryTitle()) return
+  if (!online || (!libraryTitle() && !isTemplatePage())) return
   const version = ++libraryVersion
   $('#library-create').disabled = false
   $('#library-refresh').disabled = true
@@ -212,7 +212,7 @@ function libraryRow(item, template, query = '') {
 }
 
 async function refreshSavedTemplate(saved) {
-  if (location.pathname !== '/templates' || !await loadLibrary()) return
+  if ((location.pathname !== '/templates' && !isTemplatePage()) || !await loadLibrary()) return
   const query = normalizeTargetSearch($('#library-search').value)
   if (saved && query && !matchesEntry(saved, query)) {
     $('#library-info').hidden = false

@@ -5303,12 +5303,27 @@
                 "interrupted",
                 "sent",
                 "failed",
-                "scheduled"
+                "scheduled",
+                "success",
+                "errors"
               ]
             },
             "in": "query",
             "name": "status",
-            "required": false
+            "required": false,
+            "description": "success inclui sent e completed. errors inclui failed e completed_with_errors. scheduled inclui apenas agendamentos pendentes."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "scheduled"
+              ]
+            },
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "description": "Com status=scheduled, ordena pela data e hora agendadas mais próximas."
           },
           {
             "schema": {

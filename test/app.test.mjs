@@ -392,6 +392,11 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   assert.equal((await list()).length, 4)
   const sentChannel = (await list('?mode=channel&q=joao'))[0]
   assert.equal(sentChannel.sendId, sendId)
+  assert.deepEqual((await list('?status=success')).map(row => row.status).sort(), ['completed', 'sent', 'sent'])
+  assert.deepEqual(await list('?status=success&mode=channel'), [sentChannel])
+  assert.deepEqual(await list('?status=errors'), await list('?status=failed'))
+  assert.deepEqual(await list('?status=completed'), [sentChannel])
+  assert.equal((await list('?status=sent')).length, 2)
   assert.deepEqual(await list('?q=' + sentChannel.destinations[0].messageId), [sentChannel])
   for (const key of [sendId, direct.sendId]) {
     assert.equal((await remove(key + '?cancel=1')).statusCode, 409)
@@ -550,6 +555,8 @@ test('Seleção múltipla • valida conta e versão, elimina repetições e pre
   assert.deepEqual((await get('/api/history?q=' + channelIds[1])).json().items, [history])
   assert.deepEqual(history.destinations.map(item => item.recipient), [phone, groupId, '351900000001'])
   assert.equal(history.destinations[2].status, 'failed')
+  assert.deepEqual((await get('/api/history?status=errors&q=' + sendId)).json().items, [history])
+  assert.deepEqual((await get('/api/history?status=success&q=' + sendId)).json().items, [])
   assert.deepEqual(history.destinations.map(item => item.messageId), ['msg-1', 'msg-2', null])
   assert.equal((await call(app, 'GET', '')).json().length, 2)
   assert.equal((await call(app, 'GET', '/' + sendId)).statusCode, 404)
@@ -853,6 +860,21 @@ test('agendamento • agenda, lista como agendado e cancela antes do envio', asy
   assert.equal((await get('/api/messages/async/' + sendId)).json().scheduledAt, when)
   assert.equal((await app.inject({ method: 'DELETE', url: '/api/history/' + sendId, headers })).statusCode, 200)
   assert.equal((await get('/api/history?status=scheduled')).json().items.length, 0)
+})
+
+test('agendamentos • ordem cronológica antes da paginação, sem alterar a ordem do histórico', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const dates = [3, 1, 2].map(hours => new Date(Date.now() + hours * 3600000).toISOString())
+  for (const scheduledAt of dates) {
+    const response = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message, scheduledAt } })
+    assert.equal(response.statusCode, 202)
+  }
+  const url = '/api/history?status=scheduled&order=scheduled'
+  assert.deepEqual((await get(url)).json().items.map(item => item.scheduledAt), dates.slice().sort())
+  assert.deepEqual((await get(url + '&offset=1')).json().items.map(item => item.scheduledAt), [dates[2], dates[0]])
+  assert.equal((await get('/api/history?order=scheduled')).statusCode, 400)
+  assert.deepEqual(sent, [])
 })
 
 test('agendamento • envia após a data agendada', async t => {

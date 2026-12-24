@@ -48,17 +48,21 @@ Se a resposta se perder, volte a abrir o formulário ou recarregue a página no 
 
 Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
 
-O painel apresenta o ID da mensagem submetida. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi submetida, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
+O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi enviada, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
 
 ### Mensagens predefinidas e placeholders
 
 Na página **Placeholders** (`/placeholders`), consulte ou copie os campos automáticos. Crie os seus valores comuns à conta, como `empresa` ou `assinatura`. Pode escrever várias linhas, links e formatação WhatsApp. A lista identifica os modelos que impedem excluir ou renomear um campo.
 
-Em **Mensagens predefinidas** (`/templates`), crie, pesquise, duplique, edite e exclua modelos. Experimente `Olá, {primeironome}! — {empresa}` e confirme a pré-visualização com dados de exemplo. **Usar mensagem** abre uma cópia no formulário de envio. O editor em janela ou página inteira permite inserir campos, escolher uma mensagem ou guardar o texto atual como modelo. Confirme a substituição de um rascunho antes de continuar.
+Em **Mensagens predefinidas** (`/templates`), crie, pesquise, duplique, edite e exclua modelos. Experimente `Olá, {primeironome}! — {empresa}` e confirme a pré-visualização com dados de exemplo.
+
+Ao criar, editar ou duplicar um modelo, escolha **Abrir em página inteira** para continuar em `/compose`. **Voltar** mantém o nome e o texto na janela de edição. **Guardar** grava o modelo e regressa à lista com a pesquisa atual. **Cancelar** descarta as alterações.
+
+**Usar mensagem** abre uma cópia no formulário de envio. O editor em janela ou página inteira permite inserir campos, escolher uma mensagem ou guardar o texto atual como modelo. Confirme a substituição de um rascunho antes de continuar.
 
 Em canais e seleções, escolha um dos destinos na pré-visualização. Se a lista incluir algum grupo, o painel bloqueia os [placeholders de telefone](api-rest.md#pré-visualizar-e-enviar) mesmo ao pré-visualizar um contacto. Use chavetas duplas como `{{nome}}` para preservar as chavetas simples na mensagem.
 
-Ao agendar, o servidor guarda o fuso do navegador, o texto original e os valores personalizados usados. A pré-visualização usa a hora atual. A data, a hora e a saudação finais correspondem à submissão de cada destinatário. Em **Histórico**, consulte o texto original e a mensagem submetida. Em lotes, abra **Resultados** para conferir falhas individuais.
+Ao agendar, o servidor guarda o fuso do navegador, o texto original e os valores personalizados usados. A pré-visualização usa a hora atual. A data, a hora e a saudação finais correspondem à submissão de cada destinatário. Em **Histórico**, consulte o texto original e a mensagem enviada.
 
 ### Canais e relatórios
 
@@ -85,6 +89,8 @@ O envio fica em **Histórico → Seleção múltipla** com um resultado por dest
 
 ### Histórico de envios
 
+O filtro **Em curso** inclui a fila e os envios em processamento. **Agendada** identifica as mensagens que aguardam a hora marcada. **Enviada** indica sucesso em todos os destinos. O filtro **Com falhas** reúne mensagens que falharam e lotes com pelo menos uma falha. Abra **Resultados** para verificar cada destinatário. Se aparecer **Interrompida**, confirme a conversa antes de tentar novamente.
+
 Os três indicadores no topo do painel abrem o histórico da conta ligada, substituindo a pesquisa e os filtros anteriores.
 
 - **Enviadas hoje** conta cada destinatário com submissão confirmada pelo WhatsApp. A entrega e a leitura podem continuar por confirmar.
@@ -93,7 +99,7 @@ Os três indicadores no topo do painel abrem o histórico da conta ligada, subst
 
 O dia começa à meia-noite no fuso horário do navegador. Um lote com dois sucessos e uma falha aparece nos dois filtros e acrescenta dois a **Enviadas hoje** e um a **Falhas hoje**. Os totais refletem o histórico local e mudam ao excluir registos. Enquanto há envios em curso, **Acompanhar** abre os envios cujo processamento ainda decorre.
 
-Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
+Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** para copiar o ID do envio e consultar o estado, o texto e o ID da mensagem de cada destinatário. Em **Agendamentos**, os envios mais próximos aparecem primeiro. **Ver detalhes** mostra o conteúdo e os destinatários antes de qualquer cancelamento.
 
 **Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
 
