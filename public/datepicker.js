@@ -60,7 +60,7 @@
     get min() { return this._min }
     set min(v) {
       this._min = v ? String(v) : ''
-      if (this._open) { this._buildDays(); this._refresh() }
+      if (this._open) this._buildDays()
       else if (this._field) this._refresh()
     }
 
@@ -110,8 +110,7 @@
       if (this._open) {
         this._buildYears()
         this._buildDays()
-      }
-      this._refresh()
+      } else this._refresh()
     }
 
     disconnectedCallback() {
@@ -209,8 +208,12 @@
       this._onResize = () => this._position()
     }
 
+    _selectionVisible() {
+      return this._sel?.y === this._view.getFullYear() && this._sel.m === this._view.getMonth()
+    }
+
     _selectionError() {
-      if (!this._sel) return ''
+      if (!this._selectionVisible()) return ''
       const { y, m, d, hh, mm } = this._sel
       const c = new Date(y, m, d, hh, mm)
       // Date avança automaticamente uma hora local inexistente na mudança de fuso.
@@ -220,7 +223,7 @@
     }
 
     _commit() {
-      if (!this._sel || this._selectionError()) { this._refresh(); return false }
+      if (!this._selectionVisible() || this._selectionError()) { this._refresh(); return false }
       this._value = toLocal(new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
       this._refresh()
       this.dispatchEvent(new Event('input', { bubbles: true }))
@@ -259,7 +262,7 @@
         const error = this._selectionError()
         this._error.textContent = error
         this._error.hidden = !error
-        this._confirm.disabled = !this._sel || !!error
+        this._confirm.disabled = !this._selectionVisible() || !!error
         this._position()
       }
       this._trigger.setAttribute('aria-expanded', String(this._open))
@@ -268,7 +271,7 @@
     _toggle() { this._open ? this._close() : this._openPick() }
 
     _openPick() {
-      this._timeEdited = false
+      this._timeEdited = !!this._sel
       this._buildYears()
       if (this._sel && this._inRange(this._sel.y)) {
         this._view = new Date(this._sel.y, this._sel.m, 1)
@@ -328,7 +331,6 @@
       this._sel = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), hh: t.hh, mm: t.mm }
       this._view = new Date(d.getFullYear(), d.getMonth(), 1)
       this._buildDays()
-      this._refresh()
     }
 
     _buildYears() {
@@ -373,7 +375,7 @@
       this._days.querySelectorAll('.sp-day').forEach(b => { b.tabIndex = -1 })
       const target = this._focusable()
       if (target) target.tabIndex = 0
-      if (this._open) this._position()
+      if (this._open) this._refresh()
     }
 
     _day(y, m, d, today, minDay) {
@@ -407,7 +409,6 @@
       this._minute.value = String(t.mm)
       this._sel = { y, m, d, hh: t.hh, mm: t.mm }
       this._buildDays()
-      this._refresh()
       this._focusable()?.focus()
     }
 

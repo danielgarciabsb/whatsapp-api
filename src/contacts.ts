@@ -7,7 +7,7 @@ function normalize(id: string) {
   return jidNormalizedUser(id).replace(/@hosted$/, '@s.whatsapp.net').replace(/@hosted\.lid$/, '@lid')
 }
 
-function phoneOf(id: string) {
+export function phoneOf(id: string) {
   return /^([1-9][0-9]{7,14})@s\.whatsapp\.net$/.exec(normalize(id))?.[1]
 }
 

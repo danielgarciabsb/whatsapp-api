@@ -197,9 +197,35 @@ export class SendQueue {
   // Remove uma mensagem agendada ainda não recolhida pela fila. Devolve false se já em processamento.
   cancel(id: string) {
     if (this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND phase<>'queued'").get(id)) return false
-    const changed = this.db.prepare('DELETE FROM tasks WHERE id=?').run(id).changes > 0
-    this.db.prepare('DELETE FROM receipts WHERE id=?').run(id)
-    return changed
+    // Manter o recibo impede que uma repetição do pedido recrie o agendamento cancelado.
+    return this.db.prepare('DELETE FROM tasks WHERE id=?').run(id).changes > 0
+  }
+
+  // Os agendamentos ocupam capacidade desde a admissão. Só disputam uma vaga
+  // quando chegam à hora marcada, inclusive durante a espera do novo envio.
+  private nextDirectSlot(owner: string, available: number, checking: number) {
+    const { interval } = this.config
+    if (!interval) return available
+    const waiting = this.db.prepare(`SELECT direct, scheduled FROM tasks
+      WHERE owner=? AND phase='queued' ORDER BY scheduled`).all(owner)
+    let slot = available + checking * interval
+    let preferDirect = this.preferDirect
+    let singles = 0, batches = 0, index = 0
+    // Reproduzir a alternância da fila até chegar ao novo direto, que é o último.
+    for (;;) {
+      while (index < waiting.length && Number(waiting[index].scheduled) <= slot) {
+        if (waiting[index++].direct) singles++
+        else batches++
+      }
+      if (!preferDirect && batches) {
+        batches--
+        preferDirect = true
+      } else if (singles) {
+        singles--
+        preferDirect = false
+      } else return slot
+      slot += interval
+    }
   }
 
   admit(input: Admission & { deadline: number }): Promise<Result>
@@ -252,21 +278,16 @@ export class SendQueue {
       db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)
       const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
       if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
-      const size = db.prepare(`SELECT count(*) AS n,
-        count(*) FILTER (WHERE direct=1 AND phase='queued') AS singles,
-        count(*) FILTER (WHERE direct=0 AND phase='queued') AS batches,
-        count(*) FILTER (WHERE phase='checking') AS checking FROM tasks WHERE owner=?`).get(owner)!
       const available = Math.max(this.nextSend, now + this.gateway.delay)
+      const size = db.prepare(`SELECT count(*) AS n,
+        count(*) FILTER (WHERE phase='checking') AS checking FROM tasks WHERE owner=?`).get(owner)!
       const retryAfter = (start: number) => Math.max(1, Math.ceil((start - now) / 1000))
       const excess = Number(size.n) + total - config.capacity
       if (excess > 0) throw busy(retryAfter(available + (excess - 1) * config.interval))
       if (deadline) {
         if (this.gateway.delay) throw new ApiError(503, 'Circuito suspenso.', retryAfter(available))
         if (this.gateway.stalled || this.recovering) throw busy(retryAfter(available))
-        // Cada direto que aguarda pode ser intercalado com um destino de lote.
-        const singles = Number(size.singles)
-        const ahead = Number(size.checking) + singles + Math.min(Number(size.batches), singles + Number(!this.preferDirect))
-        const start = available + ahead * config.interval
+        const start = this.nextDirectSlot(owner, available, Number(size.checking))
         if (start >= deadline) throw busy(retryAfter(start))
       }
       const id = randomUUID()

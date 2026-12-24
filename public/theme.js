@@ -31,6 +31,7 @@
       } catch {
         // Manter a escolha durante esta sessão.
       }
+      notifyActionSuccess()
     }
   })
 }

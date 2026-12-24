@@ -40,6 +40,8 @@ Pode enviar texto a uma pessoa, a um grupo ou a uma [lista de destinatários](#c
 - Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem** e introduza o número com indicativo internacional. Use 8 a 15 dígitos, sem `+`, espaços ou zero inicial.
 - Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
 
+O painel toca um aviso curto ao guardar um modelo, placeholder, canal ou favorito, ao aplicar um modelo, idioma ou tema e ao confirmar a submissão de uma mensagem. Nos envios para vários destinos, o aviso só toca uma vez e após a conclusão sem falhas. O agendamento, a navegação, as atualizações automáticas, os erros e os cancelamentos são silenciosos.
+
 A lista mostra os contactos sincronizados pelo WhatsApp com nome e número disponíveis. Pode ser parcial. O painel atualiza a lista automaticamente enquanto o separador **Pessoas** estiver ativo. Use **Atualizar contactos** para consultar a cópia local de imediato.
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
@@ -122,7 +124,7 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/history` | Histórico filtrado de pessoas, grupos e canais |
 | GET | `/api/history/availability` | Indica se há registos que podem ser excluídos |
 | DELETE | `/api/history` | Exclui todos os envios terminados da conta e devolve a quantidade em `deleted` |
-| DELETE | `/api/history/{sendId}` | Cancela um agendamento pendente ou exclui um registo terminado |
+| DELETE | `/api/history/{sendId}` | Use `?cancel=1` para cancelar apenas agendamentos pendentes e preservar os registos já concluídos. Sem esse parâmetro também pode excluir um registo terminado |
 | POST | `/api/logout` | `remoteLogoutRequested` indica se houve pedido remoto |
 | GET | `/docs` | Guia do sistema e Swagger UI |
 | GET | `/docs/json` | Especificação OpenAPI |
@@ -151,7 +153,7 @@ whatsapp_api "$base/api/messages/send" \
   -d '{"to":"351912345678","message":"Olá! Esta é uma mensagem de teste."}'
 ```
 
-Para um grupo, copie o identificador completo. A aplicação volta a verificar a participação e as permissões de envio antes de submeter a mensagem.
+Para um número individual, a aplicação só submete a mensagem se a consulta do WhatsApp confirmar o número indicado. Para um grupo, copie o identificador completo. A aplicação volta a verificar a participação e as permissões de envio antes de submeter a mensagem.
 
 ```bash
 whatsapp_api "$base/api/messages/send" \
@@ -204,7 +206,7 @@ A instância mantém um bloqueio exclusivo em `data/channels.sqlite.instance.sql
 
 Os erros seguem o formato `{"error":"…"}`. Por minuto e por IP, há 120 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
 
-Para verificar a sessão, envie o `sessionId` de `GET /api/status` no cabeçalho `X-WhatsApp-Session`. Para enviar a um canal, inclua no corpo a `version` da lista revista. O painel usa as duas verificações. A API REST aceita pedidos sem estes campos por compatibilidade. Uma divergência devolve HTTP 409.
+Para verificar a sessão, envie o `sessionId` de `GET /api/status` no cabeçalho `X-WhatsApp-Session`. Para enviar a um canal, inclua no corpo a `version` da lista revista. Para uma seleção com vários canais, pode incluir as versões de cada canal em `channelVersions` na prévia. O painel também valida as permissões dos grupos incluídos nos canais. A API REST aceita pedidos sem estes campos por compatibilidade. Uma divergência devolve HTTP 409.
 
 Envie uma `Idempotency-Key` por operação. Se perder a resposta, consulte `GET /api/messages/receipt` com essa chave. O recibo mantém-se durante 24 horas por omissão e enquanto houver tarefas ou submissões em curso. Um 404 exige verificação manual. O envio síncrono tem um prazo de 20 segundos. Para acompanhar um envio em segundo plano, [consulte o exemplo assíncrono](docs/api-rest.md#envio-assíncrono-e-idempotência).
 

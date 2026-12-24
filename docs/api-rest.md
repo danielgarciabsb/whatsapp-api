@@ -73,7 +73,7 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | DELETE | `/api/history/{sendId}` | 200 | Cancelar um agendamento pendente ou excluir um registo terminado e os seus resultados locais |
 | POST | `/api/logout` | 200 | Resultado do pedido de desconexão remota |
 
-Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` para pesquisar por nome, número ou identificador. A pesquisa ignora acentos e aceita números formatados.
+Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` para pesquisar por nome, número ou identificador. A pesquisa ignora acentos e aceita números formatados. Nos contactos, pode pesquisar o prefixo internacional com `+` ou `00`.
 
 ## Favoritos
 
@@ -179,14 +179,14 @@ O envio síncrono devolve 202 com `{"id":"…"}` e tem um prazo total de 20 segu
 
 ## Agendamento
 
-Os envios assíncronos aceitam o campo opcional `scheduledAt` no corpo: uma data e hora ISO 8601 no futuro. `POST /api/messages/async`, `POST /api/channels/{id}/send` e `POST /api/messages/batch` agendam o envio para esse instante. Sem o campo, o envio é imediato.
+As rotas `POST /api/messages/async`, `POST /api/channels/{id}/send` e `POST /api/messages/batch` aceitam `scheduledAt` com uma data e hora ISO 8601 no futuro. Use `Z` para UTC ou indique o desvio, como em `2030-01-02T09:00:00+01:00`. Sem indicação de fuso, a API interpreta a hora no fuso local do servidor. Para enviar de imediato, omita o campo. Uma cadeia vazia, uma data sem hora ou um dia inexistente devolve 400.
 
 ```bash
 wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
   -d '{"to":"351912345678","message":"Lembrete","scheduledAt":"2026-12-25T09:00:00Z"}'
 ```
 
-O recibo devolve `scheduledAt` quando agendado. Enquanto a data não chega, o envio fica `pending` no histórico, com o campo `scheduledAt`. O filtro `status=scheduled` em `GET /api/history` lista os agendamentos pendentes. Para cancelar antes do envio, use `DELETE /api/history/{sendId}`. Uma data no passado ou inválida devolve 400. O agendamento persiste entre reinícios e só é cancelado ao desconectar ou mudar de conta.
+O recibo devolve `scheduledAt` quando agendado. Enquanto a data não chega, o envio fica `pending` no histórico, com o campo `scheduledAt`. O filtro `status=scheduled` em `GET /api/history` lista os agendamentos pendentes. Para cancelar antes do envio, use `DELETE /api/history/{sendId}?cancel=1`. Se o processamento já começou ou terminou, a API devolve 409 e preserva o histórico. Enquanto a chave de idempotência for válida, repetir o pedido original após o cancelamento devolve o recibo inicial sem recriar o agendamento. Use uma chave nova para agendar novamente. Uma data no passado ou inválida devolve 400. O agendamento persiste entre reinícios e só é cancelado ao desconectar ou mudar de conta.
 
 Num erro síncrono, consulte o campo opcional `submission`. O código HTTP por si só é insuficiente para decidir se é seguro repetir.
 
@@ -236,7 +236,7 @@ Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os camp
 | `to` | String de 8 a 15 dígitos com indicativo internacional, sem zero inicial, espaços ou sinal de mais. Para grupos, copie o `id` completo terminado em `@g.us`. |
 | `message` | Até 4096 pontos de código Unicode após preenchimento, com conteúdo visível. Aceita acentos, emojis e quebras de linha. Rejeita NUL, UTF-8 inválido, substitutos UTF-16 isolados e texto composto apenas por caracteres invisíveis. |
 
-**Substitua todos os destinatários dos exemplos por números e grupos autorizados antes de enviar.** A aplicação verifica o registo do número ou as permissões atuais do grupo antes de submeter o texto.
+**Substitua todos os destinatários dos exemplos por números e grupos autorizados antes de enviar.** A aplicação verifica o registo do número ou as permissões atuais do grupo antes de submeter o texto. Se a consulta do WhatsApp devolver apenas identificadores de outros destinatários, a verificação do número falha e a mensagem não é submetida.
 
 ```bash
 wa_api "$base/api/messages/send" -H 'Content-Type: application/json' \
@@ -257,6 +257,8 @@ A resposta HTTP 202 contém, por exemplo, `{"id":"MSG-001"}`. O identificador co
 2. Confira `recipients` na resposta. Contém a união dos destinos diretos e dos canais, sem repetições. A prévia não envia mensagens.
 3. Envie a **seleção original** para `POST /api/messages/batch`, acrescentando `version` da prévia e `message`. Se a lista final mudar, o servidor devolve 409. Reveja a nova lista antes de reenviar.
 4. A resposta 202 inclui `sendId`, `total` e `status`. Consulte `GET /api/messages/batch/{sendId}` para acompanhar os mesmos estados e resultados individuais dos envios de canal.
+
+Se já consultou os canais, pode incluir na prévia o objeto `channelVersions`, com o ID de cada canal selecionado como chave e a sua `version` como valor. Se faltar uma versão ou os destinatários tiverem mudado, a prévia devolve 409. Volte a consultar os canais e reveja a seleção. No envio, utilize apenas `recipients`, `channelIds`, a `version` devolvida pela prévia e os campos da mensagem.
 
 Exemplo do corpo da prévia com identificadores ilustrativos.
 
