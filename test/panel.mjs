@@ -2868,3 +2868,19 @@ test('nova mensagem • atualização tardia dos grupos mantém o texto e bloque
   assert.ok(await page.isEnabled('#send'))
   assert.deepEqual(sent, [])
 })
+
+test('editor • recupera emojis recentes válidos de uma lista local danificada', async t => {
+  const { page, token, sent } = await setup(t)
+  await page.evaluate(() => localStorage.setItem('whatsapp.emojis.recent',
+    JSON.stringify([null, '😀', {}, 'texto', '😀', '👍'])))
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await page.click('#new-message')
+  await page.click('#emoji-toggle')
+  await page.click('#emoji-tab-recent')
+  assert.deepEqual(await page.locator('#emoji-list button').allTextContents(), ['😀', '👍'])
+  await page.locator('#emoji-list button').last().click()
+  assert.equal(await page.inputValue('#message'), '👍')
+  assert.deepEqual(sent, [])
+})
