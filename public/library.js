@@ -201,6 +201,15 @@ function libraryRow(item, template, query = '') {
   return row
 }
 
+async function refreshSavedTemplate(saved) {
+  if (location.pathname !== '/templates' || !await loadLibrary()) return
+  const query = normalizeTargetSearch($('#library-search').value)
+  if (saved && query && !matchesEntry(saved, query)) {
+    $('#library-info').hidden = false
+    $('#library-info').textContent = tr('savedTemplateHiddenByFilter')
+  }
+}
+
 function editEntry(item, message) {
   const saveAs = message !== undefined
   const dialog = $('#library-edit')
@@ -210,7 +219,7 @@ function editEntry(item, message) {
   const submit = $('#library-form [type=submit]')
   const current = session
   form.reset()
-  submit.disabled = false
+  submit.disabled = field.readOnly = value.readOnly = false
   $('#library-error').hidden = true
   value.setAttribute('aria-invalid', 'false')
   dialog.dataset.title = saveAs ? 'saveAsTemplate' : item ? 'editPlaceholder' : 'createPlaceholder'
@@ -233,7 +242,7 @@ function editEntry(item, message) {
     value.setAttribute('aria-invalid', 'false')
     updateValueCounter()
   }
-  form.onsubmit = async event => {
+  form.onsubmit = async function saveEntry(event) {
     event.preventDefault()
     if (submit.disabled) return
     const invalid = form.querySelector(':invalid')
@@ -270,23 +279,16 @@ function editEntry(item, message) {
         return
       }
     }
-    submit.disabled = true
+    submit.disabled = field.readOnly = value.readOnly = true
     const body = saveAs ? { name, message } : { name, value: value.value, revision: item?.revision }
     try {
       const response = await request(saveAs ? '/api/templates' : '/api/placeholders' + (item ? '/' + item.id : ''), item ? 'PUT' : 'POST', body)
-      if (session !== current) return
       const saved = saveAs ? await response.json().catch(() => null) : null
+      if (session !== current || !dialog.open) return
       dialog.close()
       if (saveAs) {
         $('#receipt').textContent = tr('messageTemplateSaved')
-        if (location.pathname === '/templates') {
-          const loaded = await loadLibrary()
-          const query = normalizeTargetSearch($('#library-search').value)
-          if (loaded && saved && query && !matchesEntry(saved, query)) {
-            $('#library-info').hidden = false
-            $('#library-info').textContent = tr('savedTemplateHiddenByFilter')
-          }
-        }
+        await refreshSavedTemplate(saved)
       } else {
         $('#library-search').value = ''
         await loadLibrary()
@@ -296,7 +298,7 @@ function editEntry(item, message) {
       showError($('#library-error'), error)
       if (error.status === 409) void loadLibrary()
     } finally {
-      if (current === session) submit.disabled = false
+      if (current === session && form.onsubmit === saveEntry) submit.disabled = field.readOnly = value.readOnly = false
     }
   }
   dialog.showModal()
@@ -313,17 +315,12 @@ async function saveTemplate() {
   sending = true
   updateComposer()
   try {
-    await request('/api/templates' + (item.id ? '/' + item.id : ''), item.id ? 'PUT' : 'POST',
+    const response = await request('/api/templates' + (item.id ? '/' + item.id : ''), item.id ? 'PUT' : 'POST',
       { name: $('#template-name').value.trim(), message: $('#message').value, revision: item.revision })
+    const saved = await response.json().catch(() => null)
     if (session !== current) return
     closeComposer()
-    if (location.pathname === '/templates' && libraryTitle()) {
-      await loadLibrary()
-      renderLibrary()
-    } else {
-      $('#library-search').value = ''
-      if (libraryTitle()) await loadLibrary()
-    }
+    await refreshSavedTemplate(saved)
   } catch (error) {
     if (session === current) {
       showError($('#send-error'), error)
@@ -466,6 +463,10 @@ function renderMessagePreview() {
       resetMessagePreview()
       label.textContent = tr('preview')
       showError(error, reason)
+      const retry = element('button', tr('refresh'), 'plain')
+      retry.type = 'button'
+      retry.onclick = renderMessagePreview
+      error.append(' ', retry)
       if (typeof updateComposer === 'function') updateComposer(true)
     }
   }, 300)

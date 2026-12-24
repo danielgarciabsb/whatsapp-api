@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import { catalogs } from '../dist/i18n.js'
 import { automaticFor, snapshot, resolveMessage } from '../dist/placeholders.js'
 
@@ -74,5 +76,16 @@ test('translated guide keeps executable commands, paths and configuration keys',
         if (source.includes(literal)) assert.ok(guide[key].includes(literal), locale + ' ' + key + ' ' + literal)
       }
     }
+  }
+})
+
+test('emoji search catalogs cover the entire picker', () => {
+  const window = {}
+  runInNewContext(readFileSync(new URL('../public/emojis.js', import.meta.url), 'utf8'), { window })
+  const emojis = window.WHATSAPP_EMOJIS.flatMap(group => group.emojis)
+  const directory = new URL('../public/emoji/', import.meta.url)
+  for (const file of readdirSync(directory).filter(name => name.endsWith('.json'))) {
+    const keywords = JSON.parse(readFileSync(new URL(file, directory), 'utf8'))
+    for (const [emoji] of emojis) assert.ok(keywords[emoji]?.trim(), file + ' ' + emoji)
   }
 })
