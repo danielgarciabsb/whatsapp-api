@@ -629,10 +629,22 @@ for (const mobile of [false, true]) {
 
 test('Seleção múltipla • selecionar todos respeita filtros e permissões', async t => {
   const { page, token } = await setup(t)
+  const checkBoxes = async list => {
+    const style = input => input.evaluate(box => {
+      const rect = box.getBoundingClientRect()
+      const face = getComputedStyle(box, '::before')
+      return [rect.x, rect.width, rect.height, face.width, face.height, face.border,
+        face.borderRadius, face.backgroundColor, getComputedStyle(box, '::after').content]
+    })
+    const all = await style(page.locator('#' + list + '-select-all'))
+    assert.deepEqual(all, await style(page.locator('#' + list + ' .select-target:enabled').first()))
+  }
   const response = await page.request.post(new URL('/api/channels', page.url()).href,
     { headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] } })
   assert.ok(response.ok())
+  await checkBoxes('contacts')
   await page.check('#contacts-select-all')
+  await checkBoxes('contacts')
   assert.equal(await page.textContent('#batch-count'), 'Selecionados (2)')
   assert.ok(await page.isChecked('#contacts-select-all'))
   await page.fill('#contact-filter', 'Ana')
@@ -641,9 +653,11 @@ test('Seleção múltipla • selecionar todos respeita filtros e permissões', 
   assert.equal(await page.textContent('#batch-count'), 'Selecionados (1)')
   await page.fill('#contact-filter', '')
   assert.equal(await page.evaluate(() => document.querySelector('#contacts-select-all').indeterminate), true)
+  assert.equal(await page.locator('#contacts-select-all').evaluate(box => getComputedStyle(box, '::after').borderTopWidth), '2px')
   await page.check('#contacts-select-all')
   await page.click('#groups-tab')
   await page.check('#groups-select-all')
+  await checkBoxes('groups')
   assert.equal(await page.textContent('#batch-count'), 'Selecionados (3)')
   assert.ok(await page.isChecked('#groups-select-all'))
   await page.fill('#filter', 'Avisos')
@@ -651,6 +665,7 @@ test('Seleção múltipla • selecionar todos respeita filtros e permissões', 
   await page.fill('#filter', '')
   await page.click('#channels-tab')
   await page.check('#channels-select-all')
+  await checkBoxes('channels')
   assert.equal(await page.textContent('#batch-count'), 'Selecionados (4)')
   await checkWidth(page)
   await page.click('#batch-clear')
