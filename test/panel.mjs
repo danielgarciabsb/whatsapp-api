@@ -2708,3 +2708,108 @@ test('agendamentos • conflito ao cancelar no relatório volta aos resultados d
   await page.waitForSelector('#progress:text("Em curso")')
   assert.ok(await page.isHidden('#delete-report'))
 })
+
+test('biblioteca • mudar a pesquisa durante a exclusão não faz reaparecer um modelo excluído', async t => {
+  const { page, token } = await setup(t)
+  const url = new URL('/api/templates', page.url()).href
+  const headers = { Authorization: 'Bearer ' + token }
+  const item = await (await page.request.post(url, {
+    headers, data: { name: 'Antigo', message: 'A apagar' }
+  })).json()
+  await page.click('[href="/templates"]')
+  const pending = new Promise(resolve => page.route(url + '/' + item.id + '**', resolve, { times: 1 }))
+  await page.click('#library-list button:text("Excluir")')
+  await page.click('#confirmation [value=confirm]')
+  const route = await pending
+  await page.fill('#library-search', 'Outro')
+  const response = page.waitForResponse(r => r.request().method() === 'DELETE')
+  await route.continue()
+  assert.ok((await response).ok())
+  await page.fill('#library-search', '')
+  await page.waitForFunction(() => !document.querySelector('#library-list li'), null, { timeout: 2000 })
+  assert.deepEqual(await (await page.request.get(url, { headers })).json(), [])
+})
+
+test('biblioteca • gravação antiga não fecha o novo formulário de placeholder', async t => {
+  const { page } = await setup(t)
+  await page.click('[href="/placeholders"]')
+  await page.waitForSelector('#automatic-list li')
+  await page.click('#library-create')
+  await page.fill('#entry-name', 'primeiro')
+  await page.fill('#entry-value', 'Um')
+  const pending = new Promise(resolve => page.route('**/api/placeholders', resolve, { times: 1 }))
+  await page.click('#library-form .primary')
+  const route = await pending
+  await page.goBack()
+  await page.waitForSelector('#contacts')
+  await page.click('[href="/placeholders"]')
+  await page.waitForSelector('#automatic-list li')
+  await page.click('#library-create')
+  await page.fill('#entry-name', 'segundo')
+  await page.fill('#entry-value', 'Dois')
+  await route.continue()
+  await page.waitForSelector('#library-list strong:text("primeiro")', { state: 'attached' })
+  assert.ok(await page.isVisible('#library-edit'))
+  assert.equal(await page.inputValue('#entry-name'), 'segundo')
+  assert.equal(await page.inputValue('#entry-value'), 'Dois')
+})
+
+test('biblioteca • exclusão confirmada persiste quando a atualização da lista falha', async t => {
+  const { page, token } = await setup(t)
+  const url = new URL('/api/placeholders', page.url()).href
+  const headers = { Authorization: 'Bearer ' + token }
+  for (const name of ['remover', 'manter']) {
+    assert.ok((await page.request.post(url, { headers, data: { name, value: 'Exemplo' } })).ok())
+  }
+  await page.click('[href="/placeholders"]')
+  await page.waitForSelector('#library-list li:nth-child(2)')
+  await page.route(url + '?**', route => route.fulfill({ status: 503, json: { error: 'Lista indisponível' } }), { times: 1 })
+  await page.locator('#library-list li:has-text("remover") .outline').click()
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#library-info:text("Lista indisponível")')
+  assert.deepEqual(await page.locator('#library-list strong').allTextContents(), ['{manter}'])
+  await page.fill('#library-search', 'remover')
+  assert.equal(await page.locator('#library-list li').count(), 0)
+})
+
+test('biblioteca • uma exclusão recusada continua visível depois de filtrar a lista', async t => {
+  const { page, token } = await setup(t)
+  const url = new URL('/api/templates', page.url()).href
+  const headers = { Authorization: 'Bearer ' + token }
+  const item = await (await page.request.post(url, { headers, data: { name: 'Carta', message: 'Olá' } })).json()
+  await page.click('[href="/templates"]')
+  const pending = new Promise(resolve => page.route(url + '/' + item.id + '**', resolve, { times: 1 }))
+  await page.click('#library-list .outline')
+  await page.click('#confirmation [value=confirm]')
+  const route = await pending
+  await page.fill('#library-search', 'Outra')
+  await route.fulfill({ status: 409, json: { error: 'Revisão desatualizada' } })
+  await page.waitForSelector('#error:text("Revisão desatualizada")')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.inputValue('#library-search'), 'Outra')
+  await page.fill('#library-search', '')
+  await page.waitForSelector('#library-list strong:text("Carta")')
+})
+
+test('biblioteca • guardar um modelo desbloqueia o editor antes da atualização da lista', async t => {
+  const { page } = await setup(t)
+  await page.click('[href="/templates"]')
+  await page.waitForSelector('#library-refresh:enabled')
+  await page.click('#library-create')
+  await page.fill('#template-name', 'Primeiro')
+  await page.fill('#message', 'Texto guardado')
+  const pending = Promise.withResolvers()
+  await page.route('**/api/templates', route => {
+    if (route.request().method() === 'GET') pending.resolve(route)
+    else return route.continue()
+  })
+  await page.click('#send')
+  const route = await pending.promise
+  await page.click('#library-create')
+  const opened = await page.isVisible('#composer')
+  await route.continue()
+  assert.ok(opened)
+  await page.fill('#message', 'Novo texto')
+  await page.waitForSelector('#library-list strong:text("Primeiro")', { state: 'attached' })
+  assert.equal(await page.inputValue('#message'), 'Novo texto')
+})

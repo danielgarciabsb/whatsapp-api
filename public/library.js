@@ -146,6 +146,9 @@ function renderLibrary() {
 
 function libraryRow(item, template, query = '') {
   const row = element('li', '', 'row')
+  const path = template ? '/templates' : '/placeholders'
+  const current = session
+  const onSamePage = () => current === session && location.pathname === path
   const info = element('div', '')
   const label = template ? item.name : '{' + item.name + '}'
   info.append(element('strong', label, template ? '' : 'placeholder'),
@@ -157,12 +160,11 @@ function libraryRow(item, template, query = '') {
   function action(title, run, style = 'plain') {
     const button = element('button', title, style)
     button.onclick = async () => {
-      const current = session
       button.disabled = true
       try {
         await run(button)
       } catch (error) {
-        if (current === session && row.isConnected) {
+        if (onSamePage()) {
           showNotice(error)
           if (error.status === 409 || error.status === 404) void loadLibrary()
         }
@@ -187,9 +189,17 @@ function libraryRow(item, template, query = '') {
     action(tr('delete'), async () => {
       const confirmed = await askConfirmation(template ? tr('deleteMessage') : tr('deletePlaceholder'),
         tr('entryDelete', { name: label }), tr('delete'), true)
-      if (!confirmed || !online || !row.isConnected) return
-      await request('/api' + location.pathname + '/' + item.id + '?revision=' + item.revision, 'DELETE')
-      if (row.isConnected) await loadLibrary()
+      if (!confirmed || !online || !onSamePage()) return
+      await request('/api' + path + '/' + item.id + '?revision=' + item.revision, 'DELETE')
+      // A pesquisa pode ter substituído a linha enquanto o pedido estava em curso.
+      if (!onSamePage()) return
+      const entries = template ? libraryData : libraryData?.custom
+      const index = entries?.findIndex(entry => entry.id === item.id) ?? -1
+      if (index >= 0) {
+        entries.splice(index, 1)
+        renderLibrary()
+      }
+      await loadLibrary()
     }, 'outline')
   }
   if (template) action(tr('useMessage'), () => {
@@ -284,7 +294,11 @@ function editEntry(item, message) {
     try {
       const response = await request(saveAs ? '/api/templates' : '/api/placeholders' + (item ? '/' + item.id : ''), item ? 'PUT' : 'POST', body)
       const saved = saveAs ? await response.json().catch(() => null) : null
-      if (session !== current || !dialog.open) return
+      if (session !== current) return
+      if (!dialog.open || form.onsubmit !== saveEntry) {
+        if (location.pathname === (saveAs ? '/templates' : '/placeholders')) await loadLibrary()
+        return
+      }
       dialog.close()
       if (saveAs) {
         $('#receipt').textContent = tr('messageTemplateSaved')
@@ -294,7 +308,7 @@ function editEntry(item, message) {
         await loadLibrary()
       }
     } catch (error) {
-      if (current !== session) return
+      if (current !== session || !dialog.open || form.onsubmit !== saveEntry) return
       showError($('#library-error'), error)
       if (error.status === 409) void loadLibrary()
     } finally {
@@ -320,7 +334,7 @@ async function saveTemplate() {
     const saved = await response.json().catch(() => null)
     if (session !== current) return
     closeComposer()
-    await refreshSavedTemplate(saved)
+    void refreshSavedTemplate(saved)
   } catch (error) {
     if (session === current) {
       showError($('#send-error'), error)
