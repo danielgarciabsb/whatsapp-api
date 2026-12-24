@@ -2597,3 +2597,114 @@ test('canais • bloqueia alterações durante a gravação e permite corrigir a
   await page.click('#save-channel')
   await page.waitForSelector('#channels strong:text("Corrigido")')
 })
+
+function historyFixture(offset = 0) {
+  return {
+    sendId: 'item-' + offset, mode: 'person', target: phone, total: 1, status: 'sent',
+    message: 'Texto ' + offset, destinations: [{ recipient: phone, status: 'sent' }],
+    createdAt: '2025-01-01T10:00:00Z', finishedAt: '2025-01-01T10:10:00Z'
+  }
+}
+
+test('histórico • envio agendado em curso não oferece cancelamento na lista nem nos resultados', async t => {
+  const { page } = await setup(t)
+  const item = { ...historyFixture(), status: 'running', scheduledAt: '2025-01-01T10:05:00Z', finishedAt: null }
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: { items: [item] } }))
+  await page.route('**/api/messages/async/item-0', route => route.fulfill({ json: { ...item, recipient: phone } }))
+  await page.click('#history-tab')
+  await page.waitForSelector('#history-items li')
+  assert.match(await page.innerText('#history-items'), /Em curso/)
+  assert.ok(await page.isDisabled('#history-items .outline'))
+  await page.click('#history-items .plain')
+  await page.waitForSelector('#progress:text("0 / 1")')
+  assert.match(await page.innerText('#progress'), /Em curso/)
+  assert.ok(await page.isHidden('#delete-report'))
+})
+
+test('histórico • atualizar mantém a página e recua uma página quando a última fica vazia', async t => {
+  const { page } = await setup(t)
+  const offsets = []
+  let empty = false
+  await page.route(/\/api\/history\?/, route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'))
+    offsets.push(offset)
+    return route.fulfill({ json: { items: empty && offset === 60 ? [] : [historyFixture(offset)], hasMore: offset < 60 } })
+  })
+  await page.click('#history-tab')
+  for (const offset of [30, 60]) {
+    await page.click('#history-next')
+    await page.waitForSelector('#history-items [data-send-id="item-' + offset + '"]')
+  }
+  const previous = await page.locator('#history-items li').elementHandle()
+  await page.click('#history-refresh')
+  await page.waitForFunction(row => !row.isConnected, previous)
+  assert.equal(offsets.at(-1), 60)
+  empty = true
+  await page.click('#history-refresh')
+  await page.waitForSelector('#history-items [data-send-id="item-30"]')
+  assert.deepEqual(offsets, [0, 30, 60, 60, 60, 30])
+})
+
+test('histórico • resposta lenta não rouba o foco da pesquisa', async t => {
+  const { page } = await setup(t)
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: { items: [historyFixture()] } }))
+  await page.click('#history-tab')
+  await page.focus('#history-items .plain')
+  const pending = new Promise(resolve => page.route(/\/api\/history\?/, resolve, { times: 1 }))
+  await page.evaluate(() => document.querySelector('#history-refresh').click())
+  const route = await pending
+  await page.focus('#history-search')
+  await route.fulfill({ json: { items: [historyFixture(1)] } })
+  await page.waitForSelector('#history-items [data-send-id="item-1"]')
+  assert.ok(await page.isVisible('#history-search:focus'))
+})
+
+test('agendamentos • cancelar antes da hora remove apenas o envio pendente', async t => {
+  const { page, sent } = await setup(t, true)
+  await page.click('#contacts .primary')
+  await page.fill('#message', 'Cancelar antes da hora')
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-confirm')
+  await page.click('#send:text("Agendar")')
+  await page.click('#go-schedules')
+  await page.waitForSelector('#schedule-items .report-message')
+  await page.click('#history-tab')
+  await page.click('#history-items .plain')
+  await page.click('#delete-report')
+  await page.waitForSelector('#confirmation-details .report-message:text("Cancelar antes da hora")')
+  const deletion = page.waitForRequest(request => request.method() === 'DELETE')
+  await page.click('#confirmation [value=confirm]')
+  assert.equal(new URL((await deletion).url()).searchParams.get('cancel'), '1')
+  await page.waitForSelector('#history-info')
+  assert.equal(await page.locator('#history-items li').count(), 0)
+  await page.click('#schedules-tab')
+  await page.waitForSelector('#schedule-info')
+  assert.equal(await page.locator('#schedule-items li').count(), 0)
+  assert.deepEqual(sent, [])
+})
+
+test('agendamentos • conflito ao cancelar no relatório volta aos resultados do mesmo canal', async t => {
+  const { page } = await setup(t)
+  const item = { ...historyFixture(), mode: 'channel', target: 'canal', name: 'Lista',
+    status: 'pending', scheduledAt: new Date(Date.now() + 60000).toISOString(), finishedAt: null }
+  let started = false
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: { items: [item] } }))
+  await page.route('**/api/channels/canal/sends/item-0', route => route.fulfill({ json: {
+    sendId: item.sendId, message: item.message, name: item.name, total: 1, scheduledAt: item.scheduledAt,
+    status: started ? 'running' : 'pending', results: [{ recipient: phone, status: 'pending' }]
+  } }))
+  await page.route('**/api/history/item-0?cancel=1', route => {
+    started = true
+    return route.fulfill({ status: 409, json: { error: 'Em curso' } })
+  })
+  await page.click('#history-tab')
+  await page.click('#history-items .plain')
+  await page.click('#delete-report')
+  await page.click('#confirmation [value=confirm]')
+  const next = page.waitForRequest(/\/api\/(channels|messages)\//)
+  await page.click('#notice-action')
+  assert.equal(new URL((await next).url()).pathname, '/api/channels/canal/sends/item-0')
+  await page.waitForSelector('#progress:text("Em curso")')
+  assert.ok(await page.isHidden('#delete-report'))
+})

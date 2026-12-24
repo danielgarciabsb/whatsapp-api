@@ -250,19 +250,21 @@ export class Channels {
   deleteSend(id: string, cancelOnly = false) {
     const owner = this.wa.account().owner
     return transaction(this.db, () => {
-      const direct = this.db.prepare('SELECT finished_at,scheduled_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
-      const row = direct ?? this.db.prepare(`SELECT s.finished_at,s.scheduled_at,c.is_batch FROM channel_sends s
+      const direct = this.db.prepare('SELECT status,finished_at,scheduled_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
+      const row = direct ?? this.db.prepare(`SELECT s.status,s.finished_at,s.scheduled_at,c.is_batch FROM channel_sends s
         JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id)
       if (!row) throw new ApiError(404, 'Envio inexistente.')
+      // Entre destinatários, as tarefas restantes podem estar todas em fila num envio já iniciado.
+      const canCancel = row.status === 'pending' && row.scheduled_at
       if (cancelOnly) {
         if (row.finished_at) throw new ApiError(409, 'O envio já foi concluído. Consulte os resultados.')
         if (!row.scheduled_at) throw new ApiError(409, 'Só é possível cancelar envios agendados ainda pendentes.')
-        if (this.queue.submitting(id) || !this.queue.cancel(id)) {
+        if (!canCancel || this.queue.submitting(id) || !this.queue.cancel(id)) {
           throw new ApiError(409, 'O envio já está a ser processado. Consulte os resultados.')
         }
       } else {
         if (this.queue.submitting(id)) throw new ApiError(409, 'Aguarde a conclusão do envio.')
-        if (!row.finished_at && !(row.scheduled_at && this.queue.cancel(id))) {
+        if (!row.finished_at && !(canCancel && this.queue.cancel(id))) {
           throw new ApiError(409, row.scheduled_at ? 'O envio já está a ser processado.' : 'Aguarde a conclusão do envio.')
         }
       }
