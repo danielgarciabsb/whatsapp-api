@@ -778,3 +778,35 @@ test('personalização • admissões concorrentes mantêm uma única cópia por
   const report = (await request('/api/messages/batch/' + receipt.sendId)).json()
   assert.deepEqual(report.results.map(result => result.submittedMessage), submitted)
 })
+
+test('admissão síncrona • agendamentos distantes ocupam capacidade sem atrasar o envio imediato', async t => {
+  const { post, queue, sent } = await setup(t, { interval: 2000, syncTimeout: 1000, capacity: 2 })
+  const scheduledAt = new Date(Date.now() + 60000).toISOString()
+  assert.equal((await post(asyncPath, { ...payload, scheduledAt })).statusCode, 202)
+  const direct = await post(syncPath, payload)
+  assert.equal(direct.statusCode, 202)
+  assert.deepEqual(sent, [phone])
+  assert.equal((await queue()).scheduled, 1)
+  assert.equal((await post(asyncPath, { ...payload, scheduledAt })).statusCode, 202)
+  assert.equal((await post(asyncPath, payload)).statusCode, 429)
+})
+
+test('admissão síncrona • conta o agendamento que vence enquanto outro envio ocupa a vaga', async t => {
+  const { post, wa } = await setup(t, { interval: 1000, syncTimeout: 1500 })
+  const checking = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  wa.prepare = async to => {
+    checking.resolve()
+    await gate.promise
+    return () => wa.submit(to)
+  }
+  const scheduledAt = new Date(Date.now() + 500).toISOString()
+  assert.equal((await post(asyncPath, { ...payload, scheduledAt })).statusCode, 202)
+  assert.equal((await post(asyncPath, payload)).statusCode, 202)
+  await checking.promise
+  const result = await post(syncPath, payload)
+  gate.resolve()
+  assert.equal(result.statusCode, 429)
+  assert.ok(Number(result.headers['retry-after']) >= 2)
+})

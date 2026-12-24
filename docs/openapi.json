@@ -3588,7 +3588,7 @@
                       },
                       "scheduledAt": {
                         "type": "string",
-                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       }
                     }
                   },
@@ -3657,7 +3657,7 @@
                       },
                       "scheduledAt": {
                         "type": "string",
-                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       }
                     }
                   }
@@ -4232,6 +4232,13 @@
                       "type": "string",
                       "format": "uuid"
                     }
+                  },
+                  "channelVersions": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Versão por ID de canal. Se indicado, todos os canais selecionados devem ter a versão esperada."
                   }
                 }
               }
@@ -4277,6 +4284,45 @@
                       "type": "string"
                     }
                   }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
                 }
               }
             }
@@ -4374,7 +4420,7 @@
                       },
                       "scheduledAt": {
                         "type": "string",
-                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       },
                       "locale": {
                         "type": "string",
@@ -4458,7 +4504,7 @@
                       },
                       "scheduledAt": {
                         "type": "string",
-                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       },
                       "locale": {
                         "type": "string",
@@ -6441,7 +6487,7 @@
                       },
                       "scheduledAt": {
                         "type": "string",
-                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       }
                     }
                   },
@@ -6505,7 +6551,7 @@
                       },
                       "scheduledAt": {
                         "type": "string",
-                        "description": "Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato."
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       }
                     }
                   }

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { Contacts } from './contacts.ts'
+import { Contacts, phoneOf } from './contacts.ts'
 import { rmSync, existsSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
@@ -322,8 +322,11 @@ export class WhatsApp {
     } else {
       const matches = await socket.onWhatsApp(to)
       if (!matches) throw new ApiError(502, 'Não foi possível verificar o número.')
-      const contact = matches.find(match => match.exists)
-      if (!contact) throw new ApiError(404, 'Número não registado no WhatsApp.')
+      const contact = matches.find(match => match.exists && phoneOf(match.jid) === to)
+      if (!contact) {
+        if (matches.some(match => match.exists)) throw new ApiError(502, 'Não foi possível verificar o número.')
+        throw new ApiError(404, 'Número não registado no WhatsApp.')
+      }
       jid = contact.jid
       if (!account.signal.aborted) name = this.people?.name(account.owner, to)
     }

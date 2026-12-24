@@ -296,6 +296,7 @@ function editEntry(item, message) {
       }
     }
     submit.disabled = field.readOnly = value.readOnly = true
+    prepareActionSound()
     const body = saveAs ? { name, message } : { name, value: value.value, revision: item?.revision }
     try {
       const response = await request(saveAs ? '/api/templates' : '/api/placeholders' + (item ? '/' + item.id : ''), item ? 'PUT' : 'POST', body)
@@ -305,6 +306,7 @@ function editEntry(item, message) {
         if (location.pathname === (saveAs ? '/templates' : '/placeholders')) await loadLibrary()
         return
       }
+      notifyActionSuccess()
       dialog.close()
       if (saveAs) {
         $('#receipt').textContent = tr('messageTemplateSaved')
@@ -334,11 +336,13 @@ async function saveTemplate() {
   const item = templateDraft
   sending = true
   updateComposer()
+  prepareActionSound()
   try {
     const response = await request('/api/templates' + (item.id ? '/' + item.id : ''), item.id ? 'PUT' : 'POST',
       { name: $('#template-name').value.trim(), message: $('#message').value, revision: item.revision })
     const saved = await response.json().catch(() => null)
     if (session !== current) return
+    notifyActionSuccess()
     closeComposer()
     void refreshSavedTemplate(saved)
   } catch (error) {
@@ -359,6 +363,7 @@ function copyTemplate(item) {
   $('#message').dispatchEvent(new Event('input', { bubbles: true }))
   $('#message').focus()
   $('#message').scrollTop = 0
+  notifyActionSuccess()
 }
 
 async function openPicker(templates, keepSearch = false) {
@@ -416,6 +421,19 @@ function renderMessagePreview() {
   clearTimeout(previewTimer)
   const message = $('#message').value
   const locale = i18n.locale
+  const select = $('#preview-to')
+  const targets = batchDraft?.targets ?? targetChannel?.recipients
+  select.hidden = !(targets?.length > 1)
+  if (!select.hidden && (select.length !== targets.length || targets.some((to, i) => select.options[i].value !== to))) {
+    const names = historyNames()
+    const previous = select.value
+    select.replaceChildren(...targets.map(recipient => new Option(destinationLabel({ recipient }, names), recipient)))
+    if (targets.includes(previous)) select.value = previous
+  }
+  if (!select.hidden && select.dataset.restore) {
+    if (targets.includes(select.dataset.restore)) select.value = select.dataset.restore
+    delete select.dataset.restore
+  }
   const destination = previewDestination()
   if (previewMessage !== message || previewLocale !== locale || previewTo !== destination) {
     resetMessagePreview()
@@ -423,7 +441,6 @@ function renderMessagePreview() {
   }
   const content = $('#preview-content')
   const label = $('#preview-label')
-  const select = $('#preview-to')
   const error = $('#preview-error')
   content.replaceChildren()
   error.hidden = true
@@ -436,37 +453,15 @@ function renderMessagePreview() {
     previewTo = destination
   }
   label.textContent = tr('preview')
-  const channel = targetChannel
-  const recipients = batchDraft?.targets ?? channel?.recipients
-  select.hidden = !(recipients?.length > 1)
   if (!message.trim()) return
-  if (!personalized) appendWhatsAppFormat(content, message)
-  if (!personalized && !batchDraft && !channel) return
+  if (!personalized) return appendWhatsAppFormat(content, message)
+  if (targetChannel && !targets) return
   const current = () => version === previewVersion && $('#composer').open
-  if (personalized) label.textContent = tr('fillingIn')
+  label.textContent = tr('fillingIn')
   previewTimer = setTimeout(async () => {
     if (!current()) return
     try {
-      let targets = batchDraft?.targets
-      if (channel) {
-        const detail = channel.recipients ? channel : await channelRequest('/' + channel.id)
-        if (!current()) return
-        if (detail.version !== channel.version) throw new Error(tr('theRecipientsChangedCloseAndReviewThe'))
-        targets = detail.recipients
-        channel.recipients = targets
-      }
-      let to = targets?.[0] ?? groupId ?? selectedPhone ?? (typedRecipient() || undefined)
-      if (targets?.length > 1) {
-        if (select.length !== targets.length || targets.some((to, i) => select.options[i].value !== to)) {
-          const names = historyNames()
-          const previous = select.value
-          select.replaceChildren(...targets.map(recipient => new Option(destinationLabel({ recipient }, names), recipient)))
-          if (targets.includes(previous)) select.value = previous
-        }
-        select.hidden = false
-        to = select.value
-      }
-      if (!personalized) return
+      const to = destination || undefined
       const result = await (await request('/api/messages/preview', 'POST', { message, to, locale, timeZone: browserZone() })).json()
       const actualTo = to ?? ''
       if (!current() || $('#message').value !== message || i18n.locale !== locale ||

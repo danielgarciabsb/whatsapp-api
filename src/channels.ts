@@ -10,6 +10,7 @@ import { ApiError, type WhatsApp } from './whatsapp.ts'
 export type ChannelInput = { name: string, recipients: string[], revision?: string }
 export type Favorite = { type: 'person' | 'group' | 'channel', id: string, favorite: boolean }
 export type Selection = { recipients: string[], channelIds: string[] }
+export type SelectionPreview = Selection & { channelVersions?: Record<string, string> }
 export type HistoryQuery = { mode?: string, status?: string, q?: string, offset?: string }
 export const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
@@ -297,11 +298,15 @@ export class Channels {
     return { ...send, results }
   }
 
-  preview({ recipients, channelIds }: Selection) {
+  preview({ recipients, channelIds, channelVersions }: SelectionPreview) {
     const { owner } = this.wa.account()
     const targets = new Set(recipients)
     for (const id of new Set(channelIds)) {
-      for (const to of this.get(id).recipients) targets.add(to)
+      const channel = this.get(id)
+      if (channelVersions && channelVersions[id] !== channel.version) {
+        throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja o canal.')
+      }
+      for (const to of channel.recipients) targets.add(to)
     }
     if (!targets.size) throw new ApiError(400, 'Selecione pelo menos um destinatário.')
     if (targets.size > this.config.batchSize) {

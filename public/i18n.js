@@ -82,11 +82,12 @@ const i18n = (() => {
       options(select)
       select.value = locale
       select.onchange = () => {
-        if (!codes.includes(select.value)) return
+        if (!codes.includes(select.value) || select.value === locale) return
         locale = select.value
         try { localStorage.setItem('locale', locale) } catch {}
         apply()
         document.dispatchEvent(new Event('localechange'))
+        notifyActionSuccess()
       }
     }
   }

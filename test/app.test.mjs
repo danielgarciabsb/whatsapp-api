@@ -350,7 +350,7 @@ test('Canal • isola a ligação anterior, cancela no logout e interrompe envio
 })
 
 test('Histórico • filtra os três modos, isola contas e exclui só o envio terminado', async t => {
-  const { app, socket, send, get, path } = await setup(t)
+  const { app, socket, send, get, path, sent } = await setup(t)
   const list = async (filters = '') => {
     const response = await get('/api/history' + filters)
     assert.equal(response.statusCode, 200, response.body)
@@ -377,11 +377,14 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   assert.equal((await get('/api/history?mode=bad')).statusCode, 400)
   const id = '/' + (await call(app, 'POST', '', channel)).json().id
   const gate = Promise.withResolvers()
-  socket.onWhatsApp = () => gate.promise
+  socket.onWhatsApp = async to => {
+    await gate.promise
+    return [{ exists: true, jid: to + '@s.whatsapp.net' }]
+  }
   const { sendId } = (await call(app, 'POST', id + '/send', { message })).json()
   assert.equal((await remove(sendId + '?cancel=1')).statusCode, 409)
   assert.equal((await remove(sendId)).statusCode, 409)
-  gate.resolve([{ exists: true, jid: phone + '@s.whatsapp.net' }])
+  gate.resolve()
   await setImmediate()
   assert.equal((await list()).length, 4)
   const sentChannel = (await list('?mode=channel&q=joao'))[0]
@@ -393,6 +396,7 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   assert.deepEqual(sentChannel.destinations.map(item => item.recipient), channel.recipients)
   assert.equal(sentChannel.destinations[0].name, 'João')
   assert.equal(sentChannel.destinations[2].name, metadata.subject)
+  assert.deepEqual(sent.slice(-3).map(item => item.jid), [phone + '@s.whatsapp.net', '351900000000@s.whatsapp.net', groupId])
   assert.equal((await list('?mode=channel&q=' + phone))[0].sendId, sendId)
   assert.equal((await list('?mode=channel&q=00351912345678'))[0].sendId, sendId)
   socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
@@ -1192,4 +1196,87 @@ test('agendamento • não cancela nem apaga um canal no intervalo entre destina
     assert.equal(response.statusCode, 409, response.body)
     assert.deepEqual(await report(), first)
   }
+})
+
+test('agendamento • exige data e hora reais em todos os envios agendáveis', async t => {
+  const { app, socket, sent, get } = await setup(t, { ipSends: 50 })
+  socket.open()
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers, payload })
+  const { id } = (await post('/api/channels', channel)).json()
+  const selection = { recipients: [phone], channelIds: [] }
+  const { version } = (await post('/api/messages/batch/preview', selection)).json()
+  const routes = [
+    ['/api/messages/async', { to: phone }],
+    ['/api/channels/' + id + '/send', {}],
+    ['/api/messages/batch', { ...selection, version }]
+  ]
+  for (const [url, destination] of routes) {
+    for (const scheduledAt of ['', ' ', '2099', '2099-12-25', '2099-02-29T08:30:00Z', '2099-04-31T23:59+01:00']) {
+      const result = await post(url, { ...destination, message, scheduledAt })
+      assert.equal(result.statusCode, 400, url + ' ' + JSON.stringify(scheduledAt))
+    }
+  }
+  assert.equal((await get('/api/queue')).json().pending, 0)
+  assert.deepEqual((await get('/api/history')).json().items, [])
+  const valid = await post('/api/messages/async', { to: phone, message, scheduledAt: '2096-02-29T00:15+01:00' })
+  assert.equal(valid.statusCode, 202)
+  assert.equal(valid.json().scheduledAt, '2096-02-28T23:15:00.000Z')
+  assert.deepEqual(sent, [])
+})
+
+test('agendamento • repetir o pedido original não recria um envio já cancelado', async t => {
+  const { app, socket, sent, get } = await setup(t)
+  socket.open()
+  const payload = { to: phone, message, scheduledAt: new Date(Date.now() + 60000).toISOString() }
+  const submit = () => app.inject({ method: 'POST', url: '/api/messages/async', payload,
+    headers: { ...headers, 'idempotency-key': 'cancelled' } })
+  const original = await submit()
+  assert.equal(original.statusCode, 202)
+  const url = '/api/history/' + original.json().sendId + '?cancel=1'
+  assert.equal((await app.inject({ method: 'DELETE', url, headers })).statusCode, 200)
+  const retry = await submit()
+  assert.equal(retry.statusCode, 202)
+  assert.deepEqual(retry.json(), original.json())
+  assert.equal((await get('/api/queue')).json().pending, 0)
+  assert.deepEqual((await get('/api/history')).json().items, [])
+  assert.deepEqual(sent, [])
+})
+
+test('diretório • a API aceita o prefixo internacional 00 em contactos formatados', async t => {
+  const { socket, get } = await setup(t)
+  socket.open()
+  socket.ev.emit('contacts.upsert', [{ id: phone + '@s.whatsapp.net', name: 'João' }])
+  for (const term of ['00 351 (912) 345-678', '00351 912', '+351 (912) 345-678', 'joao']) {
+    assert.deepEqual((await get('/api/contacts?q=' + encodeURIComponent(term))).json(), [{ name: 'João', phone }], term)
+  }
+  assert.deepEqual((await get('/api/groups?q=00' + groupId.split('@')[0])).json(), [])
+})
+
+test('seleção múltipla • a prévia pode exigir as versões dos canais escolhidos', async t => {
+  const { app, socket, sent } = await setup(t)
+  socket.open()
+  const item = (await call(app, 'POST', '', { name: 'Equipa', recipients: [phone] })).json()
+  const preview = channelVersions => app.inject({ method: 'POST', url: '/api/messages/batch/preview',
+    headers, payload: { recipients: [], channelIds: [item.id], channelVersions } })
+  const versions = { [item.id]: item.version }
+  assert.equal((await preview(versions)).statusCode, 200)
+  const change = await call(app, 'PUT', '/' + item.id, { name: 'Equipa', recipients: [groupId] })
+  assert.equal(change.statusCode, 200)
+  assert.equal((await preview(versions)).statusCode, 409)
+  assert.deepEqual((await preview()).json().recipients, [groupId])
+  assert.deepEqual(sent, [])
+})
+
+test('destinatário • só envia para o número confirmado pela consulta do WhatsApp', async t => {
+  const { socket, send, sent } = await setup(t, { retries: 0 })
+  socket.open()
+  const wrong = [{ exists: true, jid: groupId }, { exists: true, jid: '351900000000@s.whatsapp.net' }]
+  socket.onWhatsApp = async () => wrong
+  const refused = await send({ to: phone, message })
+  assert.equal(refused.statusCode, 502)
+  assert.deepEqual(sent, [])
+  const jid = phone + '@s.whatsapp.net'
+  socket.onWhatsApp = async () => [...wrong, { exists: true, jid }]
+  assert.equal((await send({ to: phone, message })).statusCode, 202)
+  assert.deepEqual(sent.map(item => item.jid), [jid])
 })

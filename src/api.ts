@@ -1,7 +1,7 @@
 import { catalogs, failureDetails, locales } from './i18n.ts'
 import { automaticFor, automaticReferences, resolveMessage, visibleText, type Personalization } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
-import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type HistoryQuery } from './channels.ts'
+import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryQuery } from './channels.ts'
 import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -106,17 +106,28 @@ function filterTargets<T>(items: T[], query: string | undefined, fields: (item: 
   const term = normalize(query?.trim() ?? '')
   if (!term) return items
   const number = term.replace(/[+\s().-]/g, '')
+  const numeric = /^\d+$/.test(number)
+  const international = numeric && number.startsWith('00') ? number.slice(2) : ''
   return items.filter(item => {
     const [name, id] = fields(item)
-    return normalize(name + ' ' + id).includes(term) || (/^\d+$/.test(number) && id.includes(number))
+    return normalize(name + ' ' + id).includes(term) || (numeric && id.includes(number))
+      || (!!international && /^\d+$/.test(id) && id.startsWith(international))
   })
 }
-const scheduledAt = { type: 'string', description: 'Data e hora no futuro (ISO 8601). Se ausente, o envio é imediato.' }
-const parseScheduledAt = (value: unknown): number | undefined => {
-  if (value === undefined || value === null || value === '') return undefined
-  if (typeof value !== 'string') throw new ApiError(400, 'Data de agendamento inválida.')
+const scheduledAt = { type: 'string', description: 'Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido.' }
+const scheduleFormat = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i
+function parseScheduledAt(value?: string) {
+  if (value === undefined) return undefined
+  const parts = scheduleFormat.exec(value)
   const ms = Date.parse(value)
-  if (!Number.isFinite(ms)) throw new ApiError(400, 'Data de agendamento inválida.')
+  if (!parts || !Number.isFinite(ms)) throw new ApiError(400, 'Data de agendamento inválida.')
+  // Date.parse aceita dias inexistentes e avança horas locais na mudança de horário.
+  const [, date, hour, minute, zone] = parts
+  const local = new Date(ms)
+  if (new Date(date).getUTCDate() !== Number(date.slice(-2)) ||
+      (!zone && (local.getHours() !== Number(hour) % 24 || local.getMinutes() !== Number(minute)))) {
+    throw new ApiError(400, 'Data de agendamento inválida.')
+  }
   return ms
 }
 
@@ -483,9 +494,12 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       channelIds: { type: 'array', items: { ...string, format: 'uuid' } }
     }
     const batch = '/api/messages/batch'
-    protectedApp.post<{ Body: Selection }>(batch + '/preview', {
-      schema: { summary: 'Rever destinos únicos de uma seleção múltipla', body: object(selection),
-        response: responses(object({ recipients, version: string })) }
+    const channelVersions = { type: 'object', additionalProperties: string,
+      description: 'Versão por ID de canal. Se indicado, todos os canais selecionados devem ter a versão esperada.' }
+    protectedApp.post<{ Body: SelectionPreview }>(batch + '/preview', {
+      schema: { summary: 'Rever destinos únicos de uma seleção múltipla',
+        body: optional({ ...selection, channelVersions }, ['channelVersions']),
+        response: { ...responses(object({ recipients, version: string })), 409: conflict } }
     }, async req => channels.preview(req.body))
     protectedApp.post<{ Body: Selection & Scheduled & { version: string } }>(batch, {
       schema: { headers: sendHeaders, summary: 'Enviar à seleção revista',

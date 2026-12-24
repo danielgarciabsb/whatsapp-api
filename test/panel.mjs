@@ -76,7 +76,7 @@ async function checkSendSuccess(page) {
   }))
 }
 
-async function trackSendSounds(page) {
+async function trackActionSounds(page) {
   await page.evaluate(() => {
     window.sounds = []
     const start = OscillatorNode.prototype.start
@@ -96,7 +96,7 @@ async function trackSendSounds(page) {
 
 test('som de envio • toca uma vez após confirmação e fica em silêncio em caso de erro', async t => {
   const { page, wa } = await setup(t)
-  await trackSendSounds(page)
+  await trackActionSounds(page)
   await page.click('#contacts .primary')
   const gate = Promise.withResolvers()
   t.after(() => gate.resolve())
@@ -106,6 +106,7 @@ test('som de envio • toca uma vez após confirmação e fica em silêncio em c
   assert.equal(await page.evaluate(() => window.sounds.length), 0)
   gate.resolve({ id: 'confirmada' })
   await page.waitForSelector('#receipt:text("confirmada")')
+  await page.waitForFunction(() => window.sounds.length > 0)
   assert.equal(await page.evaluate(() => window.sounds.length), 1)
   await page.waitForFunction(() => window.sounds[0].ended)
   assert.ok(await page.evaluate(() => window.sounds[0].duration > 0 && window.sounds[0].duration < 0.25))
@@ -557,7 +558,7 @@ test('tema • segue o sistema e guarda a escolha no painel, documentação e ac
 for (const mobile of [false, true]) {
   test('Seleção múltipla • pessoas, grupos e canais ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
     const { page, token, sent } = await setup(t, mobile)
-    await trackSendSounds(page)
+    await trackActionSounds(page)
     for (const name of ['Equipa', 'Projeto']) {
       const response = await page.request.post(new URL('/api/channels', page.url()).href,
         { headers: { Authorization: 'Bearer ' + token }, data: { name, recipients: [phone, group.id, '351911111111'] } })
@@ -585,6 +586,7 @@ for (const mobile of [false, true]) {
     await page.click('#send')
     await page.waitForSelector('#progress:text("4 / 4")')
     assert.ok(await page.isVisible('#reports .send-success'))
+    await page.waitForFunction(() => window.sounds.length > 0)
     assert.equal(await page.evaluate(() => window.sounds.length), 1)
     assert.deepEqual(sent.map(item => item.to), [phone, '351900000000', group.id, '351911111111'])
     assert.ok(sent.every(item => item.message === 'Teste de seleção'))
@@ -783,6 +785,9 @@ test('canal editado durante a composição exige rever destinatários mesmo com 
   await page.waitForSelector('#send-error:text("destinatários mudaram")')
   assert.deepEqual(sent, [])
   assert.equal(await page.inputValue('#message'), 'Rascunho')
+  await page.fill('#message', 'Ainda em revisão')
+  assert.ok(await page.isDisabled('#send'))
+  assert.match(await page.textContent('#send-unavailable'), /destinatários mudaram/)
 })
 
 for (const status of [503, 504]) {
@@ -1148,7 +1153,7 @@ for (const mobile of [false, true]) {
 
 test('nova mensagem • ignora pré-visualização antiga e agenda a seleção atual', async t => {
   const { page, sent } = await setup(t)
-  await trackSendSounds(page)
+  await trackActionSounds(page)
   await page.waitForSelector('#contacts li')
   await page.click('#new-message')
   const pick = async term => {
@@ -1560,6 +1565,8 @@ test('disposição • o calendário mantém espaço para a sexta semana e para 
   const calendar = await page.locator('.sp-popover').boundingBox()
   const field = await page.locator('.sp-field').boundingBox()
   assert.ok(calendar.y >= 0 && calendar.y + calendar.height <= field.y)
+  assert.ok(await page.isDisabled('.sp-confirm'))
+  await page.click('.sp-prev')
   await page.click('.sp-confirm')
   assert.ok(await page.isHidden('.sp-popover'))
   await page.setViewportSize({ width: 320, height: 640 })
@@ -2030,6 +2037,10 @@ test('agendamentos • preserva a hora escolhida antes do dia', async t => {
   await page.click('.sp-day[data-d="12"]')
   await page.click('.sp-confirm')
   assert.equal(await page.evaluate(() => document.querySelector('#schedule').value), '2030-08-12T17:23')
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-confirm')
+  assert.equal(await page.evaluate(() => document.querySelector('#schedule').value), '2030-08-02T17:23')
 })
 
 test('agendamentos • permite o próximo minuto e rejeita uma hora que entretanto passou', async t => {
@@ -2283,6 +2294,7 @@ test('retomar • canal com novos destinatários exige nova escolha', async t =>
   await page.click('#channels-tab')
   await refreshed
   await page.click('#draft-resume')
+  await page.waitForSelector('#composer[open]')
   assert.equal(await page.inputValue('#message'), 'Privado')
   assert.ok(await page.isDisabled('#send'))
   assert.ok(await page.isVisible('#target-search'))
@@ -2330,6 +2342,7 @@ test('retomar • grupo indisponível não reduz uma seleção múltipla a uma p
   await page.click('#reload')
   await page.waitForSelector('#groups li', { state: 'detached' })
   await page.click('#draft-resume')
+  await page.waitForSelector('#composer[open]')
   assert.ok(await page.isDisabled('#send'))
   assert.ok(await page.isVisible('#send-error'))
   assert.equal(await page.inputValue('#message'), 'Para os dois')
@@ -2679,6 +2692,7 @@ test('agendamentos • cancelar antes da hora remove apenas o envio pendente', a
   await page.click('#send:text("Agendar")')
   await page.click('#go-schedules')
   await page.waitForSelector('#schedule-items .report-message')
+  assert.match(await page.textContent('#schedule-items strong'), /João <Teste>.*351912345678/)
   await page.click('#history-tab')
   await page.click('#history-items .plain')
   await page.click('#delete-report')
@@ -2882,5 +2896,455 @@ test('editor • recupera emojis recentes válidos de uma lista local danificada
   assert.deepEqual(await page.locator('#emoji-list button').allTextContents(), ['😀', '👍'])
   await page.locator('#emoji-list button').last().click()
   assert.equal(await page.inputValue('#message'), '👍')
+  assert.deepEqual(sent, [])
+})
+
+test('agendamentos • não confirma um dia oculto após mudar de mês ou ano', async t => {
+  const { page, sent } = await setup(t)
+  await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
+  await compose(page)
+  await page.click('.sp-trigger')
+  await page.click('.sp-day[data-d="12"]')
+  await page.selectOption('.sp-hour', '17')
+  await page.click('.sp-next')
+  assert.ok(await page.isDisabled('.sp-confirm'))
+  await page.selectOption('.sp-minute', '23')
+  assert.ok(await page.isDisabled('.sp-confirm'))
+  await page.click('.sp-day[data-d="13"]')
+  await page.selectOption('.sp-year', '2031')
+  assert.ok(await page.isDisabled('.sp-confirm'))
+  await page.click('.sp-day[data-d="14"]')
+  await page.click('.sp-confirm')
+  const value = () => page.locator('#schedule').evaluate(field => field.value)
+  assert.equal(await value(), '2031-09-14T17:23')
+  await page.click('.sp-trigger')
+  await page.keyboard.press('PageDown')
+  assert.ok(await page.isDisabled('.sp-confirm'))
+  await page.keyboard.press('Escape')
+  assert.equal(await value(), '2031-09-14T17:23')
+  assert.deepEqual(sent, [])
+})
+
+test('seleção múltipla • verifica permissões dos grupos incluídos apenas por canal', async t => {
+  const { page, token, sent } = await setup(t)
+  await page.waitForSelector('#groups li', { state: 'attached' })
+  const created = await page.request.post(new URL('/api/channels', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, '12345@g.us'] }
+  })
+  assert.equal(created.status(), 201)
+  await page.check('#contacts li:first-child input')
+  await page.click('#channels-tab')
+  await page.check('#channels li input')
+  await page.click('#batch-review')
+  await page.fill('#message', 'Para toda a equipa')
+  assert.equal(await page.locator('#batch-targets li').count(), 2)
+  assert.ok(await page.isDisabled('#send'))
+  assert.match(await page.innerText('#send-unavailable'), /sem permissão/)
+  await page.click('#cancel')
+  await page.uncheck('#channels li input')
+  await page.click('#batch-review')
+  await page.fill('#message', 'Apenas para o contacto')
+  assert.ok(await page.isEnabled('#send'))
+  assert.deepEqual(sent, [])
+})
+
+test('retomar • mantém o canal escolhido após abrir configurações e voltar a Pessoas', async t => {
+  const { page, token, sent } = await setup(t, true)
+  const created = await page.request.post(new URL('/api/channels', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+  })
+  assert.equal(created.status(), 201)
+  await page.click('#new-message')
+  await page.fill('#target-search', 'Equipa')
+  await page.click('#target-options [role=option]')
+  await page.fill('#message', 'Privado')
+  await saveFullpageDraft(page)
+  await page.click('#settings')
+  await page.click('#settings-back')
+  await page.waitForSelector('#new-message:enabled')
+  await page.click('#draft-resume')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.inputValue('#message'), 'Privado')
+  assert.deepEqual(await page.locator('#picked-targets span').allTextContents(), ['Equipa'])
+  assert.ok(await page.isEnabled('#send'))
+  assert.deepEqual(sent, [])
+})
+
+test('canal • aguarda a lista completa e bloqueia um grupo sem permissão ao abrir diretamente', async t => {
+  const { page, token, sent } = await setup(t)
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, '12345@g.us'] }
+  })).json()
+  await page.click('#channels-tab')
+  const pending = new Promise(resolve => page.route(url + '/' + channel.id, resolve, { times: 1 }))
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Para toda a equipa')
+  const route = await pending
+  const blockedDuringLookup = await page.isDisabled('#send')
+  await route.continue()
+  await page.waitForSelector('#preview-to option:nth-child(2)', { state: 'attached' })
+  assert.ok(blockedDuringLookup)
+  assert.ok(await page.isDisabled('#send'))
+  assert.match(await page.innerText('#send-unavailable'), /sem permissão/)
+  assert.equal(await page.inputValue('#message'), 'Para toda a equipa')
+  assert.deepEqual(sent, [])
+})
+
+test('canal • recuperar a consulta dos membros mantém o texto e a prévia individual', async t => {
+  const { page, token, sent } = await setup(t, true)
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, group.id] }
+  })).json()
+  await page.route(url + '/' + channel.id, route => route.abort(), { times: 1 })
+  await page.click('#new-message')
+  await page.fill('#target-search', 'equipa')
+  await page.click('#target-options [role=option]')
+  await page.fill('#message', 'Para {nome}')
+  await page.waitForSelector('#send-unavailable button', { timeout: 1800 })
+  assert.ok(await page.isDisabled('#send'))
+  await page.click('#send-unavailable button')
+  await page.waitForSelector('#preview-content:text("Para João")')
+  await page.selectOption('#preview-to', group.id)
+  await page.waitForSelector('#preview-content:text("Para Projeto")')
+  assert.equal(await page.inputValue('#message'), 'Para {nome}')
+  assert.ok(await page.isEnabled('#send'))
+  assert.deepEqual(sent, [])
+})
+
+test('nova mensagem • um canal alterado antes da segunda escolha não inclui pessoas sem revisão', async t => {
+  const { page, token, sent } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, {
+    headers, data: { name: 'Equipa', recipients: [phone] }
+  })).json()
+  await page.click('#new-message')
+  const pick = async value => {
+    await page.fill('#target-search', value)
+    await page.click('#target-options [role=option]')
+  }
+  await pick('equipa')
+  await page.fill('#message', 'Rascunho privado')
+  await page.waitForSelector('#send:enabled')
+  const update = await page.request.put(url + '/' + channel.id, {
+    headers, data: { name: 'Equipa', recipients: ['351911111111'] }
+  })
+  assert.equal(update.status(), 200)
+  const preview = page.waitForResponse('**/api/messages/batch/preview')
+  await pick('ana')
+  assert.equal((await preview).status(), 409)
+  await page.waitForSelector('#target-summary:text("destinatários mudaram")')
+  assert.ok(await page.isDisabled('#send'))
+  assert.equal(await page.inputValue('#message'), 'Rascunho privado')
+  await page.click('#picked-targets button:first-child')
+  await pick('equipa')
+  await page.waitForSelector('#target-summary:text("2 destinos únicos")')
+  assert.ok(await page.isEnabled('#send'))
+  assert.equal(await page.locator('#preview-to option').last().getAttribute('value'), '351911111111')
+  assert.deepEqual(sent, [])
+})
+
+test('som de envio • aguarda a ativação e ignora uma notificação que já foi fechada', async t => {
+  const { page } = await setup(t)
+  await page.evaluate(() => {
+    window.AudioContext = class extends EventTarget {
+      state = 'suspended'
+      async resume() {}
+    }
+    window.notifications = 0
+    window.playActionSound = () => {
+      if (actionAudio.state === 'running') window.notifications++
+    }
+    window.activate = () => {
+      actionAudio.state = 'running'
+      actionAudio.dispatchEvent(new Event('statechange'))
+    }
+  })
+  for (const close of [false, true]) {
+    await page.click('#contacts .primary')
+    await page.fill('#message', 'Confirmação')
+    await page.click('#send')
+    await page.waitForSelector('#composer .send-success')
+    if (close) await page.click('#composer-close')
+    await page.evaluate(() => { window.activate(); window.activate() })
+    assert.equal(await page.evaluate(() => window.notifications), 1)
+    if (!close) await page.click('#composer-close')
+    await page.evaluate(() => { actionAudio.state = 'suspended' })
+  }
+})
+
+test('canais • não guarda nomes invisíveis nem perde a seleção ao corrigir o nome', async t => {
+  const { page } = await setup(t)
+  await page.click('#channels-tab')
+  await page.click('#new-channel')
+  await page.fill('#channel-name', '\u200b')
+  await page.click('#choices input:enabled')
+  const requests = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/api/channels')) requests.push(request.postDataJSON())
+  })
+  await page.click('#save-channel')
+  await page.waitForSelector('#edit-error')
+  assert.deepEqual(requests, [])
+  await page.fill('#channel-name', 'Visível')
+  await page.click('#save-channel')
+  await page.waitForSelector('#channels strong:text("Visível")')
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].recipients.length, 1)
+})
+
+test('canais • ignorar uma validação antiga após a reconexão protege o segundo editor', async t => {
+  const { page, wa, token } = await setup(t)
+  const base = new URL('/api/channels', page.url()).href
+  const headers = { Authorization: 'Bearer ' + token }
+  const channels = []
+  for (const name of ['Anterior', 'Seguinte']) {
+    channels.push(await (await page.request.post(base, { headers, data: { name, recipients: [phone] } })).json())
+  }
+  await page.click('#channels-tab')
+  await page.click('#channels li:has-text("Anterior") button:text("Editar")')
+  await page.waitForSelector('#editor')
+  wa.status = 'reconnecting'
+  await page.waitForSelector('#save-channel:disabled')
+  const firstUrl = base + '/' + channels[0].id
+  const pending = new Promise(resolve => page.route(firstUrl, resolve, { times: 1 }))
+  wa.status = 'connected'
+  const route = await pending
+  await page.click('#cancel-edit')
+  await page.click('#channels li:has-text("Seguinte") button:text("Editar")')
+  await page.waitForSelector('#editor')
+  await page.fill('#channel-name', 'Seguinte alterado')
+  const completed = page.waitForResponse(firstUrl)
+  await route.fulfill({ status: 404, json: { error: 'O anterior foi eliminado.' } })
+  await (await completed).finished()
+  assert.ok(await page.isEnabled('#save-channel'))
+  await page.click('#save-channel')
+  await page.waitForSelector('#channels strong:text("Seguinte alterado")')
+  assert.equal((await (await page.request.get(base + '/' + channels[1].id, { headers })).json()).name, 'Seguinte alterado')
+})
+
+for (const mode of ['canal', 'seleção']) {
+  for (const scheduled of [false, true]) {
+    test(`reconexão • confirma envio por ${mode} ${scheduled ? 'agendado' : 'imediato'} sem repetir a submissão`, async t => {
+      const { page, wa, sent, token } = await setup(t)
+      const headers = { Authorization: 'Bearer ' + token }
+      const channel = mode === 'canal'
+      if (channel) {
+        await page.request.post(new URL('/api/channels', page.url()).href, {
+          headers, data: { name: 'Equipa', recipients: [phone] }
+        })
+        await page.click('#channels-tab')
+        await page.click('#channels .primary')
+      } else {
+        await page.check('#contacts li:first-child input')
+        await page.click('#batch-review')
+      }
+      await page.fill('#message', 'Confirmar uma única vez')
+      if (scheduled) {
+        await page.click('.sp-trigger')
+        await page.click('.sp-preset[data-preset="1"]')
+        await page.click('.sp-confirm')
+      }
+      const pattern = channel ? '**/api/channels/*/send' : '**/api/messages/batch'
+      const pending = new Promise(resolve => page.route(pattern, resolve, { times: 1 }))
+      await page.click('#send')
+      const route = await pending
+      const response = await route.fetch()
+      assert.equal(response.status(), 202)
+      const { sendId } = await response.json()
+      wa.status = 'reconnecting'
+      await page.waitForSelector('#new-message:disabled', { state: 'attached' })
+      await route.fulfill({ response })
+      await page.waitForSelector('#composer-close:enabled')
+      assert.ok((await page.textContent('#receipt')).includes(sendId))
+      assert.equal(await page.inputValue('#message'), '')
+      assert.ok(await page.isHidden('#send'))
+      if (scheduled) assert.ok(await page.isDisabled('#new-message-after'))
+      const dismiss = !scheduled && !channel
+      if (dismiss) await page.click('#composer-close')
+      wa.status = 'connected'
+      await page.waitForSelector('#new-message:enabled', { state: 'attached' })
+      if (scheduled) {
+        await page.waitForSelector('#go-schedules:enabled')
+        await page.click('#go-schedules')
+        await page.waitForSelector('#schedule-items li')
+      } else if (dismiss) {
+        assert.ok(await page.isHidden('#reports'))
+        assert.ok((await page.textContent('#recovery')).includes(sendId))
+        await page.click('#new-message')
+        assert.equal(await page.inputValue('#message'), '')
+      } else {
+        await page.waitForSelector('#progress:text("1 / 1")')
+      }
+      const history = await (await page.request.get(new URL('/api/history', page.url()).href, { headers })).json()
+      assert.deepEqual(history.items.map(item => item.sendId), [sendId])
+      assert.equal(sent.length, scheduled ? 0 : 1)
+    })
+  }
+}
+
+async function expectSounds(page, count) {
+  if (count) await page.waitForFunction(n => window.sounds.length >= n, count, { timeout: 2500 })
+  assert.equal(await page.evaluate(() => window.sounds.length), count)
+}
+
+test('aviso sonoro • guardar e aplicar um modelo requer sucesso e não toca durante a edição', async t => {
+  const { page, sent } = await setup(t)
+  await trackActionSounds(page)
+  await page.click('[href="/templates"]')
+  await page.click('#library-create')
+  await page.fill('#template-name', 'Saudação')
+  await page.fill('#message', 'Olá')
+  await page.route('**/api/templates', route => route.fulfill({ status: 500, json: { error: 'Erro de teste' } }), { times: 1 })
+  await page.click('#send')
+  await page.waitForSelector('#send-error')
+  await expectSounds(page, 0)
+  await page.click('#send')
+  await page.waitForSelector('#library-list strong:text("Saudação")')
+  await expectSounds(page, 1)
+  await page.click('#library-list button:text("Usar mensagem")')
+  await page.waitForSelector('#composer[data-fullpage]')
+  await expectSounds(page, 2)
+  await page.fill('#message', 'Texto temporário')
+  await page.click('#choose-template')
+  await page.click('#picker-list button')
+  await page.click('#confirmation [value=cancel]')
+  await expectSounds(page, 2)
+  await page.click('#picker-list button')
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#preview-content:text("Olá")')
+  await expectSounds(page, 3)
+  await page.fill('#target-search', 'Ana')
+  await page.keyboard.press('Enter')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  await expectSounds(page, 4)
+  assert.equal(sent.length, 1)
+})
+
+test('aviso sonoro • confirma o campo personalizado e o modelo guardado no editor', async t => {
+  const { page } = await setup(t, true)
+  await trackActionSounds(page)
+  await page.click('[href="/placeholders"]')
+  await page.click('#library-create')
+  await page.fill('#entry-name', 'empresa')
+  await page.fill('#entry-value', 'Loja')
+  await page.click('#library-form .primary')
+  await page.waitForSelector('#library-list small:text("Loja")')
+  await expectSounds(page, 1)
+  await page.click('#new-message')
+  await page.fill('#message', 'Olá, {empresa}')
+  await page.waitForSelector('#preview-content:text("Loja")')
+  await page.click('#save-template')
+  await page.fill('#entry-name', '\u200b')
+  await page.click('#library-form .primary')
+  await page.waitForSelector('#library-error')
+  await expectSounds(page, 1)
+  await page.fill('#entry-name', 'Guardado no editor')
+  await page.click('#library-form .primary')
+  await page.waitForSelector('#receipt:text("guardada")')
+  await expectSounds(page, 2)
+  await page.click('#cancel')
+  await expectSounds(page, 2)
+})
+
+test('aviso sonoro • preferências explícitas e canal guardado sem duplicar em atualizações', async t => {
+  const { page } = await setup(t)
+  await trackActionSounds(page)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.click('#settings')
+  await expectSounds(page, 0)
+  await page.click('#theme-toggle')
+  await expectSounds(page, 1)
+  await page.selectOption('#language', 'pt-BR')
+  await expectSounds(page, 2)
+  await page.selectOption('#language', 'pt-BR')
+  await page.click('#settings-back')
+  await page.waitForSelector('#contacts .favorite:enabled')
+  await expectSounds(page, 2)
+  await page.route('**/api/favorites', route => route.fulfill({ status: 500, json: { error: 'Falha ao salvar' } }), { times: 1 })
+  await page.click('#contacts .favorite')
+  await page.waitForSelector('#favorite-error')
+  await expectSounds(page, 2)
+  await page.click('#contacts .favorite')
+  await page.waitForSelector('#contacts .favorite[aria-pressed=true]:enabled')
+  await expectSounds(page, 3)
+  await page.click('#channels-tab')
+  await page.click('#new-channel')
+  await page.fill('#channel-name', 'Novo')
+  await page.click('#choices input:enabled')
+  await expectSounds(page, 3)
+  await page.click('#save-channel')
+  await page.waitForSelector('#channels strong:text("Novo")')
+  await expectSounds(page, 4)
+  await page.click('#history-tab')
+  await page.click('#channels-tab')
+  await expectSounds(page, 4)
+})
+
+test('retomar • conserva a pessoa ou grupo mostrado na prévia do canal', async t => {
+  const { page, token, sent } = await setup(t)
+  await page.request.post(new URL('/api/channels', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, group.id] }
+  })
+  await page.click('#channels-tab')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Olá {primeironome}')
+  await page.selectOption('#preview-to', group.id)
+  await page.waitForSelector('#preview-content:text("Olá Projeto")')
+  await saveFullpageDraft(page)
+  await page.click('#draft-resume')
+  await page.waitForSelector('#composer[open] #preview-to:visible')
+  assert.equal(await page.inputValue('#preview-to'), group.id)
+  await page.waitForSelector('#preview-content:text("Olá Projeto")')
+  assert.deepEqual(sent, [])
+})
+
+test('canal • rever uma permissão em curso ou com falha sem perder o texto', async t => {
+  const { page, token, sent } = await setup(t)
+  await page.request.post(new URL('/api/channels', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, group.id] }
+  })
+  await page.click('#groups-tab')
+  await page.waitForSelector('#groups li')
+  const pending = new Promise(resolve => page.route('**/api/groups', resolve, { times: 1 }))
+  await page.click('#reload')
+  const route = await pending
+  await page.click('#channels-tab')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Para toda a equipa')
+  await page.waitForSelector('#preview-to option:nth-child(2)', { state: 'attached' })
+  const waiting = await page.isDisabled('#send')
+  await route.fulfill({ status: 503, json: { error: 'Permissões temporariamente indisponíveis.' } })
+  assert.ok(waiting)
+  await page.waitForSelector('#send-unavailable button')
+  assert.ok(await page.isDisabled('#send'))
+  await page.click('#send-unavailable button')
+  await page.waitForSelector('#send:enabled')
+  assert.equal(await page.inputValue('#message'), 'Para toda a equipa')
+  assert.deepEqual(sent, [])
+})
+
+test('canal • uma versão antiga pede nova escolha e recarrega a lista para a revisão', async t => {
+  const { page, token, sent } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, {
+    headers, data: { name: 'Lista', recipients: [phone] }
+  })).json()
+  await page.click('#channels-tab')
+  await page.waitForSelector('#channels .primary')
+  await page.request.put(url + '/' + channel.id, { headers, data: { name: 'Lista nova', recipients: [group.id] } })
+  await page.click('#channels .primary')
+  await page.waitForSelector('#send-unavailable:text("destinatários mudaram")')
+  assert.ok(await page.isHidden('#send-unavailable button'))
+  await page.click('#cancel')
+  await page.waitForSelector('#channels strong:text("Lista nova")')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Olá {primeironome}')
+  await page.waitForSelector('#preview-content:text("Olá Projeto")')
+  assert.ok(await page.isEnabled('#send'))
   assert.deepEqual(sent, [])
 })

@@ -605,7 +605,10 @@ function initPanel() {
   $('#compose-back').onclick = () => { if (!sending) closeComposer({ preserveDraft: true }) }
   $('#schedule').addEventListener('schedule-toggle', () => updateComposer(true))
   $('#composer').onclose = () => {
-    if (!$('#composer').open) $('#schedule').close()
+    if (!$('#composer').open) {
+      $('#schedule').close()
+      acceptedPending = null
+    }
     updateDraftRecovery()
     $('#composer .send-success')?.remove()
     if (online && !sending && !templateDraft && draftSession === sessionId) void recoverAttempt()
@@ -840,8 +843,10 @@ async function toggleFavorite(type, id) {
   const updated = document.querySelector('.favorite[data-key="' + CSS.escape(key) + '"]')
   if (focused && updated) updated.focus()
   let restoreAfterError = false
+  prepareActionSound()
   try {
     await request('/api/favorites', 'PUT', { type, id, favorite })
+    if (current === favorites) notifyActionSuccess()
   } catch (error) {
     if (current !== favorites) return
     const active = document.activeElement
@@ -1193,11 +1198,31 @@ function renderPickedTargets() {
   }
 }
 
+// Verificar a versão e as permissões antes de permitir o envio, mesmo sem placeholders.
+function selectChannel(channel) {
+  targetChannel = channel ? { ...channel } : null
+  if (targetChannel) void loadChannelTargets(targetChannel)
+}
+
+async function loadChannelTargets(channel) {
+  try {
+    const detail = await channelRequest('/' + channel.id)
+    if (detail.version !== channel.version) channel.stale = true
+    else channel.recipients = detail.recipients
+  } catch (error) {
+    channel.error = error
+    if (error.status === 404) channel.stale = true
+  }
+  if (channel !== targetChannel || !$('#composer').open) return
+  if (online && channel.stale) void loadChannels()
+  updateComposer()
+}
+
 async function syncPickedTargets(expectedVersion) {
   const revision = ++pickerRevision
   const single = pickedTargets.size === 1 ? pickedTargets.values().next().value : null
   groupId = single?.mode === 'group' ? single.id : null
-  targetChannel = single?.channel ?? null
+  selectChannel(single?.channel)
   batchDraft = null
   selectedPhone = single?.mode === 'person' ? single.id : null
   $('#target-search').value = ''
@@ -1216,8 +1241,10 @@ async function syncPickedTargets(expectedVersion) {
   updateComposer()
   if (!multiple) return
   const payload = batchPayload(pickedTargets)
+  const channelVersions = payload.channelIds.length
+    ? Object.fromEntries(payload.channelIds.map(id => [id, pickedTargets.get(id).channel.version])) : undefined
   try {
-    const preview = await (await request('/api/messages/batch/preview', 'POST', payload)).json()
+    const preview = await (await request('/api/messages/batch/preview', 'POST', { ...payload, channelVersions })).json()
     if (revision !== pickerRevision) return
     if (expectedVersion && preview.version !== expectedVersion) {
       summary.textContent = tr('theRecipientsChangedCloseAndReviewTheLabel')
@@ -1228,6 +1255,7 @@ async function syncPickedTargets(expectedVersion) {
     summary.textContent = i18n.plural('destination', total)
   } catch (error) {
     if (revision !== pickerRevision) return
+    if (online && (error.status === 409 || error.status === 404)) void loadChannels()
     summary.textContent = error.message + tr('reviewTheSelection')
   }
   updateComposer()
@@ -1317,6 +1345,7 @@ function captureDraft() {
     session: sessionId,
     message,
     schedule,
+    preview: $('#preview-to').hidden ? '' : $('#preview-to').value,
     group: groupId ? { id: groupId } : null,
     person: selectedPhone ? (contacts.find(item => item.phone === selectedPhone) ?? { phone: selectedPhone, name: '' }) : null,
     channel: targetChannel ? { ...targetChannel } : null,
@@ -1335,7 +1364,7 @@ function clearSavedDraft() {
 function updateDraftRecovery() {
   const banner = $('#draft-recovery')
   const visible = !!fullpageDraft && fullpageDraft.session === sessionId && $('#login').hidden
-  banner.hidden = !visible || location.pathname === '/compose' || $('#composer').open
+  banner.hidden = !visible || !online || location.pathname === '/compose' || location.pathname === '/settings' || $('#composer').open
   if (!visible) return
   $('#draft-recovery-info').textContent = tr('draftRecoveryInfo')
   $('#draft-resume').textContent = tr('resumeDraft')
@@ -1343,9 +1372,31 @@ function updateDraftRecovery() {
   $('#draft-recovery-title').textContent = tr('draftNotSent')
 }
 
-function resumeDraft() {
+async function resumeDraft() {
   const draft = fullpageDraft
-  if (!draft || draft.session !== sessionId || !online) return
+  if (!draft || draft.session !== sessionId || !online || sending) return
+  const page = generation
+  const revision = pickerRevision
+  const current = () => draft === fullpageDraft && page === generation && revision === pickerRevision &&
+    online && !document.querySelector('dialog[open]')
+  // As listas podem ainda não ter sido carregadas neste separador após uma reconexão.
+  const resume = $('#draft-resume')
+  resume.disabled = true
+  try {
+    if (draft.channel || draft.picked.some(item => item.mode === 'channel')) {
+      await loadChannels()
+      if (!current()) return
+      if (channelLoadError) return showNotice(channelLoadError)
+    }
+    if (draft.group || draft.picked.some(item => item.mode === 'group')) {
+      const state = directory.groups
+      if (state.pending || state.error) await loadGroups()
+      if (!current() || state !== directory.groups) return
+      if (state.error) return showNotice(state.error)
+    }
+  } finally {
+    resume.disabled = false
+  }
   const group = draft.group && groups.find(item => item.id === draft.group.id && item.canSend)
   const person = draft.person && (contacts.find(item => item.phone === draft.person.phone) ?? draft.person)
   const channel = draft.channel && channels.find(item => item.id === draft.channel.id && item.version === draft.channel.version)
@@ -1370,6 +1421,7 @@ function resumeDraft() {
   if (changed) {
     showError($('#send-error'), new Error(tr('theRecipientsChangedCloseAndReviewTheLabel')))
   } else {
+    if (draft.preview) $('#preview-to').dataset.restore = draft.preview
     for (const [id, item] of restored) pickedTargets.set(id, item)
     if (pickedTargets.size) void syncPickedTargets(draft.batch?.version)
     $('#target-search').value = draft.search
@@ -1391,7 +1443,7 @@ function openComposer(group, person, channel, batch, template = null) {
   submission = null
   groupId = group?.id ?? null
   selectedPhone = person?.phone ?? null
-  targetChannel = channel
+  selectChannel(channel)
   batchDraft = batch
   $('#batch-targets').hidden = !batch
   if (batch) {
@@ -1421,6 +1473,7 @@ function openComposer(group, person, channel, batch, template = null) {
   $('#template-name').value = template?.name ?? ''
   $('#message').value = template?.message ?? ''
   $('#preview-to').replaceChildren()
+  delete $('#preview-to').dataset.restore
   $('#choose-template').hidden = $('#save-template').hidden = !!template
   $('#schedule-label').hidden = $('#schedule').hidden = !!template
   if (template) $('#message-title').textContent = template.id ? tr('editMessageTemplate') : tr('createMessageTemplate')
@@ -1467,8 +1520,12 @@ function updateComposer(skipPreview = false) {
   const length = Array.from(field.value).length
   $('#counter').textContent = i18n.number(length) + ' / ' + i18n.number(messageLimit)
   const canSendToGroup = id => groups.some(group => group.id === id && group.canSend)
-  const allowed = (!groupId || canSendToGroup(groupId)) &&
-    !batchDraft?.recipients.some(id => id.endsWith('@g.us') && !canSendToGroup(id))
+  const checkingChannel = targetChannel && !targetChannel.recipients
+  const targets = batchDraft?.targets ?? targetChannel?.recipients
+  const needsGroups = groupId || targets?.some(id => id.endsWith('@g.us'))
+  const checkingGroups = needsGroups && directory.groups.pending
+  const allowed = !needsGroups || (!directory.groups.error && (!groupId || canSendToGroup(groupId)) &&
+    !targets?.some(id => id.endsWith('@g.us') && !canSendToGroup(id)))
   const schedule = $('#schedule').value
   const scheduleInvalid = !!schedule && new Date(schedule).getTime() <= Date.now()
   const typed = typedRecipient()
@@ -1483,10 +1540,32 @@ function updateComposer(skipPreview = false) {
     : typed && pickedTargets.has(typed) ? tr('thisNumberIsAlreadySelectedClearThe')
     : pendingSearch ? tr('chooseARecipientOrClearTheSearch')
     : scheduleInvalid ? tr('theScheduledDateMustBeInThe')
+    : targetChannel?.stale ? tr('theRecipientsChangedCloseAndReviewThe')
+    : batchDraft?.stale ? tr('theRecipientsChangedCloseAndReviewTheLabel')
+    : checkingChannel || checkingGroups ? tr('checkingRecipients')
     : !allowed ? tr('groupUnavailableOrPermissionToSendDenied')
     : previewMissing ? tr('waitForPreviewBeforeSending') : ''
-  $('#send-unavailable').textContent = reason
-  $('#send-unavailable').hidden = !reason || sending || (online && !$('#send-error').hidden)
+  const unavailable = $('#send-unavailable')
+  unavailable.textContent = reason
+  function offerRefresh(action) {
+    const retry = element('button', tr('refresh'), 'plain')
+    retry.type = 'button'
+    retry.onclick = action
+    unavailable.append(' ', retry)
+  }
+  if (online && checkingChannel && targetChannel.error && !targetChannel.stale) {
+    const channel = targetChannel
+    showError(unavailable, channel.error)
+    offerRefresh(() => {
+      channel.error = null
+      updateComposer(true)
+      void loadChannelTargets(channel)
+    })
+  } else if (online && !allowed && !checkingGroups && !batchDraft?.stale && !targetChannel?.stale) {
+    if (directory.groups.error) showError(unavailable, directory.groups.error)
+    offerRefresh(loadGroups)
+  }
+  unavailable.hidden = !reason || sending || (online && !$('#send-error').hidden)
   field.readOnly = sending || (!templateDraft && !!messageUnlockTimer)
   $('#cancel').disabled = $('#composer-close').disabled = sending
   $('#target-search').disabled = sending || $('#individual').hidden
@@ -1499,6 +1578,7 @@ function updateComposer(skipPreview = false) {
   const hasContent = visibleValue.test(field.value)
   $('#save-template').disabled = field.readOnly || !hasContent
   $('#schedule').disabled = sending
+  $('#go-schedules').disabled = $('#new-message-after').disabled = !online
   $('#send').disabled = field.readOnly || $('#schedule').open || (templateDraft ? !visibleValue.test($('#template-name').value) : !hasRecipient) || !!reason
     || previewMissing
     || !hasContent || (length > messageLimit && !hasPlaceholders(field.value))
@@ -1783,30 +1863,30 @@ function initEditor() {
   renderEmojiList('')
 }
 
-let sendAudio
+let actionAudio
 
-// O navegador pode exigir que o áudio seja ativado durante o clique em Enviar.
-function prepareSendSound() {
+// Ativar durante o gesto do utilizador, antes de aguardar a confirmação da API.
+function prepareActionSound() {
   if (!window.AudioContext) return
   try {
-    sendAudio ??= new AudioContext()
-    if (sendAudio.state !== 'running') sendAudio.resume().catch(() => {})
+    actionAudio ??= new AudioContext()
+    if (actionAudio.state !== 'running') actionAudio.resume().catch(() => {})
   } catch {
-    // O envio continua mesmo quando o dispositivo não permite áudio.
+    // O áudio é opcional e nunca deve impedir a operação.
   }
 }
 
-function playSendSound() {
-  if (sendAudio?.state !== 'running') return
-  const tone = sendAudio.createOscillator()
-  const volume = sendAudio.createGain()
-  const now = sendAudio.currentTime
+function playActionSound() {
+  if (actionAudio?.state !== 'running') return
+  const tone = actionAudio.createOscillator()
+  const volume = actionAudio.createGain()
+  const now = actionAudio.currentTime
   tone.frequency.setValueAtTime(550, now)
   tone.frequency.exponentialRampToValueAtTime(880, now + 0.075)
   volume.gain.setValueAtTime(0, now)
   volume.gain.linearRampToValueAtTime(0.12, now + 0.008)
   volume.gain.exponentialRampToValueAtTime(0.0001, now + 0.14)
-  tone.connect(volume).connect(sendAudio.destination)
+  tone.connect(volume).connect(actionAudio.destination)
   tone.start(now)
   tone.stop(now + 0.14)
 }
@@ -1823,11 +1903,24 @@ function showSendSuccess(dialog) {
   const notice = $('#send-success-template').content.firstElementChild.cloneNode(true)
   dialog.append(notice)
   setTimeout(() => notice.remove(), 1500)
-  try {
-    playSendSound()
-  } catch {
-    // Uma falha de reprodução não altera o resultado do envio.
+  notifyActionSuccess(() => dialog.open && notice.isConnected)
+}
+
+function notifyActionSuccess(active = () => true) {
+  const current = session
+  prepareActionSound()
+  const play = () => {
+    if (current !== session || !active()) return
+    try {
+      playActionSound()
+    } catch {
+      // Uma falha de reprodução não altera o resultado da operação.
+    }
   }
+  // Uma confirmação rápida pode chegar antes da ativação solicitada pelo clique.
+  if (actionAudio?.state === 'suspended') {
+    actionAudio.addEventListener('statechange', play, { once: true, signal: AbortSignal.timeout(1500) })
+  } else play()
 }
 
 async function sendMessage(event) {
@@ -1851,19 +1944,44 @@ async function sendMessage(event) {
   $('#send-error').hidden = true
   updateComposer()
   const scheduledAt = $('#schedule').value ? new Date($('#schedule').value).toISOString() : undefined
-  if (!scheduledAt) prepareSendSound()
+  if (!scheduledAt) prepareActionSound()
+  const showReceipt = text => {
+    $('#receipt').textContent = text
+    if (!$('#composer').open || !online) {
+      $('#recovery').textContent = text
+      $('#recovery').hidden = false
+    }
+  }
   const scheduled = sendId => {
     submission = null
     $('#schedule').value = ''
     $('#message').value = ''
     $('#send-error').hidden = true
     resetMessagePreview()
-    if (!$('#schedules').hidden) void loadSchedules()
-    $('#receipt').textContent = tr('messageScheduledFor') + new Date(scheduledAt).toLocaleString(i18n.locale) + ' · ID ' + sendId
+    if (online && !$('#schedules').hidden) void loadSchedules()
+    showReceipt(tr('messageScheduledFor') + new Date(scheduledAt).toLocaleString(i18n.locale) + ' · ID ' + sendId)
     const completed = $('#receipt-actions')
     if (completed) {
       $('#composer').setAttribute('data-completed', '')
       completed.hidden = false
+    }
+  }
+  const accepted = (channel, sendId) => {
+    clearAttempt()
+    if (scheduledAt) return scheduled(sendId)
+    submission = null
+    resetMessagePreview()
+    $('#message').value = ''
+    if (online && $('#composer').open) {
+      closeComposer()
+      void showReports(channel, sendId, { notifyOnSuccess: true })
+      return
+    }
+    // A admissão é definitiva. Só a consulta do relatório depende da reconexão.
+    showReceipt(tr('alreadyAccepted') + sendId + tr('checkHistory'))
+    if ($('#composer').open) {
+      $('#composer').setAttribute('data-completed', '')
+      acceptedPending = { session: current, channel, sendId }
     }
   }
   try {
@@ -1871,49 +1989,22 @@ async function sendMessage(event) {
       const draft = batchDraft
       const { recipients, channelIds, version } = draft
       const response = await request('/api/messages/batch', 'POST', {
-        recipients, channelIds, version, message: $('#message').value, scheduledAt, ...options
+        recipients, channelIds, version, message: messageValue, scheduledAt, ...options
       })
       const result = await response.json()
       if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
-      if (current === session) {
-        const finish = () => {
-          if (current !== session || batchDraft !== draft) return
-          clearAttempt()
-          if (!pickedTargets.size) clearSelection()
-          resetTargetPicker()
-          batchDraft = null
-          if (scheduledAt) scheduled(result.sendId)
-          else {
-            resetMessagePreview()
-            $('#message').value = ''
-            closeComposer()
-            showReports({ batch: true, name: tr('multipleSelection') }, result.sendId, { notifyOnSuccess: true })
-          }
-        }
-        if (online) finish()
-        else acceptedPending = { session: current, run: finish }
-      }
+      if (current !== session || batchDraft !== draft) return
+      if (!pickedTargets.size) clearSelection()
+      resetTargetPicker()
+      batchDraft = null
+      accepted({ batch: true, name: tr('multipleSelection') }, result.sendId)
       return
     }
     if (targetChannel) {
       const channel = targetChannel
-      const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: $('#message').value, version: channel.version, scheduledAt, ...options })
+      const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: messageValue, version: channel.version, scheduledAt, ...options })
       if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
-      if (current === session) {
-        const finish = () => {
-          if (current !== session || targetChannel !== channel) return
-          clearAttempt()
-          if (scheduledAt) scheduled(result.sendId)
-          else {
-            resetMessagePreview()
-            $('#message').value = ''
-            closeComposer()
-            showReports(channel, result.sendId, { notifyOnSuccess: true })
-          }
-        }
-        if (online) finish()
-        else acceptedPending = { session: current, run: finish }
-      }
+      if (current === session && targetChannel === channel) accepted(channel, result.sendId)
       return
     }
     const to = groupId ?? selectedPhone ?? typedRecipient()
@@ -1934,11 +2025,18 @@ async function sendMessage(event) {
     clearAttempt()
     submission = null
     resetMessagePreview()
-    $('#receipt').textContent = tr('messageSubmittedId') + result.id
+    showReceipt(tr('messageSubmittedId') + result.id)
     showSendSuccess($('#composer'))
   } catch (error) {
     if (current !== session) return
-    if (error.status === 409 && targetChannel) void loadChannels()
+    if (targetChannel && (error.errorKey === 'theRecipientsChangedCloseAndReviewThe' || error.status === 404)) {
+      targetChannel.stale = true
+      if (online) void loadChannels()
+    }
+    if (batchDraft && error.errorKey === 'theRecipientsChangedCloseAndReviewTheLabel') {
+      batchDraft.stale = true
+      if (online && batchDraft.channelIds.length) void loadChannels()
+    }
     if (error.status === 403 && groupId) {
       const group = groups.find(item => item.id === groupId)
       if (group) group.canSend = false
@@ -2045,11 +2143,14 @@ async function poll(current) {
       let acceptedHandled = false
       if (!online) {
         online = true
-        if (acceptedPending && acceptedPending.session === session) {
-          const run = acceptedPending.run
+        updateDraftRecovery()
+        if (acceptedPending?.session === session && $('#composer').open) {
+          const { channel, sendId } = acceptedPending
           acceptedPending = null
           acceptedHandled = true
-          run()
+          clearAttempt()
+          closeComposer()
+          void showReports(channel, sendId, { notifyOnSuccess: true })
         }
         void loadFavorites()
         if (libraryTitle()) void loadLibrary()
@@ -2147,6 +2248,7 @@ function clearRecipients(temporary = false) {
   setHistoryAvailability('offline')
   $('#clear-history-result').close()
   online = false
+  updateDraftRecovery()
   favorites = new Set()
   favoritesReady = false
   savingFavorites.clear()
@@ -2210,10 +2312,12 @@ function loadDirectory(key) {
         state.pending = null
         state.next = people || state.error ? Date.now() + 10000 : Infinity
         reload.disabled = false
+        if (!people && $('#composer').open) updateComposer(true)
         if (!targetOptions.length) refreshTargetOptions()
       }
     }
   })()
+  if (!people && $('#composer').open) updateComposer(true)
   return state.pending
 }
 
@@ -2360,14 +2464,16 @@ function initChannels() {
     const current = session
     const name = $('#channel-name').value.trim()
     if ($('#manual').value.trim() && !addPhone()) return
-    if (!name || !chosen.size) {
+    if (!visibleValue.test(name) || !chosen.size) {
       return showError($('#edit-error'), new Error(tr('enterANameAndAtLeastOne')))
     }
     form.inert = $('#editor-close').disabled = $('#save-channel').disabled = true
+    prepareActionSound()
     try {
       await channelRequest(editing ? '/' + editing.id : '', editing ? 'PUT' : 'POST',
         { name, recipients: [...recipients], revision: editing?.revision })
       if (current !== session || chosen !== recipients) return
+      notifyActionSuccess()
       editorConflict = false
       $('#editor').close()
       $('#channel-filter').value = ''
@@ -2516,16 +2622,17 @@ function updateEditorAvailability() {
     error.textContent = ''
   }
 }
-async function validateChannelEditor() {
+async function validateChannelEditor(loadId) {
   if (!$('#editor').open) return false
   if (!editing) {
     editorConflict = false
     updateEditorAvailability()
     return true
   }
+  const current = () => editorLoadId === loadId && $('#editor').open
   try {
     const latest = await channelRequest('/' + editing.id)
-    if (!editing || !$('#editor').open) return false
+    if (!current()) return false
     if (latest.revision !== editing.revision) {
       editorConflict = true
       updateEditorAvailability()
@@ -2536,7 +2643,7 @@ async function validateChannelEditor() {
     updateEditorAvailability()
     return true
   } catch (error) {
-    if (editing && $('#editor').open && error.status === 404) {
+    if (current() && error.status === 404) {
       editorConflict = true
       updateEditorAvailability()
     }
@@ -2557,7 +2664,7 @@ async function prepareChannelEditor(current) {
     const groupsLoaded = await loadGroups()
     if (loadId !== editorLoadId || !(online && generation === current && initial === session && $('#editor').open)) return
     if (!contactsLoaded || !groupsLoaded) return
-    const valid = await validateChannelEditor()
+    const valid = await validateChannelEditor(loadId)
     if (loadId !== editorLoadId || !(online && generation === current && initial === session && $('#editor').open)) return
     editorReady = valid
     if (valid) renderChoices()
@@ -2798,7 +2905,8 @@ async function loadSchedules(offset = 0) {
     $('#schedule-count').textContent = items.length ? '(' + i18n.number(items.length) + (hasMore ? '+' : '') + ')' : ''
     info.hidden = !!items.length
     info.textContent = tr('noScheduledMessagesUseScheduleForWhen')
-    list.replaceChildren(...items.map(scheduleRow))
+    const names = historyNames()
+    list.replaceChildren(...items.map(send => scheduleRow(send, names)))
     startScheduleCountdown(list)
     $('#schedule-pages').hidden = !offset && !hasMore
     $('#schedule-prev').disabled = !offset
@@ -2814,14 +2922,13 @@ async function loadSchedules(offset = 0) {
   }
 }
 
-function scheduleRow(send) {
+function scheduleRow(send, names) {
   const row = element('li', '', 'row')
   const info = element('div', '')
   const batch = send.mode === 'batch'
   const multiple = send.mode === 'channel' || batch
-  const label = batch ? historyModes().batch : historyModes()[send.mode] + ' · ' + (send.name || send.target)
+  const label = sendLabel(send, names)
   info.append(element('strong', label))
-  if (send.name && !multiple) info.append(element('code', send.target))
   const total = multiple ? ' · ' + i18n.plural('recipient', send.total) : ''
   info.append(element('small', tr('scheduledPrefix') + new Date(send.scheduledAt).toLocaleString(i18n.locale) + total))
   const scheduledAt = Date.parse(send.scheduledAt)
@@ -2833,7 +2940,6 @@ function scheduleRow(send) {
   if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
     info.append(element('small', tr('originalText')))
   }
-  const names = historyNames()
   if (send.total > 3) {
     const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
     button.setAttribute('aria-haspopup', 'dialog')
@@ -3008,14 +3114,20 @@ function showHistoryRecipients(send) {
   }
 }
 
+function sendLabel(send, names) {
+  if (send.mode === 'batch') return historyModes().batch
+  const recipient = send.mode === 'channel' ? send.name || send.target
+    : destinationLabel({ name: send.name, recipient: send.target }, names)
+  return historyModes()[send.mode] + ' · ' + recipient
+}
+
 function historyRow(send, names) {
   const row = element('li', '', 'row')
   const info = element('div', '')
   const batch = send.mode === 'batch'
   const multiple = send.mode === 'channel' || batch
   const scheduled = pendingSchedule(send)
-  const label = batch ? historyModes().batch : historyModes()[send.mode] + ' · ' +
-    (multiple ? send.name || send.target : destinationLabel(send.destinations[0], names))
+  const label = sendLabel(send, names)
   info.append(historyLabel('strong', send.mode, label))
   if (send.total > 3) {
     const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
@@ -3205,7 +3317,10 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
       }
       const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
       progress.textContent = historyStatus(data) + ' · ' + i18n.number(done) + ' / ' + i18n.number(data.total)
-      if (notifyOnSuccess && data.status === 'completed') showSendSuccess(dialog)
+      if (notifyOnSuccess && data.status === 'completed') {
+        notifyOnSuccess = false
+        showSendSuccess(dialog)
+      }
       if (data.results.some(result => result.submittedMessage && result.submittedMessage !== data.message)) {
         list.append(element('small', tr('originalText')))
       }
