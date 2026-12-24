@@ -82,7 +82,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 31)
+  assert.equal(Object.keys(spec.paths).length, 32)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -416,6 +416,71 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   db.close()
 })
 
+test('Atividade • resultados por destino, limites do dia, agendamentos e isolamento entre contas', async t => {
+  const { app, socket, send, path, get } = await setup(t)
+  const from = '2026-03-29T00:00:00.000Z'
+  const until = '2026-03-29T23:00:00.000Z'
+  const range = new URLSearchParams({ from, until: '2026-03-30T00:00:00+01:00' })
+  const summary = '/api/history/summary?' + range
+  const activity = async type => (await get('/api/history?' + range + '&activity=' + type)).json().items
+  assert.equal((await app.inject(summary)).statusCode, 401)
+  assert.equal((await get(summary)).statusCode, 503)
+  socket.open()
+  const stale = await app.inject({ url: summary, headers: { ...headers, 'x-whatsapp-session': 'previous' } })
+  assert.equal(stale.statusCode, 409)
+  assert.equal(stale.headers['x-session-changed'], '1')
+  for (const invalid of ['/summary', '/summary?from=bad&until=' + until, '/summary?from=' + until + '&until=' + from,
+    '?activity=sent', '?activity=failed&from=' + from, '?activity=processing&' + range]) {
+    assert.equal((await get('/api/history' + invalid)).statusCode, 400, invalid)
+  }
+  const empty = { sent: 0, failed: 0, scheduled: 0, done: 0, total: 0, paused: false }
+  assert.deepEqual((await get(summary)).json(), empty)
+  await send({ to: phone, message })
+  const channelId = '/' + (await call(app, 'POST', '', { name: 'Equipa', recipients: [phone, groupId, '351900000000'] })).json().id
+  const { sendId } = (await call(app, 'POST', channelId + '/send', { message })).json()
+  await setImmediate()
+  const later = { message, scheduledAt: new Date(Date.now() + 3600000).toISOString() }
+  await call(app, 'POST', channelId + '/send', later)
+  await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { ...later, to: phone } })
+  const db = new DatabaseSync(path)
+  try {
+    db.prepare('UPDATE direct_sends SET finished_at=? WHERE status=?').run(from, 'sent')
+    db.prepare('UPDATE channel_send_results SET finished_at=? WHERE send_id=?').run(from, sendId)
+    db.prepare('UPDATE channel_send_results SET finished_at=? WHERE send_id=? AND recipient=?').run(until, sendId, groupId)
+    assert.deepEqual((await get(summary)).json(), { ...empty, sent: 2, failed: 1, scheduled: 2 })
+    assert.equal((await activity('sent')).length, 2)
+    assert.deepEqual((await activity('failed')).map(item => item.sendId), [sendId])
+    db.prepare("UPDATE direct_sends SET status='interrupted' WHERE status='sent'").run()
+    assert.deepEqual((await get(summary)).json(), { ...empty, sent: 1, failed: 2, scheduled: 2 })
+    assert.equal((await activity('failed')).length, 2)
+    assert.deepEqual((await get('/api/history?activity=processing')).json().items, [])
+    await app.inject({ method: 'DELETE', url: '/api/history/' + sendId, headers })
+    assert.deepEqual((await get(summary)).json(), { ...empty, failed: 1, scheduled: 2 })
+    socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
+    assert.deepEqual((await get(summary)).json(), empty)
+    assert.deepEqual(await activity('sent'), [])
+  } finally { db.close() }
+})
+
+test('Atividade • mantém os resultados antigos e regista a conclusão de cada destinatário novo', async t => {
+  const { app, socket, wa, path } = await setup(t)
+  socket.open()
+  const id = '/' + (await call(app, 'POST', '', { name: 'Equipa', recipients: [phone, groupId] })).json().id
+  await call(app, 'POST', id + '/send', { message })
+  await setImmediate()
+  await app.close()
+  const db = new DatabaseSync(path)
+  assert.ok(db.prepare('SELECT finished_at FROM channel_send_results').all().every(row => row.finished_at))
+  db.exec("UPDATE channel_sends SET finished_at='2025-02-13T23:59:59.999Z'")
+  db.exec('DROP INDEX result_finished; ALTER TABLE channel_send_results DROP COLUMN finished_at')
+  db.close()
+  const restored = await buildApp(wa, token, path)
+  try {
+    const url = '/api/history/summary?from=2025-02-13T00:00:00Z&until=2025-02-14T00:00:00Z'
+    assert.equal((await restored.inject({ url, headers })).json().sent, 2)
+  } finally { await restored.close() }
+})
+
 test('Histórico • paginação e persistência de envios diretos após reinício', async t => {
   const { app, wa, socket, send, path } = await setup(t)
   socket.open()
@@ -438,6 +503,11 @@ test('Histórico • paginação e persistência de envios diretos após reiníc
     const items = [...first.items, ...last.items]
     assert.equal(new Set(items.map(item => item.sendId)).size, 31)
     assert.ok(items.every(item => item.message === message))
+    const period = 'from=2000-01-01T00:00:00Z&until=2100-01-01T00:00:00Z'
+    const summary = await restored.inject({ url: '/api/history/summary?' + period, headers })
+    assert.equal(summary.json().sent, 31)
+    const filtered = await restored.inject({ url: '/api/history?activity=sent&offset=30&' + period, headers })
+    assert.deepEqual(filtered.json(), last)
   } finally {
     await restored.close()
   }

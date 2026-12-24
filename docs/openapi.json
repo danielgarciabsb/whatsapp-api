@@ -5152,6 +5152,125 @@
         }
       }
     },
+    "/api/history/summary": {
+      "get": {
+        "summary": "Resumir a atividade da conta ligada",
+        "tags": [
+          "Histórico"
+        ],
+        "description": "sent e failed contam destinos no período, incluindo interrupções em failed. scheduled conta todos os agendamentos pendentes. done e total referem-se aos destinos dos envios em curso.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "description": "Início do período de conclusão, inclusive, com fuso horário."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "in": "query",
+            "name": "until",
+            "required": true,
+            "description": "Fim do período de conclusão, exclusivo, com fuso horário."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sent",
+                    "failed",
+                    "scheduled",
+                    "done",
+                    "total",
+                    "paused"
+                  ],
+                  "properties": {
+                    "sent": {
+                      "type": "integer"
+                    },
+                    "failed": {
+                      "type": "integer"
+                    },
+                    "scheduled": {
+                      "type": "integer"
+                    },
+                    "done": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/history": {
       "get": {
         "summary": "Listar envios da conta, 30 por página",
@@ -5190,6 +5309,40 @@
             "in": "query",
             "name": "status",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "description": "Início do período de conclusão, inclusive, com fuso horário."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "description": "Fim do período de conclusão, exclusivo, com fuso horário."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sent",
+                "failed",
+                "processing"
+              ]
+            },
+            "in": "query",
+            "name": "activity",
+            "required": false,
+            "description": "sent e failed exigem from e until e incluem lotes com pelo menos um destino correspondente. processing lista envios em curso sem período."
           },
           {
             "schema": {

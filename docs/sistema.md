@@ -29,7 +29,7 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 | Página | Acesso | O que fazer |
 | --- | --- | --- |
 | [Painel](http://localhost:3000/) | Após introduzir o token | Associar a conta, consultar o estado e enviar mensagens. |
-| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Consultar a associação e desconectar a conta. O botão de desconexão fica nesta página. |
+| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Gerir a conta, o idioma e o histórico. Abra **Diagnóstico** para consultar o estado e a capacidade da fila. |
 | [Documentação](http://localhost:3000/docs) | Cabeçalho do painel | Pesquisar o guia do sistema ou executar pedidos autenticados no Swagger. |
 
 ### Pessoas e grupos
@@ -84,6 +84,14 @@ Escolha **Enviar aos selecionados** para rever os destinos antes de escrever e e
 O envio fica em **Histórico → Seleção múltipla** com um resultado por destino. A seleção não cria um canal reutilizável. A aba **Histórico** permite consultar o progresso mesmo depois de fechar o modal.
 
 ### Histórico de envios
+
+Os três indicadores no topo do painel abrem o histórico da conta ligada, substituindo a pesquisa e os filtros anteriores.
+
+- **Enviadas hoje** conta cada destinatário com submissão confirmada pelo WhatsApp. A entrega e a leitura podem continuar por confirmar.
+- **Agendadas** conta os agendamentos pendentes de qualquer data. Um lote agendado conta uma vez.
+- **Falhas hoje** inclui os destinos com falha ou envio interrompido. Em **Ver detalhes**, abra **Resultados** e confira a conversa antes de tentar novamente.
+
+O dia começa à meia-noite no fuso horário do navegador. Um lote com dois sucessos e uma falha aparece nos dois filtros e acrescenta dois a **Enviadas hoje** e um a **Falhas hoje**. Os totais refletem o histórico local e mudam ao excluir registos. Enquanto há envios em curso, **Acompanhar** abre os envios cujo processamento ainda decorre.
 
 Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
 

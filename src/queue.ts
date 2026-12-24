@@ -98,12 +98,21 @@ export class SendQueue {
       if (!db.prepare('PRAGMA table_info(channel_send_results)').all().some(column => column.name === 'name')) {
         db.exec('ALTER TABLE channel_send_results ADD COLUMN name TEXT')
       }
+      if (!db.prepare('PRAGMA table_info(channel_send_results)').all().some(column => column.name === 'finished_at')) {
+        // Antes desta coluna só se guardava a hora de conclusão do lote.
+        db.exec(`ALTER TABLE channel_send_results ADD COLUMN finished_at TEXT;
+          UPDATE channel_send_results SET finished_at=(
+            SELECT coalesce(finished_at,scheduled_at,created_at) FROM channel_sends WHERE id=send_id
+          ) WHERE status<>'pending'`)
+      }
+      db.exec(`CREATE INDEX IF NOT EXISTS result_finished ON channel_send_results(finished_at,send_id)
+        WHERE finished_at IS NOT NULL`)
       if (!db.prepare('PRAGMA table_info(send_sources)').all().some(column => column.name === 'name')) {
         db.exec(`ALTER TABLE send_sources ADD COLUMN name TEXT;
           UPDATE send_sources SET name=(SELECT name FROM channels WHERE id=send_sources.channel)`)
       }
       // Históricos anteriores à fila não permitem distinguir uma tentativa já submetida.
-      db.exec(`UPDATE channel_send_results SET status='interrupted' WHERE status='pending'
+      db.exec(`UPDATE channel_send_results SET status='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='pending'
           AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=send_id AND t.recipient=channel_send_results.recipient);
         UPDATE channel_sends SET status='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
           WHERE finished_at IS NULL AND id NOT IN (SELECT id FROM tasks);
@@ -362,8 +371,8 @@ export class SendQueue {
       if (task.sync) db.prepare('UPDATE receipts SET response=?,code=?,submission=? WHERE id=?')
         .run(error?.message ?? JSON.stringify({ id: result!.id }), error?.statusCode ?? 202, error?.submission ?? null, id)
     } else {
-      db.prepare('UPDATE channel_send_results SET status=?,message_id=?,error=?,name=? WHERE send_id=? AND recipient=?')
-        .run(status, result?.id ?? null, error?.message ?? null, result?.name ?? null, id, recipient)
+      db.prepare('UPDATE channel_send_results SET status=?,message_id=?,error=?,name=?,finished_at=? WHERE send_id=? AND recipient=?')
+        .run(status, result?.id ?? null, error?.message ?? null, result?.name ?? null, date, id, recipient)
       db.prepare(`UPDATE channel_sends SET finished_at=?,status=CASE
         WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='interrupted') THEN 'interrupted'
         WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='failed') THEN 'completed_with_errors'

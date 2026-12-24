@@ -11,12 +11,32 @@ export type ChannelInput = { name: string, recipients: string[], revision?: stri
 export type Favorite = { type: 'person' | 'group' | 'channel', id: string, favorite: boolean }
 export type Selection = { recipients: string[], channelIds: string[] }
 export type SelectionPreview = Selection & { channelVersions?: Record<string, string> }
-export type HistoryQuery = { mode?: string, status?: string, q?: string, offset?: string }
+export type HistoryPeriod = { from: string, until: string }
+export type HistoryQuery = Partial<HistoryPeriod> & {
+  mode?: string, status?: string, q?: string, offset?: string, activity?: 'sent' | 'failed' | 'processing'
+}
 export const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 const clearableDirect = 'owner=? AND finished_at IS NOT NULL AND NOT submission_pending(id)'
 const clearableChannel = `channel_id IN (SELECT id FROM channels WHERE owner=?)
   AND finished_at IS NOT NULL AND NOT submission_pending(id)`
+
+// O resumo e o filtro usam os mesmos resultados, mesmo num lote que atravessa a meia-noite.
+// Em SQLite, CROSS JOIN começa pelo intervalo indexado, mesmo sem estatísticas de ANALYZE.
+const periodResults = `
+  SELECT id AS sendId, status FROM direct_sends
+    WHERE owner=:owner AND finished_at>=:from AND finished_at<:until
+  UNION ALL
+  SELECT r.send_id, r.status FROM channel_send_results r
+    CROSS JOIN channel_sends s ON s.id=r.send_id CROSS JOIN channels c ON c.id=s.channel_id
+    WHERE c.owner=:owner AND r.finished_at>=:from AND r.finished_at<:until`
+
+function periodParams({ from, until }: Partial<HistoryPeriod>) {
+  if (!from || !until || !(Date.parse(from) < Date.parse(until))) {
+    throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+  }
+  return { ':from': new Date(from).toISOString(), ':until': new Date(until).toISOString() }
+}
 
 const versionOf = (recipients: string[]) => createHash('sha256').update(JSON.stringify(recipients)).digest('hex')
 
@@ -53,6 +73,7 @@ export class Channels {
         scheduled_at TEXT, finished_at TEXT, message_id TEXT, error TEXT
       );
       CREATE INDEX IF NOT EXISTS direct_owner ON direct_sends(owner, created_at);
+      CREATE INDEX IF NOT EXISTS direct_finished ON direct_sends(owner, finished_at) WHERE finished_at IS NOT NULL;
       CREATE TABLE IF NOT EXISTS favorites (
         owner TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL,
         PRIMARY KEY(owner, type, id)
@@ -74,7 +95,7 @@ export class Channels {
       CREATE INDEX IF NOT EXISTS sends_channel ON channel_sends(channel_id, created_at);
       CREATE TABLE IF NOT EXISTS channel_send_results (
         send_id TEXT NOT NULL REFERENCES channel_sends ON DELETE CASCADE,
-        recipient TEXT NOT NULL, status TEXT NOT NULL, message_id TEXT, error TEXT,
+        recipient TEXT NOT NULL, status TEXT NOT NULL, message_id TEXT, error TEXT, finished_at TEXT,
         PRIMARY KEY(send_id, recipient)
       );
     `)
@@ -184,8 +205,33 @@ export class Channels {
     return row
   }
 
-  allHistory({ mode, status, q, offset }: HistoryQuery) {
+  summary(period: HistoryPeriod) {
     const owner = this.wa.account().owner
+    const outcomes = this.db.prepare(`SELECT count(*) FILTER (WHERE status='sent') AS sent,
+      count(*) FILTER (WHERE status IN ('failed','interrupted')) AS failed
+      FROM (${periodResults})`).get({ ':owner': owner, ...periodParams(period) })!
+    // Um agendamento ocupa uma linha no histórico, mesmo com vários destinos.
+    const open = this.db.prepare(`SELECT count(*) FILTER (WHERE scheduled) AS scheduled,
+      coalesce(sum(total) FILTER (WHERE NOT scheduled),0) AS total,
+      coalesce(sum(total-pending) FILTER (WHERE NOT scheduled),0) AS done
+      FROM (
+        SELECT coalesce(s.total,1) AS total, count(*) AS pending,
+          t.scheduled IS NOT NULL AND coalesce(s.status,d.status)='pending' AS scheduled
+        FROM tasks t LEFT JOIN direct_sends d ON t.direct=1 AND d.id=t.id
+        LEFT JOIN channel_sends s ON t.direct=0 AND s.id=t.id
+        WHERE t.owner=? GROUP BY t.id
+      )`).get(owner)!
+    return { ...outcomes, ...open, paused: !!open.total && this.queue.status().state === 'paused' }
+  }
+
+  allHistory({ mode, status, q, offset, activity, from, until }: HistoryQuery) {
+    const owner = this.wa.account().owner
+    const byResult = activity === 'sent' || activity === 'failed'
+    if (!byResult && (from || until)) throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+    const period = byResult ? periodParams({ from, until }) : {}
+    const filter = byResult ? `AND h.sendId IN (SELECT sendId FROM (${periodResults})
+      WHERE ${activity === 'sent' ? "status='sent'" : "status IN ('failed','interrupted')"})`
+      : activity === 'processing' ? "AND (status='running' OR (status='pending' AND scheduledAt IS NULL))" : ''
     const raw = q?.trim() ?? ''
     const term = normalize(raw)
     const digits = raw.replace(/\D/g, '').replace(/^00/, '')
@@ -203,6 +249,7 @@ export class Channels {
       ) h
       WHERE (:mode IS NULL OR mode=:mode) AND (:status IS NULL OR status=:status)
         AND (NOT :scheduled OR (status='pending' AND scheduledAt IS NOT NULL))
+        ${filter}
         AND (:raw IS NULL OR (
           h.sendId = :raw OR h.messageId = :raw
           OR (:phone IS NOT NULL AND mode='person' AND digits(target) = :phone)
@@ -216,7 +263,7 @@ export class Channels {
         ))
       ORDER BY createdAt DESC, sendId DESC LIMIT 31 OFFSET :offset
     `).all({
-      ':owner': owner, ':mode': mode ?? null, ':status': statusValue, ':scheduled': +scheduledOnly,
+      ...period, ':owner': owner, ':mode': mode ?? null, ':status': statusValue, ':scheduled': +scheduledOnly,
       ':raw': raw || null, ':term': term, ':phone': phone, ':offset': Number(offset ?? 0)
     })
     const destinations = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,submitted_message AS submittedMessage,error FROM channel_send_results

@@ -46,6 +46,10 @@
     <small id="clear-history-help" role="status">Associe o WhatsApp para consultar o histórico.</small>
   </div>
 </section>
+<details class="card" id="diagnostics" hidden>
+  <summary><span>Diagnóstico</span><svg aria-hidden="true"><use href="#chevron-down"/></svg></summary>
+  <p id="queue" role="status">A consultar a fila…</p>
+</details>
 <dialog id="clear-history-result" aria-labelledby="clear-history-title" aria-describedby="clear-history-status">
   <h2 id="clear-history-title"></h2>
   <p id="clear-history-status"></p>
@@ -200,7 +204,34 @@
 <div id="dashboard">
 <p id="session-notice" role="status" hidden>A sessão mudou. Os rascunhos e a seleção foram limpos. Confirme a conta antes de voltar a enviar.</p>
 <p id="recovery" role="status" hidden></p>
-<p id="queue" role="status">A consultar a fila…</p>
+<section id="activity" aria-label="Resumo de mensagens" hidden>
+  <div id="activity-summary" hidden>
+    <button type="button" id="activity-sent" data-activity="sentToday" aria-controls="history">
+      <svg class="activity-icon" aria-hidden="true"><use href="#sent-checks"/></svg>
+      <strong>–</strong><span>Enviadas hoje</span>
+    </button>
+    <button type="button" id="activity-scheduled" data-activity="scheduled" aria-controls="history">
+      <svg class="activity-icon" aria-hidden="true"><use href="#calendar"/></svg>
+      <strong>–</strong><span>Agendadas</span>
+    </button>
+    <button type="button" id="activity-failed" data-activity="failedToday" aria-controls="history">
+      <svg class="activity-icon" aria-hidden="true"><use href="#warning"/></svg>
+      <strong>–</strong><span>Falhas hoje</span>
+    </button>
+  </div>
+  <div class="activity-notice" id="activity-progress" hidden>
+    <div><span role="status"></span><progress aria-hidden="true"></progress></div>
+    <button type="button" class="plain" data-activity="processing" aria-controls="history">Acompanhar</button>
+  </div>
+  <div class="activity-notice" id="activity-issues" hidden>
+    <span role="status">Há envios com falha ou interrompidos.</span>
+    <button type="button" class="plain" data-activity="failedToday" aria-controls="history">Ver detalhes</button>
+  </div>
+  <div class="activity-notice" id="activity-error" hidden>
+    <span role="status"></span>
+    <button type="button" class="plain" id="activity-retry">Atualizar</button>
+  </div>
+</section>
 <section class="card pairing" id="pairing">
   <div id="code"><img id="qr" hidden alt="QR Code para associar o WhatsApp"><span id="waiting">A aguardar o QR Code…</span></div>
   <div>
