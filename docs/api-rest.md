@@ -128,7 +128,9 @@ As respostas de erro mantêm `error` em português e podem incluir `errorKey` e 
 
 ### Pré-visualizar e enviar
 
-`POST /api/messages/preview` exige `message` ou `templateId` e aceita `to`, `locale` e `timeZone`. A resposta inclui o texto preenchido e `length` em pontos de código Unicode. Sem `to`, usa João Silva e 351912345678. Para pré-visualizar um canal ou seleção, use em `to` um dos destinos devolvidos pelo canal ou por `/api/messages/batch/preview`. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
+`POST /api/messages/preview` exige `message` ou `templateId` e aceita `to`, `recipients`, `locale` e `timeZone`. A resposta inclui o texto preenchido e `length` em pontos de código Unicode. Sem `to`, usa João Silva e 351912345678.
+
+Para pré-visualizar um canal ou seleção, passe em `recipients` a lista de destinos distintos devolvida pelo canal ou por `/api/messages/batch/preview`. Indique em `to` o destino cujo texto pretende ler. A prévia verifica os campos de telefone e o comprimento mínimo da mensagem para toda a lista e para `to`. Por exemplo, se houver um grupo e a mensagem incluir `{numero}`, recebe HTTP 400 mesmo ao consultar um contacto. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
 
 Na prévia e em todos os envios, escolha apenas uma fonte, `message` ou `templateId`. Para usar um modelo, envie o seu `id` em `templateId`. Inclua `templateRevision` com a revisão consultada para receber 409 se o modelo tiver mudado. Para editar apenas esta mensagem, envie o texto alterado em `message`. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `true` com `templateId` e `false` com `message`) e `timeZone` (fuso IANA, por omissão `Europe/Lisbon`). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
 
@@ -385,7 +387,7 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 | --- | --- |
 | `mode` | `person`, `group`, `channel` ou `batch` |
 | `status` | `pending`, `running`, `sent`, `failed`, `completed`, `completed_with_errors`, `interrupted` ou `scheduled` (apenas agendamentos pendentes) |
-| `q` | Até 256 caracteres para pesquisar a mensagem, o nome ou o destino, incluindo destinatários de canais |
+| `q` | Até 256 caracteres para pesquisar texto, nome ou destino. Também aceita o ID do envio, o ID da mensagem no WhatsApp ou o ID de um canal incluído na seleção. |
 | `offset` | Número de registos a saltar. Comece em 0 e avance 30 enquanto `hasMore` for verdadeiro. |
 
 ```bash

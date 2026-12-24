@@ -2457,6 +2457,30 @@ test('revisão • escrever no meio de uma mensagem cheia preserva o texto e a p
   assert.ok(await page.inputValue('#message') === '😀😃a' + 'x'.repeat(4090) + 'FIM')
 })
 
+test('revisão • um grupo impede campos de telefone mesmo com um contacto em prévia', async t => {
+  const { page, sent } = await setup(t, true)
+  await page.check('#contacts li:first-child input')
+  await page.click('#groups-tab')
+  await page.check('#groups li:first-child input')
+  await page.click('#batch-review')
+  const response = page.waitForResponse('**/api/messages/preview')
+  await page.fill('#message', 'Número {numero}')
+  assert.equal((await response).status(), 400)
+  assert.doesNotMatch(await page.inputValue('#preview-to'), /@g\.us$/)
+  await page.waitForSelector('#preview-error:text("incompatíveis com os grupos")')
+  assert.ok(await page.isDisabled('#send'))
+  assert.ok(await page.isHidden('#send-unavailable'))
+  await checkWidth(page)
+  await page.fill('#message', 'Olá {nome} · {{numero}}')
+  await page.waitForSelector('#preview-content:text("{numero}")')
+  assert.ok(await page.isHidden('#preview-error'))
+  assert.ok(await page.isEnabled('#send'))
+  await page.selectOption('#preview-to', group.id)
+  await page.waitForSelector('#preview-content:text("Projeto")')
+  assert.ok(await page.isEnabled('#send'))
+  assert.deepEqual(sent, [])
+})
+
 test('revisão • repetir pré-visualização após falha não exige editar a mensagem', async t => {
   const { page, sent } = await setup(t)
   await page.route('**/api/messages/preview', route => route.abort(), { times: 1 })
@@ -2680,6 +2704,31 @@ test('histórico • resposta lenta não rouba o foco da pesquisa', async t => {
   await route.fulfill({ json: { items: [historyFixture(1)] } })
   await page.waitForSelector('#history-items [data-send-id="item-1"]')
   assert.ok(await page.isVisible('#history-search:focus'))
+})
+
+test('agendamentos • a contagem inclui páginas anteriores e recua se a última ficar vazia', async t => {
+  const { page, sent } = await setup(t, true)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const rows = Array.from({ length: 61 }, (_, i) => ({
+    ...historyFixture(i), scheduledAt, status: 'pending', finishedAt: null
+  }))
+  await page.route(/\/api\/history\?status=scheduled/, route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'))
+    return route.fulfill({ json: { items: rows.slice(offset, offset + 30), hasMore: rows.length > offset + 30 } })
+  })
+  await page.click('#schedules-tab')
+  for (const [offset, count] of [[0, '(30+)'], [30, '(60+)'], [60, '(61)']]) {
+    if (offset) await page.click('#schedule-next')
+    await page.waitForSelector('#schedule-items [data-send-id="item-' + offset + '"]')
+    assert.equal(await page.textContent('#schedule-count'), count)
+  }
+  rows.pop()
+  await page.click('#schedule-refresh')
+  await page.waitForSelector('#schedule-items [data-send-id="item-30"]')
+  assert.equal(await page.textContent('#schedule-count'), '(60)')
+  assert.ok(await page.isDisabled('#schedule-next'))
+  await checkWidth(page)
+  assert.deepEqual(sent, [])
 })
 
 test('agendamentos • cancelar antes da hora remove apenas o envio pendente', async t => {
@@ -3386,4 +3435,202 @@ test('agendamentos • bloqueia a hora vencida sem precisar de editar o rascunho
   await page.click('.sp-clear')
   assert.ok(await page.isEnabled('#send'))
   assert.deepEqual(sent, [])
+})
+
+for (const selectAll of [false, true]) {
+  test('seleção nas abas • exige rever os membros alterados ' + (selectAll ? 'ao selecionar todos' : 'ao marcar um canal'), async t => {
+    const { page, token, sent } = await setup(t, selectAll)
+    const headers = { Authorization: 'Bearer ' + token }
+    const url = new URL('/api/channels', page.url()).href
+    const channel = await (await page.request.post(url, {
+      headers, data: { name: 'Equipa', recipients: [phone] }
+    })).json()
+    await page.check('#contacts li:last-child input')
+    await page.click('#channels-tab')
+    await page.waitForSelector('#channels li')
+    await page.check(selectAll ? '#channels-select-all' : '#channels li input')
+    const edit = await page.request.put(url + '/' + channel.id, {
+      headers, data: { name: 'Equipa atualizada', recipients: [group.id] }
+    })
+    assert.equal(edit.status(), 200)
+    if (selectAll) {
+      await page.click('#people-tab')
+      await page.click('#channels-tab')
+      await page.waitForSelector('#channels strong:text("Equipa atualizada")')
+    }
+    const preview = page.waitForResponse('**/api/messages/batch/preview')
+    await page.click('#batch-review')
+    assert.equal((await preview).status(), 409)
+    await page.waitForSelector('#notice[open]')
+    assert.match(await page.textContent('#error'), /assinalados com ⚠/)
+    assert.ok(await page.isHidden('#composer'))
+    await page.click('#notice [autofocus]')
+    await page.waitForSelector('#channels strong:text("Equipa atualizada")')
+    assert.equal(await page.locator('#batch-list button').count(), 2)
+    assert.equal(await page.locator('#batch-list .selection-warning').count(), 1)
+    await page.uncheck('#channels li input')
+    await page.check('#channels li input')
+    await page.click('#batch-review')
+    await page.waitForSelector('#batch-targets li:nth-child(2)')
+    const targets = await page.textContent('#batch-targets')
+    assert.ok(targets.includes(group.id) && targets.includes('351900000000'))
+    assert.ok(!targets.includes(phone))
+    assert.deepEqual(sent, [])
+  })
+}
+
+test('seleção nas abas • um canal eliminado noutra janela não reduz a seleção em silêncio', async t => {
+  const { page, token, sent } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, {
+    headers, data: { name: 'Equipa', recipients: [group.id] }
+  })).json()
+  await page.check('#contacts li:first-child input')
+  await page.click('#channels-tab')
+  await page.check('#channels li input')
+  const deletion = await page.request.delete(url + '/' + channel.id + '?revision=' + channel.revision, { headers })
+  assert.ok(deletion.ok())
+  await page.click('#people-tab')
+  await page.click('#channels-tab')
+  await page.waitForSelector('#channels li', { state: 'detached' })
+  assert.equal(await page.locator('#batch-list button').count(), 2)
+  await page.click('#batch-review')
+  await page.waitForSelector('#notice[open]')
+  assert.ok(await page.isHidden('#composer'))
+  await page.click('#notice [autofocus]')
+  await page.getByRole('button', { name: /Remover Equipa da seleção/ }).click()
+  await page.click('#batch-review')
+  await page.waitForSelector('#batch-targets li:only-child')
+  assert.ok((await page.textContent('#batch-targets')).includes(phone))
+  assert.deepEqual(sent, [])
+})
+
+test('retomar • verifica os canais de uma seleção nas abas antes de reabrir o rascunho', async t => {
+  const { page, token, sent } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, {
+    headers, data: { name: 'Equipa', recipients: [phone] }
+  })).json()
+  await page.check('#contacts li:last-child input')
+  await page.click('#channels-tab')
+  await page.check('#channels li input')
+  await page.click('#batch-review')
+  await page.fill('#message', 'Para a lista inicial')
+  await saveFullpageDraft(page)
+  const edit = await page.request.put(url + '/' + channel.id, {
+    headers, data: { name: 'Equipa', recipients: [group.id] }
+  })
+  assert.ok(edit.ok())
+  await page.click('#draft-resume')
+  await page.waitForSelector('#composer[open]')
+  assert.ok(await page.isDisabled('#send'))
+  assert.ok(await page.isVisible('#target-search'))
+  assert.ok(await page.isVisible('#send-error'))
+  assert.equal(await page.inputValue('#message'), 'Para a lista inicial')
+  assert.equal(await page.locator('#picked-targets button').count(), 0)
+  assert.deepEqual(sent, [])
+})
+
+test('retomar • enviar um rascunho não apaga uma nova seleção nas abas', async t => {
+  const { page, sent } = await setup(t)
+  await page.check('#contacts li:first-child input')
+  await page.click('#batch-review')
+  await page.fill('#message', 'Rascunho do primeiro contacto')
+  await saveFullpageDraft(page)
+  await page.click('#batch-clear')
+  await page.click('#groups-tab')
+  await page.check('#groups li:first-child input')
+  await page.click('#draft-resume')
+  await page.waitForSelector('#batch-targets li:only-child')
+  assert.ok((await page.textContent('#batch-targets')).includes(phone))
+  await page.click('#send')
+  await page.waitForSelector('#progress:text("1 / 1")')
+  await page.click('#close-report')
+  assert.deepEqual(sent, [{ to: phone, message: 'Rascunho do primeiro contacto' }])
+  assert.ok(await page.isChecked('#groups li:first-child input'))
+  assert.ok(await page.isVisible('#selection-bar'))
+  assert.equal(await page.locator('#batch-list button').count(), 1)
+})
+
+test('números ambíguos • um indicativo estrangeiro não ganha o prefixo local sem confirmação', async t => {
+  const { page, wa, sent } = await setup(t, false, {}, 'de-DE')
+  const other = '447700900123'
+  wa.contacts = () => [{ name: 'João', phone }, { name: 'Ana', phone: other }]
+  await page.click('#contact-reload')
+  await page.waitForSelector('#contacts code:text("' + other + '")')
+  await page.click('#new-message')
+  await page.fill('#message', 'Número internacional')
+  for (const number of [other, phone]) {
+    await page.fill('#target-search', number)
+    assert.ok(await page.isDisabled('#send'), number)
+    assert.match(await page.textContent('#send-unavailable'), /\+/)
+    await page.keyboard.press('Enter')
+    assert.equal(await page.locator('#picked-targets button').count(), 0)
+    assert.equal(await page.locator('#target-options [role=option]').count(), 2)
+  }
+  await page.locator('#target-options [role=option]').filter({ hasText: 'João' }).click()
+  assert.ok(await page.isEnabled('#send'))
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.deepEqual(sent, [{ to: phone, message: 'Número internacional' }])
+})
+
+test('números ambíguos • um contacto que chega durante a pesquisa invalida a sugestão local', async t => {
+  const { page, sent } = await setup(t, false, {}, 'de-DE')
+  const other = '447700900123'
+  await page.waitForSelector('#contacts li')
+  const pending = new Promise(resolve => page.route('**/api/contacts', resolve, { times: 1 }))
+  await page.click('#contact-reload')
+  const route = await pending
+  await page.click('#new-message')
+  await page.fill('#message', 'Conferir o número')
+  await page.fill('#target-search', other)
+  await route.fulfill({ json: [{ name: 'Ana', phone: other }] })
+  await page.waitForSelector('#target-options .target-name:text("Ana")')
+  assert.ok(await page.isDisabled('#send'))
+  await page.keyboard.press('Enter')
+  assert.equal(await page.locator('#picked-targets button').count(), 0)
+  await page.fill('#target-search', '+' + other)
+  assert.ok(await page.isEnabled('#send'))
+  assert.deepEqual(sent, [])
+})
+
+test('números ambíguos • confirmar o indicativo no editor de canais mantém os membros escolhidos', async t => {
+  const { page, sent } = await setup(t, true, {}, 'pt-BR')
+  await page.click('#channels-tab')
+  await page.click('#new-channel')
+  await page.click('#choices label[data-to="' + phone + '"] input')
+  await page.fill('#channel-name', 'Lista')
+  await page.fill('#manual', '1 202 555 0123')
+  await page.click('#save-channel')
+  assert.ok(await page.isVisible('#edit-error'))
+  assert.match(await page.textContent('#edit-error'), /\+/)
+  assert.equal(await page.locator('#chosen input').count(), 1)
+  await page.fill('#manual', '001 202 555 0123')
+  await page.click('#add-phone')
+  assert.ok(await page.isHidden('#edit-error'))
+  assert.ok(await page.isChecked('#chosen label[data-to="12025550123"] input'))
+  assert.equal(await page.locator('#chosen input').count(), 2)
+  assert.deepEqual(sent, [])
+})
+
+test('histórico • reflete um novo envio sem mudar de aba nem perder a pesquisa', async t => {
+  const { page, sent } = await setup(t)
+  await page.click('#history-tab')
+  const filtered = page.waitForResponse(response => response.url().includes('/api/history?') && response.url().includes('q='))
+  await page.fill('#history-search', 'reunião')
+  assert.deepEqual((await (await filtered).json()).items, [])
+  await compose(page, 'Reunião de amanhã')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  await page.click('#cancel')
+  await page.waitForSelector('#history-items li:only-child:has-text("Reunião de amanhã")', { timeout: 2500 })
+  assert.equal(await page.inputValue('#history-search'), 'reunião')
+  const byId = page.waitForResponse(response => response.url().includes('q=msg-1'))
+  await page.fill('#history-search', 'msg-1')
+  assert.equal((await (await byId).json()).items[0].messageId, 'msg-1')
+  await page.waitForSelector('#history-items li:only-child:has-text("Reunião de amanhã")')
+  assert.deepEqual(sent, [{ to: phone, message: 'Reunião de amanhã' }])
 })

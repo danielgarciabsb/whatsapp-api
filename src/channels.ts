@@ -187,7 +187,7 @@ export class Channels {
   allHistory({ mode, status, q, offset }: HistoryQuery) {
     const owner = this.wa.account().owner
     const raw = q?.trim() ?? ''
-    const term = normalize(q ?? '')
+    const term = normalize(raw)
     const digits = raw.replace(/\D/g, '').replace(/^00/, '')
     const phone = /^[+\d\s().-]+$/.test(raw) && /^\d{7,15}$/.test(digits) ? digits : null
     const scheduledOnly = status === 'scheduled'
@@ -196,28 +196,29 @@ export class Channels {
       SELECT * FROM (
         SELECT id AS sendId, CASE WHEN recipient LIKE '%@g.us' THEN 'group' ELSE 'person' END AS mode,
           recipient AS target, name, message, submitted_message AS submittedMessage, status, 1 AS total, created_at AS createdAt,
-          scheduled_at AS scheduledAt, finished_at AS finishedAt, message_id AS messageId, error FROM direct_sends WHERE owner=?
+          scheduled_at AS scheduledAt, finished_at AS finishedAt, message_id AS messageId, error FROM direct_sends WHERE owner=:owner
         UNION ALL
         SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, NULL, s.status, s.total, s.created_at,
-          s.scheduled_at, s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=?
+          s.scheduled_at, s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=:owner
       ) h
-      WHERE (? IS NULL OR mode=?) AND (? IS NULL OR status=?)
-        AND (NOT ? OR (status='pending' AND scheduledAt IS NOT NULL))
-        AND (? IS NULL OR (
-          instr(normalize(coalesce(name,'') || ' ' || target || ' ' || coalesce(message,'') || ' ' || coalesce(submittedMessage,'')), ?)
-          OR h.sendId = ?
-          OR (? IS NOT NULL AND mode IN ('person','channel','batch') AND (
-            (target NOT LIKE '%@g.us' AND digits(target) = ?)
-            OR (mode IN ('channel','batch') AND EXISTS (SELECT 1 FROM channel_send_results r
-              WHERE r.send_id=h.sendId AND r.recipient NOT LIKE '%@g.us' AND digits(r.recipient) = ?))))
+      WHERE (:mode IS NULL OR mode=:mode) AND (:status IS NULL OR status=:status)
+        AND (NOT :scheduled OR (status='pending' AND scheduledAt IS NOT NULL))
+        AND (:raw IS NULL OR (
+          h.sendId = :raw OR h.messageId = :raw
+          OR (:phone IS NOT NULL AND mode='person' AND digits(target) = :phone)
+          OR instr(normalize(coalesce(name,'') || ' ' || target || ' ' || coalesce(message,'') || ' ' || coalesce(submittedMessage,'')), :term)
           OR (mode IN ('channel','batch') AND EXISTS (SELECT 1 FROM channel_send_results r
-            WHERE r.send_id=h.sendId AND instr(normalize(coalesce(r.name,'') || ' ' || r.recipient || ' ' || coalesce(r.submitted_message,'')), ?)))
+            WHERE r.send_id=h.sendId AND (r.message_id = :raw
+              OR (:phone IS NOT NULL AND r.recipient NOT LIKE '%@g.us' AND digits(r.recipient) = :phone)
+              OR instr(normalize(coalesce(r.name,'') || ' ' || r.recipient || ' ' || coalesce(r.submitted_message,'')), :term))))
           OR (mode='batch' AND EXISTS (SELECT 1 FROM send_sources src
-            WHERE src.id=h.sendId AND instr(normalize(coalesce(src.name,src.channel)), ?)))
+            WHERE src.id=h.sendId AND (src.channel = :raw OR instr(normalize(coalesce(src.name,src.channel)), :term))))
         ))
-      ORDER BY createdAt DESC, sendId DESC LIMIT 31 OFFSET ?
-    `).all(owner, owner, mode ?? null, mode ?? null, statusValue, statusValue, +scheduledOnly,
-      raw || null, term, raw, phone, phone, phone, term, term, Number(offset ?? 0))
+      ORDER BY createdAt DESC, sendId DESC LIMIT 31 OFFSET :offset
+    `).all({
+      ':owner': owner, ':mode': mode ?? null, ':status': statusValue, ':scheduled': +scheduledOnly,
+      ':raw': raw || null, ':term': term, ':phone': phone, ':offset': Number(offset ?? 0)
+    })
     const destinations = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,submitted_message AS submittedMessage,error FROM channel_send_results
       WHERE send_id=? ORDER BY rowid`)
     const sources = this.db.prepare('SELECT channel AS id,name FROM send_sources WHERE id=? ORDER BY rowid')

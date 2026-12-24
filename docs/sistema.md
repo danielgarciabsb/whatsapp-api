@@ -17,7 +17,7 @@ npm start
 
 1. Abra [o painel local](http://localhost:3000). Copie o valor de `API_TOKEN` do ficheiro local `.env` para o campo de acesso. O comando de configuração cria um token aleatório e preserva um ficheiro existente.
 2. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
-3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canal**.
+3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
 4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
 
 No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
@@ -35,7 +35,7 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 ### Pessoas e grupos
 
 - Em **Pessoas**, **Grupos** e **Canais**, toque na estrela para adicionar ou remover um favorito. Em cada lista, os favoritos sobem para o topo por ordem alfabética. Os restantes mantêm a ordem original. Em **Nova mensagem**, os favoritos aparecem primeiro, por ordem alfabética e com o ícone de cada tipo, mesmo durante a pesquisa. Para ver alterações feitas noutro dispositivo, volte a carregar o painel da mesma conta e instância.
-- Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem** e introduza o número com indicativo internacional. Use 8 a 15 dígitos, sem `+`, espaços ou zero inicial.
+- Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem**. Introduza `+` ou `00`, o indicativo do país e o número (8 a 15 dígitos com o indicativo). Sem prefixo, o painel também considera a região do navegador. Se houver duas interpretações, escolha o destinatário na lista ou indique o número completo com `+`.
 - Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
 
 A lista mostra os contactos sincronizados pelo WhatsApp com nome e número disponíveis. Pode ser parcial. O painel atualiza a lista automaticamente enquanto o separador **Pessoas** estiver ativo. Use **Atualizar contactos** para consultar a cópia local de imediato.
@@ -56,15 +56,17 @@ Na página **Placeholders** (`/placeholders`), consulte ou copie os campos autom
 
 Em **Mensagens predefinidas** (`/templates`), crie, pesquise, duplique, edite e exclua modelos. Experimente `Olá, {primeironome}! — {empresa}` e confirme a pré-visualização com dados de exemplo. **Usar mensagem** abre uma cópia no formulário de envio. O editor em janela ou página inteira permite inserir campos, escolher uma mensagem ou guardar o texto atual como modelo. Confirme a substituição de um rascunho antes de continuar.
 
-Em canais e seleções, escolha um dos destinos na pré-visualização. Os [placeholders de telefone](api-rest.md#pré-visualizar-e-enviar) são incompatíveis com grupos. Use chavetas duplas como `{{nome}}` para preservar as chavetas simples na mensagem.
+Em canais e seleções, escolha um dos destinos na pré-visualização. Se a lista incluir algum grupo, o painel bloqueia os [placeholders de telefone](api-rest.md#pré-visualizar-e-enviar) mesmo ao pré-visualizar um contacto. Use chavetas duplas como `{{nome}}` para preservar as chavetas simples na mensagem.
 
 Ao agendar, o servidor guarda o fuso do navegador, o texto original e os valores personalizados usados. A pré-visualização usa a hora atual. A data, a hora e a saudação finais correspondem à submissão de cada destinatário. Em **Histórico**, consulte o texto original e a mensagem submetida. Em lotes, abra **Resultados** para conferir falhas individuais.
 
 ### Canais e relatórios
 
+Um canal é uma lista de destinatários guardada localmente para a conta ligada. Cada contacto ou grupo da lista recebe a mensagem na respetiva conversa.
+
 O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
 
-1. Abra **Canal** e escolha **Criar canal**. Dê um nome à lista e escolha pelo menos um destinatário.
+1. Abra **Canais** e escolha **Criar canal**. Dê um nome à lista e escolha pelo menos um destinatário.
 2. Pesquise por nome ou número. Os grupos aparecem primeiro, identificados pela etiqueta verde **Grupo**. As pessoas aparecem depois. Cada categoria está ordenada alfabeticamente. Para um número manual, introduza o indicativo e escolha **Adicionar**.
 3. Reveja a contagem em **Selecionados**. Desmarque um item para o remover. Escolha **Guardar**. A lista fica disponível para a conta atual.
 4. Use **Copiar ID** para integrar o canal pela API. **Editar** permite substituir o nome e os destinatários para envios futuros.
@@ -75,15 +77,15 @@ O nome exige texto Unicode visível sem NUL. A criação e a edição admitem at
 
 ### Enviar a vários destinos
 
-Marque as caixas nas abas **Pessoas**, **Grupos** e **Canal**. A seleção mantém-se ao pesquisar e trocar de aba. Remova um item pelo × ou escolha **Limpar seleção**. Os botões de envio individual continuam a enviar apenas para a respetiva linha.
+Marque as caixas nas abas **Pessoas**, **Grupos** e **Canais**. A seleção mantém-se ao pesquisar e trocar de aba. Remova um item pelo × ou escolha **Limpar seleção**. Os botões de envio individual continuam a enviar apenas para a respetiva linha.
 
-Escolha **Enviar aos selecionados** para rever os destinos antes de escrever e enviar. Cada número ou ID de grupo aparece uma única vez, mesmo que pertença a vários canais. Um grupo e o número de um participante são conversas distintas. Se os destinatários de um canal mudarem depois da prévia, volte a rever a seleção.
+Escolha **Enviar aos selecionados** para rever os destinos antes de escrever e enviar. Cada número ou ID de grupo aparece uma única vez, mesmo que pertença a vários canais. Um grupo e o número de um participante são conversas distintas. Se a lista de destinatários de um canal mudar ou o canal deixar de existir depois de o selecionar, retire da seleção os canais assinalados com ⚠ e volte a escolher os que pretende usar. Reveja os destinos antes de enviar.
 
 O envio fica em **Histórico → Seleção múltipla** com um resultado por destino. A seleção não cria um canal reutilizável. A aba **Histórico** permite consultar o progresso mesmo depois de fechar o modal.
 
 ### Histórico de envios
 
-Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
+Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
 
 **Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
 

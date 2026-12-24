@@ -1,6 +1,6 @@
 # WhatsApp API
 
-Aplicação local para associar **uma conta** por QR Code e enviar texto para números individuais, grupos ou canais. Usa Node.js, TypeScript, Fastify, Baileys e SQLite. A interface e o Swagger estão em português.
+Aplicação local para associar **uma conta** por QR Code e enviar texto para números individuais, grupos ou canais. Cada canal é uma lista de destinatários guardada na aplicação. O painel está disponível em 15 idiomas e o Swagger em português. O serviço usa Node.js, TypeScript, Fastify, Baileys e SQLite.
 
 **Integração não oficial.** O funcionamento pode mudar e a conta pode ser bloqueada. Use uma conta de teste e envie apenas para destinatários que autorizaram o contacto. Consulte as [orientações do WhatsApp](https://faq.whatsapp.com/361005896189245/?eea=0&locale=pt_BR).
 
@@ -8,7 +8,7 @@ Aplicação local para associar **uma conta** por QR Code e enviar texto para n�
 
 | Guia | Conteúdo |
 | --- | --- |
-| [API REST](docs/api-rest.md) | 38 operações, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
+| [API REST](docs/api-rest.md) | 42 operações HTTP, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
 | [Sistema](docs/sistema.md) | Instalação, painel, arquitetura, SQLite, cópias de segurança, Docker e Kubernetes |
 | [OpenAPI 3.0.3](docs/openapi.json) | Ficheiro para importar no Postman ou noutra ferramenta de integração |
 | [Swagger local](http://localhost:3000/docs#swagger) | Especificação interativa do serviço em execução |
@@ -26,7 +26,7 @@ npm start
 
 1. Abra [o painel local](http://localhost:3000). Copie o valor de `API_TOKEN` do ficheiro local `.env` para o campo de acesso. O comando de configuração cria um token aleatório e preserva um ficheiro existente.
 2. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
-3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canal**.
+3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
 4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
 
 No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
@@ -37,7 +37,7 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 
 Pode enviar texto a uma pessoa, a um grupo ou a uma [lista de destinatários](#canais).
 
-- Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem** e introduza o número com indicativo internacional. Use 8 a 15 dígitos, sem `+`, espaços ou zero inicial.
+- Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem**. Introduza `+` ou `00`, o indicativo do país e o número (8 a 15 dígitos com o indicativo). Sem prefixo, o painel também considera a região do navegador. Se houver duas interpretações, escolha o destinatário na lista ou indique o número completo com `+`.
 - Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
 
 O painel toca um aviso curto ao guardar um modelo, placeholder, canal ou favorito, ao aplicar um modelo, idioma ou tema e ao confirmar a submissão de uma mensagem. Nos envios para vários destinos, o aviso só toca uma vez e após a conclusão sem falhas. O agendamento, a navegação, as atualizações automáticas, os erros e os cancelamentos são silenciosos.
@@ -74,15 +74,15 @@ Na API, envie `templateId` para usar um modelo com preenchimento automático. Pa
 
 ### Enviar a vários destinos
 
-Marque as caixas nas abas **Pessoas**, **Grupos** e **Canal**. A seleção mantém-se ao pesquisar e trocar de aba. Remova um item pelo × ou escolha **Limpar seleção**. Os botões de envio individual continuam a enviar apenas para a respetiva linha.
+Marque as caixas nas abas **Pessoas**, **Grupos** e **Canais**. A seleção mantém-se ao pesquisar e trocar de aba. Remova um item pelo × ou escolha **Limpar seleção**. Os botões de envio individual continuam a enviar apenas para a respetiva linha.
 
-Escolha **Enviar aos selecionados** para rever os destinos antes de escrever e enviar. Cada número ou ID de grupo aparece uma única vez, mesmo que pertença a vários canais. Um grupo e o número de um participante são conversas distintas. Se os destinatários de um canal mudarem depois da prévia, volte a rever a seleção.
+Escolha **Enviar aos selecionados** para rever os destinos antes de escrever e enviar. Cada número ou ID de grupo aparece uma única vez, mesmo que pertença a vários canais. Um grupo e o número de um participante são conversas distintas. Se a lista de destinatários de um canal mudar ou o canal deixar de existir depois de o selecionar, retire da seleção os canais assinalados com ⚠ e volte a escolher os que pretende usar. Reveja os destinos antes de enviar.
 
 O envio fica em **Histórico → Seleção múltipla** com um resultado por destino. A seleção não cria um canal reutilizável. A aba **Histórico** permite consultar o progresso mesmo depois de fechar o modal.
 
 ### Histórico de envios
 
-Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
+Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** em qualquer envio para consultar o estado, o texto e o ID da mensagem de cada destinatário.
 
 **Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
 
@@ -169,7 +169,7 @@ Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X PO
 
 O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
 
-Em **Canal**, escolha **Criar canal**. Indique um nome, selecione contactos e grupos ou adicione números internacionais. Os grupos têm uma etiqueta verde **Grupo** à direita. Pesquise por nome ou número e desmarque itens em **Selecionados** para os remover. Guarde a lista e use **Enviar mensagem**. O painel atualiza o progresso a cada dois segundos. **Histórico** mostra os resultados de cada envio. Use **Copiar ID** para obter o identificador para a API.
+Em **Canais**, escolha **Criar canal**. Indique um nome, selecione contactos e grupos ou adicione números internacionais. Os grupos têm uma etiqueta verde **Grupo** à direita. Pesquise por nome ou número e desmarque itens em **Selecionados** para os remover. Guarde a lista e use **Enviar mensagem**. O painel atualiza o progresso a cada dois segundos. **Histórico** mostra os resultados de cada envio. Use **Copiar ID** para obter o identificador para a API.
 
 Com a conta ligada e o mesmo Bearer token dos exemplos anteriores, crie um canal com pelo menos um destinatário único. Substitua os exemplos por destinatários autorizados.
 
