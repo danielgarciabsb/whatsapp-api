@@ -955,14 +955,16 @@ function batchPayload(targets) {
 async function reviewSelection() {
   const current = session
   const version = selectionVersion
+  const page = generation
+  const isCurrent = () => current === session && page === generation && version === selectionVersion
   const payload = batchPayload(selection)
   $('#batch-review').disabled = true
   try {
     const preview = await (await request('/api/messages/batch/preview', 'POST', payload)).json()
-    if (version !== selectionVersion || !online || document.querySelector('dialog[open]')) return
+    if (!isCurrent() || !online || document.querySelector('dialog[open]')) return
     openComposer(null, null, null, { ...payload, targets: preview.recipients, version: preview.version, total: preview.recipients.length })
   } catch (error) {
-    if (version === selectionVersion) showNotice(error)
+    if (isCurrent()) showNotice(error)
   } finally {
     if (session === current) $('#batch-review').disabled = false
   }
@@ -2328,6 +2330,9 @@ function initChannels() {
   $('#search-target').onkeydown = event => {
     if (event.key === 'Enter') event.preventDefault()
   }
+  $('#editor').oncancel = event => {
+    if ($('#channel-form').inert) event.preventDefault()
+  }
   $('#cancel-edit').onclick = () => $('#editor').close()
   $('#editor-close').onclick = () => $('#editor').close()
   $('#close-report').onclick = () => $('#reports').close()
@@ -2341,6 +2346,9 @@ function initChannels() {
   }
   $('#channel-form').onsubmit = async event => {
     event.preventDefault()
+    const form = event.currentTarget
+    if (form.inert || !$('#editor').open) return
+    const recipients = chosen
     if (!online || editorConflict || !editorReady) return updateEditorAvailability()
     const current = session
     const name = $('#channel-name').value.trim()
@@ -2348,22 +2356,25 @@ function initChannels() {
     if (!name || !chosen.size) {
       return showError($('#edit-error'), new Error(tr('enterANameAndAtLeastOne')))
     }
-    $('#save-channel').disabled = true
+    form.inert = $('#editor-close').disabled = $('#save-channel').disabled = true
     try {
       await channelRequest(editing ? '/' + editing.id : '', editing ? 'PUT' : 'POST',
-        { name, recipients: [...chosen], revision: editing?.revision })
-      if (current !== session) return
+        { name, recipients: [...recipients], revision: editing?.revision })
+      if (current !== session || chosen !== recipients) return
       editorConflict = false
       $('#editor').close()
       $('#channel-filter').value = ''
       if (online) await loadChannels()
     } catch (error) {
-      if (current === session) {
+      if (current === session && chosen === recipients) {
         showError($('#edit-error'), error)
         if (error.status === 409) { editorConflict = true; void loadChannels() }
       }
     } finally {
-      if (current === session) updateEditorAvailability()
+      if (chosen === recipients) {
+        form.inert = $('#editor-close').disabled = false
+        updateEditorAvailability()
+      }
     }
   }
 }
@@ -2406,8 +2417,8 @@ function element(tag, text, className = '') {
 }
 
 function renderChannels() {
-  const query = $('#channel-filter').value.trim().toLocaleLowerCase(i18n.locale)
-  const { ordered: matches } = favoritesFirst(channels.filter(channel => channel.name.toLocaleLowerCase(i18n.locale).includes(query) || channel.id.includes(query)), 'channel')
+  const query = normalizeTargetSearch($('#channel-filter').value)
+  const { ordered: matches } = favoritesFirst(channels.filter(channel => normalizeTargetSearch(channel.name).includes(query) || channel.id.includes(query)), 'channel')
   $('#channel-info').hidden = !!matches.length
   $('#channel-info').textContent = !online ? tr('linkWhatsappToSeeChannels')
     : channels.length ? tr('noChannelsFound') : tr('createAChannelToBringPeopleAnd')
@@ -2445,8 +2456,16 @@ function renderChannels() {
       setTimeout(() => { button.textContent = tr('copyId') }, 2000)
     })
     action(tr('edit'), async () => {
-      const data = await channelRequest('/' + channel.id)
-      if (row.isConnected) editChannel(data)
+      const page = generation
+      const loadId = ++editorLoadId
+      const active = () => loadId === editorLoadId && page === generation && row.isConnected &&
+        !$('#channel-list').hidden && !document.querySelector('dialog[open]')
+      try {
+        const data = await channelRequest('/' + channel.id)
+        if (active()) editChannel(data)
+      } catch (error) {
+        if (active()) throw error
+      }
     })
     action(tr('history'), () => showReports(channel))
     action(tr('delete'), async () => {
@@ -2474,7 +2493,7 @@ let editorLoadId = 0
 function updateEditorAvailability() {
   const save = $('#save-channel')
   if (!save) return
-  save.disabled = sending || !online || editorConflict || !editorReady
+  save.disabled = $('#channel-form').inert || sending || !online || editorConflict || !editorReady
   const error = $('#edit-error')
   if (editorConflict) {
     error.hidden = false
@@ -2551,6 +2570,7 @@ function editChannel(channel) {
   editorConflict = false
   editorReady = online
   chosen = new Set(channel?.recipients)
+  $('#channel-form').inert = $('#editor-close').disabled = false
   $('#channel-form').reset()
   $('#editor-title').textContent = channel ? tr('editChannel') : tr('createChannel')
   $('#channel-name').value = channel?.name ?? ''
