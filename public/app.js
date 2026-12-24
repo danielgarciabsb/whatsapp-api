@@ -391,6 +391,8 @@ async function render() {
   $('#settings-description').hidden = !settings
   $('#language-settings').hidden = !settings
   $('#history-settings').hidden = !settings
+  $('#diagnostics').hidden = !settings
+  if (!settings) $('#diagnostics').open = false
   $('#account').hidden = !settings
   $('#dashboard').hidden = settings || !!libraryTitle()
   $('#panel h1').textContent = settings ? tr('settings') : tr('connectionDashboard')
@@ -561,6 +563,12 @@ function initPanel() {
   applyPhoneLocale()
   initChannels()
   initHistory()
+  $('#diagnostics').ontoggle = loadDiagnostics
+  $('#activity-retry').onclick = () => {
+    if (online) return loadActivity()
+    clearTimeout(timer)
+    void poll(++generation)
+  }
   initSchedules()
   initEditor()
   void localizeEmojis()
@@ -2096,6 +2104,7 @@ async function sendMessage(event) {
     if (current === session) {
       sending = false
       updateComposer()
+      void loadActivity()
       if ($('#composer').open) $('#message').focus()
     }
   }
@@ -2106,7 +2115,87 @@ const labels = () => ({
   reconnecting: tr('reconnecting'), connecting: tr('connecting')
 })
 
+function todayPeriod() {
+  const now = new Date()
+  const midnight = day => new Date(now.getFullYear(), now.getMonth(), day).toISOString()
+  return { from: midnight(now.getDate()), until: midnight(now.getDate() + 1) }
+}
+
+let activityVersion = 0
+let lastActivity
+function resetActivity(message) {
+  ++activityVersion
+  lastActivity = null
+  $('#activity').hidden = !message
+  $('#activity-summary').hidden = $('#activity-progress').hidden = $('#activity-issues').hidden = true
+  $('#activity-error').hidden = !message
+  const error = $('#activity-error span')
+  if (error.textContent !== (message ?? '')) error.textContent = message ?? ''
+  for (const count of document.querySelectorAll('#activity-summary strong')) count.textContent = '–'
+  $('#activity-failed').classList.remove('has-issues')
+  $('#activity-progress span').textContent = ''
+  $('#activity-progress progress').removeAttribute('value')
+  $('#activity-progress progress').removeAttribute('max')
+}
+
+function renderActivity(data) {
+  $('#activity').hidden = $('#activity-summary').hidden = false
+  $('#activity-error').hidden = true
+  for (const key of ['sent', 'scheduled', 'failed']) {
+    const counter = $('#activity-' + key + ' strong')
+    const value = i18n.number(data[key])
+    if (counter.textContent !== value) counter.textContent = value
+  }
+  $('#activity-failed').classList.toggle('has-issues', data.failed > 0)
+  $('#activity-issues').hidden = !data.failed
+  $('#activity-progress').hidden = !data.total
+  if (data.total) {
+    const progress = $('#activity-progress progress')
+    progress.max = data.total
+    progress.value = data.done
+    const text = $('#activity-progress span')
+    const label = tr(data.paused ? 'paused' : 'activityProcessing') + ' · ' + tr('activityProgress', data)
+    if (text.textContent !== label) text.textContent = label
+  }
+}
+
+async function loadActivity() {
+  if (!online || $('#dashboard').hidden) return
+  const version = ++activityVersion
+  const period = todayPeriod()
+  try {
+    const response = await request('/api/history/summary?' + new URLSearchParams(period))
+    const data = await response.json()
+    if (version !== activityVersion) return
+    const previous = lastActivity
+    const recovered = !$('#activity-error').hidden
+    lastActivity = { ...data, from: period.from }
+    renderActivity(data)
+    if (!$('#history').hidden && (previous || recovered)) {
+      const filter = $('#history-status').value
+      const key = { sentToday: 'sent', failedToday: 'failed', scheduled: 'scheduled', processing: 'total' }[filter]
+      if (key && (recovered || period.from !== previous.from)) void loadHistory()
+      else if (key && data[key] !== previous[key]) void loadHistory(historyOffset)
+    }
+  } catch (error) {
+    if (version === activityVersion) resetActivity(error.status === 429 ? error.message : tr('activityUnavailable'))
+  }
+}
+
 let lastQueue
+let queueVersion = 0
+async function loadDiagnostics() {
+  const version = ++queueVersion
+  const details = $('#diagnostics')
+  if (details.hidden || !details.open) {
+    lastQueue = undefined
+    $('#queue').textContent = tr('checkingQueue')
+    return
+  }
+  const queue = await request('/api/queue').then(response => response.json()).catch(() => null)
+  if (version === queueVersion) renderQueue(queue)
+}
+
 function renderQueue(queue) {
   lastQueue = queue
   const bar = $('#queue')
@@ -2160,6 +2249,7 @@ async function poll(current) {
     renderConnection(state)
     if (location.pathname === '/docs') return
     if (!$('#account').hidden) {
+      if ($('#diagnostics').open) void loadDiagnostics()
       if (state.status !== 'connected') setHistoryAvailability('offline')
       else if (!$('#clear-history').hidden) {
         const version = clearHistoryVersion
@@ -2222,13 +2312,13 @@ async function poll(current) {
         if (Date.now() >= directory.groups.next && (!$('#group-list').hidden || picking)) void loadGroups()
       }
       if (!sending && !acceptedHandled && (wasOffline || checkingReceipt)) void recoverAttempt()
+      await loadActivity()
     } else {
       if (online) clearRecipients(true)
+      resetActivity($('#pairing').hidden ? tr('whatsappTemporarilyUnavailable') : null)
       if (location.pathname === '/compose' && !$('#composer').open) navigate('/')
     }
-    const queue = await request('/api/queue').then(response => response.json()).catch(() => null)
     if (generation !== current) return
-    renderQueue(queue)
     const qr = state.qrAvailable ? (await (await request('/api/qrcode')).json()).qrcode : null
     if (generation !== current) return
     if (qr && $('#qr').src !== qr) $('#qr').src = qr
@@ -2238,17 +2328,18 @@ async function poll(current) {
   } catch (error) {
     if (generation !== current) return
     if (error.status === 429) {
-      $('#queue').textContent = error.message
+      if (!$('#dashboard').hidden) resetActivity(error.message)
+      if ($('#diagnostics').open) renderQueue(null)
       return
     }
     lastState = null
-    lastQueue = null
-    $('#queue').textContent = tr('queueUnavailable')
+    if ($('#diagnostics').open) renderQueue(null)
     $('#status').classList.remove('connected')
     $('#status').textContent = tr('serverUnavailable')
     $('#qr').hidden = true
     $('#waiting').hidden = false
     clearRecipients(true)
+    resetActivity(tr('serverUnavailable'))
   } finally {
     if (generation === current) timer = setTimeout(() => poll(current), Math.max(3000, remaining('query')))
   }
@@ -2286,6 +2377,8 @@ function changeSession(id) {
 }
 
 function clearRecipients(temporary = false) {
+  resetActivity()
+  ++queueVersion
   setHistoryAvailability('offline')
   $('#clear-history-result').close()
   online = false
@@ -2640,6 +2733,7 @@ function renderChannels() {
       await channelRequest('/' + channel.id + '?revision=' + encodeURIComponent(channel.revision), 'DELETE')
       if (current !== favorites) return
       favorites.delete(favoriteKey('channel', channel.id))
+      void loadActivity()
       if (selection.delete(channel.id)) renderSelection()
       if (online) await loadChannels()
     })
@@ -2830,6 +2924,10 @@ const sendLabels = () => ({
 })
 
 const historyModes = () => ({ person: tr('person'), group: tr('group'), channel: tr('channel'), batch: tr('multipleSelection') })
+const historyFilters = () => ({
+  ...sendLabels(), scheduled: tr('scheduled'), sentToday: tr('sentToday'),
+  failedToday: tr('failedToday'), processing: tr('activityProcessing')
+})
 
 function pendingSchedule(send) {
   return !!send.scheduledAt && send.status === 'pending' && !send.finishedAt
@@ -2852,10 +2950,25 @@ function initHistory() {
     $('#history-recipients-info').textContent = ''
     delete $('#history-recipients').dataset.sendId
   }
-  for (const [status, label] of Object.entries(sendLabels())) {
+  for (const [status, label] of Object.entries(historyFilters())) {
     $('#history-status').add(new Option(label, status))
   }
-  $('#history-status').add(new Option(tr('scheduled'), 'scheduled'))
+  for (const button of document.querySelectorAll('#activity [data-activity]')) {
+    button.onclick = async () => {
+      $('#history-search').value = $('#history-mode').value = ''
+      $('#history-status').value = button.dataset.activity
+      historyOffset = 0
+      $('#history-pages').hidden = true
+      const tab = $('#history-tab')
+      selectTab(tab)
+      stopScheduleCountdown()
+      tab.focus({ preventScroll: true })
+      await loadHistory()
+      if (document.activeElement === tab && $('#history').getBoundingClientRect().top > innerHeight / 2) {
+        $('#panel .tabs').scrollIntoView({ block: 'start' })
+      }
+    }
+  }
   $('#history-search').oninput = () => {
     historyOffset = 0
     $('#history-pages').hidden = true
@@ -3088,6 +3201,7 @@ async function deleteHistory(send, label, reportSource) {
   try {
     await request('/api/history/' + send.sendId + (scheduled ? '?cancel=1' : ''), 'DELETE')
     if (session === current && online) {
+      void loadActivity()
       if (!$('#history').hidden) void loadHistory(historyOffset)
       if (!$('#schedules').hidden) void loadSchedules(scheduleOffset)
     }
@@ -3259,7 +3373,13 @@ async function loadHistory(offset = 0) {
   const status = $('#history-status').value
   const q = $('#history-search').value.trim()
   if (mode) query.set('mode', mode)
-  if (status) query.set('status', status)
+  if (status === 'sentToday' || status === 'failedToday') {
+    query.set('activity', status === 'sentToday' ? 'sent' : 'failed')
+    const { from, until } = todayPeriod()
+    query.set('from', from)
+    query.set('until', until)
+  } else if (status === 'processing') query.set('activity', status)
+  else if (status) query.set('status', status)
   if (q) query.set('q', q)
   try {
     const { items, hasMore } = await (await request('/api/history?' + query)).json()
@@ -3370,6 +3490,7 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
       }
       const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
       progress.textContent = historyStatus(data) + ' · ' + i18n.number(done) + ' / ' + i18n.number(data.total)
+      if (notifyOnSuccess && data.finishedAt) void loadActivity()
       if (notifyOnSuccess && data.status === 'completed') {
         notifyOnSuccess = false
         showSendSuccess(dialog)
@@ -3416,9 +3537,10 @@ document.addEventListener('localechange', () => {
   void localizeEmojis()
   $('#schedule').localize()
   if (lastState) renderConnection(lastState)
+  if (lastActivity) renderActivity(lastActivity)
   if (lastQueue !== undefined) renderQueue(lastQueue)
   for (const option of $('#history-status').options) {
-    if (option.value) option.textContent = sendLabels()[option.value] ?? tr('scheduled')
+    if (option.value) option.textContent = historyFilters()[option.value]
   }
   if ($('#guide-search')) {
     translateGuide($('#system-docs'))

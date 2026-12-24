@@ -8,7 +8,7 @@ Aplicação local para associar **uma conta** por QR Code e enviar texto para n�
 
 | Guia | Conteúdo |
 | --- | --- |
-| [API REST](docs/api-rest.md) | 42 operações HTTP, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
+| [API REST](docs/api-rest.md) | 43 operações HTTP, autenticação, exemplos com curl, respostas, limites e tratamento de falhas |
 | [Sistema](docs/sistema.md) | Instalação, painel, arquitetura, SQLite, cópias de segurança, Docker e Kubernetes |
 | [OpenAPI 3.0.3](docs/openapi.json) | Ficheiro para importar no Postman ou noutra ferramenta de integração |
 | [Swagger local](http://localhost:3000/docs#swagger) | Especificação interativa do serviço em execução |
@@ -30,6 +30,8 @@ npm start
 4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
 
 No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
+
+Escolha **Enviadas hoje**, **Agendadas** ou **Falhas hoje** para abrir o [histórico filtrado](docs/sistema.md#histórico-de-envios). Durante um envio, **Acompanhar** mostra os envios em curso. A capacidade e o estado da fila estão em **Configurações → Diagnóstico**.
 
 **Sair** encerra o acesso ao painel. O token fica na memória da página e terá de ser introduzido ao recarregar. Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
 
@@ -122,6 +124,7 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/queue` | Ocupação, capacidade e estado da fila e do circuito |
 | GET | `/metrics` | Métricas Prometheus em texto |
 | GET | `/api/history` | Histórico filtrado de pessoas, grupos e canais |
+| GET | `/api/history/summary` | Resultados por destino entre `from` e `until`, agendamentos pendentes e progresso atual |
 | GET | `/api/history/availability` | Indica se há registos que podem ser excluídos |
 | DELETE | `/api/history` | Exclui todos os envios terminados da conta e devolve a quantidade em `deleted` |
 | DELETE | `/api/history/{sendId}` | Use `?cancel=1` para cancelar apenas agendamentos pendentes e preservar os registos já concluídos. Sem esse parâmetro também pode excluir um registo terminado |

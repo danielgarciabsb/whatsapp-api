@@ -695,9 +695,10 @@ test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia 
   await page.waitForSelector('#new-message:enabled')
 })
 
-test('fila • mostra ocupação, aguarda Retry-After e preserva a chave do rascunho', async t => {
+test('fila • aguarda Retry-After e preserva a chave do rascunho', async t => {
   const { page, sent } = await setup(t)
-  await page.waitForSelector('#queue:text("0 / 500")')
+  await page.waitForSelector('#activity-sent strong:text-is("0")')
+  assert.ok(await page.isHidden('#queue'))
   const keys = []
   await page.route('**/api/messages/send', route => {
     keys.push(route.request().headers()['idempotency-key'])
@@ -715,6 +716,7 @@ test('fila • mostra ocupação, aguarda Retry-After e preserva a chave do rasc
   assert.ok(keys[0])
   assert.equal(keys[0], keys[1])
   assert.equal(sent.length, 1)
+  await page.waitForSelector('#activity-sent strong:text-is("1")')
 })
 
 async function compose(page, message = 'Rascunho') {
@@ -1381,7 +1383,7 @@ for (const mobile of [false, true]) {
   test('disposição • primeiro contacto e ações visíveis no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
     const { page } = await setup(t, mobile)
     await page.waitForSelector('#contacts li')
-    await page.waitForSelector('#queue .badge')
+    await page.waitForSelector('#activity-summary')
     const contact = await page.locator('#contacts li').first().boundingBox()
     const description = await page.locator('#people .screen-description').boundingBox()
     const search = await page.locator('#contact-filter').boundingBox()
@@ -1397,6 +1399,8 @@ for (const mobile of [false, true]) {
       await checkWidth(page)
       const action = await page.getByRole('button', { name: 'Nova mensagem', exact: true }).boundingBox()
       const heading = await page.locator('.heading').boundingBox()
+      const summary = await page.locator('#activity-summary').boundingBox()
+      assert.ok(summary.height <= (width <= 560 ? 40 : 32), 'Resumo compacto a ' + width)
       const title = await page.locator('.heading h1').boundingBox()
       assert.ok(title.x + title.width <= action.x && title.y < action.y + action.height, 'Título a ' + width)
       assert.ok(heading.height <= (width >= 760 ? 44 : 96), 'Cabeçalho a ' + width)
@@ -1469,7 +1473,7 @@ test('disposição • filtros do histórico aproveitam a largura disponível', 
 
 test('visual • o primeiro botão de envio é pintado por inteiro nos dois temas', async t => {
   const { page } = await setup(t, true)
-  await page.waitForSelector('#queue .badge')
+  await page.waitForSelector('#activity-summary')
   const button = page.locator('#contacts li:first-child button.primary')
   for (const [colorScheme, tint] of [['light', [228, 248, 238]], ['dark', [22, 63, 53]]]) {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
@@ -2742,6 +2746,7 @@ test('agendamentos • cancelar antes da hora remove apenas o envio pendente', a
   await page.click('#go-schedules')
   await page.waitForSelector('#schedule-items .report-message')
   assert.match(await page.textContent('#schedule-items strong'), /João <Teste>.*351912345678/)
+  await page.waitForSelector('#activity-scheduled strong:text-is("1")')
   await page.click('#history-tab')
   await page.click('#history-items .plain')
   await page.click('#delete-report')
@@ -2749,6 +2754,7 @@ test('agendamentos • cancelar antes da hora remove apenas o envio pendente', a
   const deletion = page.waitForRequest(request => request.method() === 'DELETE')
   await page.click('#confirmation [value=confirm]')
   assert.equal(new URL((await deletion).url()).searchParams.get('cancel'), '1')
+  await page.waitForSelector('#activity-scheduled strong:text-is("0")')
   await page.waitForSelector('#history-info')
   assert.equal(await page.locator('#history-items li').count(), 0)
   await page.click('#schedules-tab')
@@ -3398,13 +3404,123 @@ test('canal • uma versão antiga pede nova escolha e recarrega a lista para a 
   assert.deepEqual(sent, [])
 })
 
-test('fila • distingue os agendamentos futuros no telemóvel', async t => {
+test('atividade • um lote parcial mostra progresso e abre ambos os filtros por resultado', async t => {
+  const { page, wa, token } = await setup(t)
+  const post = async (path, data) => {
+    const response = await page.request.post(new URL('/api/' + path, page.url()).href,
+      { headers: { Authorization: 'Bearer ' + token }, data })
+    assert.ok(response.ok())
+    return response.json()
+  }
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  const prepare = wa.prepare.bind(wa)
+  wa.prepare = async (to, text) => {
+    if (to !== group.id) return prepare(to, text)
+    await gate.promise
+    throw new ApiError(400, 'Sem permissão para enviar.')
+  }
+  await post('messages/send', { to: phone, message: 'Individual' })
+  const channel = await post('channels', { name: 'Equipa', recipients: [phone, group.id] })
+  await post('channels/' + channel.id + '/send', { message: 'Lote parcial' })
+  await page.waitForSelector('#activity-progress span:text("1 de 2")')
+  assert.equal(await page.textContent('#activity-sent strong'), '2')
+  assert.equal(await page.locator('#activity-progress progress').evaluate(el => el.position), 0.5)
+  await page.click('#activity-progress button')
+  await page.waitForSelector('#history-items li:only-child:has-text("Lote parcial")')
+  assert.equal(await page.inputValue('#history-status'), 'processing')
+  gate.resolve()
+  await page.waitForSelector('#activity-issues')
+  assert.ok(await page.isHidden('#activity-progress'))
+  await page.waitForSelector('#history-info')
+  assert.equal(await page.textContent('#activity-failed strong'), '1')
+  await page.selectOption('#history-mode', 'person')
+  await page.fill('#history-search', 'Individual')
+  await page.click('#activity-issues button')
+  await page.waitForSelector('#history-items li:only-child:has-text("Lote parcial")')
+  assert.equal(await page.inputValue('#history-search'), '')
+  assert.equal(await page.inputValue('#history-mode'), '')
+  assert.equal(await page.inputValue('#history-status'), 'failedToday')
+  await page.focus('#activity-sent')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('#history-items li:nth-child(2)')
+  assert.equal(await page.inputValue('#history-status'), 'sentToday')
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'history-tab')
+  await page.click('#activity-failed')
+  await page.waitForSelector('#history-items li:only-child:has-text("Lote parcial")')
+  await page.click('#history-items .outline')
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#activity-sent strong:text-is("1")')
+  assert.equal(await page.textContent('#activity-failed strong'), '0')
+  assert.ok(await page.isHidden('#activity-issues'))
+  assert.ok(await page.isHidden('#activity-error'))
+})
+
+test('atividade • erro de consulta permite repetir e a reconexão não mostra dados da conta anterior', async t => {
+  const { page, wa, token } = await setup(t, false, {}, 'en')
+  await page.waitForSelector('#activity-summary')
+  await page.route('**/api/history/summary?*', route => route.fulfill({ status: 500, json: {} }), { times: 1 })
+  await page.waitForSelector('#activity-error:has-text("Could not refresh the summary")')
+  assert.ok(await page.isHidden('#activity-summary'))
+  assert.ok(await page.isEnabled('#new-message'))
+  await page.request.post(new URL('/api/messages/send', page.url()).href,
+    { headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'A' } })
+  await page.click('#activity-retry')
+  await page.waitForSelector('#activity-sent strong:text-is("1")')
+  assert.equal(await page.textContent('#activity-sent span'), 'Sent today')
+  wa.status = 'reconnecting'
+  await page.waitForSelector('#activity-error')
+  assert.ok(await page.isHidden('#activity-summary'))
+  assert.ok(await page.isDisabled('#new-message'))
+  wa.owner = 'B'
+  wa.sessionId = 'session-B'
+  wa.status = 'connected'
+  await page.click('#activity-retry')
+  await page.waitForSelector('#activity-sent strong:text-is("0")')
+  assert.ok(await page.isHidden('#activity-error'))
+  await page.click('#activity-sent')
+  await page.waitForSelector('#history-info')
+  assert.equal(await page.locator('#history-items li').count(), 0)
+})
+
+test('atividade • a mudança de dia no navegador atualiza o filtro que ficou aberto', async t => {
+  const { page, token } = await setup(t)
+  await page.request.post(new URL('/api/messages/send', page.url()).href,
+    { headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'Dia anterior' } })
+  await page.waitForSelector('#activity-sent strong:text-is("1")')
+  await page.click('#activity-sent')
+  await page.waitForSelector('#history-items li:has-text("Dia anterior")')
+  await page.clock.setFixedTime(new Date(Date.now() + 2 * 86400000))
+  await page.waitForSelector('#activity-sent strong:text-is("0")')
+  await page.waitForSelector('#history-info')
+  assert.equal(await page.inputValue('#history-status'), 'sentToday')
+  assert.equal(await page.locator('#history-items li').count(), 0)
+})
+
+test('atividade • distingue agendamentos futuros e reserva a fila para o diagnóstico no telemóvel', async t => {
   const { page, sent, token } = await setup(t, true)
+  let queries = 0
+  page.on('request', request => { if (request.url().endsWith('/api/queue')) ++queries })
   const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
     headers: { Authorization: 'Bearer ' + token },
-    data: { to: phone, message: 'Agendada', scheduledAt: new Date(Date.now() + 60000).toISOString() }
+    data: { to: phone, message: 'Agendada', scheduledAt: new Date(Date.now() + 86400000).toISOString() }
   })
   assert.equal(response.status(), 202)
+  await page.waitForSelector('#activity-scheduled strong:text-is("1")')
+  assert.ok(await page.isHidden('#activity-progress'))
+  assert.ok(await page.isHidden('#activity-issues'))
+  await page.click('#activity-scheduled')
+  await page.waitForSelector('#history-items li:has-text("Agendada")')
+  assert.equal(await page.inputValue('#history-status'), 'scheduled')
+  const item = await page.locator('#history-items li .report-message').first().boundingBox()
+  assert.ok(item.y >= 0 && item.y + item.height <= page.viewportSize().height)
+  await checkWidth(page)
+  await page.click('#settings')
+  await page.waitForSelector('#diagnostics summary')
+  assert.ok(await page.isHidden('#activity'))
+  assert.ok(await page.isHidden('#queue'))
+  assert.equal(queries, 0)
+  await page.click('#diagnostics summary')
   await page.waitForSelector('#queue:has-text("Agendamentos 1")')
   assert.equal(await page.textContent('#queue .badge'), 'Disponível')
   assert.match(await page.textContent('#queue'), /1 \/ 500/)

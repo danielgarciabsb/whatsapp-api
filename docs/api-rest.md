@@ -68,6 +68,7 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/channels/{id}/sends` | 200 | Histórico do mais recente para o mais antigo |
 | GET | `/api/channels/{id}/sends/{sendId}` | 200 | Envio com resultados por destinatário |
 | GET | `/api/history` | 200 | Envios de pessoas, grupos e canais da conta ligada |
+| GET | `/api/history/summary` | 200 | Resultados no período, agendamentos pendentes e progresso da conta ligada |
 | GET | `/api/history/availability` | 200 | Indica em `canClear` se a conta tem registos que podem ser excluídos |
 | DELETE | `/api/history` | 200 | Excluir todos os registos terminados da conta ligada |
 | DELETE | `/api/history/{sendId}` | 200 | Cancelar um agendamento pendente ou excluir um registo terminado e os seus resultados locais |
@@ -379,6 +380,22 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 
 ## Histórico de envios
 
+`GET /api/history/summary` exige `from` (início incluído) e `until` (fim excluído) em ISO 8601 com fuso horário. O painel usa as duas meias-noites locais que delimitam o dia. Por exemplo, para consultar o dia 29 de março de 2026 em Lisboa, que tem 23 horas, use o seguinte pedido.
+
+```bash
+wa_api -G "$base/api/history/summary" --data-urlencode "from=2026-03-29T00:00:00Z" --data-urlencode "until=2026-03-30T00:00:00+01:00"
+```
+
+```json
+{ "sent": 2, "failed": 1, "scheduled": 1, "done": 0, "total": 0, "paused": false }
+```
+
+- `sent` e `failed` contam os resultados por destinatário concluídos no período, incluindo envios diretos. `failed` inclui interrupções. Nos lotes antigos sem hora por destinatário, usa-se a conclusão do lote quando disponível.
+- `scheduled` conta os agendamentos pendentes de todas as datas, um por envio.
+- `done` e `total` contam os destinos já processados e o total dos envios em curso, excluindo os agendamentos ainda por iniciar. `paused` indica se há trabalho por concluir com a fila em pausa.
+
+Os filtros de atividade devolvem o registo completo de cada envio que tenha pelo menos um destino com o resultado pedido. Um lote com resultados mistos pode aparecer em ambos os filtros e ocupar uma única linha em cada um.
+
 `message` conserva o original. `submittedMessage` contém o texto submetido ao WhatsApp em cada destino de `destinations`, nos `results` de canal ou seleção e no próprio registo de envio direto, incluindo `GET /api/messages/async/{sendId}`. É nulo antes da submissão, em falhas anteriores a essa fase e em registos antigos. Verifique também `status`, `messageId` e `error` para distinguir sucesso, falha e resultado incerto. A pesquisa abrange ambos os textos.
 
 `GET /api/history` devolve `items` por data decrescente, em páginas de 30, e `hasMore`. Cada item contém `sendId`, `mode`, `target` (telefone, ID do grupo, ID do canal ou ID do envio múltiplo), `name` quando disponível, `message`, `status`, `total`, `createdAt`, `scheduledAt`, `finishedAt`, `messageId` e `error`. Campos sem valor são nulos. A lista `destinations` indica o número ou ID do grupo (`recipient`), o nome disponível (`name`), o estado (`status`) e o ID da mensagem devolvido pelo WhatsApp (`messageId`, nulo se indisponível) de cada destino. Em seleções múltiplas, `sources` identifica os canais usados por `id` e `name`. Nos restantes envios, a lista fica vazia. Para um canal, consulte os resultados por destinatário em `/api/channels/{target}/sends/{sendId}`.
@@ -387,6 +404,8 @@ As chamadas seguintes têm efeito imediato. A API não pede a confirmação que 
 | --- | --- |
 | `mode` | `person`, `group`, `channel` ou `batch` |
 | `status` | `pending`, `running`, `sent`, `failed`, `completed`, `completed_with_errors`, `interrupted` ou `scheduled` (apenas agendamentos pendentes) |
+| `activity` | `sent` ou `failed` para filtrar por resultado no período. Use `processing` sem período para os envios em curso. |
+| `from`, `until` | Obrigatórios apenas para `activity=sent` e `activity=failed`, com os mesmos limites do resumo. |
 | `q` | Até 256 caracteres para pesquisar texto, nome ou destino. Também aceita o ID do envio, o ID da mensagem no WhatsApp ou o ID de um canal incluído na seleção. |
 | `offset` | Número de registos a saltar. Comece em 0 e avance 30 enquanto `hasMore` for verdadeiro. |
 

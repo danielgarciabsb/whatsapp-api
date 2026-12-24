@@ -1,7 +1,7 @@
 import { catalogs, failureDetails, locales } from './i18n.ts'
 import { automaticFor, automaticReferences, resolveMessage, visibleText, type Personalization } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
-import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryQuery } from './channels.ts'
+import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery } from './channels.ts'
 import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -523,11 +523,26 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       destinations: { type: 'array', items: object({ recipient: string, name: nullable, status: historyStatus, messageId: nullable, submittedMessage, error: nullable }) },
       sources: { type: 'array', items: object({ id: string, name: nullable }) }
     })
+    const period = {
+      from: { ...string, format: 'date-time', description: 'Início do período de conclusão, inclusive, com fuso horário.' },
+      until: { ...string, format: 'date-time', description: 'Fim do período de conclusão, exclusivo, com fuso horário.' }
+    }
+    protectedApp.get<{ Querystring: HistoryPeriod }>('/api/history/summary', {
+      schema: {
+        tags: ['Histórico'], summary: 'Resumir a atividade da conta ligada',
+        description: 'sent e failed contam destinos no período, incluindo interrupções em failed. scheduled conta todos os agendamentos pendentes. done e total referem-se aos destinos dos envios em curso.',
+        querystring: object(period),
+        response: responses(object({ sent: count, failed: count, scheduled: count, done: count, total: count, paused: boolean }))
+      }
+    }, async req => channels.summary(req.query))
     protectedApp.get<{ Querystring: HistoryQuery }>('/api/history', {
       schema: {
         tags: ['Histórico'], summary: 'Listar envios da conta, 30 por página',
         querystring: { type: 'object', additionalProperties: false, properties: {
-          mode, status: historyStatus, q: { ...string, maxLength: 256,
+          mode, status: historyStatus, ...period,
+          activity: { ...string, enum: ['sent', 'failed', 'processing'],
+            description: 'sent e failed exigem from e until e incluem lotes com pelo menos um destino correspondente. processing lista envios em curso sem período.' },
+          q: { ...string, maxLength: 256,
             description: 'Texto, nome, número ou identificador de envio, mensagem do WhatsApp, canal ou destinatário.' },
           offset: { ...string, pattern: '^[0-9]{1,9}$' }
         } },
