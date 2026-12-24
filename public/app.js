@@ -1496,12 +1496,12 @@ function updateComposer(skipPreview = false) {
   $('#composer-expand').disabled = $('#compose-back').disabled = sending
   $('#template-name').readOnly = sending
   $('#choose-template').disabled = $('#insert-placeholder').disabled = field.readOnly
-  $('#save-template').disabled = field.readOnly || !field.value.trim()
+  const hasContent = visibleValue.test(field.value)
+  $('#save-template').disabled = field.readOnly || !hasContent
   $('#schedule').disabled = sending
-  $('#send').disabled = field.readOnly || $('#schedule').open || (templateDraft ? !$('#template-name').value.trim() : !hasRecipient) || !!reason
+  $('#send').disabled = field.readOnly || $('#schedule').open || (templateDraft ? !visibleValue.test($('#template-name').value) : !hasRecipient) || !!reason
     || previewMissing
-    || /[\u0000\p{Cs}]/u.test(field.value) || (length > messageLimit && !hasPlaceholders(field.value))
-    || !/[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(field.value)
+    || !hasContent || (length > messageLimit && !hasPlaceholders(field.value))
   $('#send').textContent = templateDraft ? (sending ? tr('saving') : tr('save')) : sending ? tr('sending') : schedule ? tr('schedule') : tr('send')
   for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = field.readOnly
   if (!skipPreview) renderMessagePreview()
