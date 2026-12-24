@@ -274,7 +274,7 @@
     "useMessage": "使用消息",
     "saveAsTemplate": "保存为模板",
     "editPlaceholder": "编辑占位符",
-    "paymentReminder": "支付提醒",
+    "templateName": "模板名称",
     "messageTemplateSaved": "消息模板保存。",
     "chooseTemplate": "选择模板",
     "insertPlaceholder": "插入占位符",

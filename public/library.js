@@ -238,7 +238,7 @@ function editEntry(item, message) {
   $('#custom-fields').hidden = $('#entry-value').disabled = saveAs
   field.value = item?.name ?? ''
   field.setAttribute('aria-invalid', 'false')
-  field.placeholder = saveAs ? tr('paymentReminder') : tr('company')
+  field.placeholder = saveAs ? tr('templateName') : tr('company')
   if (saveAs) {
     field.removeAttribute('pattern')
   } else {
@@ -263,6 +263,12 @@ function editEntry(item, message) {
       return
     }
     const name = field.value.trim()
+    if (saveAs && !visibleValue.test(name)) {
+      field.setAttribute('aria-invalid', 'true')
+      showError($('#library-error'), new Error(tr('required')))
+      field.focus()
+      return
+    }
     if (!saveAs) {
       if (Array.from(value.value).length > 4096) {
         $('#library-error').hidden = false

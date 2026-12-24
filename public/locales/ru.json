@@ -274,7 +274,7 @@
     "useMessage": "Использовать сообщение",
     "saveAsTemplate": "Сохранить в качестве шаблона",
     "editPlaceholder": "Изменить поле",
-    "paymentReminder": "Напоминание о платежах",
+    "templateName": "Название шаблона",
     "messageTemplateSaved": "Сохранение шаблона сообщения.",
     "chooseTemplate": "Выберите шаблон",
     "insertPlaceholder": "Вставить поле",

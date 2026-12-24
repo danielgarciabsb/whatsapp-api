@@ -274,7 +274,7 @@
     "useMessage": "Usar mensagem",
     "saveAsTemplate": "Guardar como predefinida",
     "editPlaceholder": "Editar placeholder",
-    "paymentReminder": "Lembrete de pagamento",
+    "templateName": "Nome do modelo",
     "messageTemplateSaved": "Mensagem predefinida guardada.",
     "chooseTemplate": "Escolher mensagem predefinida",
     "insertPlaceholder": "Inserir placeholder",
