@@ -61,6 +61,16 @@
     "evening": "Guten Abend"
   },
   "ui": {
+    "peopleDescription": "Durchsuchen Sie Ihre WhatsApp-Kontakte und wählen Sie Empfänger aus.",
+    "groupsDescription": "Wählen Sie aus Ihren WhatsApp-Gruppen aus, wohin Sie Nachrichten senden möchten.",
+    "channelsDescription": "Erstellen Sie WhatsApp-Kanäle und veröffentlichen Sie Neuigkeiten für Ihre Follower.",
+    "schedulesDescription": "Sehen Sie geplante Nachrichten und anstehende Sendungen ein.",
+    "historyDescription": "Prüfen Sie die Ergebnisse Ihrer Sendungen, einschließlich fehlgeschlagener Versuche.",
+    "settingsDescription": "Verwalten Sie Ihr WhatsApp-Konto, die Sprache und den Versandverlauf.",
+    "templatesDescription": "Speichern Sie häufig gesendete Nachrichten zur Wiederverwendung.",
+    "placeholdersDescription": "Erstellen Sie Felder, die in Nachrichten durch Text ersetzt werden.",
+    "composerDescription": "Schreiben und formatieren Sie Ihre Nachricht.",
+    "apiDescription": "Sehen Sie die Endpunkte ein und testen Sie REST-API-Anfragen.",
     "examplePrefix": "Z. B. ",
     "unsavedNumber": "Ungespeicherte Nummer",
     "contact": "Kontakt",

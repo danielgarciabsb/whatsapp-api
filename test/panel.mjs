@@ -1180,6 +1180,29 @@ test('nova mensagem • ignora pré-visualização antiga e agenda a seleção a
   assert.ok(await page.isDisabled('#send'))
 })
 
+test('agendamentos • atualiza o tempo restante até ao horário previsto', async t => {
+  const { page } = await setup(t)
+  const now = new Date('2030-01-01T10:00:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(new Date(now.getTime() + 1000))
+  const scheduledAt = new Date(now.getTime() + 6000).toISOString()
+  let finished = false
+  await page.route(/\/api\/history\?status=scheduled/, route => route.fulfill({
+    json: { items: finished ? [] : [{ sendId: 'schedule-1', mode: 'person', target: phone, scheduledAt, message: 'Mais tarde' }] }
+  }))
+  await page.click('#schedules-tab')
+  const countdown = page.locator('#schedule-items [data-scheduled-at]')
+  await countdown.filter({ hasText: /^dentro de 5 segundos$/ }).waitFor()
+  await page.clock.runFor(2000)
+  assert.equal(await countdown.textContent(), 'dentro de 3 segundos')
+  await page.clock.runFor(3000)
+  assert.equal(await countdown.textContent(), 'Pendente')
+  finished = true
+  await page.clock.runFor(2500)
+  await countdown.waitFor({ state: 'detached', timeout: 1500 })
+  assert.ok(await page.isVisible('#schedule-info'))
+})
+
 for (const mobile of [false, true]) {
   test('número não guardado • envio direto pela pesquisa no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
     const { page, sent } = await setup(t, mobile, {}, 'pt-PT')
@@ -1342,7 +1365,10 @@ for (const mobile of [false, true]) {
     await page.waitForSelector('#contacts li')
     await page.waitForSelector('#queue .badge')
     const contact = await page.locator('#contacts li').first().boundingBox()
-    assert.ok(contact.y <= (mobile ? 500 : 400), 'Primeiro contacto a ' + contact.y)
+    const description = await page.locator('#people .screen-description').boundingBox()
+    const search = await page.locator('#contact-filter').boundingBox()
+    assert.ok(description && search && search.y >= description.y + description.height)
+    assert.ok(contact.y <= (mobile ? 540 : 430), 'Primeiro contacto a ' + contact.y)
     assert.ok(contact.height >= 60 && contact.height <= 64)
     assert.ok(contact.y + contact.height <= page.viewportSize().height)
     if (!mobile) assert.equal((await page.locator('nav').boundingBox()).height, 64)
@@ -1462,6 +1488,47 @@ test('disposição • nomes longos não ocultam ações nem alargam a seleção
   await page.click('#cancel')
 })
 
+test('agendamentos • permite saltar diretamente para outro mês e ano', async t => {
+  const { page } = await setup(t)
+  await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.click('#new-message')
+  await page.click('.sp-trigger')
+  const year = page.locator('.sp-year')
+  assert.deepEqual(await year.locator('option').allTextContents(), Array.from({ length: 11 }, (_, i) => String(2030 + i)))
+  assert.equal(await year.inputValue(), '2030')
+  assert.ok(await page.isDisabled('.sp-nav[data-step="-12"]'))
+  await year.click()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  assert.equal(await year.inputValue(), '2031')
+  await year.click()
+  await page.keyboard.press('Escape')
+  assert.ok(await page.isVisible('.sp-popover'))
+  await page.locator('.sp-month').selectOption({ label: 'Dezembro' })
+  await year.selectOption('2040')
+  assert.ok(await page.isDisabled('.sp-next'))
+  assert.ok(await page.isDisabled('.sp-nav[data-step="12"]'))
+  await page.press('.sp-day[data-d="31"]', 'ArrowRight')
+  assert.equal(await year.inputValue(), '2040')
+  await year.selectOption('2030')
+  await page.click('.sp-next')
+  assert.equal(await page.inputValue('.sp-year'), '2031')
+  assert.equal(await page.locator('.sp-month option:checked').textContent(), 'Janeiro')
+  await page.click('.sp-prev')
+  await year.selectOption('2034')
+  await page.click('.sp-nav[data-step="12"]')
+  assert.equal(await page.inputValue('.sp-year'), '2035')
+  await page.click('.sp-nav[data-step="-12"]')
+  await page.press('.sp-year', 'ArrowUp')
+  assert.equal(await page.inputValue('.sp-year'), '2035')
+  await page.press('.sp-year', 'ArrowDown')
+  await page.locator('.sp-day[data-y="2034"][data-m="11"][data-d="25"]').click()
+  await page.click('.sp-confirm')
+  assert.equal(await page.locator('#schedule').evaluate(field => field.value), '2034-12-25T09:00')
+  await checkWidth(page)
+})
+
 test('disposição • o calendário mantém espaço para a sexta semana e para o rodapé', async t => {
   const { page } = await setup(t)
   await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
@@ -1482,6 +1549,10 @@ test('disposição • o calendário mantém espaço para a sexta semana e para 
   assert.ok(calendar.y >= 0 && calendar.y + calendar.height <= field.y)
   await page.click('.sp-confirm')
   assert.ok(await page.isHidden('.sp-popover'))
+  await page.setViewportSize({ width: 320, height: 640 })
+  const date = page.locator('.sp-value')
+  assert.match(await date.textContent(), /quinta-feira, 15 de agosto de 2030.*12:00/)
+  assert.ok(await date.evaluate(node => node.scrollWidth <= node.clientWidth))
 })
 
 test('Favoritos • estrelas, persistência, pesquisa e envio no telemóvel', async t => {
@@ -1920,4 +1991,334 @@ test('O toque na margem junto à estrela seleciona apenas o contacto em RTL', as
     await box.press('Space')
     assert.ok(!await box.isChecked())
   }
+})
+
+test('nova mensagem • atualiza contactos pessoais a partir do separador de grupos', async t => {
+  const { page, wa } = await setup(t)
+  await page.waitForSelector('#contacts li')
+  await page.click('#groups-tab')
+  await page.waitForSelector('#groups li')
+  wa.contacts = () => [{ name: 'Beatriz', phone }]
+  await page.clock.install()
+  await page.clock.fastForward(11000)
+  await page.click('#new-message')
+  await page.fill('#target-search', 'beatriz')
+  await page.locator('#target-options [role=option]').filter({ hasText: 'Beatriz' }).click()
+  assert.equal(await page.textContent('#picked-targets span'), 'Beatriz')
+})
+
+test('agendamentos • preserva a hora escolhida antes do dia', async t => {
+  const { page } = await setup(t)
+  await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
+  await page.click('#new-message')
+  await page.click('.sp-trigger')
+  await page.selectOption('.sp-hour', '17')
+  await page.selectOption('.sp-minute', '23')
+  await page.click('.sp-day[data-d="12"]')
+  await page.click('.sp-confirm')
+  assert.equal(await page.evaluate(() => document.querySelector('#schedule').value), '2030-08-12T17:23')
+})
+
+test('agendamentos • permite o próximo minuto e rejeita uma hora que entretanto passou', async t => {
+  const { page } = await setup(t)
+  await page.clock.setFixedTime(new Date('2030-08-01T23:58:10'))
+  await page.click('#new-message')
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="0"]')
+  assert.equal(await page.inputValue('.sp-hour'), '23')
+  assert.equal(await page.inputValue('.sp-minute'), '59')
+  assert.ok(await page.isEnabled('.sp-confirm'))
+  await page.clock.setFixedTime(new Date('2030-08-01T23:59:01'))
+  await page.click('.sp-confirm')
+  assert.ok(await page.isVisible('.sp-error'))
+  assert.ok(await page.isDisabled('.sp-confirm'))
+})
+
+test('agendamentos • mantém o foco no calendário ao mudar de mês e escolher o dia', async t => {
+  const { page } = await setup(t)
+  await page.clock.setFixedTime(new Date('2030-01-31T10:00:00'))
+  await page.click('#new-message')
+  await page.click('.sp-trigger')
+  await page.keyboard.press('PageDown')
+  assert.equal(await page.locator('.sp-day:focus').getAttribute('data-d', { timeout: 500 }), '28')
+  await page.keyboard.press('Enter')
+  assert.ok(await page.isVisible('.sp-day.selected:focus'))
+  await page.keyboard.press('PageUp')
+  assert.ok(await page.isVisible('.sp-day.today:focus'))
+  await page.keyboard.press('ArrowLeft')
+  assert.ok(await page.isVisible('.sp-day.today:focus'))
+})
+
+test('diretório • números formatados e nomes sem acentos nas pesquisas', async t => {
+  const { page } = await setup(t, true)
+  await page.waitForSelector('#contacts li')
+  for (const query of ['+351 912.345.678', '912\u00a0345\u00a0678', 'joao']) {
+    await page.fill('#contact-filter', query)
+    assert.deepEqual(await page.locator('#contacts strong').allTextContents(), ['João <Teste>'])
+  }
+  await page.click('#channels-tab')
+  await page.click('#new-channel')
+  for (const query of ['joao', '+351 (912) 345-678']) {
+    await page.fill('#search-target', query)
+    assert.equal(await page.locator('#choices label').count(), 1)
+    assert.match(await page.textContent('#choices'), /João/)
+  }
+})
+
+test('diretório • avisa enquanto aguarda contactos e não repete o pedido de canais ao digitar', async t => {
+  const { page } = await setup(t)
+  await page.waitForSelector('#groups li', { state: 'attached' })
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  let requests = 0
+  await page.route('**/api/channels', async route => {
+    requests++
+    await gate.promise
+    await route.fulfill({ json: [] })
+  })
+  await page.route('**/api/contacts', async route => {
+    await gate.promise
+    await route.fulfill({ json: [{ name: 'Beatriz', phone }] })
+  })
+  await page.click('#contact-reload')
+  await page.click('#new-message')
+  await page.locator('#target-search').pressSequentially('beatriz', { delay: 30 })
+  const notice = await page.textContent('#target-options')
+  gate.resolve()
+  await page.waitForSelector('#target-options [role=option]:has-text("Beatriz")')
+  assert.equal(requests, 1)
+  assert.match(notice, /consultar contactos/)
+  assert.doesNotMatch(notice, /Nenhum contacto/)
+})
+
+test('diretório • após falha, reabrir Pessoas ou Grupos recupera os dados sem esperar pelo temporizador', async t => {
+  const { page } = await setup(t)
+  await page.waitForSelector('#groups li', { state: 'attached' })
+  for (const [tab, path, reload, list, status, result] of [
+    ['people', 'contacts', 'contact-reload', 'contacts', 'contact-empty', { name: 'Beatriz', phone }],
+    ['groups', 'groups', 'reload', 'groups', 'empty', { ...group, name: 'Grupo novo' }]
+  ]) {
+    await page.click('#' + tab + '-tab')
+    let failed = false
+    await page.route('**/api/' + path, route => {
+      if (failed) return route.fulfill({ json: [result] })
+      failed = true
+      return route.abort()
+    })
+    await page.click('#' + reload)
+    await page.locator('#' + status).filter({ hasText: 'contactar o servidor' }).waitFor()
+    assert.equal(await page.locator('#' + list + ' li').count(), 2)
+    await page.click('#history-tab')
+    await page.click('#' + tab + '-tab')
+    await page.locator('#' + list + ' strong').filter({ hasText: result.name }).waitFor({ timeout: 1500 })
+  }
+})
+
+test('diretório • navegar durante consulta lenta dos grupos preserva a seleção de pessoas', async t => {
+  const { page } = await setup(t)
+  await page.waitForSelector('#groups li', { state: 'attached' })
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  await page.route('**/api/groups', async route => {
+    await gate.promise
+    await route.fulfill({ json: [group] })
+  })
+  await page.check('#contacts li:first-child input')
+  await page.click('#groups-tab')
+  await page.click('#reload')
+  await page.click('#library-links a[href="/templates"]')
+  await page.waitForSelector('#library')
+  gate.resolve()
+  await page.click('.brand')
+  await page.click('#people-tab')
+  await page.waitForSelector('#contacts li')
+  assert.ok(await page.isChecked('#contacts li:first-child input'))
+  await page.click('#groups-tab')
+  await page.waitForSelector('#groups li:only-child')
+})
+
+test('arranque • recupera componentes em falta e permite repetir um painel incompleto', async t => {
+  const { page, token } = await setup(t)
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  for (const asset of ['library.js', 'datepicker.js', 'emojis.js', 'phone-lib.js']) {
+    await page.route('**/' + asset, route => route.abort(), { times: 1 })
+  }
+  await page.route('**/panel', route => route.fulfill({ contentType: 'text/html', body: '<div></div>' }), { times: 1 })
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#notice[open]')
+  assert.ok(await page.isVisible('#login'))
+  await page.click('#notice .modal-close')
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#contacts li')
+  await page.click('#new-message')
+  assert.ok(await page.isVisible('.sp-trigger'))
+  await page.click('#choose-template')
+  await page.waitForSelector('#library-picker[open]')
+  assert.deepEqual(errors, [])
+})
+
+test('arranque • oferece recarregar a página se o script principal falhar', async t => {
+  const { page } = await setup(t)
+  await page.route('**/app.js', route => route.fulfill({ status: 503, body: '' }))
+  await page.reload()
+  await page.unroute('**/app.js')
+  assert.ok(await page.isHidden('#access'))
+  await page.click('#startup a')
+  await page.waitForSelector('#access')
+  assert.ok(await page.isHidden('#startup'))
+})
+
+test('diretório • apresenta todos os 581 contactos e encontra o último em cada lista', async t => {
+  const { page, wa } = await setup(t)
+  const people = Array.from({ length: 581 }, (_, i) => ({ name: 'Pessoa ' + i, phone: String(351910000000 + i) }))
+  wa.contacts = () => people
+  await page.click('#contact-reload')
+  await page.waitForSelector('#contacts li:nth-child(581)')
+  assert.deepEqual(await page.locator('#contacts code').allTextContents(), people.map(item => '+' + item.phone))
+  await page.fill('#contact-filter', 'Pessoa 580')
+  assert.equal(await page.textContent('#contacts strong'), 'Pessoa 580')
+  await page.click('#new-message')
+  await page.fill('#target-search', '+351 910.000.580')
+  assert.deepEqual(await page.locator('#target-options .target-name').allTextContents(), ['Pessoa 580'])
+  await page.click('#cancel')
+  await page.click('#channels-tab')
+  await page.click('#new-channel')
+  assert.equal(await page.locator('#choices label[data-to="351910000580"]').count(), 1)
+})
+
+async function saveFullpageDraft(page) {
+  await page.click('#composer-expand')
+  await page.click('#compose-back')
+  await page.waitForSelector('#draft-recovery')
+}
+
+test('retomar • preserva número digitado e horário mesmo antes de escrever a mensagem', async t => {
+  const { page } = await setup(t)
+  await page.click('#new-message')
+  await page.fill('#target-search', '+351 912 345 678')
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-confirm')
+  const schedule = await page.textContent('.sp-value')
+  await saveFullpageDraft(page)
+  await page.click('#draft-resume')
+  assert.equal(await page.inputValue('#target-search'), '+351 912 345 678')
+  assert.equal(await page.textContent('.sp-value'), schedule)
+  await page.fill('#message', 'Rascunho')
+  assert.ok(await page.isEnabled('#send'))
+})
+
+test('retomar • mantém a pesquisa e permite remover o único destinatário escolhido', async t => {
+  const { page } = await setup(t, true)
+  await page.waitForSelector('#contacts li')
+  await page.click('#new-message')
+  await page.fill('#target-search', 'joao')
+  await page.click('#target-options [role=option]')
+  await page.fill('#target-search', 'Ana')
+  await page.fill('#message', 'Rascunho')
+  await saveFullpageDraft(page)
+  await page.click('#draft-resume')
+  assert.ok(await page.isVisible('#picked-targets button'))
+  assert.equal(await page.inputValue('#target-search'), 'Ana')
+  assert.ok(await page.isDisabled('#send'))
+  await page.click('#picked-targets button')
+  assert.equal(await page.locator('#picked-targets button').count(), 0)
+})
+
+test('retomar • fechar outro editor preserva o rascunho até o utilizador o descartar', async t => {
+  const { page } = await setup(t)
+  await page.click('#new-message')
+  await page.fill('#message', 'Importante')
+  await saveFullpageDraft(page)
+  await page.click('#contacts .primary')
+  await page.click('#cancel')
+  assert.ok(await page.isVisible('#draft-recovery'))
+  await page.click('#draft-resume')
+  assert.equal(await page.inputValue('#message'), 'Importante')
+  await saveFullpageDraft(page)
+  await page.click('#draft-discard')
+  assert.ok(await page.isHidden('#draft-recovery'))
+})
+
+test('retomar • voltar após confirmação não guarda a mensagem enviada como rascunho', async t => {
+  const { page, sent } = await setup(t)
+  await page.click('#contacts .primary')
+  await page.click('#composer-expand')
+  await page.fill('#message', 'Só uma vez')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  await page.click('#compose-back')
+  assert.ok(await page.isHidden('#draft-recovery'))
+  assert.equal(sent.length, 1)
+})
+
+test('retomar • canal com novos destinatários exige nova escolha', async t => {
+  const { page, token, sent } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, { headers, data: { name: 'Lista', recipients: [phone] } })).json()
+  await page.click('#channels-tab')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Privado')
+  await saveFullpageDraft(page)
+  assert.equal((await page.request.put(url + '/' + channel.id, { headers, data: { name: 'Lista', recipients: [group.id] } })).status(), 200)
+  await page.click('#people-tab')
+  const refreshed = page.waitForResponse('**/api/channels')
+  await page.click('#channels-tab')
+  await refreshed
+  await page.click('#draft-resume')
+  assert.equal(await page.inputValue('#message'), 'Privado')
+  assert.ok(await page.isDisabled('#send'))
+  assert.ok(await page.isVisible('#target-search'))
+  assert.ok(await page.isVisible('#send-error'))
+  assert.deepEqual(sent, [])
+})
+
+test('destinatário ativo • resposta tardia dos canais mantém a escolha pelo teclado', async t => {
+  const { page, token } = await setup(t)
+  await page.waitForSelector('#groups li', { state: 'attached' })
+  await page.request.post(new URL('/api/channels', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+  })
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  await page.route('**/api/channels', async route => {
+    await gate.promise
+    await route.continue()
+  })
+  await page.click('#new-message')
+  await page.click('#target-search')
+  await page.keyboard.press('ArrowDown')
+  const active = page.locator('#target-options [aria-selected=true] .target-name')
+  assert.equal(await active.textContent(), 'Ana')
+  gate.resolve()
+  await page.waitForSelector('#target-options .target-name:text("Equipa")')
+  assert.equal(await active.textContent(), 'Ana')
+  await page.keyboard.press('Enter')
+  assert.equal(await page.textContent('#picked-targets span'), 'Ana')
+})
+
+test('retomar • grupo indisponível não reduz uma seleção múltipla a uma pessoa', async t => {
+  const { page, wa, sent } = await setup(t)
+  await page.waitForSelector('#groups li', { state: 'attached' })
+  await page.click('#new-message')
+  for (const name of ['joao', 'projeto']) {
+    await page.fill('#target-search', name)
+    await page.click('#target-options [role=option]')
+  }
+  await page.fill('#message', 'Para os dois')
+  await page.waitForSelector('#send:enabled')
+  await saveFullpageDraft(page)
+  wa.groups = () => []
+  await page.click('#groups-tab')
+  await page.click('#reload')
+  await page.waitForSelector('#groups li', { state: 'detached' })
+  await page.click('#draft-resume')
+  assert.ok(await page.isDisabled('#send'))
+  assert.ok(await page.isVisible('#send-error'))
+  assert.equal(await page.inputValue('#message'), 'Para os dois')
+  assert.deepEqual(sent, [])
 })

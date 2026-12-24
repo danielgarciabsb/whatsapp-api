@@ -61,6 +61,16 @@
     "evening": "Selamat malam"
   },
   "ui": {
+    "peopleDescription": "Cari kontak WhatsApp dan pilih siapa yang ingin Anda kirimi pesan.",
+    "groupsDescription": "Lihat grup WhatsApp dan pilih grup tujuan pesan.",
+    "channelsDescription": "Buat kanal WhatsApp dan bagikan kabar terbaru kepada pengikut.",
+    "schedulesDescription": "Lihat pesan terjadwal dan pengiriman berikutnya.",
+    "historyDescription": "Lihat hasil pengiriman pesan, termasuk pengiriman yang gagal.",
+    "settingsDescription": "Kelola akun WhatsApp, bahasa antarmuka, dan riwayat pengiriman.",
+    "templatesDescription": "Simpan dan gunakan kembali pesan yang sering Anda kirim.",
+    "placeholdersDescription": "Buat kolom yang akan diganti dengan teks dalam pesan.",
+    "composerDescription": "Tulis dan format pesan Anda.",
+    "apiDescription": "Lihat endpoint dan coba permintaan REST API.",
     "examplePrefix": "Misalnya: ",
     "unsavedNumber": "Nomor yang tidak tersimpan",
     "contact": "Kontak",

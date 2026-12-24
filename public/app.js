@@ -64,8 +64,10 @@ let token = ''
 let timer
 let groups = []
 let contacts = []
-let contactRequest = 0
-let nextRefresh = 0
+function newDirectory() {
+  return { contacts: { next: 0 }, groups: { next: 0 } }
+}
+let directory = newDirectory()
 let selectedPhone = null
 let online = false
 let sessionId = null
@@ -75,7 +77,6 @@ let generation = 0
 let groupId = null
 let sending = false
 let messageUnlockTimer
-let composerVersion = 0
 let lastRenderPath = location.pathname
 let fullpageDraft = null
 const pickedTargets = new Map()
@@ -301,6 +302,27 @@ $('#reveal').onclick = () => {
   $('#reveal').setAttribute('aria-label', show ? tr('hideToken') : tr('showToken'))
 }
 $('#exit').onclick = () => location.replace('/')
+// Os scripts defer já terminaram quando o formulário fica disponível.
+// Se um ficheiro falhou, pedir apenas esse componente de novo.
+async function ensurePanelScripts() {
+  const components = [
+    ['/library.js', () => typeof initLibrary === 'function'],
+    ['/datepicker.js', () => customElements.get('schedule-picker')],
+    ['/phone-lib.js', () => phoneLibrary()?.parsePhoneNumberFromString],
+    ['/emojis.js', () => window.WHATSAPP_EMOJIS, true]
+  ]
+  await Promise.all(components.map(([src, ready]) => {
+    if (ready()) return
+    return new Promise(resolve => {
+      const script = document.createElement('script')
+      script.src = src
+      script.onload = script.onerror = () => { script.remove(); resolve() }
+      document.head.append(script)
+    })
+  }))
+  if (!components.every(([, ready, optional]) => optional || ready())) throw new Error(tr('couldNotReachTheServer'))
+}
+
 $('#access').onsubmit = async event => {
   event.preventDefault()
   if (!$('#token').value.trim()) return showNotice(new Error(tr('enterTheApiToken')))
@@ -309,15 +331,22 @@ $('#access').onsubmit = async event => {
   submit.querySelector('span').textContent = tr('validatingToken')
   token = $('#token').value.trim()
   try {
-    $('#panel').innerHTML = await (await request('/panel')).text()
+    const html = await (await request('/panel')).text()
+    await ensurePanelScripts()
+    $('#panel').innerHTML = html
+    if (!$('#panel #contacts') || !$('#panel #composer') || !$('#panel #reports')) {
+      throw new Error(tr('couldNotCompleteTheRequest'))
+    }
+    initPanel()
     $('#token').value = ''
     $('#login').hidden = true
     $('#status').hidden = false
     $('#exit').hidden = false
-    initPanel()
     await render()
   } catch (error) {
     token = ''
+    $('#panel').hidden = $('#status').hidden = $('#exit').hidden = true
+    $('#login').hidden = false
     loginView()
     showNotice(error)
   } finally {
@@ -357,6 +386,7 @@ async function render() {
   const settings = location.pathname === '/settings'
   $('#settings').hidden = docs || settings
   $('#settings-back').hidden = !settings && !libraryTitle()
+  $('#settings-description').hidden = !settings
   $('#language-settings').hidden = !settings
   $('#history-settings').hidden = !settings
   $('#account').hidden = !settings
@@ -372,7 +402,6 @@ async function render() {
   $('#docs').hidden = !docs
   if (compose) {
     setComposerFullpage(true)
-    if (online && $('#reload').disabled) clearRecipients()
     if (online && !$('#composer').open) openComposer()
     else if ($('#composer').open) updateComposer()
     void poll(current)
@@ -380,7 +409,6 @@ async function render() {
   }
   setComposerFullpage(false)
   if (!docs && !settings) {
-    if (online && $('#reload').disabled) clearRecipients()
     void poll(current)
     return
   }
@@ -554,8 +582,11 @@ function initPanel() {
   }
   syncStickyOffset()
   initTabs($('#panel .tabs'), tab => {
+    if (online && tab.id === 'people-tab' && (directory.contacts.error || Date.now() >= directory.contacts.next)) void loadContacts()
+    if (online && tab.id === 'groups-tab' && directory.groups.error) void loadGroups()
     if (tab.id === 'channels-tab' && online) void loadChannels()
     if (tab.id === 'schedules-tab') void loadSchedules()
+    else stopScheduleCountdown()
     if (tab.id === 'history-tab') void loadHistory()
     else stopHistory()
   })
@@ -573,6 +604,7 @@ function initPanel() {
   }
   $('#compose-back').onclick = () => { if (!sending) closeComposer({ preserveDraft: true }) }
   $('#composer').onclose = () => {
+    updateDraftRecovery()
     $('#composer .send-success')?.remove()
     if (online && !sending && !templateDraft && draftSession === sessionId) void recoverAttempt()
   }
@@ -613,7 +645,7 @@ function initPanel() {
   }
   $('#message-form').onsubmit = sendMessage
   $('#filter').oninput = renderGroups
-  $('#reload').onclick = () => loadGroups(generation)
+  $('#reload').onclick = loadGroups
   $('#settings').onclick = event => {
     event.preventDefault()
     navigate('/settings')
@@ -900,11 +932,7 @@ async function reviewSelection() {
   try {
     const preview = await (await request('/api/messages/batch/preview', 'POST', payload)).json()
     if (version !== selectionVersion || !online || document.querySelector('dialog[open]')) return
-    const names = new Map(contacts.map(person => [person.phone, person.name]))
-    for (const group of groups) names.set(group.id, group.name)
-    const targets = preview.recipients.map(to => element('li', names.has(to) ? names.get(to) + ' · ' + to : to))
-    $('#batch-targets').replaceChildren(...targets)
-    openComposer(null, null, null, { ...payload, targets: preview.recipients, version: preview.version, total: targets.length })
+    openComposer(null, null, null, { ...payload, targets: preview.recipients, version: preview.version, total: preview.recipients.length })
   } catch (error) {
     if (version === selectionVersion) showNotice(error)
   } finally {
@@ -944,15 +972,17 @@ function typedRecipient() {
   return phoneInput($('#target-search').value)
 }
 
-function filterTargets(query) {
+function targetMatcher(query) {
   const term = normalizeTargetSearch(query)
-  const digits = String(query ?? '').replace(/\D/g, '')
-  return availableTargets().filter(item => {
-    if (pickedTargets.has(item.id)) return false
-    if (!term) return true
-    const text = normalizeTargetSearch(item.name + ' ' + item.id)
-    return text.includes(term) || (!!digits && item.id.includes(digits))
-  })
+  const digits = term.replace(/[+\s().-]/g, '')
+  const numeric = /^\d+$/.test(digits)
+  return (name, id) => !term || normalizeTargetSearch(name + ' ' + id).includes(term)
+    || (numeric && id.includes(digits))
+}
+
+function filterTargets(query) {
+  const matches = targetMatcher(query)
+  return availableTargets().filter(item => !pickedTargets.has(item.id) && matches(item.name, item.id))
 }
 
 function closeTargetOptions() {
@@ -1000,7 +1030,7 @@ function phoneLabel(value) {
   return phone
 }
 
-function renderTargetOptions() {
+function renderTargetOptions(previous) {
   const input = $('#target-search')
   const options = $('#target-options')
   const phone = typedRecipient()
@@ -1049,30 +1079,39 @@ function renderTargetOptions() {
     }
     option.onmousedown = event => event.preventDefault()
     option.onclick = () => { if (!item.disabled) chooseTarget(item) }
-    option.onmouseenter = () => { if (!item.disabled) setTargetActive(index) }
+    option.onmousemove = () => { if (!item.disabled && targetActive !== index) setTargetActive(index) }
     options.append(option)
   }
   if (!targetOptions.length) {
     const empty = contacts.length || groups.length || channels.length
       ? tr('noMatchingContactGroupOrChannel')
       : online ? tr('noContactsGroupsOrChannelsAvailable') : tr('waitForTheWhatsappConnection')
-    options.append(element('div', empty, 'target-empty'))
+    const loading = directory.contacts.pending ? tr('loadingContacts')
+      : directory.groups.pending ? tr('loadingGroups') : channelsLoading ? tr('loading') : ''
+    const notice = element('div', loading || empty, 'target-empty')
+    const error = directory.contacts.error || directory.groups.error || channelLoadError
+    if (!loading && error) showError(notice, error)
+    options.append(notice)
   }
   options.hidden = false
   input.setAttribute('aria-expanded', 'true')
-  const selectable = targetOptions.findIndex(item => phone === null ? !item.disabled : item.typed)
+  const selectable = previous
+    ? targetOptions.findIndex(item => !item.disabled && item.mode === previous.mode && item.id === previous.id)
+    : targetOptions.findIndex(item => phone === null ? !item.disabled : item.typed)
   if (selectable >= 0) setTargetActive(selectable)
   else input.removeAttribute('aria-activedescendant')
 }
 
 function openTargetOptions() {
   if (!$('#target-search') || $('#target-search').disabled) return
-  if (online && !channelsLoaded) void loadChannels()
+  if (online && !channelsLoaded && !channelsLoading && (!channelLoadError || $('#target-options').hidden)) void loadChannels()
   renderTargetOptions()
 }
 
 function refreshTargetOptions() {
-  if ($('#composer').open && !$('#individual').hidden && !$('#target-options').hidden) renderTargetOptions()
+  if ($('#composer').open && !$('#individual').hidden && !$('#target-options').hidden) {
+    renderTargetOptions(targetOptions[targetActive])
+  }
 }
 
 function resetTargetPicker() {
@@ -1122,7 +1161,7 @@ function renderPickedTargets() {
   }
 }
 
-async function syncPickedTargets() {
+async function syncPickedTargets(expectedVersion) {
   const revision = ++pickerRevision
   const single = pickedTargets.size === 1 ? pickedTargets.values().next().value : null
   groupId = single?.mode === 'group' ? single.id : null
@@ -1148,6 +1187,10 @@ async function syncPickedTargets() {
   try {
     const preview = await (await request('/api/messages/batch/preview', 'POST', payload)).json()
     if (revision !== pickerRevision) return
+    if (expectedVersion && preview.version !== expectedVersion) {
+      summary.textContent = tr('theRecipientsChangedCloseAndReviewTheLabel')
+      return
+    }
     batchDraft = { ...payload, targets: preview.recipients, version: preview.version }
     const total = preview.recipients.length
     summary.textContent = i18n.plural('destination', total)
@@ -1220,7 +1263,6 @@ function setComposerFullpage(full) {
 function closeComposer({ preserveDraft = false } = {}) {
   const composer = $('#composer')
   if (preserveDraft && composer.open && !sending) captureDraft()
-  else clearSavedDraft()
   if (!composer.open) { updateDraftRecovery(); return }
   if (location.pathname === '/compose') {
     history.replaceState(null, '', '/')
@@ -1233,20 +1275,23 @@ function closeComposer({ preserveDraft = false } = {}) {
 }
 
 function captureDraft() {
+  if (messageUnlockTimer || $('#composer').hasAttribute('data-completed') || ($('#receipt').textContent && !$('#message').value)) return
   const message = $('#message').value
-  if (!message.trim() && !pickedTargets.size && !batchDraft && !groupId && !selectedPhone && !targetChannel && !templateDraft) return
+  const search = $('#target-search').value
+  const schedule = $('#schedule').value
+  if (!message.trim() && !search.trim() && !schedule && !pickedTargets.size && !batchDraft && !groupId && !selectedPhone && !targetChannel && !templateDraft) return
   if (sessionId && draftSession !== sessionId) return
   fullpageDraft = {
     session: sessionId,
     message,
-    schedule: $('#schedule').value,
-    group: groupId ? (groups.find(item => item.id === groupId) ?? null) : null,
+    schedule,
+    group: groupId ? { id: groupId } : null,
     person: selectedPhone ? (contacts.find(item => item.phone === selectedPhone) ?? { phone: selectedPhone, name: '' }) : null,
-    channel: targetChannel ? (channels.find(item => item.id === targetChannel.id) ?? { ...targetChannel }) : null,
+    channel: targetChannel ? { ...targetChannel } : null,
     batch: batchDraft ? structuredClone(batchDraft) : null,
     template: templateDraft ? structuredClone(templateDraft) : null,
     picked: [...pickedTargets.values()].map(item => ({ ...item })),
-    search: $('#target-search').value
+    search
   }
 }
 
@@ -1257,7 +1302,7 @@ function clearSavedDraft() {
 
 function updateDraftRecovery() {
   const banner = $('#draft-recovery')
-  const visible = !!fullpageDraft && fullpageDraft.session === sessionId && !$('#login').hidden === false
+  const visible = !!fullpageDraft && fullpageDraft.session === sessionId && $('#login').hidden
   banner.hidden = !visible || location.pathname === '/compose' || $('#composer').open
   if (!visible) return
   $('#draft-recovery-info').textContent = tr('draftRecoveryInfo')
@@ -1269,61 +1314,33 @@ function updateDraftRecovery() {
 function resumeDraft() {
   const draft = fullpageDraft
   if (!draft || draft.session !== sessionId || !online) return
-  const template = draft.template ?? null
-  const group = draft.group ? groups.find(item => item.id === draft.group.id && item.canSend) ?? null : null
-  const person = draft.person ? contacts.find(item => item.phone === draft.person.phone) ?? (phoneInput(draft.person.phone) ? draft.person : null) : null
-  const channel = draft.channel ? channels.find(item => item.id === draft.channel.id) ?? null : null
-  if (template) openComposer(null, null, null, null, template)
-  else openComposer(group, person, channel)
-  if (!$('#composer').open) {
-    // O destino deixou de estar disponível; conserva o texto para escolher outro.
-    openComposer()
-    if (!$('#composer').open) return
-  }
+  const group = draft.group && groups.find(item => item.id === draft.group.id && item.canSend)
+  const person = draft.person && (contacts.find(item => item.phone === draft.person.phone) ?? draft.person)
+  const channel = draft.channel && channels.find(item => item.id === draft.channel.id && item.version === draft.channel.version)
   const restored = new Map()
-  for (const item of draft.picked ?? []) {
+  for (const item of draft.picked) {
     if (item.mode === 'group') {
       const live = groups.find(entry => entry.id === item.id && entry.canSend)
-      if (live) restored.set(live.id, { mode: 'group', id: live.id, name: live.name, detail: '', disabled: false })
+      if (live) restored.set(item.id, { ...item, name: live.name })
     } else if (item.mode === 'channel') {
-      const live = channels.find(entry => entry.id === item.id)
-      if (live) restored.set(live.id, {
-        mode: 'channel', id: live.id, name: live.name,
-        detail: i18n.plural('recipient', live.total), disabled: false, channel: live
-      })
-    } else if (phoneInput(item.id)) {
-      const name = contacts.find(entry => entry.phone === item.id)?.name ?? item.name ?? ''
-      restored.set(item.id, { mode: 'person', id: item.id, name, detail: '+' + item.id, disabled: false })
-    }
+      const live = channels.find(entry => entry.id === item.id && entry.version === item.channel?.version)
+      if (live) restored.set(item.id, { ...item, name: live.name, channel: live })
+    } else restored.set(item.id, item)
   }
-  if (!restored.size && draft.batch) {
-    for (const id of draft.batch.recipients ?? []) {
-      const liveGroup = groups.find(entry => entry.id === id)
-      if (liveGroup) {
-        if (liveGroup.canSend) restored.set(id, { mode: 'group', id, name: liveGroup.name, detail: '', disabled: false })
-      } else if (phoneInput(id)) {
-        restored.set(id, {
-          mode: 'person', id, name: contacts.find(entry => entry.phone === id)?.name ?? '',
-          detail: '+' + id, disabled: false
-        })
-      }
-    }
-    for (const id of draft.batch.channelIds ?? []) {
-      const live = channels.find(entry => entry.id === id)
-      if (live) restored.set(id, {
-        mode: 'channel', id, name: live.name,
-        detail: i18n.plural('recipient', live.total), disabled: false, channel: live
-      })
-    }
-  }
-  for (const [id, item] of restored) pickedTargets.set(id, item)
+  // Uma seleção incompleta nunca deve ser convertida num envio para o subconjunto restante.
+  const changed = (draft.group && !group) || (draft.channel && !channel) || restored.size !== draft.picked.length
+  if (changed || draft.picked.length) openComposer()
+  else openComposer(group, person, channel, draft.batch, draft.template)
+  if (!$('#composer').open) return
   $('#message').value = draft.message
-  $('#schedule').value = draft.schedule ?? ''
-  const search = draft.search ?? ''
+  $('#schedule').value = draft.schedule
   fullpageDraft = null
-  if (pickedTargets.size) {
-    void syncPickedTargets()
-    $('#target-search').value = search
+  if (changed) {
+    showError($('#send-error'), new Error(tr('theRecipientsChangedCloseAndReviewTheLabel')))
+  } else {
+    for (const [id, item] of restored) pickedTargets.set(id, item)
+    if (pickedTargets.size) void syncPickedTargets(draft.batch?.version)
+    $('#target-search').value = draft.search
   }
   updateComposer()
   updateDraftRecovery()
@@ -1336,7 +1353,8 @@ function openComposer(group, person, channel, batch, template = null) {
     return showNotice(new Error(tr('refreshRecipientsBeforeSending')))
   }
   $('#session-notice').hidden = true
-  ++composerVersion
+  clearTimeout(messageUnlockTimer)
+  messageUnlockTimer = undefined
   draftSession = sessionId
   submission = null
   groupId = group?.id ?? null
@@ -1344,6 +1362,11 @@ function openComposer(group, person, channel, batch, template = null) {
   targetChannel = channel
   batchDraft = batch
   $('#batch-targets').hidden = !batch
+  if (batch) {
+    const names = new Map(contacts.map(person => [person.phone, person.name]))
+    for (const group of groups) names.set(group.id, group.name)
+    $('#batch-targets').replaceChildren(...batch.targets.map(to => element('li', names.has(to) ? names.get(to) + ' · ' + to : to)))
+  }
   const recipient = group || person || channel || batch
   $('#message-title').textContent = recipient ? tr('sendMessage') : tr('newMessage')
   $('#recipient').hidden = !recipient
@@ -1356,6 +1379,10 @@ function openComposer(group, person, channel, batch, template = null) {
     recipientCode.textContent = batch ? i18n.plural('destination', batch.total) : channel ? i18n.plural('recipient', channel.total) : groupId ?? selectedPhone ?? ''
   }
   $('#individual').hidden = !!recipient || !!template
+  if (!$('#individual').hidden && online) {
+    if (directory.contacts.error || Date.now() >= directory.contacts.next) void loadContacts()
+    if (directory.groups.error) void loadGroups()
+  }
   $('#message-form').reset()
   templateDraft = template
   $('#template-field').hidden = !template
@@ -1517,6 +1544,7 @@ function appendWhatsAppFormat(parent, text) {
 const normalizeEmojiText = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(i18n.locale)
 
 async function localizeEmojis() {
+  if (!window.WHATSAPP_EMOJIS) return
   const locale = i18n.locale
   const labels = ['smileysAndEmotions', 'peopleAndBody', 'animalsAndNature', 'foodAndDrink',
     'activitiesAndLeisure', 'travelAndPlaces', 'objects', 'symbols', 'flags']
@@ -1666,6 +1694,7 @@ function initEditor() {
     button.onclick = () => applyFormat(button.dataset.format)
   }
   const toggle = $('#emoji-toggle')
+  toggle.hidden = !window.WHATSAPP_EMOJIS
   const panel = $('#emoji-panel')
   const field = $('#message')
   toggle.onclick = () => {
@@ -1735,13 +1764,14 @@ function playSendSound() {
 }
 
 function showSendSuccess(dialog) {
-  const version = composerVersion
-  clearTimeout(messageUnlockTimer)
-  messageUnlockTimer = setTimeout(() => {
-    messageUnlockTimer = undefined
-    if (version === composerVersion) $('#message').value = ''
-    if ($('#composer').open) updateComposer()
-  }, 3000)
+  if (dialog === $('#composer')) {
+    clearTimeout(messageUnlockTimer)
+    messageUnlockTimer = setTimeout(() => {
+      messageUnlockTimer = undefined
+      $('#message').value = ''
+      if ($('#composer').open) updateComposer()
+    }, 3000)
+  }
   const notice = $('#send-success-template').content.firstElementChild.cloneNode(true)
   dialog.append(notice)
   setTimeout(() => notice.remove(), 1500)
@@ -1780,7 +1810,7 @@ async function sendMessage(event) {
     $('#message').value = ''
     $('#send-error').hidden = true
     resetMessagePreview()
-    clearSavedDraft()
+    if (!$('#schedules').hidden) void loadSchedules()
     $('#receipt').textContent = tr('messageScheduledFor') + new Date(scheduledAt).toLocaleString(i18n.locale) + ' · ID ' + sendId
     const completed = $('#receipt-actions')
     if (completed) {
@@ -1856,7 +1886,6 @@ async function sendMessage(event) {
     clearAttempt()
     submission = null
     resetMessagePreview()
-    clearSavedDraft()
     $('#receipt').textContent = tr('messageSubmittedId') + result.id
     showSendSuccess($('#composer'))
   } catch (error) {
@@ -1982,24 +2011,26 @@ async function poll(current) {
         if (!$('#channel-list').hidden) void loadChannels()
         if (!$('#schedules').hidden) void loadSchedules(scheduleOffset)
         $('#new-message').disabled = false
-        if (location.pathname === '/compose' && !$('#composer').open) openComposer()
-        else if ($('#composer').open) updateComposer()
         if ($('#editor').open) {
           editorReady = false
           updateEditorAvailability()
         }
-        const initial = session
         if ($('#editor').open) {
           void prepareChannelEditor(current)
-        } else if (!$('#people').hidden || !$('#channel-list').hidden) {
-          // Com uma só vaga de consulta, carregar primeiro os dados do separador visível.
-          void loadContacts().then(() => {
-            if (online && generation === current && initial === session) void loadGroups(current)
-          })
-        } else void loadGroups(current)
+        } else {
+          // A primeira consulta é a do separador visível.
+          const order = $('#group-list').hidden ? ['contacts', 'groups'] : ['groups', 'contacts']
+          for (const key of order) void loadDirectory(key)
+        }
+        if (location.pathname === '/compose' && !$('#composer').open) openComposer()
+        else if ($('#composer').open) updateComposer()
       } else if ($('#editor').open && !editorReady && !editorConflict && !editorLoading) {
         void prepareChannelEditor(current)
-      } else if (!$('#people').hidden && Date.now() >= nextRefresh) void loadContacts()
+      } else {
+        const picking = ($('#composer').open && !$('#individual').hidden) || $('#editor').open
+        if (Date.now() >= directory.contacts.next && (!$('#people').hidden || picking)) void loadContacts()
+        if (Date.now() >= directory.groups.next && (!$('#group-list').hidden || picking)) void loadGroups()
+      }
       if (!sending && !acceptedHandled && (wasOffline || checkingReceipt)) void recoverAttempt()
     } else {
       if (online) clearRecipients(true)
@@ -2076,8 +2107,7 @@ function clearRecipients(temporary = false) {
   resetChannels(temporary)
   resetHistory()
   resetSchedules()
-  ++contactRequest
-  nextRefresh = 0
+  directory = newDirectory()
   contacts = []
   $('#contact-filter').value = ''
   $('#contact-filter').disabled = $('#contact-reload').disabled = true
@@ -2088,39 +2118,64 @@ function clearRecipients(temporary = false) {
   $('#filter').disabled = $('#reload').disabled = true
   renderGroups()
 }
-async function loadContacts() {
-  const requestId = ++contactRequest
-  nextRefresh = Infinity
-  $('#contact-reload').disabled = true
-  if (!contacts.length) $('#contact-empty').textContent = tr('loadingContacts')
-  try {
-    const result = await (await request('/api/contacts')).json()
-    if (requestId !== contactRequest) return false
-    $('#contact-filter').disabled = false
-    if (!$('#contact-empty').hidden || JSON.stringify(result) !== JSON.stringify(contacts)) {
-      contacts = result
-      renderContacts()
-      if (pickedTargets.size && $('#composer').open) renderPickedTargets()
-    }
-    return true
-  } catch (error) {
-    if (requestId === contactRequest) showError($('#contact-empty'), error)
-    return false
-  } finally {
-    if (requestId === contactRequest) {
-      nextRefresh = Date.now() + 10000
-      $('#contact-reload').disabled = false
-    }
+// Reutilizar pedidos em curso e respeitar servidores com uma única vaga de leitura.
+function loadDirectory(key) {
+  const state = directory[key]
+  if (state.pending) return state.pending
+  const people = key === 'contacts'
+  const other = people ? directory.groups : directory.contacts
+  const reload = $(people ? '#contact-reload' : '#reload')
+  const info = $(people ? '#contact-empty' : '#empty')
+  reload.disabled = true
+  state.error = null
+  state.next = Infinity
+  if (!(people ? contacts : groups).length) {
+    info.hidden = false
+    info.textContent = tr(people ? 'loadingContacts' : 'loadingGroups')
   }
+  state.pending = (async () => {
+    try {
+      if (other.pending) await other.pending
+      if (directory[key] !== state) return false
+      const result = await (await request('/api/' + key)).json()
+      if (directory[key] !== state) return false
+      $(people ? '#contact-filter' : '#filter').disabled = false
+      if (people) {
+        if (!info.hidden || JSON.stringify(result) !== JSON.stringify(contacts)) {
+          contacts = result
+          renderContacts()
+          if (pickedTargets.size && $('#composer').open) renderPickedTargets()
+        }
+      } else {
+        groups = result
+        renderGroups()
+      }
+      return true
+    } catch (error) {
+      if (directory[key] === state) {
+        state.error = error
+        showError(info, error)
+      }
+      return false
+    } finally {
+      if (directory[key] === state) {
+        state.pending = null
+        state.next = people || state.error ? Date.now() + 10000 : Infinity
+        reload.disabled = false
+        if (!targetOptions.length) refreshTargetOptions()
+      }
+    }
+  })()
+  return state.pending
 }
+
+const loadContacts = () => loadDirectory('contacts')
+const loadGroups = () => loadDirectory('groups')
 
 function renderContacts() {
   renderChoices()
-  const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(i18n.locale)
-  const query = normalize($('#contact-filter').value.trim())
-  const digits = query.replace(/[+ ()-]/g, '')
-  const { ordered: matches } = favoritesFirst(contacts.filter(person => normalize(person.name).includes(query)
-    || (digits && person.phone.includes(digits))), 'person')
+  const matchesQuery = targetMatcher($('#contact-filter').value)
+  const { ordered: matches } = favoritesFirst(contacts.filter(person => matchesQuery(person.name, person.phone)), 'person')
   $('#contact-count').textContent = online ? '(' + i18n.number(matches.length) + ')' : ''
   $('#contact-empty').hidden = matches.length > 0
   $('#contact-empty').textContent = !online ? tr('linkWhatsappToSeeContacts')
@@ -2143,31 +2198,11 @@ function renderContacts() {
   refreshTargetOptions()
 }
 
-async function loadGroups(current) {
-  const previous = session
-  $('#reload').disabled = true
-  $('#empty').hidden = false
-  $('#empty').textContent = tr('loadingGroups')
-  try {
-    const result = await (await request('/api/groups')).json()
-    if (!online || generation !== current || previous !== session) return false
-    groups = result
-    $('#filter').disabled = false
-    renderGroups()
-    return true
-  } catch (error) {
-    if (online && generation === current && previous === session) showError($('#empty'), error)
-    return false
-  } finally {
-    if (online && generation === current && previous === session) $('#reload').disabled = false
-  }
-}
-
 function renderGroups() {
   renderChoices()
   if ($('#composer').open) updateComposer()
-  const query = $('#filter').value.toLocaleLowerCase(i18n.locale).trim()
-  const { ordered: matches } = favoritesFirst(groups.filter(group => group.name.toLocaleLowerCase(i18n.locale).includes(query)), 'group')
+  const query = normalizeTargetSearch($('#filter').value)
+  const { ordered: matches } = favoritesFirst(groups.filter(group => normalizeTargetSearch(group.name).includes(query)), 'group')
   $('#count').textContent = online ? '(' + i18n.number(matches.length) + ')' : ''
   $('#empty').hidden = matches.length > 0
   $('#empty').textContent = online ? tr('noGroupsFound') : tr('linkWhatsappToSeeGroups')
@@ -2200,6 +2235,8 @@ function renderGroups() {
 
 let channels = []
 let channelsLoaded = false
+let channelsLoading = false
+let channelLoadError
 let targetChannel
 let editing
 let chosen = new Set()
@@ -2213,6 +2250,8 @@ async function channelRequest(path, method, data) {
 
 function resetChannels(temporary) {
   ++listVersion
+  channelsLoading = false
+  channelLoadError = null
   ++reportVersion
   ++editorLoadId
   editorLoading = false
@@ -2292,6 +2331,8 @@ function initChannels() {
 
 async function loadChannels() {
   const version = ++listVersion
+  channelsLoading = true
+  channelLoadError = null
   try {
     const data = await channelRequest('')
     if (version !== listVersion) return
@@ -2306,7 +2347,15 @@ async function loadChannels() {
     renderSelection()
     renderChannels()
   } catch (error) {
-    if (version === listVersion) showError($('#channel-info'), error)
+    if (version === listVersion) {
+      channelLoadError = error
+      showError($('#channel-info'), error)
+    }
+  } finally {
+    if (version === listVersion) {
+      channelsLoading = false
+      if (!targetOptions.length) refreshTargetOptions()
+    }
   }
 }
 
@@ -2440,7 +2489,7 @@ async function prepareChannelEditor(current) {
   try {
     const contactsLoaded = await loadContacts()
     if (loadId !== editorLoadId || !(online && generation === current && initial === session && $('#editor').open)) return
-    const groupsLoaded = await loadGroups(current)
+    const groupsLoaded = await loadGroups()
     if (loadId !== editorLoadId || !(online && generation === current && initial === session && $('#editor').open)) return
     if (!contactsLoaded || !groupsLoaded) return
     const valid = await validateChannelEditor()
@@ -2470,7 +2519,7 @@ function editChannel(channel) {
   $('#editor').showModal()
   renderChoices()
   updateEditorAvailability()
-  if (Date.now() >= nextRefresh) void loadContacts()
+  if (Date.now() >= directory.contacts.next) void loadContacts()
 }
 
 function addPhone() {
@@ -2501,7 +2550,7 @@ function renderChoices() {
   const options = new Map(contacts.map(person => [person.phone, person.name]))
   for (const group of groups) options.set(group.id, group.name)
   const blocked = new Set(groups.filter(group => !group.canSend).map(group => group.id))
-  const query = $('#search-target').value.toLocaleLowerCase(i18n.locale).trim()
+  const matches = targetMatcher($('#search-target').value)
   $('#selection').textContent = tr('selected') + i18n.number(chosen.size) + ')'
   $('#chosen').replaceChildren()
   $('#choices').replaceChildren()
@@ -2515,7 +2564,7 @@ function renderChoices() {
     const selected = chosen.has(to)
     const name = options.get(to)
     const text = (name ? name + ' · ' : '') + to
-    if (!selected && !text.toLocaleLowerCase(i18n.locale).includes(query)) continue
+    if (!selected && !matches(name ?? '', to)) continue
     const label = element('label', text + (blocked.has(to) ? tr('noPermissionSuffix') : ''))
     label.dataset.to = to
     const checkbox = document.createElement('input')
@@ -2604,6 +2653,8 @@ function resetHistory() {
 
 let scheduleVersion = 0
 let scheduleOffset = 0
+let scheduleCountdownTimer
+let scheduleRefreshTimer
 
 function initSchedules() {
   $('#schedule-refresh').onclick = () => loadSchedules(scheduleOffset)
@@ -2613,6 +2664,7 @@ function initSchedules() {
 
 function resetSchedules() {
   ++scheduleVersion
+  stopScheduleCountdown()
   scheduleOffset = 0
   $('#schedule-pages').hidden = true
   $('#schedule-count').textContent = ''
@@ -2621,7 +2673,41 @@ function resetSchedules() {
   $('#schedule-info').textContent = tr('linkWhatsappToSeeScheduledMessages')
 }
 
+function stopScheduleCountdown() {
+  clearInterval(scheduleCountdownTimer)
+  clearTimeout(scheduleRefreshTimer)
+  scheduleRefreshTimer = undefined
+}
+
+function startScheduleCountdown(list) {
+  const countdowns = [...list.querySelectorAll('[data-scheduled-at]')]
+  const relativeTime = new Intl.RelativeTimeFormat(i18n.locale)
+  const units = [['day', 86400], ['hour', 3600], ['minute', 60], ['second', 1]]
+  const update = () => {
+    const now = Date.now()
+    let hasUpcoming = false
+    for (const countdown of countdowns) {
+      const seconds = (Number(countdown.dataset.scheduledAt) - now) / 1000
+      let label = tr('pendingLabel')
+      if (seconds > 0) {
+        hasUpcoming = true
+        const [unit, size] = units.find(([, size]) => seconds >= size) ?? units.at(-1)
+        label = relativeTime.format(Math.ceil(seconds / size), unit)
+      }
+      if (seconds <= 0 && scheduleRefreshTimer === undefined) {
+        scheduleRefreshTimer = setTimeout(() => loadSchedules(scheduleOffset), 2000)
+      }
+      if (countdown.textContent !== label) countdown.textContent = label
+    }
+    return hasUpcoming
+  }
+  if (update()) scheduleCountdownTimer = setInterval(() => {
+    if (!update()) clearInterval(scheduleCountdownTimer)
+  }, 1000)
+}
+
 async function loadSchedules(offset = 0) {
+  stopScheduleCountdown()
   const version = ++scheduleVersion
   const info = $('#schedule-info')
   const list = $('#schedule-items')
@@ -2629,13 +2715,14 @@ async function loadSchedules(offset = 0) {
   try {
     const query = new URLSearchParams({ status: 'scheduled', offset })
     const { items, hasMore } = await (await request('/api/history?' + query)).json()
-    if (version !== scheduleVersion) return
+    if (version !== scheduleVersion || $('#schedules').hidden) return
     if (!items.length && offset) return loadSchedules(Math.max(0, offset - 30))
     scheduleOffset = offset
     $('#schedule-count').textContent = items.length ? '(' + i18n.number(items.length) + (hasMore ? '+' : '') + ')' : ''
     info.hidden = !!items.length
     info.textContent = tr('noScheduledMessagesUseScheduleForWhen')
     list.replaceChildren(...items.map(scheduleRow))
+    startScheduleCountdown(list)
     $('#schedule-pages').hidden = !offset && !hasMore
     $('#schedule-prev').disabled = !offset
     $('#schedule-next').disabled = !hasMore
@@ -2643,6 +2730,7 @@ async function loadSchedules(offset = 0) {
   } catch (error) {
     if (version !== scheduleVersion) return
     scheduleOffset = 0
+    $('#schedule-count').textContent = ''
     list.replaceChildren()
     $('#schedule-pages').hidden = true
     showError(info, error)
@@ -2659,6 +2747,12 @@ function scheduleRow(send) {
   if (send.name && !multiple) info.append(element('code', send.target))
   const total = multiple ? ' · ' + i18n.plural('recipient', send.total) : ''
   info.append(element('small', tr('scheduledPrefix') + new Date(send.scheduledAt).toLocaleString(i18n.locale) + total))
+  const scheduledAt = Date.parse(send.scheduledAt)
+  if (Number.isFinite(scheduledAt)) {
+    const countdown = element('small', '')
+    countdown.dataset.scheduledAt = scheduledAt
+    info.append(countdown)
+  }
   if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
     info.append(element('small', tr('originalText')))
   }
@@ -3061,7 +3155,11 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   }
   await refresh()
 }
-void render()
+document.addEventListener('DOMContentLoaded', () => {
+  $('#startup').hidden = true
+  $('#access').hidden = false
+  void render()
+})
 
 // Refresh visible data in place. Navigation would reset dialogs, filters and drafts.
 document.addEventListener('localechange', () => {

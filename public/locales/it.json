@@ -61,6 +61,16 @@
     "evening": "Buonasera"
   },
   "ui": {
+    "peopleDescription": "Cerca i tuoi contatti WhatsApp e scegli a chi scrivere.",
+    "groupsDescription": "Consulta i tuoi gruppi WhatsApp e scegli dove inviare messaggi.",
+    "channelsDescription": "Crea canali WhatsApp e pubblica aggiornamenti per chi ti segue.",
+    "schedulesDescription": "Consulta i messaggi programmati e i prossimi invii.",
+    "historyDescription": "Consulta gli esiti degli invii, compresi quelli non riusciti.",
+    "settingsDescription": "Gestisci l’account WhatsApp, la lingua e la cronologia degli invii.",
+    "templatesDescription": "Salva e riutilizza i messaggi che invii spesso.",
+    "placeholdersDescription": "Crea campi che verranno sostituiti con del testo nei messaggi.",
+    "composerDescription": "Scrivi e formatta il messaggio.",
+    "apiDescription": "Consulta gli endpoint e prova le richieste dell’API REST.",
     "examplePrefix": "Es.: ",
     "unsavedNumber": "Numero non salvato",
     "contact": "Contatto",

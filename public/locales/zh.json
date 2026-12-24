@@ -61,6 +61,16 @@
     "evening": "晚上好"
   },
   "ui": {
+    "peopleDescription": "搜索 WhatsApp 联系人并选择收件人。",
+    "groupsDescription": "查看 WhatsApp 群组并选择要发送消息的群组。",
+    "channelsDescription": "创建 WhatsApp 频道并向关注者发布动态。",
+    "schedulesDescription": "查看已安排的消息和即将进行的发送。",
+    "historyDescription": "查看消息发送结果，包括发送失败的记录。",
+    "settingsDescription": "管理 WhatsApp 账号、界面语言和发送历史。",
+    "templatesDescription": "保存并重复使用经常发送的消息。",
+    "placeholdersDescription": "创建可在消息中替换为文本的字段。",
+    "composerDescription": "编写消息并设置格式。",
+    "apiDescription": "查看端点并试用 REST API 请求。",
     "examplePrefix": "例如: ",
     "unsavedNumber": "未保存的号码",
     "contact": "联系人",
