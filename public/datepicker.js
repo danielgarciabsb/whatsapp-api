@@ -36,6 +36,14 @@
       this._open = false
     }
 
+    get open() { return this._open }
+    close() { this._close() }
+
+    set disabled(value) {
+      this._trigger.disabled = this._clear.disabled = value
+      if (value) this._close()
+    }
+
     get value() { return this._value }
     set value(v) {
       this._value = v ? String(v) : ''
@@ -182,7 +190,11 @@
       this.querySelector('.sp-clear-all').addEventListener('click', () => this._clearAll())
       this.querySelectorAll('.sp-preset').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
       this._confirm.addEventListener('click', () => { if (!this._commit()) return; this._close() })
-      this._onDocDown = e => { if (!this.contains(e.target)) this._close() }
+      this._onDocDown = e => {
+        // Não reativar o envio entre o pointerdown e o click sobre o botão desativado.
+        if (e.target.closest('button[type=submit]:disabled')) return
+        if (!this.contains(e.target)) this._close()
+      }
       this._onDocKey = e => {
         if (e.key !== 'Escape' || e.target instanceof HTMLOptionElement) return
         e.preventDefault()
@@ -197,15 +209,18 @@
       this._onResize = () => this._position()
     }
 
-    _invalidSelection() {
-      if (!this._sel) return false
-      const c = new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm)
+    _selectionError() {
+      if (!this._sel) return ''
+      const { y, m, d, hh, mm } = this._sel
+      const c = new Date(y, m, d, hh, mm)
+      // Date avança automaticamente uma hora local inexistente na mudança de fuso.
+      if (c.getDate() !== d || c.getHours() !== hh || c.getMinutes() !== mm) return tr('invalidScheduledDate')
       const min = this._min ? new Date(this._min) : null
-      return c.getTime() <= Date.now() || !!(min && c < min)
+      return c.getTime() <= Date.now() || (min && c < min) ? tr('chooseAFutureDateAndTime') : ''
     }
 
     _commit() {
-      if (!this._sel || this._invalidSelection()) { this._refresh(); return false }
+      if (!this._sel || this._selectionError()) { this._refresh(); return false }
       this._value = toLocal(new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
       this._refresh()
       this.dispatchEvent(new Event('input', { bubbles: true }))
@@ -241,9 +256,10 @@
         this._clear.hidden = true
       }
       if (!this._pop.hidden) {
-        const invalid = this._invalidSelection()
-        this._error.hidden = !invalid
-        this._confirm.disabled = !this._sel || invalid
+        const error = this._selectionError()
+        this._error.textContent = error
+        this._error.hidden = !error
+        this._confirm.disabled = !this._sel || !!error
         this._position()
       }
       this._trigger.setAttribute('aria-expanded', String(this._open))
@@ -267,6 +283,7 @@
       this._buildDays()
       this._open = true
       this._pop.hidden = false
+      this.dispatchEvent(new Event('schedule-toggle'))
       this._refresh()
       const target = this._focusable()
       if (target) target.focus()
@@ -289,6 +306,7 @@
       window.removeEventListener('resize', this._onResize)
       this._trigger.setAttribute('aria-expanded', 'false')
       this._trigger.focus()
+      this.dispatchEvent(new Event('schedule-toggle'))
     }
 
     _clearAll() {

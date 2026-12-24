@@ -603,7 +603,9 @@ function initPanel() {
     navigate('/compose')
   }
   $('#compose-back').onclick = () => { if (!sending) closeComposer({ preserveDraft: true }) }
+  $('#schedule').addEventListener('schedule-toggle', () => updateComposer(true))
   $('#composer').onclose = () => {
+    if (!$('#composer').open) $('#schedule').close()
     updateDraftRecovery()
     $('#composer .send-success')?.remove()
     if (online && !sending && !templateDraft && draftSession === sessionId) void recoverAttempt()
@@ -623,22 +625,48 @@ function initPanel() {
     void loadSchedules()
   }
   $('#composer').oncancel = event => {
+    if (!$('#emoji-panel').hidden) {
+      event.preventDefault()
+      closeEmojiPicker()
+      $('#message').focus()
+      return
+    }
     if (sending) return event.preventDefault()
     if (location.pathname === '/compose') {
       event.preventDefault()
-      closeComposer()
+      closeComposer({ preserveDraft: true })
     }
   }
+  let messageEdit
+  $('#message').onbeforeinput = ({ target }) => {
+    messageEdit = { text: target.value, start: target.selectionStart, end: target.selectionEnd }
+  }
   $('#message-form').oninput = event => {
-    if (event.target === $('#preview-to')) return
+    if (event.target === $('#preview-to') || event.target === $('#emoji-search')) return
     $('#send-error').hidden = true
     if (event.target === $('#target-search') && $('#recovery').hidden) $('#receipt').textContent = ''
     if (event.target === $('#message')) {
       // Tal como a API, contamos cada ponto de código Unicode uma vez.
-      const chars = Array.from(event.target.value)
-      if (chars.length > messageLimit && !hasPlaceholders(event.target.value)) {
-        event.target.value = chars.slice(0, messageLimit).join('')
-        showError($('#send-error'), new Error(tr('theTextWasLimitedTo4096Characters')))
+      const field = event.target
+      const edit = messageEdit
+      messageEdit = null
+      const chars = Array.from(field.value)
+      if (chars.length > messageLimit && !hasPlaceholders(field.value)) {
+        // Limitar apenas a inserção, mantendo o texto à direita do cursor.
+        const prefix = edit?.text.slice(0, edit.start) ?? ''
+        const suffix = edit?.text.slice(edit.end) ?? ''
+        const available = messageLimit - Array.from(prefix + suffix).length
+        if (available >= 0 && field.value.startsWith(prefix) && field.value.endsWith(suffix)) {
+          const insertion = field.value.slice(prefix.length, field.value.length - suffix.length)
+          const kept = Array.from(insertion).slice(0, available).join('')
+          field.value = prefix + kept + suffix
+          const cursor = prefix.length + kept.length
+          field.setSelectionRange(cursor, cursor)
+          showError($('#send-error'), new Error(tr('theTextWasLimitedTo4096Characters')))
+        } else {
+          // Um placeholder incompleto pode exceder temporariamente o limite.
+          showError($('#send-error'), new Error(tr('maximumOf4096Characters')))
+        }
       }
     }
     updateComposer()
@@ -1463,7 +1491,8 @@ function updateComposer(skipPreview = false) {
   $('#template-name').readOnly = sending
   $('#choose-template').disabled = $('#insert-placeholder').disabled = field.readOnly
   $('#save-template').disabled = field.readOnly || !field.value.trim()
-  $('#send').disabled = field.readOnly || (templateDraft ? !$('#template-name').value.trim() : !hasRecipient) || !!reason
+  $('#schedule').disabled = sending
+  $('#send').disabled = field.readOnly || $('#schedule').open || (templateDraft ? !$('#template-name').value.trim() : !hasRecipient) || !!reason
     || previewMissing
     || /[\u0000\p{Cs}]/u.test(field.value) || (length > messageLimit && !hasPlaceholders(field.value))
     || !/[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(field.value)
@@ -1486,6 +1515,17 @@ let emojiRecent = []
 try { emojiRecent = JSON.parse(localStorage.getItem('whatsapp.emojis.recent') ?? '[]') } catch { emojiRecent = [] }
 if (!Array.isArray(emojiRecent)) emojiRecent = []
 
+function replaceMessageRange(field, text, from, to) {
+  const next = field.value.slice(0, from) + text + field.value.slice(to)
+  if (!hasPlaceholders(next) && Array.from(next).length > messageLimit) {
+    showError($('#send-error'), new Error(tr('maximumOf4096Characters')))
+    field.focus()
+    return false
+  }
+  field.setRangeText(text, from, to, 'end')
+  return true
+}
+
 function applyFormat(kind) {
   const field = $('#message')
   if (field.readOnly) return
@@ -1500,7 +1540,7 @@ function applyFormat(kind) {
     field.setSelectionRange(from, from + selected.length)
   } else {
     const content = selected || tr('sampleText')
-    field.setRangeText(marker + content + marker, start, end, 'end')
+    if (!replaceMessageRange(field, marker + content + marker, start, end)) return
     field.setSelectionRange(start + marker.length, start + marker.length + content.length)
   }
   field.focus()
@@ -1512,9 +1552,10 @@ function insertMessageText(text) {
   if (field.readOnly) return
   const start = field.selectionStart ?? field.value.length
   const end = field.selectionEnd ?? start
-  field.setRangeText(text, start, end, 'end')
+  if (!replaceMessageRange(field, text, start, end)) return false
   field.focus()
   field.dispatchEvent(new Event('input', { bubbles: true }))
+  return true
 }
 
 function appendWhatsAppFormat(parent, text) {
@@ -1641,13 +1682,12 @@ function renderEmojiList(query = '') {
   const groups = getEmojiGroups()
   let matches
   if (term) {
-    const seen = new Set()
+    const terms = term.split(/\s+/u)
     matches = []
     for (const group of emojiCategories) {
       for (const [emoji, keywords] of group.emojis) {
-        if (seen.has(emoji) || !normalizeEmojiText(emoji + ' ' + keywords).includes(term)) continue
-        seen.add(emoji)
-        matches.push([emoji, keywords])
+        const text = normalizeEmojiText(emoji + ' ' + keywords)
+        if (terms.every(word => text.includes(word))) matches.push([emoji, keywords])
       }
     }
   } else {
@@ -1660,8 +1700,7 @@ function renderEmojiList(query = '') {
     button.title = keywords
     button.setAttribute('aria-label', tr('insert') + keywords.split(' ').slice(0, 8).join(' '))
     button.onclick = () => {
-      insertMessageText(emoji)
-      rememberEmoji(emoji)
+      if (insertMessageText(emoji)) rememberEmoji(emoji)
     }
     return button
   })
