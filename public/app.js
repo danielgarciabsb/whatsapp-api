@@ -1517,9 +1517,12 @@ const waFormats = [
 let emojiCategories = window.WHATSAPP_EMOJIS ?? []
 let emojiKeywords = new Map(emojiCategories.flatMap(category => category.emojis))
 let emojiCategory = emojiCategories[0]?.id ?? ''
+const recentEmojiLimit = 24
 let emojiRecent = []
 try { emojiRecent = JSON.parse(localStorage.getItem('whatsapp.emojis.recent') ?? '[]') } catch { emojiRecent = [] }
-if (!Array.isArray(emojiRecent)) emojiRecent = []
+emojiRecent = Array.isArray(emojiRecent)
+  ? [...new Set(emojiRecent.filter(emoji => emojiKeywords.has(emoji)))].slice(0, recentEmojiLimit)
+  : []
 
 function replaceMessageRange(field, text, from, to) {
   const next = field.value.slice(0, from) + text + field.value.slice(to)
@@ -1720,7 +1723,7 @@ function renderEmojiList(query = '') {
 }
 
 function rememberEmoji(emoji) {
-  emojiRecent = [emoji, ...emojiRecent.filter(item => item !== emoji)].slice(0, 24)
+  emojiRecent = [emoji, ...emojiRecent.filter(item => item !== emoji)].slice(0, recentEmojiLimit)
   try { localStorage.setItem('whatsapp.emojis.recent', JSON.stringify(emojiRecent)) } catch {}
   if ($('#emoji-panel').hidden) return
   renderEmojiTabs()
