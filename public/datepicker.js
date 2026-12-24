@@ -4,6 +4,7 @@
 //   min   — string no mesmo formato; os dias anteriores ficam desativados
 // Integra-se com o painel: `$('#schedule').value` e `$('#schedule').min` continuam a funcionar.
 ;(() => {
+  const yearsAhead = 10
   const pad = n => String(n).padStart(2, '0')
   const toLocal = d =>
     `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
@@ -15,14 +16,14 @@
     const now = new Date()
     if (!sameDay(d, now)) return { hh: 9, mm: 0 }
     const t = new Date(now.getTime() + 5 * 60000)
-    if (!sameDay(t, now)) return { hh: 23, mm: 55 }
+    if (!sameDay(t, now)) return { hh: 23, mm: 59 }
     const m = Math.ceil(t.getMinutes() / 5) * 5
     if (m === 60) { t.setHours(t.getHours() + 1); t.setMinutes(0) } else t.setMinutes(m)
-    return { hh: t.getHours(), mm: t.getMinutes() }
+    return sameDay(t, now) ? { hh: t.getHours(), mm: t.getMinutes() } : { hh: 23, mm: 59 }
   }
 
   const fmt = value => new Date(value).toLocaleString(i18n.locale,
-    { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    { dateStyle: 'full', timeStyle: 'short' })
 
   class SchedulePicker extends HTMLElement {
     constructor() {
@@ -64,7 +65,7 @@
       this._valueEl = this.querySelector('.sp-value')
       this._clear = this.querySelector('.sp-clear')
       this._pop = this.querySelector('.sp-popover')
-      this._monthName = this.querySelector('.sp-month-name')
+      this._month = this.querySelector('.sp-month')
       this._year = this.querySelector('.sp-year')
       this._days = this.querySelector('.sp-days')
       this._hour = this.querySelector('.sp-hour')
@@ -77,12 +78,31 @@
 
     localize() {
       const digits = new Intl.NumberFormat(i18n.locale, { minimumIntegerDigits: 2 })
-      for (const option of this.querySelectorAll('option')) option.textContent = digits.format(+option.value)
+      for (const option of this.querySelectorAll('.sp-hour option, .sp-minute option')) {
+        option.textContent = digits.format(+option.value)
+      }
+      const fields = new Intl.DisplayNames(i18n.locale, { type: 'dateTimeField' })
+      this._month.setAttribute('aria-label', fields.of('month'))
+      this._year.setAttribute('aria-label', fields.of('year'))
+      const months = new Intl.DateTimeFormat(i18n.locale, { month: 'long', calendar: 'gregory' })
+      this._month.replaceChildren(...Array.from({ length: 12 }, (_, month) => {
+        const name = months.format(new Date(2024, month, 1))
+        return new Option(name[0].toLocaleUpperCase(i18n.locale) + name.slice(1), month)
+      }))
+      const relative = new Intl.RelativeTimeFormat(i18n.locale, { numeric: 'auto' })
+      for (const button of this.querySelectorAll('.sp-nav')) {
+        const step = Number(button.dataset.step)
+        const unit = Math.abs(step) === 12 ? 'year' : 'month'
+        button.setAttribute('aria-label', relative.format(Math.sign(step), unit))
+      }
       const weekday = new Intl.DateTimeFormat(i18n.locale, { weekday: 'narrow' })
       this.querySelectorAll('.sp-weekdays span').forEach((el, index) => {
         el.textContent = weekday.format(new Date(2024, 0, index + 1))
       })
-      if (this._open) this._buildDays()
+      if (this._open) {
+        this._buildYears()
+        this._buildDays()
+      }
       this._refresh()
     }
 
@@ -105,10 +125,17 @@
           </button>
         </div>
         <div class="sp-popover" role="dialog" aria-label="Escolher data e hora" hidden>
-          <div class="sp-head">
-            <button type="button" class="sp-nav sp-prev" aria-label="Mês anterior"><svg aria-hidden="true"><use href="#chevron-left"/></svg></button>
-            <div class="sp-month" aria-live="polite"><span class="sp-month-name"></span><span class="sp-year"></span></div>
-            <button type="button" class="sp-nav sp-next" aria-label="Mês seguinte"><svg aria-hidden="true"><use href="#chevron-right"/></svg></button>
+          <div class="sp-period">
+            <select class="sp-month"></select>
+            <div class="sp-steps">
+              <button type="button" class="sp-nav sp-next" data-step="1"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+              <button type="button" class="sp-nav sp-prev" data-step="-1"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+            </div>
+            <select class="sp-year"></select>
+            <div class="sp-steps">
+              <button type="button" class="sp-nav" data-step="12"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+              <button type="button" class="sp-nav" data-step="-12"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+            </div>
           </div>
           <div class="sp-weekdays">${Array(7).fill('<span></span>').join('')}</div>
           <div class="sp-days" role="grid" aria-label="Calendário"></div>
@@ -133,8 +160,22 @@
     _wire() {
       this._trigger.addEventListener('click', () => this._toggle())
       this._clear.addEventListener('click', () => this._clearAll())
-      this.querySelector('.sp-prev').addEventListener('click', () => this._shift(-1))
-      this.querySelector('.sp-next').addEventListener('click', () => this._shift(1))
+      for (const button of this.querySelectorAll('.sp-nav')) {
+        button.addEventListener('click', () => this._shift(Number(button.dataset.step)))
+      }
+      for (const field of [this._month, this._year]) {
+        field.addEventListener('input', event => event.stopPropagation())
+        field.addEventListener('change', () => {
+          this._view = new Date(Number(this._year.value), Number(this._month.value), 1)
+          this._buildDays()
+        })
+        field.addEventListener('keydown', event => {
+          if (event.altKey || event.target !== field || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
+          event.preventDefault()
+          const step = field === this._year ? 12 : 1
+          this._shift(event.key === 'ArrowUp' ? step : -step)
+        })
+      }
       this._days.addEventListener('keydown', e => this._gridKey(e))
       this._hour.addEventListener('change', () => this._timeChanged())
       this._minute.addEventListener('change', () => this._timeChanged())
@@ -142,7 +183,11 @@
       this.querySelectorAll('.sp-preset').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
       this._confirm.addEventListener('click', () => { if (!this._commit()) return; this._close() })
       this._onDocDown = e => { if (!this.contains(e.target)) this._close() }
-      this._onDocKey = e => { if (e.key === 'Escape') { e.preventDefault(); this._close() } }
+      this._onDocKey = e => {
+        if (e.key !== 'Escape' || e.target instanceof HTMLOptionElement) return
+        e.preventDefault()
+        this._close()
+      }
       this._onScroll = event => {
         if (this._pop.contains(event.target)) return
         // O scroll que revelou o botão pode chegar depois da abertura.
@@ -156,11 +201,11 @@
       if (!this._sel) return false
       const c = new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm)
       const min = this._min ? new Date(this._min) : null
-      return !!(min && c <= min)
+      return c.getTime() <= Date.now() || !!(min && c < min)
     }
 
     _commit() {
-      if (!this._sel || this._invalidSelection()) return false
+      if (!this._sel || this._invalidSelection()) { this._refresh(); return false }
       this._value = toLocal(new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
       this._refresh()
       this.dispatchEvent(new Event('input', { bubbles: true }))
@@ -207,14 +252,15 @@
     _toggle() { this._open ? this._close() : this._openPick() }
 
     _openPick() {
-      if (this._value) {
-        const d = new Date(this._value)
-        this._view = new Date(d.getFullYear(), d.getMonth(), 1)
-        this._pendingTime = { hh: d.getHours(), mm: d.getMinutes() }
+      this._timeEdited = false
+      this._buildYears()
+      if (this._sel && this._inRange(this._sel.y)) {
+        this._view = new Date(this._sel.y, this._sel.m, 1)
       } else {
-        this._view = new Date(this._view.getFullYear(), this._view.getMonth(), 1)
+        const today = new Date()
+        this._view = new Date(today.getFullYear(), today.getMonth(), 1)
         this._sel = null
-        this._pendingTime = defaultTime(new Date())
+        this._pendingTime = defaultTime(today)
       }
       this._hour.value = String(this._pendingTime.hh)
       this._minute.value = String(this._pendingTime.mm)
@@ -257,7 +303,7 @@
     _preset(days) {
       const d = new Date()
       d.setDate(d.getDate() + days)
-      const t = days === 0 ? defaultTime(d) : { hh: 9, mm: 0 }
+      const t = this._timeEdited ? this._pendingTime : defaultTime(d)
       this._pendingTime = t
       this._hour.value = String(t.hh)
       this._minute.value = String(t.mm)
@@ -267,8 +313,23 @@
       this._refresh()
     }
 
+    _buildYears() {
+      this._firstYear = new Date().getFullYear()
+      const digits = new Intl.NumberFormat(i18n.locale, { useGrouping: false })
+      this._year.replaceChildren(...Array.from({ length: yearsAhead + 1 }, (_, index) => {
+        const year = this._firstYear + index
+        return new Option(digits.format(year), year)
+      }))
+    }
+
+    _inRange(year) {
+      return year >= this._firstYear && year <= this._firstYear + yearsAhead
+    }
+
     _shift(delta) {
-      this._view = new Date(this._view.getFullYear(), this._view.getMonth() + delta, 1)
+      const next = new Date(this._view.getFullYear(), this._view.getMonth() + delta, 1)
+      if (!this._inRange(next.getFullYear())) return
+      this._view = next
       this._buildDays()
     }
 
@@ -281,8 +342,12 @@
       const today = new Date()
       const min = this._min ? new Date(this._min) : null
       const minDay = min ? new Date(min.getFullYear(), min.getMonth(), min.getDate()) : null
-      this._monthName.textContent = first.toLocaleDateString(i18n.locale, { month: 'long' })
-      this._year.textContent = i18n.number(y)
+      this._month.value = String(m)
+      this._year.value = String(y)
+      for (const button of this.querySelectorAll('.sp-nav')) {
+        const next = new Date(y, m + Number(button.dataset.step), 1)
+        button.disabled = !this._inRange(next.getFullYear())
+      }
       const frag = document.createDocumentFragment()
       for (let i = 0; i < offset; i++) frag.appendChild(document.createElement('span'))
       for (let d = 1; d <= total; d++) frag.appendChild(this._day(y, m, d, today, minDay))
@@ -318,16 +383,18 @@
     }
 
     _pickDay(y, m, d) {
-      const t = this._sel ? this._pendingTime : defaultTime(new Date(y, m, d))
+      const t = this._sel || this._timeEdited ? this._pendingTime : defaultTime(new Date(y, m, d))
       this._pendingTime = t
       this._hour.value = String(t.hh)
       this._minute.value = String(t.mm)
       this._sel = { y, m, d, hh: t.hh, mm: t.mm }
       this._buildDays()
       this._refresh()
+      this._focusable()?.focus()
     }
 
     _timeChanged() {
+      this._timeEdited = true
       this._pendingTime = { hh: +this._hour.value, mm: +this._minute.value }
       if (this._sel) {
         this._sel.hh = this._pendingTime.hh
@@ -345,21 +412,32 @@
         case 'ArrowRight': days = document.documentElement.dir === 'rtl' ? -1 : 1; break
         case 'ArrowUp': days = -7; break
         case 'ArrowDown': days = 7; break
-        case 'PageUp': e.preventDefault(); this._shift(-1); return
-        case 'PageDown': e.preventDefault(); this._shift(1); return
+        case 'PageUp':
+        case 'PageDown': {
+          e.preventDefault()
+          const month = +btn.dataset.m + (e.key === 'PageUp' ? -1 : 1)
+          const last = new Date(+btn.dataset.y, month + 1, 0).getDate()
+          const date = new Date(+btn.dataset.y, month, Math.min(+btn.dataset.d, last))
+          this._focusDate(date)
+          return
+        }
         case 'Home': e.preventDefault(); this._jumpDay(true); return
         case 'End': e.preventDefault(); this._jumpDay(false); return
         default: return
       }
       e.preventDefault()
-      this._move(btn, days)
+      this._focusDate(new Date(+btn.dataset.y, +btn.dataset.m, +btn.dataset.d + days))
     }
 
-    _move(btn, days) {
-      const y = +btn.dataset.y, m = +btn.dataset.m, d = +btn.dataset.d
-      const t = new Date(y, m, d + days)
+    _focusDate(t) {
+      if (this._min) {
+        const min = new Date(this._min)
+        min.setHours(0, 0, 0, 0)
+        if (t < min) t = min
+      }
       const ty = t.getFullYear(), tm = t.getMonth(), td = t.getDate()
-      if (ty !== y || tm !== m) {
+      if (!this._inRange(ty)) return
+      if (ty !== this._view.getFullYear() || tm !== this._view.getMonth()) {
         this._view = new Date(ty, tm, 1)
         this._buildDays()
       }

@@ -61,6 +61,16 @@
     "evening": "शुभ संध्या"
   },
   "ui": {
+    "peopleDescription": "अपने WhatsApp संपर्क खोजें और चुनें कि किसे संदेश भेजना है।",
+    "groupsDescription": "अपने WhatsApp समूह देखें और चुनें कि किस समूह में संदेश भेजना है।",
+    "channelsDescription": "WhatsApp चैनल बनाएँ और अपने फ़ॉलोअर्स के लिए अपडेट प्रकाशित करें।",
+    "schedulesDescription": "शेड्यूल किए गए संदेश और आगामी भेजने का समय देखें।",
+    "historyDescription": "संदेश भेजने के नतीजे देखें, जिनमें विफल प्रयास भी शामिल हैं।",
+    "settingsDescription": "WhatsApp खाते, इंटरफ़ेस की भाषा और भेजे गए संदेशों के इतिहास का प्रबंधन करें।",
+    "templatesDescription": "अक्सर भेजे जाने वाले संदेश सहेजें और दोबारा इस्तेमाल करें।",
+    "placeholdersDescription": "ऐसे फ़ील्ड बनाएँ जिनकी जगह संदेशों में टेक्स्ट आएगा।",
+    "composerDescription": "अपना संदेश लिखें और फ़ॉर्मैट करें।",
+    "apiDescription": "एंडपॉइंट देखें और REST API अनुरोध आज़माएँ।",
     "examplePrefix": "उदाहरण के लिए ",
     "unsavedNumber": "सहेजी नहीं गई संख्या",
     "contact": "संपर्क",

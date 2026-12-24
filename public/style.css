@@ -91,7 +91,7 @@ nav a { color: inherit; text-decoration: none }
 .welcome { display: grid; width: min(800px,100%); grid-template-columns: 1.1fr 1fr }
 .art { display: grid; place-items: center; background: linear-gradient(135deg,#ebfbf2,#d6f7e9) }
 .art img { width: 100%; max-height: 340px }
-#access { padding: var(--inset); min-width: 0; align-self: center }
+#startup, #access { padding: var(--inset); min-width: 0; align-self: center }
 .badge {
   width: fit-content; color: var(--accent); font-size: 13px; font-weight: 600; padding: 6px var(--space-3);
   background: var(--tint); border-radius: 24px; gap: 6px;
@@ -165,6 +165,7 @@ ol li::marker { font-weight: 700; color: var(--green) }
 .controls .field { flex: 1 }
 #count, #contact-count, #schedule-count { color: var(--muted); font-size: 16px; font-weight: 500 }
 .directory p { text-align: center; padding: var(--space-3) 0 var(--space-1); font-size: 15px; overflow-wrap: anywhere }
+.screen-description, .directory > .screen-description { text-align: start; padding: 0; margin: var(--space-1) 0; font-size: 15px }
 .directory ul { padding: 0; margin-top: var(--space-2) }
 .directory ul:empty, .directory:has(.select-all) > ul { margin-top: 0 }
 .directory li { border-top: 1px solid var(--line); padding: var(--space-2) 0; gap: var(--space-1) var(--space-3); flex-wrap: wrap }
@@ -577,9 +578,8 @@ html { scroll-padding-top: var(--sticky-offset, 0px) }
 
 #docs .tabs { margin: var(--space-1) 0 var(--section-gap) }
 #docs .tabs button { font-size: 15px }
-.guide-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-3) }
+.guide-heading { display: grid; gap: var(--space-2); margin-bottom: var(--space-3) }
 .guide-heading p { margin-top: var(--space-1) }
-.guide-heading .field { flex: 1 1 230px }
 #guide-status { margin-bottom: var(--space-2) }
 .guide-topics { border-radius: 16px; overflow-wrap: anywhere }
 .guide-topics details { padding: 0 var(--inset) }
@@ -625,14 +625,15 @@ schedule-picker .sp-field:hover { border-color: var(--action); }
 schedule-picker .sp-field:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px #0084571a; }
 schedule-picker .sp-trigger {
   display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3);
-  flex: 1; min-width: 0; text-align: start; padding: 0 var(--space-1); height: var(--control); color: inherit;
+  flex: 1; min-width: 0; text-align: start; padding: var(--space-1); min-height: var(--control); color: inherit;
 }
 schedule-picker .sp-icon {
   width: 22px; height: 22px; stroke: currentColor; fill: none;
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; flex: none; color: var(--muted);
 }
 schedule-picker .sp-caret { flex: none; margin-inline-start: auto; color: var(--muted); }
-schedule-picker .sp-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+schedule-picker .sp-value { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; font-size: 15px; }
+schedule-picker .sp-value::first-letter { text-transform: uppercase; }
 schedule-picker .sp-value[data-empty] { color: var(--muted); }
 schedule-picker .sp-clear {
   display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%;
@@ -646,11 +647,56 @@ schedule-picker .sp-popover {
   background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
   box-shadow: 0 20px 56px #083a2430, 0 6px 16px #083a2418; padding: var(--space-3);
 }
-schedule-picker .sp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-1); }
-schedule-picker .sp-month { font-weight: 700; font-size: 17px; color: var(--text); }
-schedule-picker .sp-year { color: var(--muted); font-weight: 500; margin-inline-start: 6px; }
-schedule-picker .sp-nav { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--action); }
-schedule-picker .sp-nav:hover { background: var(--subtle); }
+schedule-picker .sp-period {
+  display: flex; align-items: center; justify-content: center; margin-bottom: var(--space-2);
+}
+schedule-picker .sp-period select {
+  appearance: none; cursor: pointer; min-width: 0;
+  font: inherit; font-size: 17px; font-weight: 600; color: var(--text);
+  background: transparent; border: 0; border-radius: 8px; min-height: var(--control);
+  text-align: center; padding: 0 var(--space-1); font-variant-numeric: tabular-nums;
+}
+schedule-picker .sp-year { width: 6ch; }
+schedule-picker .sp-period option { background: white; color: black; }
+@supports (appearance: base-select) {
+  schedule-picker .sp-period select, schedule-picker .sp-period select::picker(select) { appearance: base-select; }
+  schedule-picker .sp-period select { align-items: center; justify-content: center; }
+  schedule-picker .sp-period select::picker-icon { display: none; }
+  schedule-picker .sp-period select::picker(select) {
+    color-scheme: light; color: black; background: white;
+    min-width: 124px; max-height: min(450px, 70dvh); padding: 6px; margin-block: 4px;
+    border: 1px solid #e1ebe6; border-radius: 14px; box-shadow: 0 8px 26px #102f2424;
+    scrollbar-width: thin; overscroll-behavior: contain;
+  }
+  schedule-picker .sp-period .sp-month::picker(select) { min-width: 168px; }
+  schedule-picker .sp-period option {
+    display: flex; flex-direction: row-reverse; justify-content: space-between;
+    padding: 0 14px; min-height: 36px; border-radius: 9px;
+    font-size: 15px; font-weight: 450; cursor: pointer;
+  }
+  schedule-picker .sp-period option:hover { background: #f2f6f4; }
+  schedule-picker .sp-period option:checked { background: #e4f8ee; font-weight: 650; }
+  schedule-picker .sp-period option::checkmark { color: #006d48; }
+  schedule-picker .sp-period option:focus-visible { outline: 2px solid #008457; outline-offset: -2px; }
+}
+schedule-picker .sp-steps { display: grid; flex: none; }
+schedule-picker .sp-month + .sp-steps {
+  margin-inline-end: var(--space-3); padding-inline-end: var(--space-3);
+  background: linear-gradient(var(--line), var(--line)) right center / 1px 24px no-repeat;
+}
+[dir=rtl] schedule-picker .sp-month + .sp-steps { background-position: left center; }
+schedule-picker .sp-nav {
+  width: 34px; height: 24px; padding: 0; border-radius: 8px; color: var(--muted);
+}
+schedule-picker .sp-steps .sp-nav svg { width: 16px; height: 16px; }
+schedule-picker .sp-nav:first-child svg { transform: rotate(180deg); }
+schedule-picker .sp-period :is(select, button):enabled:hover { background-color: var(--page); color: var(--accent); }
+schedule-picker .sp-period :is(select, button):focus-visible {
+  outline: 2px solid var(--green); outline-offset: -2px;
+}
+@media (any-pointer: coarse) {
+  schedule-picker .sp-nav { width: 38px; height: 30px; }
+}
 schedule-picker .sp-weekdays, schedule-picker .sp-days { display: grid; grid-template-columns: repeat(7, 1fr); }
 schedule-picker .sp-weekdays { color: var(--muted); font-size: 13px; font-weight: 650; margin-bottom: var(--space-1); }
 schedule-picker .sp-weekdays span { text-align: center; padding: 2px 0; }

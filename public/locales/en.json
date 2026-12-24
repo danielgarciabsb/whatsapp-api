@@ -61,6 +61,16 @@
     "evening": "Good evening"
   },
   "ui": {
+    "peopleDescription": "Search your WhatsApp contacts and choose who to message.",
+    "groupsDescription": "Browse your WhatsApp groups and choose where to send messages.",
+    "channelsDescription": "Create WhatsApp channels and publish updates for your followers.",
+    "schedulesDescription": "View scheduled messages and see what will be sent next.",
+    "historyDescription": "Review message send results, including failures.",
+    "settingsDescription": "Manage your WhatsApp account, interface language and send history.",
+    "templatesDescription": "Save and reuse messages you send frequently.",
+    "placeholdersDescription": "Create fields that are replaced with text in messages.",
+    "composerDescription": "Write and format your message.",
+    "apiDescription": "Browse endpoints and try REST API requests.",
     "examplePrefix": "E.g. ",
     "unsavedNumber": "Unsaved number",
     "contact": "Contact",

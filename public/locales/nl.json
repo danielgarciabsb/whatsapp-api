@@ -61,6 +61,16 @@
     "evening": "Goedenavond"
   },
   "ui": {
+    "peopleDescription": "Doorzoek je WhatsApp-contacten en kies wie je een bericht wilt sturen.",
+    "groupsDescription": "Bekijk je WhatsApp-groepen en kies waar je berichten wilt sturen.",
+    "channelsDescription": "Maak WhatsApp-kanalen en publiceer updates voor je volgers.",
+    "schedulesDescription": "Bekijk geplande berichten en aankomende verzendingen.",
+    "historyDescription": "Bekijk de verzendresultaten, inclusief mislukte pogingen.",
+    "settingsDescription": "Beheer je WhatsApp-account, taal en verzendgeschiedenis.",
+    "templatesDescription": "Bewaar berichten die je vaak verstuurt en gebruik ze opnieuw.",
+    "placeholdersDescription": "Maak velden die in berichten worden vervangen door tekst.",
+    "composerDescription": "Schrijf je bericht en maak het op.",
+    "apiDescription": "Bekijk de eindpunten en probeer REST API-verzoeken uit.",
     "examplePrefix": "Bijv. ",
     "unsavedNumber": "Niet-opgeslagen nummer",
     "contact": "Contact",

@@ -73,7 +73,8 @@
   <main>
     <section id="login">
       <div class="card welcome">
-        <form id="access" novalidate>
+        <p id="startup" role="status">A carregar o painel… <a href="">Atualizar</a></p>
+        <form id="access" novalidate hidden>
           <div class="badge"><svg><use href="#lock"/></svg>Acesso protegido</div>
           <h1>Aceder ao painel</h1>
           <p id="intro">Introduza o token da API para gerir a ligação ao WhatsApp e enviar mensagens.</p>
@@ -97,7 +98,7 @@
         <button role="tab" id="api-tab" aria-controls="api-docs" aria-selected="false" tabindex="-1">API REST (Swagger)</button>
       </div>
       <div id="system-docs" role="tabpanel" aria-labelledby="system-tab"></div>
-      <div id="api-docs" role="tabpanel" aria-labelledby="api-tab" hidden><p id="swagger-warning" class="swagger-warning" role="note"></p><div id="swagger"></div></div>
+      <div id="api-docs" role="tabpanel" aria-labelledby="api-tab" hidden><p class="screen-description">Consulte os endpoints e experimente os pedidos da API REST.</p><p id="swagger-warning" class="swagger-warning" role="note"></p><div id="swagger"></div></div>
     </section>
   </main>
   <dialog id="notice" aria-labelledby="notice-title" aria-describedby="error">

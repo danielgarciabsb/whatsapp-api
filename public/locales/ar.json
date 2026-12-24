@@ -61,6 +61,16 @@
     "evening": "مساء الخير"
   },
   "ui": {
+    "peopleDescription": "ابحث عن جهات اتصالك في واتساب واختر من تريد مراسلته.",
+    "groupsDescription": "تصفح مجموعات واتساب واختر المجموعة التي تريد إرسال الرسائل إليها.",
+    "channelsDescription": "أنشئ قنوات واتساب وانشر التحديثات لمتابعيك.",
+    "schedulesDescription": "اطّلع على الرسائل المجدولة ومواعيد إرسالها القادمة.",
+    "historyDescription": "راجع نتائج إرسال الرسائل، بما فيها المحاولات الفاشلة.",
+    "settingsDescription": "أدر حساب واتساب ولغة الواجهة وسجل الإرسال.",
+    "templatesDescription": "احفظ الرسائل التي ترسلها كثيرًا وأعد استخدامها.",
+    "placeholdersDescription": "أنشئ حقولًا تُستبدل بنص في الرسائل.",
+    "composerDescription": "اكتب رسالتك ونسّقها.",
+    "apiDescription": "تصفح نقاط النهاية وجرّب طلبات واجهة REST API.",
     "examplePrefix": "مثلاً ",
     "unsavedNumber": "رقم غير مدفوع",
     "contact": "الاتصال",

@@ -21,6 +21,7 @@
     <button type="button" class="primary" id="draft-resume">Retomar</button>
   </div>
 </section>
+<p class="screen-description" id="settings-description" hidden>Gira a conta WhatsApp, o idioma da interface e o histórico de envios.</p>
 <section class="card row" id="account" aria-labelledby="account-title" hidden>
   <div>
     <h2 id="account-title">Conta WhatsApp</h2>
@@ -68,10 +69,11 @@
     <div class="row">
       <h2 id="library-title"></h2>
       <button class="primary" id="library-create" disabled></button>
-      <div class="controls">
-        <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input id="library-search" type="search" aria-label="Pesquisar por nome ou conteúdo" placeholder="Nome ou conteúdo"></div>
-        <button class="plain" id="library-refresh" aria-label="Atualizar lista"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
-      </div>
+    </div>
+    <p class="screen-description" id="library-description"></p>
+    <div class="controls">
+      <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input id="library-search" type="search" aria-label="Pesquisar por nome ou conteúdo" placeholder="Nome ou conteúdo"></div>
+      <button class="plain" id="library-refresh" aria-label="Atualizar lista"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
     </div>
     <p id="library-info" role="status"></p>
     <ul id="library-list"></ul>
@@ -116,6 +118,7 @@
   </div>
   <h2 id="message-title">Nova mensagem</h2>
   <form id="message-form" novalidate>
+    <p class="screen-description">Escreva e formate o conteúdo da mensagem.</p>
     <label id="template-field" hidden>Nome da mensagem
       <span class="field"><input id="template-name" autocomplete="off"></span>
     </label>
@@ -232,10 +235,11 @@
 <section class="card directory" id="people" role="tabpanel" aria-labelledby="people-tab">
   <div class="row">
     <h2>Contactos <span id="contact-count"></span></h2>
-    <div class="controls">
-      <div class="field"><svg><use href="#search"/></svg><input type="search" id="contact-filter" aria-label="Pesquisar contactos" placeholder="Nome ou número" disabled></div>
-      <button class="plain" id="contact-reload" aria-label="Atualizar contactos" title="Atualizar contactos" disabled><svg><use href="#refresh"/></svg></button>
-    </div>
+  </div>
+  <p class="screen-description">Envie mensagens aos seus contactos.</p>
+  <div class="controls">
+    <div class="field"><svg><use href="#search"/></svg><input type="search" id="contact-filter" aria-label="Pesquisar contactos" placeholder="Nome ou número" disabled></div>
+    <button class="plain" id="contact-reload" aria-label="Atualizar contactos" title="Atualizar contactos" disabled><svg><use href="#refresh"/></svg></button>
   </div>
   <label class="select-all"><input type="checkbox" id="contacts-select-all" aria-label="Selecionar todos os contactos" disabled>Selecionar todos</label>
   <p id="contact-empty" role="status">Associe o WhatsApp para consultar os contactos.</p>
@@ -250,10 +254,11 @@
 <section class="card directory" id="group-list" role="tabpanel" aria-labelledby="groups-tab" hidden>
   <div class="row">
     <h2>Grupos <span id="count"></span></h2>
-    <div class="controls">
-      <div class="field"><svg><use href="#search"/></svg><input type="search" id="filter" aria-label="Pesquisar grupos" placeholder="Pesquisar por nome" disabled></div>
-      <button class="plain" id="reload" aria-label="Atualizar grupos" title="Atualizar grupos" disabled><svg><use href="#refresh"/></svg></button>
-    </div>
+  </div>
+  <p class="screen-description">Consulte os seus grupos do WhatsApp e escolha onde enviar mensagens.</p>
+  <div class="controls">
+    <div class="field"><svg><use href="#search"/></svg><input type="search" id="filter" aria-label="Pesquisar grupos" placeholder="Pesquisar por nome" disabled></div>
+    <button class="plain" id="reload" aria-label="Atualizar grupos" title="Atualizar grupos" disabled><svg><use href="#refresh"/></svg></button>
   </div>
   <label class="select-all"><input type="checkbox" id="groups-select-all" aria-label="Selecionar todos os grupos" disabled>Selecionar todos</label>
   <p id="empty" role="status">Associe o WhatsApp para consultar os grupos.</p>
@@ -272,9 +277,10 @@
   <div class="row">
     <h2>Canais</h2>
     <button class="primary" id="new-channel" disabled>Criar canal</button>
-    <div class="controls">
-      <div class="field"><svg><use href="#search"/></svg><input type="search" id="channel-filter" placeholder="Pesquisar canais" aria-label="Pesquisar canais"></div>
-    </div>
+  </div>
+  <p class="screen-description">Crie canais do WhatsApp e publique novidades para os seus seguidores.</p>
+  <div class="controls">
+    <div class="field"><svg><use href="#search"/></svg><input type="search" id="channel-filter" placeholder="Pesquisar canais" aria-label="Pesquisar canais"></div>
   </div>
   <label class="select-all"><input type="checkbox" id="channels-select-all" aria-label="Selecionar todos os canais" disabled>Selecionar todos</label>
   <p id="channel-info" role="status">Associe o WhatsApp para consultar os canais.</p>
@@ -285,6 +291,7 @@
     <h2>Agendamentos <span id="schedule-count"></span></h2>
     <button class="plain" id="schedule-refresh"><svg><use href="#refresh"/></svg>Atualizar</button>
   </div>
+  <p class="screen-description">Consulte as mensagens agendadas e acompanhe os próximos envios.</p>
   <p id="schedule-info" role="status">Associe o WhatsApp para consultar os agendamentos.</p>
   <ul id="schedule-items"></ul>
   <div class="row" id="schedule-pages" hidden>
@@ -298,6 +305,7 @@
     <h2>Histórico de envios</h2>
     <button class="plain" id="history-refresh"><svg><use href="#refresh"/></svg>Atualizar</button>
   </div>
+  <p class="screen-description">Consulte os resultados dos envios, incluindo as falhas.</p>
   <div class="history-filters">
     <div class="field"><svg><use href="#search"/></svg>
       <input type="search" id="history-search" maxlength="256" placeholder="Mensagem, nome, número ou ID" aria-label="Pesquisar histórico">

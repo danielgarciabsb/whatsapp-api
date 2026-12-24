@@ -61,6 +61,16 @@
     "evening": "শুভ সন্ধ্যা"
   },
   "ui": {
+    "peopleDescription": "WhatsApp পরিচিতি খুঁজুন এবং কাকে বার্তা পাঠাবেন তা বেছে নিন।",
+    "groupsDescription": "WhatsApp গ্রুপগুলো দেখুন এবং কোন গ্রুপে বার্তা পাঠাবেন তা বেছে নিন।",
+    "channelsDescription": "WhatsApp চ্যানেল তৈরি করুন এবং অনুসরণকারীদের জন্য আপডেট প্রকাশ করুন।",
+    "schedulesDescription": "নির্ধারিত বার্তা ও আসন্ন প্রেরণের সময় দেখুন।",
+    "historyDescription": "ব্যর্থ প্রচেষ্টাসহ বার্তা পাঠানোর ফলাফল দেখুন।",
+    "settingsDescription": "WhatsApp অ্যাকাউন্ট, ইন্টারফেসের ভাষা ও পাঠানোর ইতিহাস পরিচালনা করুন।",
+    "templatesDescription": "প্রায়ই পাঠান এমন বার্তা সংরক্ষণ করে আবার ব্যবহার করুন।",
+    "placeholdersDescription": "বার্তায় লেখায় প্রতিস্থাপিত হবে এমন ক্ষেত্র তৈরি করুন।",
+    "composerDescription": "আপনার বার্তা লিখুন এবং ফরম্যাট করুন।",
+    "apiDescription": "এন্ডপয়েন্ট দেখুন এবং REST API অনুরোধ পরীক্ষা করুন।",
     "examplePrefix": "উদাহরণস্বরূপ ",
     "unsavedNumber": "সংরক্ষিত নম্বর",
     "contact": "যোগাযোগ",

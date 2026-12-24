@@ -73,6 +73,7 @@ function showLibraryPage(keepSearch = false) {
   $('#panel h1').textContent = title
   document.title = title + ' • WhatsApp API'
   $('#library-title').textContent = templates ? tr('savedMessages') : tr('customPlaceholders')
+  $('#library-description').textContent = tr(templates ? 'templatesDescription' : 'placeholdersDescription')
   $('#library-create').textContent = templates ? tr('createMessage') : tr('createPlaceholder')
   $('#automatic').hidden = templates
   if (!keepSearch) $('#library-search').value = ''

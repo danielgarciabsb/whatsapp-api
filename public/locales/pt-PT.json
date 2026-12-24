@@ -61,6 +61,16 @@
     "evening": "Boa noite"
   },
   "ui": {
+    "peopleDescription": "Envie mensagens aos seus contactos.",
+    "groupsDescription": "Consulte os seus grupos do WhatsApp e escolha onde enviar mensagens.",
+    "channelsDescription": "Crie canais do WhatsApp e publique novidades para os seus seguidores.",
+    "schedulesDescription": "Consulte as mensagens agendadas e acompanhe os próximos envios.",
+    "historyDescription": "Consulte os resultados dos envios, incluindo as falhas.",
+    "settingsDescription": "Gira a conta WhatsApp, o idioma da interface e o histórico de envios.",
+    "templatesDescription": "Guarde e reutilize mensagens que envia com frequência.",
+    "placeholdersDescription": "Crie campos que são substituídos por texto nas mensagens.",
+    "composerDescription": "Escreva e formate o conteúdo da mensagem.",
+    "apiDescription": "Consulte os endpoints e experimente os pedidos da API REST.",
     "examplePrefix": "Ex.: ",
     "unsavedNumber": "Número não guardado",
     "contact": "Contacto",
