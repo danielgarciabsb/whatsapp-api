@@ -2080,7 +2080,8 @@ function renderQueue(queue) {
   const state = document.createElement('span')
   state.className = 'badge'
   state.textContent = states[queue.state]
-  const counts = tr('queueCounts', queue)
+  const counts = tr('queueCounts', queue) +
+    (queue.scheduled ? ' · ' + tr('scheduledMessages') + ' ' + i18n.number(queue.scheduled) : '')
   const content = document.createDocumentFragment()
   content.append(title, ' ', state, ' ', counts)
   if (queue.blocked || queue.circuit === 'open') {

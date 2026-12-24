@@ -3348,3 +3348,17 @@ test('canal • uma versão antiga pede nova escolha e recarrega a lista para a 
   assert.ok(await page.isEnabled('#send'))
   assert.deepEqual(sent, [])
 })
+
+test('fila • distingue os agendamentos futuros no telemóvel', async t => {
+  const { page, sent, token } = await setup(t, true)
+  const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token },
+    data: { to: phone, message: 'Agendada', scheduledAt: new Date(Date.now() + 60000).toISOString() }
+  })
+  assert.equal(response.status(), 202)
+  await page.waitForSelector('#queue:has-text("Agendamentos 1")')
+  assert.equal(await page.textContent('#queue .badge'), 'Disponível')
+  assert.match(await page.textContent('#queue'), /1 \/ 500/)
+  await checkWidth(page)
+  assert.deepEqual(sent, [])
+})

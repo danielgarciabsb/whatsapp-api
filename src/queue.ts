@@ -178,9 +178,11 @@ export class SendQueue {
   }
 
   status() {
+    const now = Date.now()
     const row = this.db.prepare(`SELECT count(*) AS pending,
       count(*) FILTER (WHERE scheduled IS NOT NULL AND scheduled>?) AS scheduled,
-      min(created) AS oldest FROM tasks`).get(Date.now())!
+      min(coalesce(scheduled, created)) FILTER (WHERE scheduled IS NULL OR scheduled<=?) AS oldest
+      FROM tasks`).get(now, now)!
     const active = this.occupied
     const pendingReads = this.gateway.pendingReads
     const blocked = this.gateway.blocked.read + this.gateway.blocked.send
@@ -189,8 +191,8 @@ export class SendQueue {
       (active > this.active.size && active >= this.config.concurrency)
     return {
       pending: Number(row.pending), scheduled: Number(row.scheduled), capacity: this.config.capacity, active, pendingReads, blocked,
-      oldestSeconds: row.oldest ? Math.max(0, (Date.now() - Number(row.oldest)) / 1000) : 0,
-      state: paused ? 'paused' : row.pending || active || pendingReads ? 'processing' : 'idle', circuit: this.gateway.state
+      oldestSeconds: row.oldest !== null ? Math.max(0, (now - Number(row.oldest)) / 1000) : 0,
+      state: paused ? 'paused' : row.oldest !== null || active || pendingReads ? 'processing' : 'idle', circuit: this.gateway.state
     }
   }
 
