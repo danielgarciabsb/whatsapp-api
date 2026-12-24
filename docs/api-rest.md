@@ -403,10 +403,11 @@ Os filtros de atividade devolvem o registo completo de cada envio que tenha pelo
 | Parâmetro opcional | Valores |
 | --- | --- |
 | `mode` | `person`, `group`, `channel` ou `batch` |
-| `status` | `pending`, `running`, `sent`, `failed`, `completed`, `completed_with_errors`, `interrupted` ou `scheduled` (apenas agendamentos pendentes) |
+| `status` | Aceita os estados individuais `pending`, `running`, `sent`, `failed`, `completed`, `completed_with_errors` e `interrupted`. Os filtros agrupados são `scheduled` (agendamentos pendentes), `success` (`sent` e `completed`) e `errors` (`failed` e `completed_with_errors`). |
 | `activity` | `sent` ou `failed` para filtrar por resultado no período. Use `processing` sem período para os envios em curso. |
 | `from`, `until` | Obrigatórios apenas para `activity=sent` e `activity=failed`, com os mesmos limites do resumo. |
 | `q` | Até 256 caracteres para pesquisar texto, nome ou destino. Também aceita o ID do envio, o ID da mensagem no WhatsApp ou o ID de um canal incluído na seleção. |
+| `order` | Use `scheduled` com `status=scheduled` para ordenar pela hora agendada mais próxima, antes da paginação. Sem este parâmetro mantém-se a ordem de criação decrescente. |
 | `offset` | Número de registos a saltar. Comece em 0 e avance 30 enquanto `hasMore` for verdadeiro. |
 
 ```bash

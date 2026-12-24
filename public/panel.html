@@ -198,7 +198,7 @@
 <template id="send-success-template">
   <div class="send-success" aria-hidden="true">
     <svg viewBox="0 0 24 24"><path pathLength="1" d="m5 12 4.5 4.5L19 7"/></svg>
-    Envio realizado
+    Mensagem enviada
   </div>
 </template>
 <div id="dashboard">
@@ -207,7 +207,7 @@
 <section id="activity" aria-label="Resumo de mensagens" hidden>
   <div id="activity-summary" hidden>
     <button type="button" id="activity-sent" data-activity="sentToday" aria-controls="history">
-      <svg class="activity-icon" aria-hidden="true"><use href="#sent-checks"/></svg>
+      <svg class="activity-icon" aria-hidden="true"><use href="#sent-check"/></svg>
       <strong>–</strong><span>Enviadas hoje</span>
     </button>
     <button type="button" id="activity-scheduled" data-activity="scheduled" aria-controls="history">
@@ -298,7 +298,7 @@
     <li class="row">
       <div><strong></strong><code></code></div>
       <div class="group-actions">
-        <button class="plain"><svg><use href="#copy"/></svg><span>Copiar ID</span></button>
+        <button class="plain"><svg><use href="#copy"/></svg></button>
         <button class="primary">Enviar mensagem</button>
       </div>
     </li>
@@ -317,12 +317,11 @@
   <p id="channel-info" role="status">Associe o WhatsApp para consultar os canais.</p>
   <ul id="channels"></ul>
 </section>
-<section id="schedules" class="card directory" role="tabpanel" aria-labelledby="schedules-tab" hidden>
-  <div class="row">
+<section id="schedules" class="card directory send-list" role="tabpanel" aria-labelledby="schedules-tab" hidden>
+  <div class="row send-list-heading">
     <h2>Agendamentos <span id="schedule-count"></span></h2>
-    <button class="plain" id="schedule-refresh"><svg><use href="#refresh"/></svg>Atualizar</button>
+    <button class="plain" id="schedule-refresh"><svg aria-hidden="true"><use href="#refresh"/></svg><span>Atualizar</span></button>
   </div>
-  <p class="screen-description">Consulte as mensagens agendadas e acompanhe os próximos envios.</p>
   <p id="schedule-info" role="status">Associe o WhatsApp para consultar os agendamentos.</p>
   <ul id="schedule-items"></ul>
   <div class="row" id="schedule-pages" hidden>
@@ -331,28 +330,36 @@
     <button class="plain" id="schedule-next">Seguinte →</button>
   </div>
 </section>
-<section id="history" class="card directory" role="tabpanel" aria-labelledby="history-tab" hidden>
-  <div class="row">
+<section id="history" class="card directory send-list" role="tabpanel" aria-labelledby="history-tab" hidden>
+  <div class="row send-list-heading">
     <h2>Histórico de envios</h2>
-    <button class="plain" id="history-refresh"><svg><use href="#refresh"/></svg>Atualizar</button>
-  </div>
-  <p class="screen-description">Consulte os resultados dos envios, incluindo as falhas.</p>
-  <div class="history-filters">
-    <div class="field"><svg><use href="#search"/></svg>
-      <input type="search" id="history-search" maxlength="256" placeholder="Mensagem, nome, número ou ID" aria-label="Pesquisar histórico">
+    <div class="history-filters">
+      <label for="history-search"><span class="filter-label">Pesquisar histórico</span>
+        <span class="field"><svg aria-hidden="true"><use href="#search"/></svg>
+          <input type="search" id="history-search" maxlength="256" placeholder="Texto, nome, número ou ID">
+        </span>
+      </label>
+      <label for="history-mode"><span class="filter-label">Tipo de envio</span>
+        <select id="history-mode">
+          <option value="">Todos os tipos</option>
+          <option value="person">Pessoa</option>
+          <option value="group">Grupo</option>
+          <option value="channel">Canal</option>
+          <option value="batch">Seleção múltipla</option>
+        </select>
+      </label>
+      <label for="history-status"><span class="filter-label">Estado do envio</span>
+        <select id="history-status">
+          <option value="">Todos os estados</option>
+        </select>
+      </label>
     </div>
-    <select id="history-mode" aria-label="Tipo de envio">
-      <option value="">Todos os tipos</option>
-      <option value="person">Pessoa</option>
-      <option value="group">Grupo</option>
-      <option value="channel">Canal</option>
-      <option value="batch">Seleção múltipla</option>
-    </select>
-    <select id="history-status" aria-label="Estado do envio">
-      <option value="">Todos os estados</option>
-    </select>
+    <button class="plain" id="history-refresh"><svg aria-hidden="true"><use href="#refresh"/></svg><span>Atualizar</span></button>
   </div>
   <p id="history-info" role="status">Associe o WhatsApp para consultar o histórico.</p>
+  <div class="history-columns" aria-hidden="true">
+    <span>Destinatários</span><span>mensagem</span><span>Estado do envio</span><span>Data e hora</span>
+  </div>
   <ul id="history-items"></ul>
   <div class="row" id="history-pages" hidden>
     <button class="plain" id="history-prev">← Anterior</button>
@@ -393,6 +400,10 @@
   <button class="plain" id="all-sends">← Histórico</button>
   <p role="status" id="progress"></p>
   <div id="results"></div>
+  <div id="report-reference" hidden>
+    <small class="send-id"><span></span> <code dir="ltr"></code></small>
+    <button class="plain" id="copy-reference" title="Copiar ID"><span aria-live="polite">Copiar ID</span><svg aria-hidden="true"><use href="#copy"/></svg></button>
+  </div>
   <button id="delete-report" class="outline" hidden>Excluir histórico de envio</button>
 </dialog>
 </div>

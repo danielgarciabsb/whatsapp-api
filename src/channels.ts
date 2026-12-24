@@ -13,7 +13,7 @@ export type Selection = { recipients: string[], channelIds: string[] }
 export type SelectionPreview = Selection & { channelVersions?: Record<string, string> }
 export type HistoryPeriod = { from: string, until: string }
 export type HistoryQuery = Partial<HistoryPeriod> & {
-  mode?: string, status?: string, q?: string, offset?: string, activity?: 'sent' | 'failed' | 'processing'
+  mode?: string, status?: string, q?: string, offset?: string, order?: 'scheduled', activity?: 'sent' | 'failed' | 'processing'
 }
 export const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
@@ -224,10 +224,10 @@ export class Channels {
     return { ...outcomes, ...open, paused: !!open.total && this.queue.status().state === 'paused' }
   }
 
-  allHistory({ mode, status, q, offset, activity, from, until }: HistoryQuery) {
+  allHistory({ mode, status, q, offset, order, activity, from, until }: HistoryQuery) {
     const owner = this.wa.account().owner
     const byResult = activity === 'sent' || activity === 'failed'
-    if (!byResult && (from || until)) throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+    if ((order && status !== 'scheduled') || (!byResult && (from || until))) throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
     const period = byResult ? periodParams({ from, until }) : {}
     const filter = byResult ? `AND h.sendId IN (SELECT sendId FROM (${periodResults})
       WHERE ${activity === 'sent' ? "status='sent'" : "status IN ('failed','interrupted')"})`
@@ -236,8 +236,6 @@ export class Channels {
     const term = normalize(raw)
     const digits = raw.replace(/\D/g, '').replace(/^00/, '')
     const phone = /^[+\d\s().-]+$/.test(raw) && /^\d{7,15}$/.test(digits) ? digits : null
-    const scheduledOnly = status === 'scheduled'
-    const statusValue = scheduledOnly ? null : (status ?? null)
     const rows = this.db.prepare(`
       SELECT * FROM (
         SELECT id AS sendId, CASE WHEN recipient LIKE '%@g.us' THEN 'group' ELSE 'person' END AS mode,
@@ -247,8 +245,11 @@ export class Channels {
         SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, NULL, s.status, s.total, s.created_at,
           s.scheduled_at, s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=:owner
       ) h
-      WHERE (:mode IS NULL OR mode=:mode) AND (:status IS NULL OR status=:status)
-        AND (NOT :scheduled OR (status='pending' AND scheduledAt IS NOT NULL))
+      WHERE (:mode IS NULL OR mode=:mode)
+        AND (:status IS NULL OR status=:status
+          OR (:status='scheduled' AND status='pending' AND scheduledAt IS NOT NULL)
+          OR (:status='success' AND status IN ('sent','completed'))
+          OR (:status='errors' AND status IN ('failed','completed_with_errors')))
         ${filter}
         AND (:raw IS NULL OR (
           h.sendId = :raw OR h.messageId = :raw
@@ -261,9 +262,9 @@ export class Channels {
           OR (mode='batch' AND EXISTS (SELECT 1 FROM send_sources src
             WHERE src.id=h.sendId AND (src.channel = :raw OR instr(normalize(coalesce(src.name,src.channel)), :term))))
         ))
-      ORDER BY createdAt DESC, sendId DESC LIMIT 31 OFFSET :offset
+      ORDER BY ${order === 'scheduled' ? 'scheduledAt ASC,' : ''} createdAt DESC, sendId DESC LIMIT 31 OFFSET :offset
     `).all({
-      ...period, ':owner': owner, ':mode': mode ?? null, ':status': statusValue, ':scheduled': +scheduledOnly,
+      ...period, ':owner': owner, ':mode': mode ?? null, ':status': status ?? null,
       ':raw': raw || null, ':term': term, ':phone': phone, ':offset': Number(offset ?? 0)
     })
     const destinations = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,submitted_message AS submittedMessage,error FROM channel_send_results

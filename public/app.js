@@ -135,7 +135,7 @@ async function recoverAttempt() {
     if (current !== session || key !== sessionStorage.getItem(pendingSlot())) return
     checkingReceipt = result.status === 'pending'
     if (result.status === 'accepted') {
-      text = result.messageId ? tr('alreadySubmitted') + result.messageId
+      text = result.messageId ? tr('alreadySent') + result.messageId
         : tr('alreadyAccepted') + result.sendId + tr('checkHistory')
     } else if (result.status === 'pending') {
       text = tr('thePreviousSendIsStillInProgress')
@@ -359,9 +359,9 @@ $('#notice').addEventListener('close', () => {
   if (!$('#login').hidden) $('#token').focus()
 })
 
-function navigate(path) {
+function navigate(path, state = null) {
   if (location.pathname === path) return
-  history.pushState(null, '', path)
+  history.pushState(state, '', path)
   void render()
 }
 $('#docs-link').onclick = event => {
@@ -375,7 +375,24 @@ $('.brand').onclick = event => {
 $('#back').onclick = () => navigate('/')
 window.onpopstate = render
 
+function isTemplatePage() {
+  return location.pathname === '/compose' && history.state?.templateEditor === true
+}
+
 async function render() {
+  // A edição em página inteira mantém a biblioteca e o formulário em memória.
+  const templatePage = isTemplatePage()
+  const composer = $('#composer')
+  const expanding = templatePage && composer?.open
+  const returning = location.pathname === '/templates' && composer?.hasAttribute('data-fullpage')
+  if ((expanding || returning) && templateDraft) {
+    setComposerFullpage(templatePage)
+    if (composer.open) $('#message').focus({ preventScroll: true })
+    else updateDraftRecovery()
+    return
+  }
+  // Ao recarregar ou avançar sem o modelo, nunca abrir o formulário de envio.
+  if (templatePage) history.replaceState(null, '', '/templates')
   const entering = location.pathname
   if (lastRenderPath === '/compose' && entering !== '/compose' && $('#composer').open && !sending) captureDraft()
   lastRenderPath = entering
@@ -610,7 +627,7 @@ function initPanel() {
   $('#composer-expand').onclick = () => {
     if (sending || !$('#composer').open) return
     closeEmojiPicker()
-    navigate('/compose')
+    navigate('/compose', templateDraft ? { templateEditor: true } : null)
   }
   $('#compose-back').onclick = () => { if (!sending) closeComposer({ preserveDraft: true }) }
   $('#schedule').addEventListener('schedule-toggle', () => updateComposer(true))
@@ -1353,10 +1370,19 @@ function setComposerFullpage(full) {
   composer.toggleAttribute('data-fullpage', full)
   $('#composer-expand').hidden = full
   $('#compose-back').hidden = !full
+  $('#compose-back').textContent = templateDraft ? '← ' + tr('back') : tr('backToDashboard')
+  if (templateDraft && (isTemplatePage() || location.pathname === '/templates')) {
+    document.title = (full ? $('#message-title').textContent : tr('messageTemplates')) + ' • WhatsApp API'
+  }
 }
 
 function closeComposer({ preserveDraft = false } = {}) {
   const composer = $('#composer')
+  if (composer.open && isTemplatePage()) {
+    if (!preserveDraft) composer.close()
+    history.back()
+    return
+  }
   if (preserveDraft && composer.open && !sending) captureDraft()
   if (!composer.open) { updateDraftRecovery(); return }
   if (location.pathname === '/compose') {
@@ -1617,7 +1643,6 @@ function updateComposer(skipPreview = false) {
   $('#target-search').disabled = sending || $('#individual').hidden
   $('#target-clear').disabled = sending
   for (const chip of $('#picked-targets').children) chip.disabled = sending
-  $('#composer-expand').hidden = !!templateDraft || location.pathname === '/compose'
   $('#composer-expand').disabled = $('#compose-back').disabled = sending
   $('#template-name').readOnly = sending
   $('#choose-template').disabled = $('#insert-placeholder').disabled = field.readOnly
@@ -1944,7 +1969,7 @@ function showSendSuccess(dialog) {
       messageUnlockTimer = undefined
       $('#message').value = ''
       if ($('#composer').open) updateComposer()
-    }, 3000)
+    }, 2000)
   }
   const notice = $('#send-success-template').content.firstElementChild.cloneNode(true)
   dialog.append(notice)
@@ -2073,7 +2098,7 @@ async function sendMessage(event) {
     if (response.status !== 202 || !result?.id) throw new Error(tr('sendUnconfirmed'))
     confirmSubmission()
     resetMessagePreview()
-    showReceipt(tr('messageSubmittedId') + result.id)
+    showReceipt(tr('messageSentId') + result.id)
     showSendSuccess($('#composer'))
   } catch (error) {
     if (current !== session) return
@@ -2146,6 +2171,7 @@ function renderActivity(data) {
     const value = i18n.number(data[key])
     if (counter.textContent !== value) counter.textContent = value
   }
+  $('#activity-scheduled span').textContent = tr(data.scheduled === 1 ? 'scheduled' : 'activityScheduled')
   $('#activity-failed').classList.toggle('has-issues', data.failed > 0)
   $('#activity-issues').hidden = !data.failed
   $('#activity-progress').hidden = !data.total
@@ -2284,7 +2310,7 @@ async function poll(current) {
           void showReports(channel, sendId, { notifyOnSuccess: true })
         }
         void loadFavorites()
-        if (libraryTitle()) void loadLibrary()
+        if (libraryTitle() || isTemplatePage()) void loadLibrary()
         $('#batch-review').disabled = false
         if (!$('#history').hidden) void loadHistory()
         $('#new-channel').disabled = false
@@ -2302,7 +2328,7 @@ async function poll(current) {
           const order = $('#group-list').hidden ? ['contacts', 'groups'] : ['groups', 'contacts']
           for (const key of order) void loadDirectory(key)
         }
-        if (location.pathname === '/compose' && !$('#composer').open) openComposer()
+        if (location.pathname === '/compose' && !isTemplatePage() && !$('#composer').open) openComposer()
         else if ($('#composer').open) updateComposer()
       } else if ($('#editor').open && !editorReady && !editorConflict && !editorLoading) {
         void prepareChannelEditor(current)
@@ -2584,7 +2610,28 @@ function initChannels() {
   $('#cancel-edit').onclick = () => $('#editor').close()
   $('#editor-close').onclick = () => $('#editor').close()
   $('#close-report').onclick = () => $('#reports').close()
-  $('#reports').onclose = () => clearTimeout(reportTimer)
+  $('#reports').onclose = () => {
+    clearTimeout(reportTimer)
+    $('#report-reference code').textContent = ''
+  }
+  $('#copy-reference').onclick = async () => {
+    const version = reportVersion
+    const id = $('#report-reference code').textContent
+    const feedback = $('#copy-reference span')
+    try {
+      await navigator.clipboard.writeText(id)
+      if (version === reportVersion) feedback.textContent = tr('copied')
+    } catch {
+      if (version === reportVersion) feedback.textContent = tr('copyManually')
+    }
+    if (version !== reportVersion) return
+    feedback.parentNode.setAttribute('data-feedback', '')
+    setTimeout(() => {
+      if (version !== reportVersion) return
+      feedback.parentNode.removeAttribute('data-feedback')
+      feedback.textContent = tr('copyId')
+    }, 2000)
+  }
   $('#add-phone').onclick = addPhone
   $('#manual').onkeydown = event => {
     if (event.key === 'Enter') {
@@ -2918,27 +2965,41 @@ function restoreChoiceFocus(focused) {
   ;(target ?? $('#search-target')).focus()
 }
 
-const sendLabels = () => ({
-  pending: tr('pendingLabel'), running: tr('inProgress'), completed: tr('completed'), completed_with_errors: tr('completedWithErrors'),
-  interrupted: tr('interruptedCheckResultsBeforeRetrying'), failed: tr('failed'), sent: tr('submitted')
-})
+const statusKeys = {
+  pending: 'inProgress', running: 'inProgress', sent: 'sent', completed: 'sent',
+  completed_with_errors: 'withErrors', interrupted: 'interrupted', failed: 'failed'
+}
 
 const historyModes = () => ({ person: tr('person'), group: tr('group'), channel: tr('channel'), batch: tr('multipleSelection') })
 const historyFilters = () => ({
-  ...sendLabels(), scheduled: tr('scheduled'), sentToday: tr('sentToday'),
-  failedToday: tr('failedToday'), processing: tr('activityProcessing')
+  scheduled: tr('scheduled'), processing: tr('inProgress'), success: tr('sent'),
+  errors: tr('withErrors'), interrupted: tr('interrupted'), sentToday: tr('sentToday'), failedToday: tr('failedToday')
 })
+
+function statusLabel(send) {
+  if (pendingSchedule(send)) return tr('scheduled')
+  if (send.status === 'completed_with_errors' && send.total === 1) return tr('failed')
+  return tr(statusKeys[send.status])
+}
+
+function sentCount(send) {
+  if (send.total < 2 || !['completed_with_errors', 'interrupted'].includes(send.status)) return ''
+  const results = send.destinations ?? send.results
+  const sent = results.filter(result => result.status === 'sent').length
+  return tr('sentCount', { sent, total: send.total })
+}
 
 function pendingSchedule(send) {
   return !!send.scheduledAt && send.status === 'pending' && !send.finishedAt
 }
 
+function scheduleNote(send) {
+  return tr('scheduledFor') + new Date(send.scheduledAt).toLocaleString(i18n.locale)
+}
+
 function historyStatus(send) {
-  if (!send.scheduledAt) return sendLabels()[send.status]
-  const when = new Date(send.scheduledAt).toLocaleString(i18n.locale)
-  if (pendingSchedule(send)) return tr('scheduledPrefix') + when
-  if (!['sent', 'completed'].includes(send.status)) return sendLabels()[send.status] + tr('scheduledFor') + when
-  return sendLabels()[send.status] + tr('sentAsScheduled') + when
+  if (pendingSchedule(send)) return tr('scheduledPrefix') + new Date(send.scheduledAt).toLocaleString(i18n.locale)
+  return statusLabel(send) + (send.scheduledAt ? scheduleNote(send) : '')
 }
 let historyVersion = 0
 let historyOffset = 0
@@ -3063,14 +3124,14 @@ async function loadSchedules(offset = 0) {
   const list = $('#schedule-items')
   if (!online || $('#schedules').hidden) return
   try {
-    const query = new URLSearchParams({ status: 'scheduled', offset })
+    const query = new URLSearchParams({ status: 'scheduled', offset, order: 'scheduled' })
     const { items, hasMore } = await (await request('/api/history?' + query)).json()
     if (version !== scheduleVersion || $('#schedules').hidden) return
     if (!items.length && offset) return loadSchedules(Math.max(0, offset - 30))
     scheduleOffset = offset
     $('#schedule-count').textContent = items.length ? '(' + i18n.number(offset + items.length) + (hasMore ? '+' : '') + ')' : ''
     info.hidden = !!items.length
-    info.textContent = tr('noScheduledMessagesUseScheduleForWhen')
+    if (!items.length) info.replaceChildren(iconFor('calendar'), tr('noScheduledMessagesUseScheduleForWhen'))
     const names = historyNames()
     list.replaceChildren(...items.map(send => scheduleRow(send, names)))
     startScheduleCountdown(list)
@@ -3088,43 +3149,31 @@ async function loadSchedules(offset = 0) {
   }
 }
 
+function scheduleTime(value) {
+  const date = new Date(value)
+  const when = element('time', '', 'schedule-time')
+  when.dateTime = value
+  when.setAttribute('aria-label', date.toLocaleString(i18n.locale, { dateStyle: 'full', timeStyle: 'medium' }))
+  const tile = element('span', '', 'date-tile')
+  const part = options => date.toLocaleDateString(i18n.locale, options)
+  tile.append(element('span', part({ month: 'short' }).replace(/\.$/, '')),
+    element('b', part({ day: 'numeric' })), element('small', part({ year: 'numeric' })))
+  const clock = element('span', '', 'schedule-clock')
+  const hour = date.toLocaleTimeString(i18n.locale, { timeStyle: date.getSeconds() ? 'medium' : 'short' })
+  clock.append(element('b', hour), element('span', part({ weekday: 'long' })))
+  when.append(tile, clock)
+  if (Number.isFinite(date.getTime())) {
+    const countdown = element('small', '', 'countdown')
+    countdown.dataset.scheduledAt = date.getTime()
+    clock.append(countdown)
+  }
+  return when
+}
+
 function scheduleRow(send, names) {
-  const row = element('li', '', 'row')
-  const info = element('div', '')
-  const batch = send.mode === 'batch'
-  const multiple = send.mode === 'channel' || batch
-  const label = sendLabel(send, names)
-  info.append(element('strong', label))
-  const total = multiple ? ' · ' + i18n.plural('recipient', send.total) : ''
-  info.append(element('small', tr('scheduledPrefix') + new Date(send.scheduledAt).toLocaleString(i18n.locale) + total))
-  const scheduledAt = Date.parse(send.scheduledAt)
-  if (Number.isFinite(scheduledAt)) {
-    const countdown = element('small', '')
-    countdown.dataset.scheduledAt = scheduledAt
-    info.append(countdown)
-  }
-  if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
-    info.append(element('small', tr('originalText')))
-  }
-  if (send.total > 3) {
-    const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
-    button.setAttribute('aria-haspopup', 'dialog')
-    button.setAttribute('aria-controls', 'history-recipients')
-    button.onclick = () => showHistoryRecipients(send)
-    info.append(button)
-  } else if (multiple) info.append(historyTargets(send, names, { includeChannel: true, showMessageIds: false }))
-  info.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
-  if (send.submittedMessage && send.submittedMessage !== send.message) {
-    const original = element('details', '')
-    original.append(element('summary', tr('originalText')), element('span', send.message, 'report-message'))
-    info.append(original)
-  }
-  const actions = element('div', '', 'group-actions')
-  const remove = element('button', tr('cancelScheduledMessageLabel'), 'outline')
-  remove.onclick = () => deleteHistory(send, label)
-  actions.append(remove)
+  const row = element('li', '', 'send-row')
   row.dataset.sendId = send.sendId
-  row.append(info, actions)
+  row.append(scheduleTime(send.scheduledAt), sendRecipient(send, names), sendContent(send, names), sendActions(send, names, true))
   return row
 }
 
@@ -3170,17 +3219,20 @@ async function clearHistory() {
   }
 }
 
+function recipientsButton(send) {
+  const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
+  button.setAttribute('aria-haspopup', 'dialog')
+  button.setAttribute('aria-controls', 'history-recipients')
+  button.dataset.historyAction = 'recipients'
+  button.append(iconFor('chevron-right'))
+  button.onclick = () => showHistoryRecipients(send)
+  return button
+}
+
 function scheduledConfirmationDetails(send) {
   const box = element('div', '', 'confirmation-scheduled')
   box.append(element('small', tr('scheduledPrefix') + new Date(send.scheduledAt).toLocaleString(i18n.locale)))
-  const names = historyNames()
-  if (send.total > 3) {
-    const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
-    button.setAttribute('aria-haspopup', 'dialog')
-    button.setAttribute('aria-controls', 'history-recipients')
-    button.onclick = () => showHistoryRecipients(send)
-    box.append(button)
-  } else box.append(historyTargets(send, names, { includeChannel: true, showMessageIds: false }))
+  box.append(send.total > 3 ? recipientsButton(send) : historyTargets(send, historyNames(), { includeChannel: true, showMessageIds: false }))
   box.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
   return box
 }
@@ -3243,11 +3295,11 @@ function messageIdLine(id) {
   return line
 }
 
-const historyTabs = { person: 'people-tab', group: 'groups-tab', channel: 'channels-tab' }
+const historyIcons = { person: 'person', group: 'team', channel: 'broadcast', batch: 'team' }
 
 function historyLabel(tag, mode, text, className = '') {
   const label = element(tag, text, className)
-  if (historyTabs[mode]) label.prepend($('#' + historyTabs[mode] + ' svg').cloneNode(true))
+  label.prepend(iconFor(historyIcons[mode]))
   return label
 }
 
@@ -3260,7 +3312,8 @@ function historyTargets(send, names, { includeChannel = false, showMessageIds = 
   for (const result of send.destinations ?? send.results) {
     const mode = result.recipient.endsWith('@g.us') ? 'group' : 'person'
     const prefix = mode === 'group' ? tr('groupPrefix') : ''
-    const status = result.status === 'sent' ? '' : ' · ' + sendLabels()[result.status]
+    const status = pendingSchedule(send) || (result.status === 'sent' && ['sent', 'completed'].includes(send.status))
+      ? '' : ' · ' + tr(statusKeys[result.status])
     const failed = ['failed', 'interrupted'].includes(result.status)
     const target = historyLabel('span', mode, prefix + destinationLabel(result, names) + status, failed ? 'history-error' : '')
     if (showMessageIds && result.messageId) target.append(messageIdLine(result.messageId))
@@ -3288,53 +3341,116 @@ function sendLabel(send, names) {
   return historyModes()[send.mode] + ' · ' + recipient
 }
 
-function historyRow(send, names) {
-  const row = element('li', '', 'row')
-  const info = element('div', '')
+function sendRecipient(send, names) {
+  const mode = historyModes()[send.mode]
+  const direct = send.mode === 'person' || send.mode === 'group'
+  let address = send.target
+  if (send.mode === 'person') {
+    const phone = phoneLibrary()?.parsePhoneNumberFromString('+' + address)
+    address = phone?.isPossible() ? phone.formatInternational() : '+' + address
+  }
+  const name = send.name || (direct && names.get(send.target))
+  const title = send.mode === 'batch' ? mode : name || address
+  const recipient = historyLabel('strong', send.mode, '', 'send-recipient')
+  recipient.dataset.mode = send.mode
+  const description = element('span', '')
+  description.append(element('bdi', title))
+  const meta = element('small', '')
+  if (direct) {
+    meta.append(element('bdi', name ? address : mode))
+    if (name) meta.title = mode
+  } else {
+    if (send.mode === 'channel') meta.append(mode + ' · ')
+    meta.append(i18n.plural('recipient', send.total))
+  }
+  description.append(meta)
+  recipient.append(description)
+  return recipient
+}
+
+function historyState(send) {
+  const state = element('div', '', 'history-state')
+  const scheduled = pendingSchedule(send)
+  const success = ['sent', 'completed'].includes(send.status)
+  const issue = ['failed', 'completed_with_errors', 'interrupted'].includes(send.status)
+  const badge = element('span', statusLabel(send), 'badge')
+  badge.dataset.status = scheduled ? 'scheduled' : send.status
+  badge.prepend(iconFor(scheduled ? 'calendar' : issue ? 'warning' : success ? 'sent-check' : 'clock'))
+  state.append(badge)
+  const count = sentCount(send)
+  if (count) state.append(element('small', count))
+  return state
+}
+
+function historyDate(value) {
+  const date = new Date(value)
+  const time = element('time', '', 'history-date')
+  time.dateTime = value
+  time.append(element('span', date.toLocaleDateString(i18n.locale, { dateStyle: 'medium' })),
+    element('small', date.toLocaleTimeString(i18n.locale, { timeStyle: 'medium' })))
+  return time
+}
+
+function extraInfo(label, content) {
+  const details = element('details', '')
+  const summary = element('summary', label)
+  summary.append(iconFor('chevron-down'))
+  details.append(summary, content)
+  return details
+}
+
+function sendContent(send, names, { history = false } = {}) {
+  const info = element('div', '', 'send-content')
+  if (history && send.scheduledAt) {
+    const when = element('time', scheduleNote(send).replace(/^ · /, ''), 'history-schedule')
+    when.dateTime = send.scheduledAt
+    when.prepend(iconFor('calendar'))
+    info.append(when)
+  }
+  const multiple = send.mode === 'channel' || send.mode === 'batch'
+  const personalized = multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)
+  info.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
+  if (send.error) info.append(element('small', i18n.error(send), 'history-error'))
+  if (multiple) {
+    if (personalized) info.append(element('small', tr('originalText')))
+    if (send.total > 3) info.append(recipientsButton(send))
+    else info.append(extraInfo(tr('recipientsLabel'), historyTargets(send, names, { showMessageIds: false })))
+  } else if (send.submittedMessage && send.submittedMessage !== send.message) {
+    info.append(extraInfo(tr('originalText'), element('span', send.message, 'report-message')))
+  }
+  return info
+}
+
+function sendActions(send, names, agenda = false) {
   const batch = send.mode === 'batch'
   const multiple = send.mode === 'channel' || batch
-  const scheduled = pendingSchedule(send)
+  const scheduled = agenda || pendingSchedule(send)
   const label = sendLabel(send, names)
-  info.append(historyLabel('strong', send.mode, label))
-  if (send.total > 3) {
-    const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
-    button.setAttribute('aria-haspopup', 'dialog')
-    button.setAttribute('aria-controls', 'history-recipients')
-    button.dataset.historyAction = 'recipients'
-    button.onclick = () => showHistoryRecipients(send)
-    info.append(button)
-  } else if (multiple) {
-    info.append(historyTargets(send, names, { showMessageIds: false }))
-  }
-  const statusText = historyStatus(send)
-  info.append(element('small', new Date(send.createdAt).toLocaleString(i18n.locale) + ' · ' + statusText))
-  if (multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)) {
-    info.append(element('small', tr('originalText')))
-  }
-  info.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
-  if (send.submittedMessage && send.submittedMessage !== send.message) {
-    const original = element('details', '')
-    original.append(element('summary', tr('originalText')), element('span', send.message, 'report-message'))
-    info.append(original)
-  }
-  if (send.error) info.append(element('small', i18n.error(send), 'history-error'))
-  const sendId = element('small', tr('sendId'), 'send-id')
-  sendId.append(element('code', send.sendId))
-  info.append(sendId)
   const actions = element('div', '', 'group-actions')
-  const details = element('button', tr('results'), 'plain')
+  const details = element('button', tr(agenda ? 'viewDetails' : 'results'), 'plain')
+  details.append(iconFor('chevron-right'))
   details.dataset.historyAction = 'results'
+  details.setAttribute('aria-haspopup', 'dialog')
   details.onclick = () => showReports(multiple
     ? { id: send.target, name: send.name, batch }
     : { name: label, direct: send }, send.sendId)
-  actions.append(details)
-  const remove = element('button', scheduled ? tr('cancel') : tr('delete'), 'outline')
+  const remove = element('button', '', 'outline')
+  remove.title = tr(scheduled ? 'cancelScheduledMessageLabel' : 'deleteSendHistory')
+  remove.setAttribute('aria-label', remove.title + ' · ' + label)
+  remove.append(iconFor(scheduled ? 'x' : 'trash'))
+  if (agenda) remove.append(tr('cancel'))
   remove.dataset.historyAction = 'delete'
   remove.disabled = !send.finishedAt && !scheduled
   remove.onclick = () => deleteHistory(send, label)
-  actions.append(remove)
+  actions.append(details, remove)
+  return actions
+}
+
+function historyRow(send, names) {
+  const row = element('li', '', 'send-row')
   row.dataset.sendId = send.sendId
-  row.append(info, actions)
+  row.append(sendRecipient(send, names), sendContent(send, names, { history: true }),
+    historyState(send), historyDate(send.createdAt), sendActions(send, names))
   return row
 }
 
@@ -3346,7 +3462,7 @@ function restoreHistoryFocus(focus, rows) {
       results: '[data-history-action="results"]',
       delete: '[data-history-action="delete"]',
       recipients: '[data-history-action="recipients"]',
-      original: 'details summary'
+      details: 'details summary'
     }[focus.action] ?? 'button, summary'
     const target = row.querySelector(selector) ?? row.querySelector('button, summary')
     target?.focus()
@@ -3387,27 +3503,30 @@ async function loadHistory(offset = 0) {
     if (!items.length && offset) return loadHistory(Math.max(0, offset - 30))
     historyOffset = offset
     info.hidden = !!items.length
-    info.textContent = mode || status || q ? tr('noMessagesMatchTheseFilters') : tr('noMessagesYet')
+    if (!items.length) {
+      const filtered = mode || status || q
+      info.replaceChildren(iconFor(filtered ? 'search' : 'clock'), filtered ? tr('noMessagesMatchTheseFilters') : tr('noMessagesYet'))
+    }
     const dialog = $('#history-recipients')
     if (dialog.open) {
       const current = items.find(send => send.sendId === dialog.dataset.sendId)
       if (current) showHistoryRecipients(current)
     }
     const currentList = $('#history-items')
-    const openOriginal = new Set([...currentList.children]
+    const expanded = new Set([...currentList.children]
       .filter(row => row.querySelector?.('details[open]'))
       .map(row => row.dataset.sendId))
     const names = historyNames()
     const rows = items.map(send => historyRow(send, names))
     for (const row of rows) {
-      if (openOriginal.has(row.dataset.sendId)) row.querySelector('details')?.setAttribute('open', '')
+      if (expanded.has(row.dataset.sendId)) row.querySelector('details')?.setAttribute('open', '')
     }
     const active = document.activeElement
     const activeRow = active?.closest?.('#history-items > li')
     const focus = activeRow ? {
       sendId: activeRow.dataset.sendId,
       index: [...list.children].indexOf(activeRow),
-      action: active.dataset.historyAction || (active.matches?.('summary') ? 'original' : null)
+      action: active.dataset.historyAction || (active.matches?.('summary') ? 'details' : null)
     } : null
     list.replaceChildren(...rows)
     if (focus) restoreHistoryFocus(focus, rows)
@@ -3442,13 +3561,21 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   const remove = $('#delete-report')
   remove.hidden = true
   remove.onclick = null
-  $('#report-title').textContent = channel.name
-  $('#all-sends').hidden = !sendId || !!channel.batch || !!channel.direct
+  const title = $('#report-title')
+  if (channel.direct?.mode) title.replaceChildren(sendRecipient(channel.direct, historyNames()))
+  else title.textContent = channel.name
+  $('#report-reference').hidden = !sendId
+  $('#report-reference code').textContent = sendId ?? ''
+  $('#report-reference .send-id span').textContent = tr('sendId').trim()
+  $('#copy-reference').removeAttribute('data-feedback')
+  $('#copy-reference span').textContent = tr('copyId')
+  $('#all-sends').hidden = !sendId || !!channel.batch || !!channel.direct || !$('#schedules').hidden
   $('#all-sends').onclick = () => showReports(channel)
   if (!dialog.open) dialog.showModal()
   const list = $('#results')
   const progress = $('#progress')
   list.replaceChildren()
+  delete progress.dataset.status
   progress.textContent = tr('loading')
   const current = () => dialog.open && version === reportVersion
   function messageText(send) {
@@ -3479,33 +3606,48 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
         }
         return
       }
-      $('#report-title').textContent = data.name ?? channel.name
+      if (!channel.direct) title.textContent = data.name ?? channel.name
       remove.hidden = !data.finishedAt && !pendingSchedule(data)
       remove.textContent = pendingSchedule(data) ? tr('cancelScheduledMessageLabel') : tr('deleteSendHistory')
       remove.onclick = async () => {
         if (await deleteHistory(data, channel.name, channel) && current()) {
-          if (!channel.batch && !channel.direct && $('#history').hidden) await showReports(channel)
+          if (!channel.batch && !channel.direct && $('#history').hidden && $('#schedules').hidden) await showReports(channel)
           else dialog.close()
         }
       }
-      const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
-      progress.textContent = historyStatus(data) + ' · ' + i18n.number(done) + ' / ' + i18n.number(data.total)
+      progress.dataset.status = pendingSchedule(data) ? 'scheduled' : data.status
+      progress.textContent = historyStatus(data)
+      const count = sentCount(data)
+      if (count) {
+        progress.textContent += ' · ' + count
+      } else if (!pendingSchedule(data) && (!data.finishedAt || data.status === 'completed')) {
+        const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
+        progress.textContent += ' · ' + i18n.number(done) + ' / ' + i18n.number(data.total)
+      }
+      if (data.status === 'interrupted') list.append(element('small', tr('checkBeforeRetrying'), 'history-error'))
       if (notifyOnSuccess && data.finishedAt) void loadActivity()
       if (notifyOnSuccess && data.status === 'completed') {
         notifyOnSuccess = false
         showSendSuccess(dialog)
       }
       if (data.results.some(result => result.submittedMessage && result.submittedMessage !== data.message)) {
-        list.append(element('small', tr('originalText')))
+        list.append(element('small', tr('originalText'), 'report-label'))
       }
       list.append(messageText(data))
       const names = historyNames()
       for (const result of data.results) {
-        const row = element('div', destinationLabel(result, names) + ' · ' + sendLabels()[result.status])
-        if (result.submittedMessage && result.submittedMessage !== data.message) row.append(element('span', result.submittedMessage, 'report-message'))
+        const row = element('div', '', 'report-result')
+        if (!channel.direct) {
+          const status = tr(pendingSchedule(data) ? 'scheduled' : statusKeys[result.status])
+          row.append(element('bdi', destinationLabel(result, names)), ' · ', element('b', status))
+        }
+        if (result.submittedMessage && result.submittedMessage !== data.message) {
+          if (channel.direct) row.append(element('small', tr('messageNoun'), 'report-label'))
+          row.append(element('span', result.submittedMessage, 'report-message'))
+        }
         if (result.messageId) row.append(messageIdLine(result.messageId))
-        if (result.error) row.append(element('small', i18n.error(result)))
-        list.append(row)
+        if (result.error) row.append(element('small', i18n.error(result), 'history-error'))
+        if (row.hasChildNodes()) list.append(row)
       }
       const scheduledFuture = pendingSchedule(data) && new Date(data.scheduledAt) > new Date()
       if (!data.finishedAt) {
@@ -3514,6 +3656,7 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
       }
     } catch (error) {
       if (current()) {
+        delete progress.dataset.status
         showError(progress, error)
         if (remaining('query')) reportTimer = setTimeout(refresh, remaining('query') + 50)
       }
@@ -3577,6 +3720,7 @@ document.addEventListener('localechange', () => {
     $('#message-title').textContent = templateDraft
       ? tr(templateDraft.id ? 'editMessageTemplate' : 'createMessageTemplate')
       : tr($('#individual').hidden ? 'sendMessage' : 'newMessage')
+    setComposerFullpage(location.pathname === '/compose')
     $('#target-search').placeholder = tr(pickedTargets.size ? 'addRecipient' : 'nameOrPhoneNumber')
     renderPickedTargets()
     refreshTargetOptions()

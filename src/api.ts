@@ -539,7 +539,10 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: {
         tags: ['Histórico'], summary: 'Listar envios da conta, 30 por página',
         querystring: { type: 'object', additionalProperties: false, properties: {
-          mode, status: historyStatus, ...period,
+          mode, status: { type: 'string', enum: [...historyStatus.enum, 'success', 'errors'],
+            description: 'success inclui sent e completed. errors inclui failed e completed_with_errors. scheduled inclui apenas agendamentos pendentes.' },
+          order: { ...string, enum: ['scheduled'], description: 'Com status=scheduled, ordena pela data e hora agendadas mais próximas.' },
+          ...period,
           activity: { ...string, enum: ['sent', 'failed', 'processing'],
             description: 'sent e failed exigem from e until e incluem lotes com pelo menos um destino correspondente. processing lista envios em curso sem período.' },
           q: { ...string, maxLength: 256,

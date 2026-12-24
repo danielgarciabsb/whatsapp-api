@@ -66,7 +66,7 @@ async function checkWidth(page) {
 
 async function checkSendSuccess(page) {
   const notice = page.locator('.send-success')
-  assert.equal(await notice.innerText(), 'Envio realizado')
+  assert.equal(await notice.innerText(), 'Mensagem enviada')
   assert.ok(await notice.locator('svg').isVisible())
   assert.ok(await notice.evaluate(node => {
     const rect = node.getBoundingClientRect()
@@ -117,7 +117,7 @@ test('som de envio • toca uma vez após confirmação e fica em silêncio em c
   assert.equal(await page.evaluate(() => window.sounds.length), 1)
 })
 
-test('editor • bloqueia durante o envio e até três segundos após a confirmação', async t => {
+test('editor • bloqueia durante o envio e até dois segundos após a confirmação', async t => {
   const { page } = await setup(t)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.click('#contacts .primary')
@@ -140,7 +140,7 @@ test('editor • bloqueia durante o envio e até três segundos após a confirma
   assert.equal(await field.inputValue(), 'Teste')
   assert.notEqual(await color(), original)
   assert.ok(await page.isEnabled('#cancel'))
-  await page.clock.fastForward(2999)
+  await page.clock.fastForward(1999)
   assert.ok(!await field.isEditable())
   assert.ok(await page.isDisabled('#choose-template'))
   assert.ok(await page.isDisabled('#insert-placeholder'))
@@ -173,7 +173,7 @@ test('editor • a limpeza após o envio preserva um novo rascunho na biblioteca
   await page.click('[href="/templates"]')
   await page.click('#library-create')
   await page.fill('#message', 'Novo rascunho')
-  await page.clock.fastForward(3000)
+  await page.clock.fastForward(2000)
   assert.equal(await page.inputValue('#message'), 'Novo rascunho')
 })
 
@@ -214,6 +214,7 @@ test('computador • valida o número e o texto, submete uma única vez e mostra
   assert.ok(await page.isHidden('.send-success'))
   pending.resolve()
   await page.waitForSelector('#receipt:text("msg-1")')
+  assert.equal(await page.textContent('#receipt'), 'Mensagem enviada · ID msg-1')
   const success = page.locator('#composer .send-success')
   await checkSendSuccess(page)
   assert.ok(await success.evaluate(node => node.getAnimations().length > 0))
@@ -393,7 +394,7 @@ for (const mobile of [false, true]) {
     await page.waitForSelector('#progress:text("1 / 2")')
     assert.ok(await page.isHidden('.send-success'))
     gate.resolve()
-    await page.waitForSelector('#progress:text("Concluído")')
+    await page.waitForSelector('#progress:text("Enviada")')
     assert.ok(await page.isVisible('#reports .send-success'))
     assert.deepEqual(sent.map(s => s.to), [phone, group.id])
     await checkWidth(page)
@@ -487,7 +488,7 @@ for (const mobile of [false, true]) {
       nodes.map(node => node.getAttribute('href')).sort())
     assert.deepEqual(await icons('#history-items strong'), ['#broadcast', '#person', '#team'])
     assert.deepEqual(await icons('#history-items .history-targets'), ['#person', '#person', '#team'])
-    const sendIds = await page.locator('#history-items .send-id code').allTextContents()
+    const sendIds = await page.locator('#history-items li').evaluateAll(rows => rows.map(row => row.dataset.sendId))
     assert.equal(new Set(sendIds).size, 3)
     assert.ok(sendIds.includes(sendId))
     assert.equal(await page.locator('#history-items .message-id').count(), 0)
@@ -509,8 +510,21 @@ for (const mobile of [false, true]) {
     await page.click('#confirmation [value=confirm]')
     await page.waitForSelector('#history-info:visible')
     await page.fill('#history-search', '')
-    await page.selectOption('#history-status', 'completed')
+    assert.deepEqual(await page.locator('#history-status option').allTextContents(), [
+      'Todos os estados', 'Agendada', 'Em curso', 'Enviada', 'Com falhas', 'Interrompida', 'Enviadas hoje', 'Falhas hoje'
+    ])
+    await page.selectOption('#history-status', 'success')
+    await page.waitForSelector('#history-items li:nth-child(2)')
+    assert.deepEqual(await page.locator('#history-items .badge').allTextContents(), ['Enviada', 'Enviada'])
+    const row = await page.locator('#history-items li').last().boundingBox()
+    assert.ok(row.height <= (mobile ? 230 : 130), 'Altura do envio direto ' + row.height)
+    await page.selectOption('#history-mode', 'channel')
+    await page.waitForSelector('#history-items li:only-child:has-text("Equipa")')
     await page.click('#history-items .plain')
+    assert.equal(await page.textContent('#report-reference code'), sendId)
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.copiedId = text } } }))
+    await page.click('#copy-reference')
+    assert.equal(await page.evaluate(() => window.copiedId), sendId)
     assert.equal(await page.textContent('#delete-report'), 'Excluir histórico de envio')
     await page.click('#delete-report')
     assert.deepEqual(await page.locator('#confirmation-details code').allTextContents(), ['msg-3', 'msg-4', 'msg-5'])
@@ -599,8 +613,8 @@ for (const mobile of [false, true]) {
     await button.waitFor({ state: 'visible' })
     assert.ok(await button.evaluate(node => node.offsetHeight < 40))
     assert.equal(await page.locator('#history-items .message-id').count(), 0)
-    assert.equal(await page.locator('#history-items .send-id').count(), 1)
-    assert.match(await page.textContent('#history-items .send-id'), /^ID do envio [a-f0-9-]{36}$/)
+    const sendId = await page.getAttribute('#history-items li', 'data-send-id')
+    assert.match(sendId, /^[a-f0-9-]{36}$/)
     await button.click()
     assert.deepEqual(await page.locator('#history-recipients .message-id code').allTextContents(), ids)
     assert.equal(await page.locator('#history-items .history-targets').count(), 0)
@@ -619,6 +633,7 @@ for (const mobile of [false, true]) {
     assert.ok(await page.isHidden('#history-recipients'))
     await page.click('#history-items .plain')
     await page.waitForSelector('#progress:text("4 / 4")')
+    assert.equal(await page.textContent('#report-reference code'), sendId)
     assert.deepEqual(await page.locator('#results .message-id code').allTextContents(), ids)
     await page.click('#delete-report')
     assert.deepEqual(await page.locator('#confirmation-details .message-id code').allTextContents(), ids)
@@ -1049,7 +1064,7 @@ test('compositor • pesquisa e seleciona contacto, grupo ou canal', async t => 
   await page.fill('#message', 'Olá canal')
   await page.click('#send')
   await page.waitForSelector('#reports[open]')
-  await page.waitForSelector('#progress:text("Concluído")')
+  await page.waitForSelector('#progress:text("Enviada")')
   assert.deepEqual(sent.map(item => item.to), [group.id, phone])
   await page.click('#close-report')
   await page.click('#new-message')
@@ -1160,7 +1175,7 @@ for (const mobile of [false, true]) {
     assert.equal(await page.locator('#picked-targets button').count(), 4)
     await checkWidth(page)
     await page.click('#send')
-    await page.waitForSelector('#progress:text("Concluído")')
+    await page.waitForSelector('#progress:text("Enviada")')
     assert.deepEqual(sent.map(item => item.to).sort(), [phone, '351900000000', group.id].sort())
     await page.click('#close-report')
     await page.click('#new-message')
@@ -1250,7 +1265,7 @@ for (const mobile of [false, true]) {
     await page.keyboard.press('Enter')
     await page.waitForSelector('#target-summary:text("2 destinos únicos")')
     await page.click('#send')
-    await page.waitForSelector('#progress:text("Concluído")')
+    await page.waitForSelector('#progress:text("Enviada")')
     assert.deepEqual(sent.slice(1).map(item => item.to).sort(), ['351913456789', '5511912345678'])
   })
 }
@@ -1311,9 +1326,30 @@ for (const mobile of [false, true]) {
     await page.fill('#library-search', 'copia')
     assert.equal(await page.locator('#library-list li').count(), 1)
     await page.click('#library-list button:text("Editar")')
+    await page.fill('#template-name', 'Cópia revista')
+    await page.click('#composer-expand')
+    await page.waitForSelector('#composer[data-fullpage][open]')
+    assert.equal(new URL(page.url()).pathname, '/compose')
+    assert.equal(await page.title(), 'Editar mensagem predefinida • WhatsApp API')
+    assert.equal(await page.inputValue('#template-name'), 'Cópia revista')
+    assert.equal(await page.inputValue('#message'), 'Olá {primeironome}, {empresa}')
+    await page.waitForSelector('#preview-content strong:text("Loja")')
+    for (const selector of ['#individual', '#schedule', '#save-template', '#choose-template']) {
+      assert.ok(await page.isHidden(selector))
+    }
+    await checkWidth(page)
     await page.fill('#message', 'Despedida')
-    await page.click('#send')
+    await page.click('#compose-back')
+    await page.waitForSelector('#composer[open]:not([data-fullpage])')
+    assert.equal(await page.inputValue('#message'), 'Despedida')
+    assert.equal(await page.inputValue('#template-name'), 'Cópia revista')
+    await page.click('#composer-expand')
+    await page.click('#send:text("Guardar")')
     await page.waitForSelector('#library-list small:text("Despedida")')
+    assert.equal(new URL(page.url()).pathname, '/templates')
+    assert.equal(await page.inputValue('#library-search'), 'copia')
+    assert.equal(await page.textContent('#library-list strong'), 'Cópia revista')
+    assert.deepEqual(sent, [])
     await page.fill('#library-search', 'despedida')
     await page.click('#library-list button:text("Excluir")')
     await page.click('#confirmation [value=confirm]')
@@ -1346,7 +1382,7 @@ for (const mobile of [false, true]) {
     await page.waitForSelector('#history-items details .report-message:text("{empresa}")')
     await page.click('#history-items button:text("Resultados")')
     await page.waitForSelector('#results .message-id code:text("msg-1")')
-    assert.match(await page.textContent('#progress'), /Submetida/)
+    assert.match(await page.textContent('#progress'), /Enviada/)
     assert.equal(await page.textContent('#results > .report-message'), 'Olá {primeironome}, {empresa}')
     assert.equal(await page.textContent('#results div .report-message'), 'Olá Ana, *Loja* 👋')
     assert.ok(await page.isHidden('#all-sends'))
@@ -1354,6 +1390,36 @@ for (const mobile of [false, true]) {
     assert.deepEqual(errors, [])
   })
 }
+
+test('biblioteca • navegar e cancelar a edição em página inteira não grava nem envia o modelo', async t => {
+  const { page, token, sent } = await setup(t, false, {}, 'pt-BR')
+  const url = new URL('/api/templates', page.url()).href
+  const headers = { Authorization: 'Bearer ' + token }
+  const original = await (await page.request.post(url, {
+    headers, data: { name: 'Boas-vindas', message: 'Olá!' }
+  })).json()
+  await page.click('[href="/templates"]')
+  await page.click('#library-list button:text("Editar")')
+  await page.click('#composer-expand')
+  await page.fill('#template-name', 'Alteração')
+  await page.fill('#message', 'Rascunho')
+  await page.goBack()
+  await page.waitForSelector('#composer[open]:not([data-fullpage])')
+  await page.goForward()
+  await page.waitForSelector('#composer[open][data-fullpage]')
+  assert.equal(await page.inputValue('#template-name'), 'Alteração')
+  assert.equal(await page.inputValue('#message'), 'Rascunho')
+  assert.equal(await page.textContent('#send'), 'Salvar')
+  await page.click('#cancel')
+  await page.waitForURL('**/templates')
+  await page.waitForSelector('#library-list strong:text("Boas-vindas")')
+  assert.ok(await page.isHidden('#composer'))
+  assert.ok(await page.isHidden('#draft-recovery'))
+  assert.deepEqual(await (await page.request.get(url, { headers })).json(), [original])
+  await page.goBack()
+  await page.waitForSelector('#dashboard')
+  assert.deepEqual(sent, [])
+})
 
 test('biblioteca • guardar no editor, alternar a prévia numa seleção e conferir resultados', async t => {
   const { page, sent } = await setup(t, true)
@@ -1381,12 +1447,13 @@ test('biblioteca • guardar no editor, alternar a prévia numa seleção e conf
   await page.waitForSelector('#preview-content:text("Para Ana")')
   await checkWidth(page)
   await page.click('#send')
-  await page.waitForSelector('#progress:text("Concluído")')
+  await page.waitForSelector('#progress:text("Enviada")')
   assert.deepEqual(sent.map(row => row.message), ['Para João <Teste>', 'Para Ana'])
   assert.match(await page.textContent('#results'), /Para João <Teste>/)
   assert.match(await page.textContent('#results'), /Para Ana/)
   await page.click('#close-report')
   await page.click('#history-tab')
+  await page.click('#history-items summary:text("Destinatários")')
   await page.waitForSelector('#history-items .history-targets span')
   assert.deepEqual(await page.locator('#history-items .history-targets span').allTextContents(),
     ['João <Teste> · +' + phone, 'Ana · +351900000000'])
@@ -1444,6 +1511,37 @@ test('disposição • editor em página inteira mantém o envio no ecrã', asyn
   assert.ok((await page.locator('#message').boundingBox()).height > initial.height)
 })
 
+test('disposição • /compose só permite deslocar o conteúdo do editor e liberta o painel ao voltar', async t => {
+  const { page, wa } = await setup(t)
+  wa.contacts = () => Array.from({ length: 30 }, (_, i) => ({ name: 'Pessoa ' + i, phone: String(351910000000 + i) }))
+  await page.click('#contact-reload')
+  await page.waitForSelector('#contacts li:nth-child(30)')
+  await page.click('#new-message')
+  await page.click('#composer-expand')
+  const editor = page.locator('#composer[data-fullpage][open]')
+  await editor.waitFor()
+  const scrollDown = async () => {
+    await page.mouse.move(8, 100)
+    await page.mouse.wheel(0, 4000)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
+  await scrollDown()
+  assert.equal(await page.evaluate(() => scrollY), 0)
+  assert.equal((await editor.boundingBox()).y, 0)
+  await page.setViewportSize({ width: 360, height: 480 })
+  await page.fill('#message', 'Mensagem longa\n'.repeat(60))
+  await page.waitForSelector('#message-preview')
+  await scrollDown()
+  await page.waitForFunction(() => document.querySelector('#send').getBoundingClientRect().bottom <= innerHeight)
+  assert.ok(await editor.evaluate(node => node.scrollTop > 0))
+  await scrollDown()
+  assert.equal(await page.evaluate(() => scrollY), 0)
+  assert.ok((await page.locator('#send').boundingBox()).y > 0)
+  await page.click('#compose-back')
+  await scrollDown()
+  await page.waitForFunction(() => scrollY > 0)
+})
+
 test('disposição • o calendário continua aberto ao deslocar a lista dentro dele', async t => {
   const { page } = await setup(t, true)
   await page.setViewportSize({ width: 320, height: 420 })
@@ -1477,12 +1575,41 @@ test('disposição • o calendário continua aberto ao deslocar a lista dentro 
 test('disposição • filtros do histórico aproveitam a largura disponível', async t => {
   const { page } = await setup(t, true)
   await page.click('#history-tab')
+  for (const id of ['history-search', 'history-mode', 'history-status']) {
+    assert.ok(await page.isVisible('label[for="' + id + '"]'))
+  }
   for (const width of [320, 390, 600, 700, 768, 1024]) {
     await page.setViewportSize({ width, height: 640 })
     await checkWidth(page)
     const filters = await page.locator('.history-filters').boundingBox()
     const status = await page.locator('#history-status').boundingBox()
     assert.ok(Math.abs(filters.x + filters.width - status.x - status.width) <= 1, 'Filtros a ' + width)
+  }
+})
+
+test('disposição • agendamentos e histórico preservam datas, estados e textos longos', async t => {
+  const { page } = await setup(t, true)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const item = {
+    ...historyFixture(), name: 'Equipa'.repeat(20), message: 'A'.repeat(250),
+    scheduledAt, status: 'pending', finishedAt: null
+  }
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: { items: [item] } }))
+  for (const tab of ['schedules', 'history']) {
+    await page.click('#' + tab + '-tab')
+    const row = page.locator('#' + tab + ' li')
+    await row.waitFor()
+    assert.equal(await row.locator('time[datetime="' + scheduledAt + '"]').count(), 1)
+    if (tab === 'history') {
+      assert.equal(await row.locator('[data-status]').innerText(), 'Agendada')
+      assert.equal(await row.locator('time[datetime="' + item.createdAt + '"]').count(), 1)
+    } else assert.ok(await row.locator('[data-scheduled-at]').isVisible())
+    for (const width of [320, 375, 768, 1024]) {
+      await page.setViewportSize({ width, height: 640 })
+      assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth), tab + ' a ' + width)
+      assert.equal(await row.locator('.report-message').innerText(), item.message)
+      assert.ok(await row.locator('button').evaluateAll(buttons => buttons.every(button => button.offsetHeight >= 44)))
+    }
   }
 })
 
@@ -1654,7 +1781,7 @@ test('Favoritos • estrelas, persistência, pesquisa e envio no telemóvel', as
   await page.waitForSelector('#target-summary:text("2")')
   await page.fill('#message', 'Vários')
   await page.click('#send')
-  await page.waitForFunction(() => document.querySelector('#progress').textContent.includes('Concluído'))
+  await page.waitForFunction(() => document.querySelector('#progress').textContent.includes('Enviada'))
   assert.deepEqual(sent.map(item => item.to), [phone, phone, group.id])
 })
 
@@ -2435,6 +2562,7 @@ test('revisão • criar modelo fora da pesquisa informa que ficou oculto', asyn
   await page.click('#library-create')
   await page.fill('#template-name', 'Novo')
   await page.fill('#message', 'Texto novo')
+  await page.click('#composer-expand')
   await page.click('#send')
   await page.waitForSelector('#composer', { state: 'hidden' })
   await page.waitForSelector('#library-refresh:enabled')
@@ -2672,6 +2800,18 @@ function historyFixture(offset = 0) {
   }
 }
 
+test('histórico • o aviso de interrupção aparece nos resultados e o estado fica curto', async t => {
+  const { page } = await setup(t, true)
+  const item = { ...historyFixture(), status: 'interrupted', destinations: [{ recipient: phone, status: 'interrupted' }] }
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: { items: [item] } }))
+  await page.click('#history-tab')
+  await page.waitForSelector('#history-items .badge:text-is("Interrompida")')
+  await page.click('#history-items .plain')
+  await page.waitForSelector('#progress:text-is("Interrompida")')
+  assert.match(await page.innerText('#results'), /Verifique a conversa antes de tentar novamente/)
+  await checkWidth(page)
+})
+
 test('histórico • envio agendado em curso não oferece cancelamento na lista nem nos resultados', async t => {
   const { page } = await setup(t)
   const item = { ...historyFixture(), status: 'running', scheduledAt: '2025-01-01T10:05:00Z', finishedAt: null }
@@ -2760,7 +2900,15 @@ test('agendamentos • cancelar antes da hora remove apenas o envio pendente', a
   await page.click('#send:text("Agendar")')
   await page.click('#go-schedules')
   await page.waitForSelector('#schedule-items .report-message')
-  assert.match(await page.textContent('#schedule-items strong'), /João <Teste>.*351912345678/)
+  assert.match(await page.textContent('#schedule-items strong'), /João <Teste>.*351 912 345 678/)
+  const sendId = await page.getAttribute('#schedule-items li', 'data-send-id')
+  assert.ok(sendId)
+  await page.click('#schedule-items .plain')
+  await page.waitForSelector('#progress:text("Agendada")')
+  assert.equal(await page.textContent('#results .report-message'), 'Cancelar antes da hora')
+  assert.equal(await page.textContent('#report-reference code'), sendId)
+  assert.ok(await page.isVisible('#delete-report'))
+  await page.click('#close-report')
   await page.waitForSelector('#activity-scheduled strong:text-is("1")')
   await page.click('#history-tab')
   await page.click('#history-items .plain')
@@ -2794,6 +2942,8 @@ test('agendamentos • conflito ao cancelar no relatório volta aos resultados d
   })
   await page.click('#history-tab')
   await page.click('#history-items .plain')
+  await page.waitForSelector('#results .report-result b:text-is("Agendada")')
+  assert.doesNotMatch(await page.innerText('#results'), /Pendente|Em curso/)
   await page.click('#delete-report')
   await page.click('#confirmation [value=confirm]')
   const next = page.waitForRequest(/\/api\/(channels|messages)\//)
@@ -3456,6 +3606,14 @@ test('atividade • um lote parcial mostra progresso e abre ambos os filtros por
   assert.equal(await page.inputValue('#history-search'), '')
   assert.equal(await page.inputValue('#history-mode'), '')
   assert.equal(await page.inputValue('#history-status'), 'failedToday')
+  await page.selectOption('#history-status', 'errors')
+  await page.waitForSelector('#history-items .badge:text-is("Com falhas")')
+  assert.match(await page.innerText('#history-items'), /1 de 2 enviadas/)
+  await page.click('#history-items button:text("Resultados")')
+  await page.waitForSelector('#progress:text-is("Com falhas · 1 de 2 enviadas")')
+  assert.match(await page.innerText('#results'), /João .* · Enviada/)
+  assert.match(await page.innerText('#results'), /Projeto .* · Falhou/)
+  await page.click('#close-report')
   await page.focus('#activity-sent')
   await page.keyboard.press('Enter')
   await page.waitForSelector('#history-items li:nth-child(2)')
@@ -3513,7 +3671,7 @@ test('atividade • a mudança de dia no navegador atualiza o filtro que ficou a
 })
 
 test('atividade • distingue agendamentos futuros e reserva a fila para o diagnóstico no telemóvel', async t => {
-  const { page, sent, token } = await setup(t, true)
+  const { page, sent, token } = await setup(t, true, { capacity: 500 })
   let queries = 0
   page.on('request', request => { if (request.url().endsWith('/api/queue')) ++queries })
   const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
