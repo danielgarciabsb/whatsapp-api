@@ -306,7 +306,7 @@ wa_api "$base/api/channels"
 wa_api "$base/api/channels/$canal"
 ```
 
-Na criação e na edição, use um nome Unicode visível sem NUL e entre 1 e `BATCH_LIMIT` destinatários únicos (100 por omissão). Os canais antigos acima do limite permanecem acessíveis para correção.
+Na criação e na edição, use um nome Unicode visível sem NUL e entre 1 e `BATCH_LIMIT` destinatários únicos (1000 por omissão). Os canais antigos acima do limite permanecem acessíveis para correção.
 
 Guarde `revision` ao ler o canal. Inclua esse valor no corpo do `PUT` e no parâmetro `?revision=...` do `DELETE`. A revisão inclui o nome e os destinatários ordenados. Se mudar, a API recusa a operação com HTTP 409. Volte a consultar o canal e reveja as alterações. Para compatibilidade, o servidor aceita pedidos sem revisão e nesse caso não consegue detetar uma edição concorrente.
 
@@ -440,4 +440,4 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 
 Por minuto e por IP, há 120 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
 
-Os limites iniciais são ajustáveis em [Configuração](sistema.md#configuração). O servidor recusa o pedido inteiro quando o lote ultrapassa 100 destinos únicos, quando a fila excederia 500 destinos pendentes ou quando o intervalo entre envios impede o início síncrono no prazo. Reduza lotes demasiado grandes antes de repetir.
+Os limites iniciais são ajustáveis em [Configuração](sistema.md#configuração). O servidor recusa o pedido inteiro quando o lote ultrapassa 1000 destinos únicos, quando a fila excederia 1000 destinos pendentes ou quando o intervalo entre envios impede o início síncrono no prazo. Reduza lotes demasiado grandes antes de repetir.

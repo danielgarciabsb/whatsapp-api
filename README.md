@@ -170,7 +170,7 @@ Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X PO
 
 ### Canais
 
-O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
+O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 1000 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
 
 Em **Canais**, escolha **Criar canal**. Indique um nome, selecione contactos e grupos ou adicione números internacionais. Os grupos têm uma etiqueta verde **Grupo** à direita. Pesquise por nome ou número e desmarque itens em **Selecionados** para os remover. Guarde a lista e use **Enviar mensagem**. O painel atualiza o progresso a cada dois segundos. **Histórico** mostra os resultados de cada envio. Use **Copiar ID** para obter o identificador para a API.
 
@@ -213,7 +213,7 @@ Para verificar a sessão, envie o `sessionId` de `GET /api/status` no cabeçalho
 
 Envie uma `Idempotency-Key` por operação. Se perder a resposta, consulte `GET /api/messages/receipt` com essa chave. O recibo mantém-se durante 24 horas por omissão e enquanto houver tarefas ou submissões em curso. Um 404 exige verificação manual. O envio síncrono tem um prazo de 20 segundos. Para acompanhar um envio em segundo plano, [consulte o exemplo assíncrono](docs/api-rest.md#envio-assíncrono-e-idempotência).
 
-A fila comum alterna envios diretos e lotes. Por omissão, aceita 100 destinos únicos por lote e 500 pendentes por conta, com uma submissão de cada vez e um intervalo mínimo de um segundo. Os [limites configuráveis](docs/sistema.md#configuração) são parâmetros de engenharia. O WhatsApp pode aplicar outras restrições ou bloquear a conta.
+A fila comum alterna envios diretos e lotes. Por omissão, aceita 1000 destinos únicos por lote e 1000 pendentes por conta, com uma submissão de cada vez e um intervalo mínimo de um segundo. Os [limites configuráveis](docs/sistema.md#configuração) são parâmetros de engenharia. O WhatsApp pode aplicar outras restrições ou bloquear a conta.
 
 | HTTP | Significado |
 | --- | --- |

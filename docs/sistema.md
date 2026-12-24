@@ -64,7 +64,7 @@ Ao agendar, o servidor guarda o fuso do navegador, o texto original e os valores
 
 Um canal é uma lista de destinatários guardada localmente para a conta ligada. Cada contacto ou grupo da lista recebe a mensagem na respetiva conversa.
 
-O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 100 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
+O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 1000 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
 
 1. Abra **Canais** e escolha **Criar canal**. Dê um nome à lista e escolha pelo menos um destinatário.
 2. Pesquise por nome ou número. Os grupos aparecem primeiro, identificados pela etiqueta verde **Grupo**. As pessoas aparecem depois. Cada categoria está ordenada alfabeticamente. Para um número manual, introduza o indicativo e escolha **Adicionar**.
@@ -170,7 +170,7 @@ Os canais, modelos e placeholders são associados ao identificador normalizado d
 | `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 1000 ms entre submissões. |
 | `READ_CONCURRENCY` | Consultas externas simultâneas, por omissão o valor de `SEND_CONCURRENCY`. |
 | `BLOCKED_TIMEOUT_MS` | 60000 ms com todas as vagas de consulta ou de submissão bloqueadas após os respetivos prazos. |
-| `BATCH_LIMIT`, `QUEUE_CAPACITY` | 100 destinos únicos por lote e 500 pendentes por conta. |
+| `BATCH_LIMIT`, `QUEUE_CAPACITY` | 1000 destinos únicos por lote e 1000 pendentes por conta. |
 | `QUEUE_TTL_MS`, `IDEMPOTENCY_TTL_MS` | 1800000 ms (30 min) para assíncronos e 86400000 ms (24 h) para chaves. |
 | `SYNC_TIMEOUT_MS`, `EXTERNAL_TIMEOUT_MS` | 20000 ms de prazo síncrono e 20000 ms por operação externa. |
 | `CIRCUIT_FAILURES`, `CIRCUIT_COOLDOWN_MS` | 5 falhas transitórias consecutivas e 30000 ms de pausa. |
