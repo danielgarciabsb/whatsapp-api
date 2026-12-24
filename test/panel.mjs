@@ -2527,3 +2527,73 @@ test('agendamentos • rejeita horas inexistentes na mudança para a hora de ver
   await page.click('.sp-confirm')
   assert.equal(await page.locator('#schedule').evaluate(field => field.value), '2030-03-31T02:30')
 })
+
+test('canais • filtra nomes sem acentos e mantém a pesquisa por ID', async t => {
+  const { page, token } = await setup(t)
+  const response = await page.request.post(new URL('/api/channels', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'São João', recipients: [phone] }
+  })
+  const { id } = await response.json()
+  await page.click('#channels-tab')
+  await page.waitForSelector('#channels li')
+  for (const query of [' SAO JOAO ', id]) {
+    await page.fill('#channel-filter', query)
+    assert.deepEqual(await page.locator('#channels strong').allTextContents(), ['São João'])
+  }
+})
+
+test('seleção • uma revisão tardia não abre o editor sobre a biblioteca', async t => {
+  const { page, sent } = await setup(t)
+  await page.check('#contacts li:first-child input')
+  const pending = new Promise(resolve => page.route('**/api/messages/batch/preview', resolve, { times: 1 }))
+  await page.click('#batch-review')
+  const route = await pending
+  await page.click('[href="/templates"]')
+  await page.waitForSelector('#library-create')
+  await route.continue()
+  await page.waitForFunction(() => !document.querySelector('#batch-review').disabled)
+  assert.ok(await page.isHidden('#composer'))
+  assert.deepEqual(sent, [])
+  await page.click('#settings-back')
+  await page.click('#batch-review')
+  await page.waitForSelector('#batch-targets li')
+})
+
+test('canais • resposta de edição tardia preserva um novo canal em curso', async t => {
+  const { page, token } = await setup(t)
+  const url = new URL('/api/channels', page.url()).href
+  const channel = await (await page.request.post(url, {
+    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Anterior', recipients: [phone] }
+  })).json()
+  await page.click('#channels-tab')
+  const pending = new Promise(resolve => page.route(url + '/' + channel.id, resolve, { times: 1 }))
+  const edit = page.locator('#channels button:text("Editar")')
+  await edit.click()
+  const route = await pending
+  await page.click('#new-channel')
+  await page.fill('#channel-name', 'Novo')
+  await route.continue()
+  await page.waitForSelector('#channels button:text("Editar"):enabled', { state: 'attached' })
+  assert.equal(await page.inputValue('#channel-name'), 'Novo')
+  assert.equal(await page.locator('#chosen input').count(), 0)
+})
+
+test('canais • bloqueia alterações durante a gravação e permite corrigir após falha', async t => {
+  const { page } = await setup(t)
+  await page.click('#channels-tab')
+  await page.click('#new-channel')
+  await page.fill('#channel-name', 'Novo')
+  await page.click('#choices input:enabled')
+  const pending = new Promise(resolve => page.route('**/api/channels', resolve, { times: 1 }))
+  await page.click('#save-channel')
+  const route = await pending
+  await page.keyboard.press('Escape')
+  const open = await page.isVisible('#editor')
+  const locked = await page.locator('#channel-form').evaluate(form => form.inert)
+  await route.fulfill({ status: 400, json: { error: 'Erro de teste' } })
+  assert.ok(open && locked)
+  await page.waitForSelector('#save-channel:enabled')
+  await page.fill('#channel-name', 'Corrigido')
+  await page.click('#save-channel')
+  await page.waitForSelector('#channels strong:text("Corrigido")')
+})
