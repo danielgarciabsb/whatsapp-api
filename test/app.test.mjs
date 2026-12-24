@@ -371,6 +371,9 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   assert.deepEqual(await list('?q=%2B351%20(912)%20345-678'), [direct])
   assert.deepEqual(await list('?q=00%20351%20(912)%20345-678'), [direct])
   assert.equal(direct.messageId, 'msg-1')
+  assert.deepEqual(await list('?q=%20msg-1%20'), [direct])
+  assert.deepEqual(await list('?q=%20reuniao%20'), [direct])
+  assert.deepEqual(await list('?mode=group&q=msg-1'), [])
   assert.equal(direct.destinations[0].messageId, direct.messageId)
   assert.equal((await list('?status=failed'))[0].error, 'Número não registado no WhatsApp.')
   assert.equal((await list('?mode=group'))[0].name, metadata.subject)
@@ -389,6 +392,7 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   assert.equal((await list()).length, 4)
   const sentChannel = (await list('?mode=channel&q=joao'))[0]
   assert.equal(sentChannel.sendId, sendId)
+  assert.deepEqual(await list('?q=' + sentChannel.destinations[0].messageId), [sentChannel])
   for (const key of [sendId, direct.sendId]) {
     assert.equal((await remove(key + '?cancel=1')).statusCode, 409)
     assert.equal((await list('?q=' + key))[0].sendId, key)
@@ -472,6 +476,8 @@ test('Seleção múltipla • valida conta e versão, elimina repetições e pre
   assert.equal(history.sendId, sendId)
   assert.deepEqual((await get('/api/history?q=' + sendId)).json().items, [history])
   assert.deepEqual(history.sources.map(item => item.name), ['Lista', 'Alterado'])
+  assert.deepEqual((await get('/api/history?q=msg-2')).json().items, [history])
+  assert.deepEqual((await get('/api/history?q=' + channelIds[1])).json().items, [history])
   assert.deepEqual(history.destinations.map(item => item.recipient), [phone, groupId, '351900000001'])
   assert.equal(history.destinations[2].status, 'failed')
   assert.deepEqual(history.destinations.map(item => item.messageId), ['msg-1', 'msg-2', null])
@@ -879,6 +885,17 @@ test('personalização • prévia, texto literal, valores não recursivos, grup
   assert.deepEqual(sent, [])
   const groupPreview = await post('/api/messages/preview', { message: '{nome}', to: groupId })
   assert.equal(groupPreview.json().message, metadata.subject)
+  const mixed = { to: phone, recipients: [phone, groupId], message: '{formatierte_nummer}' }
+  for (const payload of [mixed, { ...mixed, to: groupId, recipients: [phone] }]) {
+    const invalid = await post('/api/messages/preview', payload)
+    assert.equal(invalid.statusCode, 400)
+    assert.equal(invalid.json().errorKey, 'phoneGroups')
+    assert.equal(invalid.json().params.detail, groupId)
+  }
+  const escaped = await post('/api/messages/preview', { ...mixed, message: '{{numero}}' })
+  assert.equal(escaped.json().message, '{numero}')
+  const long = { to: '12345678', recipients: ['12345678', phone], message: 'x'.repeat(4088) + '{numero}' }
+  assert.equal((await post('/api/messages/preview', long)).statusCode, 400)
   assert.deepEqual(sent, [])
   const reviewed = { ...request, placeholderRevisions: preview.placeholderRevisions }
   const first = await post('/api/messages/send', reviewed, 'key')

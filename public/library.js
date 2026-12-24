@@ -422,7 +422,7 @@ function renderMessagePreview() {
   const message = $('#message').value
   const locale = i18n.locale
   const select = $('#preview-to')
-  const targets = batchDraft?.targets ?? targetChannel?.recipients
+  const targets = composerTargets()
   select.hidden = !(targets?.length > 1)
   if (!select.hidden && (select.length !== targets.length || targets.some((to, i) => select.options[i].value !== to))) {
     const names = historyNames()
@@ -435,41 +435,37 @@ function renderMessagePreview() {
     delete select.dataset.restore
   }
   const destination = previewDestination()
-  if (previewMessage !== message || previewLocale !== locale || previewTo !== destination) {
+  const preview = { message, locale, destination, targets }
+  const error = $('#preview-error')
+  error.hidden = true
+  if (!previewIsCurrent(message)) {
     resetMessagePreview()
     if ($('#composer').open && typeof updateComposer === 'function') updateComposer(true)
   }
   const content = $('#preview-content')
   const label = $('#preview-label')
-  const error = $('#preview-error')
   content.replaceChildren()
-  error.hidden = true
   $('#message-preview').hidden = !message.trim()
   const personalized = hasPlaceholders(message)
   if (!personalized && message.trim()) {
-    previewRevisions = {}
-    previewMessage = message
-    previewLocale = locale
-    previewTo = destination
+    messagePreview = { ...preview, revisions: {} }
   }
   label.textContent = tr('preview')
   if (!message.trim()) return
   if (!personalized) return appendWhatsAppFormat(content, message)
   if (targetChannel && !targets) return
-  const current = () => version === previewVersion && $('#composer').open
+  const current = () => version === previewVersion && $('#composer').open && previewIsCurrent($('#message').value, preview)
   label.textContent = tr('fillingIn')
   previewTimer = setTimeout(async () => {
     if (!current()) return
     try {
       const to = destination || undefined
-      const result = await (await request('/api/messages/preview', 'POST', { message, to, locale, timeZone: browserZone() })).json()
-      const actualTo = to ?? ''
-      if (!current() || $('#message').value !== message || i18n.locale !== locale ||
-          previewDestination() !== actualTo) return
-      previewRevisions = result.placeholderRevisions ?? {}
-      previewMessage = message
-      previewLocale = locale
-      previewTo = actualTo
+      const recipients = targets?.length > 1 ? targets : undefined
+      const result = await (await request('/api/messages/preview', 'POST', {
+        message, to, recipients, locale, timeZone: browserZone()
+      })).json()
+      if (!current()) return
+      messagePreview = { ...preview, revisions: result.placeholderRevisions ?? {} }
       label.textContent = (to ? tr('preview') : tr('exampleJoOSilva')) + ' · ' + i18n.number(result.length) + ' / ' + i18n.number(messageLimit)
       appendWhatsAppFormat(content, result.message)
       if (typeof updateComposer === 'function') updateComposer(true)

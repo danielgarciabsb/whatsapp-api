@@ -574,6 +574,7 @@ html { scroll-padding-top: var(--sticky-offset, 0px) }
 #batch-count { margin-inline-end: 0 }
 #batch-list { display: flex; flex-wrap: wrap; gap: var(--space-1); max-height: 120px; overflow: auto; margin-top: var(--space-1) }
 #batch-list button { background: var(--tint); color: var(--accent); border-radius: 12px; min-height: var(--control); max-width: 100%; padding: var(--space-1) var(--space-2); overflow-wrap: anywhere }
+#batch-list .selection-warning { color: var(--warning); background: var(--surface); border: 1px solid currentColor }
 #batch-targets { margin-top: var(--space-2); max-height: 22dvh; overflow: auto; padding-inline-start: 22px; font-size: 14px }
 
 #docs .tabs { margin: var(--space-1) 0 var(--section-gap) }

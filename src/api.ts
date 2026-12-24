@@ -412,16 +412,22 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       } }, async req => write(() => library.remove(kind, req.params.id, req.query.revision)))
     }
 
-    protectedApp.post<{ Body: MessageSource & { to?: string, timeZone?: string, locale?: string } }>('/api/messages/preview', {
+    type Preview = { Body: MessageSource & { to?: string, recipients?: string[], timeZone?: string, locale?: string } }
+    protectedApp.post<Preview>('/api/messages/preview', {
       schema: { summary: 'Pré-visualizar sem enviar. Omita o destino para usar dados de exemplo.',
         description: 'Preenche os placeholders à hora atual. Use um destino do canal ou da seleção para rever o texto individual.',
-        body: messageBody({}, { to: destination, timeZone: options.timeZone, locale: options.locale }),
+        body: messageBody({}, {
+          to: destination, timeZone: options.timeZone, locale: options.locale,
+          recipients: { ...fields.recipients, description: 'Destinos a validar em conjunto com o destino da prévia.' }
+        }),
         response: { ...responses(object({ message: string, length: count, placeholderRevisions: { type: 'object', additionalProperties: { type: 'string' } } })), 409: conflict } }
     }, async req => {
       const { to, timeZone } = req.body
       const account = wa.account()
       const message = library.text(req.body)
-      const data = library.snapshot(message, timeZone, to ? [to] : [], req.body.locale)
+      const targets = new Set(req.body.recipients)
+      if (to) targets.add(to)
+      const data = library.snapshot(message, timeZone, [...targets], req.body.locale)
       let name: string | undefined
       const names = automaticReferences(message, data.values)
       if (to && (names.has('nome') || names.has('primeironome'))) {
@@ -521,7 +527,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: {
         tags: ['Histórico'], summary: 'Listar envios da conta, 30 por página',
         querystring: { type: 'object', additionalProperties: false, properties: {
-          mode, status: historyStatus, q: { ...string, maxLength: 256 },
+          mode, status: historyStatus, q: { ...string, maxLength: 256,
+            description: 'Texto, nome, número ou identificador de envio, mensagem do WhatsApp, canal ou destinatário.' },
           offset: { ...string, pattern: '^[0-9]{1,9}$' }
         } },
         response: responses(object({ items: { type: 'array', items: historyItem }, hasMore: boolean }))
