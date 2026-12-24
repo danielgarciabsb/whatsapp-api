@@ -274,7 +274,7 @@
     "useMessage": "Utiliser le message",
     "saveAsTemplate": "Enregistrer comme modèle",
     "editPlaceholder": "Modifier le champ",
-    "paymentReminder": "Rappel de paiement",
+    "templateName": "Nom du modèle",
     "messageTemplateSaved": "Modèle enregistré.",
     "chooseTemplate": "Choisir un modèle",
     "insertPlaceholder": "Insérer un champ",

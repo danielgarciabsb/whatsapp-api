@@ -3261,7 +3261,7 @@ document.addEventListener('localechange', () => {
   if ($('#editor').open) $('#editor-title').textContent = tr(editing ? 'editChannel' : 'createChannel')
   if ($('#library-edit').open) {
     const saveAs = $('#custom-fields').hidden
-    $('#entry-name').placeholder = tr(saveAs ? 'paymentReminder' : 'company')
+    $('#entry-name').placeholder = tr(saveAs ? 'templateName' : 'company')
     $('#library-edit-title').textContent = tr($('#library-edit').dataset.title)
   }
   if ($('#library-picker').open) void openPicker($('#library-picker').dataset.kind === 'templates', true)
