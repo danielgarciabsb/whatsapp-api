@@ -2055,13 +2055,13 @@ test('agendamentos • mantém o foco no calendário ao mudar de mês e escolher
 test('diretório • números formatados e nomes sem acentos nas pesquisas', async t => {
   const { page } = await setup(t, true)
   await page.waitForSelector('#contacts li')
-  for (const query of ['+351 912.345.678', '912\u00a0345\u00a0678', 'joao']) {
+  for (const query of ['+351 912.345.678', '00 351 (912) 345-678', '912\u00a0345\u00a0678', 'joao']) {
     await page.fill('#contact-filter', query)
     assert.deepEqual(await page.locator('#contacts strong').allTextContents(), ['João <Teste>'])
   }
   await page.click('#channels-tab')
   await page.click('#new-channel')
-  for (const query of ['joao', '+351 (912) 345-678']) {
+  for (const query of ['joao', '+351 (912) 345-678', '00351 912 345 678']) {
     await page.fill('#search-target', query)
     assert.equal(await page.locator('#choices label').count(), 1)
     assert.match(await page.textContent('#choices'), /João/)
@@ -2812,4 +2812,49 @@ test('biblioteca • guardar um modelo desbloqueia o editor antes da atualizaç�
   await page.fill('#message', 'Novo texto')
   await page.waitForSelector('#library-list strong:text("Primeiro")', { state: 'attached' })
   assert.equal(await page.inputValue('#message'), 'Novo texto')
+})
+
+test('seleção múltipla • perder permissão num grupo bloqueia o envio até rever a seleção', async t => {
+  const { page, wa, sent } = await setup(t)
+  await page.check('#contacts li:first-child input')
+  await page.click('#groups-tab')
+  await page.check('#groups li:first-child input')
+  wa.groups = () => [{ ...group, canSend: false }]
+  await page.click('#reload')
+  await page.waitForSelector('#groups li:only-child .primary:disabled')
+  await page.click('#batch-review')
+  await page.fill('#message', 'Para os dois')
+  assert.ok(await page.isDisabled('#send'))
+  assert.match(await page.innerText('#send-unavailable'), /sem permissão/)
+  await page.click('#cancel')
+  assert.equal(await page.locator('#batch-list button').count(), 2)
+  await page.uncheck('#groups li input')
+  await page.click('#batch-review')
+  await page.fill('#message', 'Apenas para o contacto')
+  assert.ok(await page.isEnabled('#send'))
+  assert.deepEqual(sent, [])
+})
+
+test('nova mensagem • atualização tardia dos grupos mantém o texto e bloqueia a seleção incompleta', async t => {
+  const { page, sent } = await setup(t, true)
+  await page.click('#groups-tab')
+  await page.waitForSelector('#groups li')
+  const pending = new Promise(resolve => page.route('**/api/groups', resolve, { times: 1 }))
+  await page.click('#reload')
+  const route = await pending
+  await page.click('#new-message')
+  for (const name of ['joao', 'projeto']) {
+    await page.fill('#target-search', name)
+    await page.click('#target-options [role=option]')
+  }
+  await page.fill('#message', 'Para a equipa')
+  await page.waitForSelector('#target-summary:text("2 destinos únicos")')
+  await route.fulfill({ json: [] })
+  await page.waitForSelector('#send-unavailable:text("Grupo indisponível")')
+  assert.ok(await page.isDisabled('#send'))
+  assert.equal(await page.locator('#picked-targets button').count(), 2)
+  assert.equal(await page.inputValue('#message'), 'Para a equipa')
+  await page.click('#picked-targets button:last-child')
+  assert.ok(await page.isEnabled('#send'))
+  assert.deepEqual(sent, [])
 })
