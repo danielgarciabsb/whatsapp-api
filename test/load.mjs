@@ -815,3 +815,15 @@ test('admissão síncrona • conta o agendamento que vence enquanto outro envio
   assert.equal(result.statusCode, 429)
   assert.ok(Number(result.headers['retry-after']) >= 2)
 })
+
+test('fila vazia aceita 1000 destinos e recusa 1001 por omissão', async t => {
+  const { post } = await setup(t, { interval: 1000 })
+  const recipients = Array.from({ length: 1000 }, (_, i) => String(+phone + i))
+  const selection = { recipients, channelIds: [] }
+  const preview = '/api/messages/batch/preview'
+  assert.equal((await post(preview, { ...selection, recipients: [...recipients, String(+phone + 1000)] })).statusCode, 400)
+  const { version } = (await post(preview, selection)).json()
+  const response = await post('/api/messages/batch', { ...selection, version, message: 'teste' }, 'full-batch')
+  assert.equal(response.statusCode, 202)
+  assert.equal(response.json().total, 1000)
+})

@@ -219,7 +219,7 @@ async function request(path, method = 'GET', payload, lookupKey) {
     error.errorKey = body.errorKey
     if (body.errorKey === 'batchLimit' && body.total !== undefined) {
       error.total = body.total
-      error.message = tr('batchLimitWithTotal', { max: Number(body.params?.count) || 100, total: body.total })
+      error.message = tr('batchLimitWithTotal', { max: Number(body.params?.count) || 1000, total: body.total })
     }
     throw error
   }
