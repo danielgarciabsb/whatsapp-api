@@ -187,8 +187,8 @@ export class Channels {
     const owner = this.wa.account().owner
     const raw = q?.trim() ?? ''
     const term = normalize(q ?? '')
-    const phone = /^[+\d\s().-]+$/.test(raw) && /^[0-9]{7,15}$/.test(raw.replace(/[^0-9]/g, ''))
-      ? raw.replace(/[^0-9]/g, '') : null
+    const digits = raw.replace(/\D/g, '').replace(/^00/, '')
+    const phone = /^[+\d\s().-]+$/.test(raw) && /^\d{7,15}$/.test(digits) ? digits : null
     const scheduledOnly = status === 'scheduled'
     const statusValue = scheduledOnly ? null : (status ?? null)
     const rows = this.db.prepare(`

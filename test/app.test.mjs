@@ -369,6 +369,7 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   assert.deepEqual(await list('?q=' + direct.sendId), [direct])
   assert.deepEqual(await list('?mode=group&q=' + direct.sendId), [])
   assert.deepEqual(await list('?q=%2B351%20(912)%20345-678'), [direct])
+  assert.deepEqual(await list('?q=00%20351%20(912)%20345-678'), [direct])
   assert.equal(direct.messageId, 'msg-1')
   assert.equal(direct.destinations[0].messageId, direct.messageId)
   assert.equal((await list('?status=failed'))[0].error, 'Número não registado no WhatsApp.')
@@ -393,6 +394,7 @@ test('Histórico • filtra os três modos, isola contas e exclui só o envio te
   assert.equal(sentChannel.destinations[0].name, 'João')
   assert.equal(sentChannel.destinations[2].name, metadata.subject)
   assert.equal((await list('?mode=channel&q=' + phone))[0].sendId, sendId)
+  assert.equal((await list('?mode=channel&q=00351912345678'))[0].sendId, sendId)
   socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
   assert.deepEqual(await list(), [])
   for (const key of [sendId, direct.sendId]) assert.equal((await remove(key)).statusCode, 404)

@@ -1006,8 +1006,10 @@ function targetMatcher(query) {
   const term = normalizeTargetSearch(query)
   const digits = term.replace(/[+\s().-]/g, '')
   const numeric = /^\d+$/.test(digits)
+  const international = numeric && digits.startsWith('00') ? digits.slice(2) : ''
   return (name, id) => !term || normalizeTargetSearch(name + ' ' + id).includes(term)
     || (numeric && id.includes(digits))
+    || (!!international && /^\d+$/.test(id) && id.startsWith(international))
 }
 
 function filterTargets(query) {
@@ -1464,7 +1466,9 @@ function updateComposer(skipPreview = false) {
   const field = $('#message')
   const length = Array.from(field.value).length
   $('#counter').textContent = i18n.number(length) + ' / ' + i18n.number(messageLimit)
-  const allowed = !groupId || groups.some(group => group.id === groupId && group.canSend)
+  const canSendToGroup = id => groups.some(group => group.id === id && group.canSend)
+  const allowed = (!groupId || canSendToGroup(groupId)) &&
+    !batchDraft?.recipients.some(id => id.endsWith('@g.us') && !canSendToGroup(id))
   const schedule = $('#schedule').value
   const scheduleInvalid = !!schedule && new Date(schedule).getTime() <= Date.now()
   const typed = typedRecipient()
