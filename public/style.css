@@ -516,28 +516,32 @@ dialog p { margin: var(--space-2) 0 }
   display: flex; align-items: center; justify-content: center;
   width: 44px; height: 44px; cursor: pointer;
 }
-.directory .select-area .select-target {
-  appearance: none; display: grid; place-items: center;
+.directory :is(.select-area, .select-all) input {
+  appearance: none; position: relative; display: grid; place-items: center; flex: none;
   width: 44px; height: 44px; margin: 0; cursor: inherit;
 }
-.directory .select-target:focus-visible::before { outline: 2px solid var(--green); outline-offset: 3px }
-.directory .select-target::before {
+.directory :is(.select-area, .select-all) input:focus-visible { outline: none }
+.directory :is(.select-area, .select-all) input:focus-visible::before { outline: 2px solid var(--green); outline-offset: 3px }
+.directory :is(.select-area, .select-all) input::before {
   content: ""; width: 20px; height: 20px; border: 1px solid var(--muted);
   border-radius: 4px; background: var(--field);
 }
-.directory .select-target:checked::before {
+.directory :is(.select-area, .select-all) input:is(:checked, :indeterminate)::before {
   border-color: var(--green); background: var(--green);
 }
-.directory .select-target:checked::after {
+.directory :is(.select-area, .select-all) input:checked::after {
   content: ""; position: absolute; width: 7px; height: 12px;
   border: solid var(--surface); border-width: 0 2px 2px 0;
   transform: translateY(-1px) rotate(45deg);
 }
-@media (forced-colors: active) {
-  .directory .select-target:checked::before { background: Highlight }
-  .directory .select-target:checked::after { border-color: HighlightText }
+.directory .select-all input:indeterminate::after {
+  content: ""; position: absolute; width: 12px; border-top: 2px solid var(--surface);
 }
-.directory .select-area:has(.select-target:disabled) { cursor: default; opacity: .55 }
+@media (forced-colors: active) {
+  .directory :is(.select-area, .select-all) input:is(:checked, :indeterminate)::before { background: Highlight }
+  .directory :is(.select-area, .select-all) input::after { border-color: HighlightText }
+}
+.directory :is(.select-area, .select-all):has(input:disabled) { cursor: default; opacity: .55 }
 .directory .favorite {
   position: absolute; top: 50%; inset-inline-start: 44px; transform: translateY(-50%);
   width: 44px; height: 44px; padding: 0; color: var(--muted);
@@ -545,13 +549,10 @@ dialog p { margin: var(--space-2) 0 }
 .directory .favorite[aria-disabled=true] { opacity: .55; cursor: default }
 .directory .favorite[aria-pressed=true] svg { fill: #facc15; stroke: #b78104 }
 [data-theme=dark] .favorite[aria-pressed=true] svg { stroke: #facc15 }
-.select-target:disabled { cursor: default }
 .select-all {
-  display: flex; align-items: center; gap: var(--space-2); width: fit-content;
-  min-height: var(--control); font-size: 14px; font-weight: 600; color: var(--action); cursor: pointer;
+  display: flex; align-items: center; width: fit-content;
+  font-size: 14px; font-weight: 600; color: var(--action); cursor: pointer;
 }
-.directory .select-all input { width: 18px; height: 18px; margin: 0; accent-color: var(--green); cursor: inherit }
-.select-all:has(input:disabled) { opacity: .55; cursor: default }
 #panel #selection-bar {
   position: sticky; top: var(--space-2); z-index: 5;
   padding: var(--space-2) var(--inset);
