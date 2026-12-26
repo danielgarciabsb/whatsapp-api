@@ -176,7 +176,10 @@ export class Gateway {
         }
         return result
       } catch (error) {
-        if (error instanceof ApiError && error.local) throw error
+        if (error instanceof ApiError && error.local) {
+          if (epoch === circuit.epoch) circuit.probing = false
+          throw error
+        }
         const { transient, wait } = classify(error)
         const expired = signal.aborted && signal.reason instanceof ApiError && signal.reason.statusCode === 504
         if (epoch !== circuit.epoch || (signal.aborted && !expired) || isStorageError(error)) {
