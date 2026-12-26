@@ -123,6 +123,12 @@ export function snapshot(message: string, timeZone = defaultZone, recipients: st
     else if (!reserved.has(key)) unknown.push('{' + key + '}')
   }
   if (unknown.length) throw new ApiError(400, 'Placeholders inexistentes: ' + unknown.join(', '))
+  validateRecipients(message, { timeZone, values, locale }, recipients)
+  return { timeZone, values, locale }
+}
+
+// Ao ampliar um agendamento, validar com os valores guardados na admissão.
+export function validateRecipients(message: string, { values, locale = fallback }: Snapshot, recipients: string[]) {
   const names = automaticReferences(message, values)
   const formatPhone = names.has('numero_formatado')
   const phones = names.has('numero') || formatPhone
@@ -135,7 +141,6 @@ export function snapshot(message: string, timeZone = defaultZone, recipients: st
   for (const to of phones && recipients.length ? recipients : ['']) {
     fill(message, { ...minimum, numero: to || '12345678', numero_formatado: to && formatPhone ? formatted(to) : '+12345678' })
   }
-  return { timeZone, values, locale }
 }
 
 export function resolveMessage(message: string, snapshot: Snapshot, to: string, name?: string, now = new Date()) {

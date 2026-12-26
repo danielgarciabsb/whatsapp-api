@@ -196,6 +196,7 @@ export class Channels {
       this.queue.editConflicts++
       throw new ApiError(409, 'O canal mudou. Atualize e reveja o canal.')
     }
+    return current
   }
 
   save(input: ChannelInput, existing?: string) {
@@ -204,8 +205,8 @@ export class Channels {
     const name = input.name.trim()
     if (input.sendWindow && !validWindow(input.sendWindow)) throw new ApiError(400, 'Horário de envio inválido.')
     return transaction(this.db, () => {
+      const previous = existing ? new Set(this.checkRevision(id, input.revision).recipients) : null
       if (existing) {
-        this.checkRevision(id, input.revision)
         this.db.prepare('UPDATE channels SET name=?, updated_at=? WHERE id=?').run(name, now, id)
         this.db.prepare('DELETE FROM channel_recipients WHERE channel_id=?').run(id)
       } else {
@@ -218,6 +219,10 @@ export class Channels {
       }
       const insert = this.db.prepare('INSERT INTO channel_recipients(channel_id,type,recipient) VALUES (?,?,?)')
       for (const to of input.recipients) insert.run(id, to.endsWith('@g.us') ? 'group' : 'person', to)
+      if (previous) {
+        const added = input.recipients.filter(to => !previous.has(to))
+        this.queue.addScheduledMembers(this.wa.account().owner, id, added)
+      }
       return this.get(id)
     })
   }
@@ -410,18 +415,21 @@ export class Channels {
   preview({ recipients, channelIds, channelVersions }: SelectionPreview) {
     const { owner } = this.wa.account()
     const blocked = new Map(this.queue.blocks.list(owner).map(entry => [entry.id, entry]))
+    const partial = this.queue.controls.limits(owner).partialChannelSend
+    const skipped = new Set<string>()
     const sources = [...new Set(channelIds)].filter(id => !blocked.has(id))
     const targets = new Set(recipients.filter(to => !blocked.has(to)))
     const origins = new Map<string, string[]>()
-    let excludedMember: string | undefined
     for (const id of sources) {
       const channel = this.get(id)
       if (channelVersions && channelVersions[id] !== channel.version) {
         throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja o canal.')
       }
       for (const to of channel.recipients) {
-        if (blocked.has(to)) {
-          excludedMember ??= to
+        const member = blocked.get(to)
+        if (member) {
+          if (!partial) throw blockedError(member)
+          skipped.add(to)
           continue
         }
         targets.add(to)
@@ -430,7 +438,7 @@ export class Channels {
       }
     }
     if (!targets.size) {
-      const first = blocked.get(excludedMember ?? recipients[0] ?? channelIds[0])
+      const first = blocked.get(skipped.values().next().value ?? recipients[0] ?? channelIds[0])
       if (first) throw blockedError(first)
       throw new ApiError(400, 'Selecione pelo menos um destinatário.')
     }
@@ -441,7 +449,7 @@ export class Channels {
     }
     const list = [...targets]
     const version = createHash('sha256').update(JSON.stringify([owner, list])).digest('hex')
-    return { recipients: list, version, origins, sources }
+    return { recipients: list, version, origins, sources, skipped: skipped.size }
   }
 
   submitBatch(body: Selection & SendBody & { version: string }, key?: string, scheduledAt?: number) {
@@ -456,15 +464,21 @@ export class Channels {
     })
   }
 
-  submit(id: string, body: SendBody & { version?: string }, key?: string, scheduledAt?: number) {
-    const { version } = body
+  submit(id: string, body: SendBody & { version?: string, expectedRecipients?: string[] }, key?: string, scheduledAt?: number) {
+    const { version, expectedRecipients } = body
     const message = messageKey(body)
+    const content: unknown[] = version === undefined ? ['channel', id, message, scheduledAt] : ['channel', id, message, version, scheduledAt]
+    if (expectedRecipients) content.push({ expectedRecipients })
     return this.queue.admit({
-      key, content: version === undefined ? ['channel', id, message, scheduledAt] : ['channel', id, message, version, scheduledAt],
+      key, content,
       body, scheduledAt,
       expand: () => {
         const channelVersions = version === undefined ? undefined : { [id]: version }
         const { recipients } = this.preview({ recipients: [], channelIds: [id], channelVersions })
+        if (expectedRecipients && (recipients.length !== expectedRecipients.length ||
+            recipients.some((to, i) => to !== expectedRecipients[i]))) {
+          throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja o canal.')
+        }
         return { recipients, channel: id }
       }
     })

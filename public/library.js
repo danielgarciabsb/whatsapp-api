@@ -7,7 +7,6 @@ let templateDraft
 let previewTimer
 let previewVersion = 0
 const hasPlaceholders = text => /\{[^{}]*\}/u.test(text)
-const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Lisbon'
 const libraryTitle = () => ({ '/templates': tr('messageTemplates'), '/placeholders': tr('placeholders') })[location.pathname]
 
 function initLibrary() {
@@ -453,7 +452,7 @@ function renderMessagePreview() {
   label.textContent = tr('preview')
   if (!message.trim()) return
   if (!personalized) return appendWhatsAppFormat(content, message)
-  if (targetChannel && !targets) return
+  if (targetChannel && !targets?.length) return
   const current = () => version === previewVersion && $('#composer').open && previewIsCurrent($('#message').value, preview)
   label.textContent = tr('fillingIn')
   previewTimer = setTimeout(async () => {
@@ -462,7 +461,7 @@ function renderMessagePreview() {
       const to = destination || undefined
       const recipients = targets?.length > 1 ? targets : undefined
       const result = await (await request('/api/messages/preview', 'POST', {
-        message, to, recipients, locale, timeZone: browserZone()
+        message, to, recipients, locale, timeZone: panelTime.zone()
       })).json()
       if (!current()) return
       messagePreview = { ...preview, revisions: result.placeholderRevisions ?? {} }

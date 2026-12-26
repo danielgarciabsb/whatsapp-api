@@ -267,6 +267,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     ['/theme.js', js, asset('theme.js')],
     ['/app.js', js, asset('app.js')],
     ['/library.js', js, asset('library.js')],
+    ['/temporal.js', js, readFileSync(require.resolve('@js-temporal/polyfill').replace(/index\.cjs$/, 'index.umd.js'))],
+    ['/timezone.js', js, asset('timezone.js')],
     ['/datepicker.js', js, asset('datepicker.js')],
     ['/emojis.js', js, asset('emojis.js')],
     ['/phone-lib.js', js, phoneLib],
@@ -343,6 +345,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       intervalMs: { ...count, minimum: 1000, maximum: 3600000, description: 'Intervalo mínimo entre submissões, em milissegundos. Predefinição 120000.' },
       hourly: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos por hora. Predefinição 20.' },
       daily: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos em 24 horas. Predefinição 50.' },
+      partialChannelSend: { ...flag, description: 'Excluir membros bloqueados dos envios por canal. Por omissão false, um membro bloqueado impede o envio ao canal.' },
       duplicateAlert: { ...flag, description: 'Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false.' }
     }
     const controlStatus = responses(object({ ...limits, intervalEnabled: flag,
@@ -356,7 +359,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.get(controls, { schema: { summary: 'Limites, consumo e suspensão da conta', response: controlStatus } },
       async () => queue.controls.status(wa.account().owner))
     protectedApp.put<{ Body: Limits }>(controls, { schema: { summary: 'Alterar limites da conta', headers: sessionHeaders,
-      body: optional(limits, ['sendWindow', 'duplicateAlert']), response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
+      body: optional(limits, ['sendWindow', 'duplicateAlert', 'partialChannelSend']), response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
     protectedApp.put<{ Body: { intervalEnabled: boolean } }>(controls + '/interval', { schema: {
       summary: 'Ativar ou desativar o intervalo sem alterar o valor configurado',
       headers: sessionHeaders, body: object({ intervalEnabled: flag }), response: controlStatus
@@ -418,7 +421,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     } }, async () => queue.blocks.list(wa.account().owner))
     protectedApp.put<{ Body: BlockChange }>('/api/blocks', { schema: {
       tags: ['Bloqueados'], summary: 'Bloquear ou desbloquear um destinatário nesta conta', headers: sessionHeaders,
-      description: 'Só falham os destinos bloqueados ainda não submetidos. Desbloquear não os retoma.',
+      description: 'Os agendamentos futuros mantêm-se pendentes. A fila verifica o bloqueio ao tentar enviar. Desbloquear não repete envios que já falharam.',
       body: { ...blockState, oneOf: recipientVariants }, response: responses(blockState)
     } }, async req => write(() => {
       channels.setBlocks([req.body], req.body.blocked)
@@ -584,6 +587,20 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     }
     type Direct = { Body: SendBody & { to: string } }
     type Scheduled = SendBody & { scheduledAt?: string }
+    const editPath = '/api/history/:sendId/schedule'
+    const editParams = object({ sendId: string })
+    protectedApp.get<{ Params: { sendId: string } }>(editPath, {
+      schema: { summary: 'Abrir agendamento pendente para edição', params: editParams,
+        response: { ...responses(object({ revision: string, recipients, scheduledAt: string, message: string,
+          images: { type: 'array', items: image } })), 409: conflict } }
+    }, async req => queue.scheduleDraft(req.params.sendId))
+    protectedApp.put<{ Params: { sendId: string }, Body: SendBody & { scheduledAt: string, revision: string } }>(editPath, {
+      ...sendOptions,
+      schema: { summary: 'Editar texto, imagens e horário de um agendamento pendente', params: editParams,
+        description: 'Mantém o ID e os destinatários originais. Envie o conteúdo completo, incluindo as imagens a manter.',
+        headers: sessionHeaders, body: messageBody({ revision: string, scheduledAt: { ...string, description: 'Data e hora futuras em ISO 8601.' } }, options),
+        response: { ...responses(object(receipt)), 409: sendFailure } }
+    }, async req => write(() => queue.editSchedule(req.params.sendId, req.body.revision, parseScheduledAt(req.body.scheduledAt)!, req.body)))
     protectedApp.get('/api/messages/receipt', {
       schema: { summary: 'Recuperar o recibo da conta sem voltar a enviar',
         headers: { ...sendHeaders, required: ['Idempotency-Key'] },
@@ -644,7 +661,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.post<{ Body: SelectionPreview }>(batch + '/preview', {
       schema: { summary: 'Rever destinos únicos de uma seleção múltipla',
         body: optional({ ...selection, channelVersions }, ['channelVersions']),
-        response: { ...responses(object({ recipients, version: string })), 409: sendFailure } }
+        response: { ...responses(object({ recipients, version: string, skipped: count })), 409: sendFailure } }
     }, async req => channels.preview(req.body))
     protectedApp.post<{ Body: Selection & Scheduled & { version: string } }>(batch, {
       ...sendOptions,
@@ -767,10 +784,11 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { tags, summary: 'Excluir canal e histórico', params,
         querystring: { type: 'object', properties: { revision } }, response: { ...responses(object({ deleted: boolean })), 409: conflict } }
     }, async req => write(() => channels.remove(req.params.id, req.query.revision)))
-    protectedApp.post<Route & { Body: Scheduled & { version?: string } }>(item + '/send', {
+    protectedApp.post<Route & { Body: Scheduled & { version?: string, expectedRecipients?: string[] } }>(item + '/send', {
       ...sendOptions,
       schema: { tags, headers: sendHeaders, summary: 'Enviar de forma assíncrona ao canal', params,
-        body: messageBody({}, { ...options, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' }, scheduledAt }),
+        body: messageBody({}, { ...options, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' },
+          expectedRecipients: { ...recipients, description: 'Destinos efetivos revistos, pela ordem do canal. Se mudarem, devolve 409.' }, scheduledAt }),
         response: accepted(optional(receipt, ['scheduledAt'])) }
     }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body, keyOf(req), parseScheduledAt(req.body.scheduledAt)))))
     protectedApp.get<Route>(item + '/sends', {

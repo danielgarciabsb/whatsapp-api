@@ -5,7 +5,7 @@ export type Recipient = { type: 'person' | 'group' | 'channel', id: string }
 export type BlockChange = Recipient & { blocked: boolean }
 type Block = Recipient & { name: string | null, blockedAt: string }
 
-export function blockedError({ type, id, name }: Block) {
+export function blockedError({ type, id, name }: Omit<Block, 'blockedAt'>) {
   const label = type === 'person' ? (name ? `${name} (+${id})` : '+' + id) : name || id
   const subject = type === 'channel' ? 'canal' : type === 'group' ? 'grupo' : 'destinatário'
   const error = new ApiError(409, `O ${subject} ${label} foi bloqueado.`)

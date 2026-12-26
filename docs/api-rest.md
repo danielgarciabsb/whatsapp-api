@@ -73,6 +73,8 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/history` | 200 | Envios de pessoas, grupos e canais da conta ligada |
 | GET | `/api/history/summary` | 200 | Resultados no período, agendamentos pendentes e progresso da conta ligada |
 | GET | `/api/history/availability` | 200 | Indica em `canClear` se a conta tem registos que podem ser excluídos |
+| GET | `/api/history/{sendId}/schedule` | 200 | Abrir o conteúdo e a revisão de um agendamento pendente |
+| PUT | `/api/history/{sendId}/schedule` | 200 | Atualizar o agendamento sem alterar o ID ou os destinatários |
 | GET | `/api/history/{sendId}/images/{position}` | 200 | Imagem do cache de reenvio em data URL |
 | DELETE | `/api/history` | 200 | Excluir todos os registos terminados da conta ligada |
 | DELETE | `/api/history/{sendId}` | 200 | Cancelar um agendamento pendente ou excluir um registo terminado e os seus resultados locais |
@@ -116,13 +118,13 @@ O GET devolve uma lista por ordem decrescente de data. O nome disponível na alt
 [{"type":"person","id":"351912345678","name":"João Silva","blockedAt":"2026-12-25T10:00:00.000Z"}]
 ```
 
-A prévia da seleção e o envio excluem pessoas, grupos e canais bloqueados. Bloquear um canal mantém os membros disponíveis individualmente. Um destino direto bloqueado ou uma lista sem destinos disponíveis por bloqueio devolve HTTP 409. Os destinos excluídos não consomem quota.
+Por predefinição, se uma pessoa ou grupo de um canal estiver bloqueado, a prévia e o envio de toda a seleção devolvem HTTP 409 antes de criar tarefas ou consumir quota. Com `partialChannelSend: true`, os membros bloqueados são excluídos. A prévia de seleção múltipla indica em `skipped` quantos membros bloqueados distintos foram excluídos. Nas seleções múltiplas, os destinos bloqueados escolhidos individualmente continuam a ser excluídos. Bloquear um canal mantém os membros disponíveis individualmente. Um destino direto bloqueado ou uma lista sem destinos disponíveis por bloqueio devolve HTTP 409. Os destinos excluídos não consomem quota.
 
 ```json
 {"error":"O destinatário João Silva (+351912345678) foi bloqueado.","errorKey":"recipientBlocked","submission":"not_submitted"}
 ```
 
-Ao bloquear, apenas os destinos afetados ainda por submeter passam imediatamente a `failed`, mesmo em pausa ou agendados. Consulte o histórico por destino. As submissões já entregues ao WhatsApp não podem ser retiradas. O desbloqueio permite novos envios sujeitos às verificações habituais. Não recupera falhas nem altera recibos anteriores.
+O bloqueio mantém os agendamentos futuros em `pending`, mesmo em pausa. A fila verifica o bloqueio quando tenta enviar. Desbloquear a tempo permite o envio. Se o bloqueio persistir, a fila impede o envio aos restantes membros do canal afetado, salvo se `partialChannelSend` estiver ativo. Nos restantes envios, apenas os destinos afetados ainda por submeter passam imediatamente a `failed`. Consulte o histórico por destino. As submissões já entregues ao WhatsApp não podem ser retiradas. O desbloqueio permite novos envios sujeitos às verificações habituais. Não recupera falhas nem altera recibos anteriores.
 
 ## Mensagens predefinidas e placeholders
 
@@ -237,8 +239,8 @@ Todas as rotas abaixo usam o token e a conta ligada. Recomenda-se o cabeçalho `
 
 | Rota | Utilização |
 | --- | --- |
-| `GET /api/send-controls` | Consulte `sendWindow`, `intervalEnabled`, `intervalMs`, `hourly`, `daily`, `duplicateAlert`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted` e `until`. |
-| `PUT /api/send-controls` | Guarde o intervalo, as quotas e, opcionalmente, a janela semanal e `duplicateAlert`. Exemplo: `{"intervalMs":5000,"hourly":60,"daily":200,"duplicateAlert":true,"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"09:00","end":"18:00","allDay":false,"timeZone":"Europe/Lisbon"}}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. Omitir `sendWindow` ou `duplicateAlert` preserva o valor guardado. |
+| `GET /api/send-controls` | Consulte `sendWindow`, `intervalEnabled`, `intervalMs`, `hourly`, `daily`, `partialChannelSend`, `duplicateAlert`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted` e `until`. |
+| `PUT /api/send-controls` | Guarde o intervalo, as quotas e, opcionalmente, a janela semanal, `partialChannelSend` e `duplicateAlert`. Exemplo: `{"intervalMs":5000,"hourly":60,"daily":200,"duplicateAlert":true,"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"09:00","end":"18:00","allDay":false,"timeZone":"Europe/Lisbon"}}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. Omitir `sendWindow`, `partialChannelSend` ou `duplicateAlert` preserva o valor guardado. |
 | `PUT /api/send-controls/interval` | `{"intervalEnabled":false}` desativa apenas a pausa entre mensagens. `{"intervalEnabled":true}` repõe o intervalo configurado. A resposta inclui o estado completo dos controlos da conta. |
 | `PUT /api/send-controls/hold` | `{"restricted":true}` suspende a conta e interrompe todos os destinos ainda por submeter, incluindo os agendados e pausados. `{"restricted":false}` verifica a conta antes de permitir novos envios. |
 | `PUT /api/history/{sendId}/control` | Envie `{"action":"pause"}`, `{"action":"resume"}` ou `{"action":"cancel"}`. A resposta indica quantos destinos mudaram em `changed`. |
@@ -313,6 +315,10 @@ As rotas `POST /api/messages/async`, `POST /api/channels/{id}/send` e `POST /api
 wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
   -d '{"to":"351912345678","message":"Lembrete","scheduledAt":"2026-12-25T09:00:00Z"}'
 ```
+
+Para editar antes de começar o processamento, consulte `GET /api/history/{sendId}/schedule`. A resposta contém `revision`, `recipients`, `message`, `images` e `scheduledAt`. As imagens vêm da fila em data URLs, mesmo quando já saíram da cache de reenvio.
+
+Envie `PUT /api/history/{sendId}/schedule` com a mesma `revision`, uma data futura em `scheduledAt` e o conteúdo integral desejado. Use os campos de texto, imagens e personalização de `POST /api/messages/async`, omitindo `to`. Inclua todas as imagens a manter, na ordem desejada. Omitir as imagens remove os anexos. Se o texto permanecer igual, os valores personalizados originais são preservados. A resposta confirma o mesmo `sendId` com o horário atualizado. Uma revisão desatualizada ou um envio já iniciado devolve 409. Abrir o editor não suspende o envio.
 
 O recibo devolve `scheduledAt` quando agendado. Enquanto a data não chega, o envio fica `pending` no histórico, com o campo `scheduledAt`. O filtro `status=scheduled` em `GET /api/history` lista os agendamentos pendentes. Para cancelar antes do envio, use `DELETE /api/history/{sendId}?cancel=1`. Se o processamento já começou ou terminou, a API devolve 409 e preserva o histórico. Enquanto a chave de idempotência for válida, repetir o pedido original após o cancelamento devolve o recibo inicial sem recriar o agendamento. Use uma chave nova para agendar novamente. Uma data no passado ou inválida devolve 400. O agendamento persiste entre reinícios e só é cancelado ao desconectar ou mudar de conta.
 
@@ -443,7 +449,7 @@ O campo opcional `sendWindow` em `POST /api/channels` e `PUT /api/channels/{id}`
 {"name":"Equipa","recipients":["351912345678"],"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"10:00","end":"16:00","allDay":false,"timeZone":"Europe/Lisbon"}}
 ```
 
-O servidor fixa os canais de origem de cada destinatário ao aceitar o envio e consulta as janelas atuais antes de cada submissão. Cada destino, mesmo se também escolhido diretamente, tem de respeitar a janela da conta e as de todos os seus canais selecionados. A migração SQLite reconstrói as origens dos lotes antigos pendentes a partir dos membros disponíveis na atualização.
+Ao guardar novos membros num canal, o sistema inclui-os nos agendamentos futuros que usam esse canal, mesmo em pausa ou numa seleção múltipla. Cada destinatário aparece uma única vez por envio. A hora, a mensagem e os anexos mantêm-se. Remover um membro do canal não o retira dos agendamentos já criados. O servidor atualiza os canais de origem de cada destinatário e consulta as janelas atuais antes de cada submissão. Se um novo destino for incompatível com o texto, os horários ou os limites, a alteração do canal e dos agendamentos é revertida. Volte a abrir um agendamento em edição se a lista de destinos mudar. Cada destino, mesmo se também escolhido diretamente, tem de respeitar a janela da conta e as de todos os seus canais selecionados. A migração SQLite reconstrói as origens dos lotes antigos pendentes a partir dos membros disponíveis na atualização.
 
 Para prever o início e a conclusão, envie a seleção original de `/api/messages/batch/preview` para `POST /api/queues/estimate`, com `scheduledAt` opcional. Para um canal, envie `{"recipients":[],"channelIds":["UUID"]}`. A resposta inclui `nextAt` e `estimatedAt`. O GET com `total` continua a estimar apenas com a janela global para os novos destinos.
 
@@ -460,7 +466,7 @@ wa_api -X PUT "$base/api/channels/$canal" -H 'Content-Type: application/json' \
 
 ### Enviar e acompanhar
 
-O total do envio exclui os membros bloqueados.
+Com `partialChannelSend` desativado, um membro bloqueado impede o envio a todo o canal. Quando ativo, só os membros disponíveis entram na fila. O campo opcional `expectedRecipients` permite confirmar a lista filtrada pela ordem do canal. Uma alteração devolve HTTP 409.
 
 A listagem, o detalhe e as respostas de criação e edição incluem `version`. Guarde a versão dos destinatários que reviu. A ordem faz parte da versão. Alterar apenas o nome mantém a versão. O campo é opcional no envio de canal e obrigatório na seleção múltipla. O painel envia sempre a versão e o identificador da sessão.
 

@@ -29,6 +29,8 @@ npm start
 3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
 4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
 
+Em **Configurações → Fuso horário**, escolha o fuso usado nas datas, nos agendamentos, nos totais diários e no preenchimento das mensagens. A preferência fica guardada neste navegador. Selecione **Fuso do navegador** para voltar à deteção automática. Os agendamentos já confirmados e as janelas de envio mantêm os respetivos fusos.
+
 No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
 
 Escolha **Enviadas hoje**, **Agendadas** ou **Falhas hoje** para abrir o [histórico filtrado](docs/sistema.md#histórico-de-envios). Durante um envio, **Acompanhar** mostra os envios em curso. A capacidade e o estado da fila estão em **Configurações → Diagnóstico**.
@@ -76,13 +78,13 @@ Os idiomas disponíveis são `pt-PT`, `pt-BR`, `en`, `es`, `fr`, `de`, `it`, `nl
 2. Em **Mensagens predefinidas** (`/templates`), escolha **Criar mensagem** e guarde, por exemplo, `{saudacao}, {primeironome}! Hoje é {data}. — {empresa}`.
 3. Escolha **Usar mensagem** ou **Escolher mensagem predefinida** no editor. Pode alterar a cópia e conferir o resultado para cada destinatário. **Guardar como predefinida** cria um modelo a partir de um rascunho.
 
-O painel preenche também mensagens livres, com o fuso horário do navegador. Use `{{nome}}` para enviar `{nome}` literalmente. Para grupos, use o nome do grupo e retire os placeholders de telefone. A biblioteca pertence à conta e permanece após desconectar. A fila guarda os valores personalizados ao aceitar cada envio. A hora e a data são calculadas no momento da submissão de cada mensagem.
+O painel preenche também mensagens livres, com o fuso horário escolhido. Use `{{nome}}` para enviar `{nome}` literalmente. Para grupos, use o nome do grupo e retire os placeholders de telefone. A biblioteca pertence à conta e permanece após desconectar. A fila guarda os valores personalizados ao aceitar cada envio. A hora e a data são calculadas no momento da submissão de cada mensagem.
 
 Na API, envie `templateId` para usar um modelo com preenchimento automático. Para texto livre em `message`, o preenchimento é opcional. Envie `"resolvePlaceholders": true` e, se necessário, `"locale": "en"` e `"timeZone": "Europe/Lisbon"`. Consulte os [campos disponíveis e exemplos de pré-visualização](docs/api-rest.md#mensagens-predefinidas-e-placeholders).
 
 ### Bloquear destinatários
 
-Escolha **Bloquear** junto a uma pessoa, grupo ou canal e confirme. Em [**Bloqueados**](docs/sistema.md#bloqueados), pesquise, consulte as datas, desbloqueie ou adicione números fora dos contactos. O bloqueio fica associado à conta nesta aplicação. Os envios para canais e seleções excluem os membros bloqueados. Se o envio já estiver na fila, só falham os destinos afetados pelo bloqueio, incluindo nos agendamentos. Desbloquear permite novos envios e preserva as falhas no histórico.
+Escolha **Bloquear** junto a uma pessoa, grupo ou canal e confirme. Em [**Bloqueados**](docs/sistema.md#bloqueados), pesquise, consulte as datas, desbloqueie ou adicione números fora dos contactos. O bloqueio fica associado à conta nesta aplicação. Por predefinição, um membro bloqueado impede o envio a todo o canal. Em **Configurações → Limites de envio**, ative **Permitir envio parcial nos canais** e guarde para enviar apenas aos membros não bloqueados. Os agendamentos futuros mantêm-se pendentes. Se desbloquear o destinatário antes da hora agendada, o envio segue normalmente. Se o bloqueio persistir, a fila aplica a opção de envio parcial da conta. Desbloquear permite novos envios e preserva as falhas no histórico.
 
 ### Enviar a vários destinos
 
@@ -145,6 +147,7 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/history/availability` | Indica se há registos que podem ser excluídos |
 | GET | `/api/history/{sendId}/images/{position}` | Devolve uma imagem do cache de reenvio em data URL |
 | DELETE | `/api/history` | Exclui todos os envios terminados da conta e devolve a quantidade em `deleted` |
+| GET, PUT | `/api/history/{sendId}/schedule` | Consultar e editar o texto, os anexos e o horário de um agendamento pendente. Conserve a revisão recebida no GET |
 | DELETE | `/api/history/{sendId}` | Use `?cancel=1` para cancelar apenas agendamentos pendentes e preservar os registos já concluídos. Sem esse parâmetro também pode excluir um registo terminado |
 | POST | `/api/logout` | `remoteLogoutRequested` indica se houve pedido remoto |
 | GET | `/docs` | Guia do sistema e Swagger UI |
@@ -187,6 +190,8 @@ Para enviar [imagens com legenda opcional](docs/api-rest.md#imagens-e-legendas),
 Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X POST "$base/api/logout"`.
 
 ### Canais
+
+Ao guardar novos membros num canal, o sistema inclui-os nos agendamentos futuros que usam esse canal, mesmo em pausa ou numa seleção múltipla. Cada destinatário aparece uma única vez por envio. A hora, a mensagem e os anexos mantêm-se. Remover um membro do canal não o retira dos agendamentos já criados.
 
 O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 1000 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
 

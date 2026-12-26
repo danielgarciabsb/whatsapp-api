@@ -1,4 +1,4 @@
-// Seletor de data e hora em estilo Material Design (M3), sem dependências.
+// Seletor de data e hora em estilo Material Design (M3).
 // Expõe um elemento <schedule-picker> com as propriedades:
 //   value — string "YYYY-MM-DDTHH:mm" (hora local) ou "" para envio imediato
 //   min   — string no mesmo formato; os dias anteriores ficam desativados
@@ -6,31 +6,34 @@
 ;(() => {
   const yearsAhead = 10
   const pad = n => String(n).padStart(2, '0')
-  const toLocal = d =>
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  // Os campos UTC representam o calendário civil sem aplicar o fuso do dispositivo.
+  const calendarDate = (...parts) => new Date(Date.UTC(...parts))
+  const toLocal = date => date.toISOString().slice(0, 16)
+  const wallDate = ms => new Date(panelTime.localInput(ms) + 'Z')
+  const todayDate = () => wallDate(Date.now())
   const sameDay = (a, b) =>
-    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+    a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate()
 
   // Hora por omissão: hoje -> próximo múltiplo de 5 min; noutro dia -> 09:00.
   const defaultTime = d => {
-    const now = new Date()
+    const now = todayDate()
     if (!sameDay(d, now)) return { hh: 9, mm: 0 }
-    const t = new Date(now.getTime() + 5 * 60000)
+    const t = wallDate(Date.now() + 5 * 60000)
     if (!sameDay(t, now)) return { hh: 23, mm: 59 }
-    const m = Math.ceil(t.getMinutes() / 5) * 5
-    if (m === 60) { t.setHours(t.getHours() + 1); t.setMinutes(0) } else t.setMinutes(m)
-    return sameDay(t, now) ? { hh: t.getHours(), mm: t.getMinutes() } : { hh: 23, mm: 59 }
+    const m = Math.ceil(t.getUTCMinutes() / 5) * 5
+    if (m === 60) { t.setUTCHours(t.getUTCHours() + 1); t.setUTCMinutes(0) } else t.setUTCMinutes(m)
+    return sameDay(t, now) ? { hh: t.getUTCHours(), mm: t.getUTCMinutes() } : { hh: 23, mm: 59 }
   }
 
-  const fmt = value => new Date(value).toLocaleString(i18n.locale,
-    { dateStyle: 'full', timeStyle: 'short' })
+  const fmt = value => new Date(panelTime.timestamp(value)).toLocaleString(i18n.locale,
+    { timeZone: panelTime.zone(), dateStyle: 'full', timeStyle: 'short' })
 
   class SchedulePicker extends HTMLElement {
     constructor() {
       super()
       this._value = ''
       this._min = ''
-      this._view = new Date()
+      this._view = todayDate()
       this._sel = null
       this._pendingTime = { hh: 9, mm: 0 }
       this._open = false
@@ -48,10 +51,10 @@
     set value(v) {
       this._value = v ? String(v) : ''
       if (this._value) {
-        const d = new Date(this._value)
+        const d = wallDate(panelTime.timestamp(this._value))
         if (!Number.isNaN(d.getTime())) {
-          this._sel = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), hh: d.getHours(), mm: d.getMinutes() }
-          this._pendingTime = { hh: d.getHours(), mm: d.getMinutes() }
+          this._sel = { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), hh: d.getUTCHours(), mm: d.getUTCMinutes() }
+          this._pendingTime = { hh: d.getUTCHours(), mm: d.getUTCMinutes() }
         } else this._sel = null
       } else this._sel = null
       if (this._field) this._refresh()
@@ -121,9 +124,9 @@
       const fields = new Intl.DisplayNames(i18n.locale, { type: 'dateTimeField' })
       this._month.setAttribute('aria-label', fields.of('month'))
       this._year.setAttribute('aria-label', fields.of('year'))
-      const months = new Intl.DateTimeFormat(i18n.locale, { month: 'long', calendar: 'gregory' })
+      const months = new Intl.DateTimeFormat(i18n.locale, { timeZone: 'UTC', month: 'long', calendar: 'gregory' })
       this._month.replaceChildren(...Array.from({ length: 12 }, (_, month) => {
-        const name = months.format(new Date(2024, month, 1))
+        const name = months.format(calendarDate(2024, month, 1))
         return new Option(name[0].toLocaleUpperCase(i18n.locale) + name.slice(1), month)
       }))
       const relative = new Intl.RelativeTimeFormat(i18n.locale, { numeric: 'auto' })
@@ -132,9 +135,9 @@
         const unit = Math.abs(step) === 12 ? 'year' : 'month'
         button.setAttribute('aria-label', relative.format(Math.sign(step), unit))
       }
-      const weekday = new Intl.DateTimeFormat(i18n.locale, { weekday: 'narrow' })
+      const weekday = new Intl.DateTimeFormat(i18n.locale, { timeZone: 'UTC', weekday: 'narrow' })
       this.querySelectorAll('.sp-weekdays span').forEach((el, index) => {
-        el.textContent = weekday.format(new Date(2024, 0, index + 1))
+        el.textContent = weekday.format(calendarDate(2024, 0, index + 1))
       })
       if (this._open) {
         this._buildYears()
@@ -206,7 +209,7 @@
       for (const field of [this._month, this._year]) {
         field.addEventListener('input', event => event.stopPropagation())
         field.addEventListener('change', () => {
-          this._view = new Date(Number(this._year.value), Number(this._month.value), 1)
+          this._view = calendarDate(Number(this._year.value), Number(this._month.value), 1)
           this._buildDays()
         })
         field.addEventListener('keydown', event => {
@@ -223,11 +226,11 @@
       this.querySelector('.sp-cancel').onclick = () => this._close()
       for (const button of this.querySelectorAll('[data-delay]')) {
         button.onclick = () => {
-          const date = new Date(Date.now() + Number(button.dataset.delay) * 60000)
+          const date = wallDate(Date.now() + Number(button.dataset.delay) * 60000)
           this._timeEdited = true
-          this._pendingTime = { hh: date.getHours(), mm: date.getMinutes() }
-          this._view = new Date(date.getFullYear(), date.getMonth(), 1)
-          this._pickDay(date.getFullYear(), date.getMonth(), date.getDate())
+          this._pendingTime = { hh: date.getUTCHours(), mm: date.getUTCMinutes() }
+          this._view = calendarDate(date.getUTCFullYear(), date.getUTCMonth(), 1)
+          this._pickDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
         }
       }
       this.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
@@ -252,27 +255,27 @@
     }
 
     _selectionVisible() {
-      return this._sel?.y === this._view.getFullYear() && this._sel.m === this._view.getMonth()
+      return this._sel?.y === this._view.getUTCFullYear() && this._sel.m === this._view.getUTCMonth()
     }
 
     _selectionDate() {
       if (!this._selectionVisible()) return null
       const { y, m, d, hh, mm } = this._sel
-      return new Date(y, m, d, hh, mm)
+      return calendarDate(y, m, d, hh, mm)
     }
 
     _selectionError(c = this._selectionDate()) {
       if (!c) return ''
       const { d, hh, mm } = this._sel
-      // Date avança automaticamente uma hora local inexistente na mudança de fuso.
-      if (c.getDate() !== d || c.getHours() !== hh || c.getMinutes() !== mm) return tr('invalidScheduledDate')
-      const min = this._min ? new Date(this._min) : null
-      return c.getTime() <= Date.now() || (min && c < min) ? tr('chooseAFutureDateAndTime') : ''
+      const instant = panelTime.timestamp(toLocal(c))
+      if (!Number.isFinite(instant) || c.getUTCDate() !== d || c.getUTCHours() !== hh || c.getUTCMinutes() !== mm) return tr('invalidScheduledDate')
+      const min = this._min ? new Date(this._min + 'Z') : null
+      return instant <= Date.now() || (min && c < min) ? tr('chooseAFutureDateAndTime') : ''
     }
 
     _commit() {
       if (!this._selectionVisible() || this._selectionError()) { this._refresh(); return false }
-      this._value = toLocal(new Date(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
+      this._value = toLocal(calendarDate(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
       this._refresh()
       this.dispatchEvent(new Event('input', { bubbles: true }))
       return true
@@ -280,17 +283,17 @@
 
     _restoreDraft() {
       if (this._value) {
-        const d = new Date(this._value)
+        const d = wallDate(panelTime.timestamp(this._value))
         if (!Number.isNaN(d.getTime())) {
-          this._sel = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), hh: d.getHours(), mm: d.getMinutes() }
-          this._pendingTime = { hh: d.getHours(), mm: d.getMinutes() }
+          this._sel = { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), hh: d.getUTCHours(), mm: d.getUTCMinutes() }
+          this._pendingTime = { hh: d.getUTCHours(), mm: d.getUTCMinutes() }
         } else {
           this._sel = null
-          this._pendingTime = defaultTime(new Date())
+          this._pendingTime = defaultTime(todayDate())
         }
       } else {
         this._sel = null
-        this._pendingTime = defaultTime(new Date())
+        this._pendingTime = defaultTime(todayDate())
       }
       if (this._hour) this._hour.value = String(this._pendingTime.hh)
       if (this._minute) this._minute.value = String(this._pendingTime.mm)
@@ -311,7 +314,7 @@
         const date = this._selectionDate()
         const error = this._selectionError(date)
         if (date && !error) {
-          this._expiryTimer = setTimeout(() => this._refresh(), Math.min(date.getTime() - Date.now(), 2147483647))
+          this._expiryTimer = setTimeout(() => this._refresh(), Math.min(panelTime.timestamp(toLocal(date)) - Date.now(), 2147483647))
         }
         this._error.textContent = error
         this._error.hidden = !error
@@ -327,10 +330,10 @@
       this._timeEdited = !!this._sel
       this._buildYears()
       if (this._sel && this._inRange(this._sel.y)) {
-        this._view = new Date(this._sel.y, this._sel.m, 1)
+        this._view = calendarDate(this._sel.y, this._sel.m, 1)
       } else {
-        const today = new Date()
-        this._view = new Date(today.getFullYear(), today.getMonth(), 1)
+        const today = todayDate()
+        this._view = calendarDate(today.getUTCFullYear(), today.getUTCMonth(), 1)
         this._sel = null
         this._pendingTime = defaultTime(today)
       }
@@ -375,19 +378,19 @@
     }
 
     _preset(days) {
-      const d = new Date()
-      d.setDate(d.getDate() + days)
+      const d = todayDate()
+      d.setUTCDate(d.getUTCDate() + days)
       const t = this._timeEdited ? this._pendingTime : defaultTime(d)
       this._pendingTime = t
       this._hour.value = String(t.hh)
       this._minute.value = String(t.mm)
-      this._sel = { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), hh: t.hh, mm: t.mm }
-      this._view = new Date(d.getFullYear(), d.getMonth(), 1)
+      this._sel = { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), hh: t.hh, mm: t.mm }
+      this._view = calendarDate(d.getUTCFullYear(), d.getUTCMonth(), 1)
       this._buildDays()
     }
 
     _buildYears() {
-      this._firstYear = new Date().getFullYear()
+      this._firstYear = todayDate().getUTCFullYear()
       const digits = new Intl.NumberFormat(i18n.locale, { useGrouping: false })
       this._year.replaceChildren(...Array.from({ length: yearsAhead + 1 }, (_, index) => {
         const year = this._firstYear + index
@@ -400,26 +403,26 @@
     }
 
     _shift(delta) {
-      const next = new Date(this._view.getFullYear(), this._view.getMonth() + delta, 1)
-      if (!this._inRange(next.getFullYear())) return
+      const next = calendarDate(this._view.getUTCFullYear(), this._view.getUTCMonth() + delta, 1)
+      if (!this._inRange(next.getUTCFullYear())) return
       this._view = next
       this._buildDays()
     }
 
     _buildDays() {
-      const y = this._view.getFullYear()
-      const m = this._view.getMonth()
-      const first = new Date(y, m, 1)
-      const offset = (first.getDay() + 6) % 7 // semana a começar à segunda
-      const total = new Date(y, m + 1, 0).getDate()
-      const today = new Date()
-      const min = this._min ? new Date(this._min) : null
-      const minDay = min ? new Date(min.getFullYear(), min.getMonth(), min.getDate()) : null
+      const y = this._view.getUTCFullYear()
+      const m = this._view.getUTCMonth()
+      const first = calendarDate(y, m, 1)
+      const offset = (first.getUTCDay() + 6) % 7 // semana a começar à segunda
+      const total = calendarDate(y, m + 1, 0).getUTCDate()
+      const today = todayDate()
+      const min = this._min ? new Date(this._min + 'Z') : null
+      const minDay = min ? calendarDate(min.getUTCFullYear(), min.getUTCMonth(), min.getUTCDate()) : null
       this._month.value = String(m)
       this._year.value = String(y)
       for (const button of this.querySelectorAll('.sp-nav')) {
-        const next = new Date(y, m + Number(button.dataset.step), 1)
-        button.disabled = !this._inRange(next.getFullYear())
+        const next = calendarDate(y, m + Number(button.dataset.step), 1)
+        button.disabled = !this._inRange(next.getUTCFullYear())
       }
       const frag = document.createDocumentFragment()
       for (let i = 0; i < offset; i++) frag.appendChild(document.createElement('span'))
@@ -439,11 +442,11 @@
       btn.dataset.y = String(y)
       btn.dataset.m = String(m)
       btn.dataset.d = String(d)
-      const date = new Date(y, m, d)
+      const date = calendarDate(y, m, d)
       btn.disabled = !!(minDay && date < minDay)
       if (sameDay(date, today)) btn.classList.add('today')
       if (this._sel && this._sel.y === y && this._sel.m === m && this._sel.d === d) btn.classList.add('selected')
-      btn.setAttribute('aria-label', date.toLocaleDateString(i18n.locale, { day: 'numeric', month: 'long', year: 'numeric' }))
+      btn.setAttribute('aria-label', date.toLocaleDateString(i18n.locale, { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }))
       btn.setAttribute('aria-pressed', btn.classList.contains('selected') ? 'true' : 'false')
       if (!btn.disabled) btn.addEventListener('click', () => this._pickDay(y, m, d))
       return btn
@@ -456,7 +459,7 @@
     }
 
     _pickDay(y, m, d) {
-      const t = this._sel || this._timeEdited ? this._pendingTime : defaultTime(new Date(y, m, d))
+      const t = this._sel || this._timeEdited ? this._pendingTime : defaultTime(calendarDate(y, m, d))
       this._pendingTime = t
       this._hour.value = String(t.hh)
       this._minute.value = String(t.mm)
@@ -488,8 +491,8 @@
         case 'PageDown': {
           e.preventDefault()
           const month = +btn.dataset.m + (e.key === 'PageUp' ? -1 : 1)
-          const last = new Date(+btn.dataset.y, month + 1, 0).getDate()
-          const date = new Date(+btn.dataset.y, month, Math.min(+btn.dataset.d, last))
+          const last = calendarDate(+btn.dataset.y, month + 1, 0).getUTCDate()
+          const date = calendarDate(+btn.dataset.y, month, Math.min(+btn.dataset.d, last))
           this._focusDate(date)
           return
         }
@@ -498,19 +501,19 @@
         default: return
       }
       e.preventDefault()
-      this._focusDate(new Date(+btn.dataset.y, +btn.dataset.m, +btn.dataset.d + days))
+      this._focusDate(calendarDate(+btn.dataset.y, +btn.dataset.m, +btn.dataset.d + days))
     }
 
     _focusDate(t) {
       if (this._min) {
-        const min = new Date(this._min)
-        min.setHours(0, 0, 0, 0)
+        const min = new Date(this._min + 'Z')
+        min.setUTCHours(0, 0, 0, 0)
         if (t < min) t = min
       }
-      const ty = t.getFullYear(), tm = t.getMonth(), td = t.getDate()
+      const ty = t.getUTCFullYear(), tm = t.getUTCMonth(), td = t.getUTCDate()
       if (!this._inRange(ty)) return
-      if (ty !== this._view.getFullYear() || tm !== this._view.getMonth()) {
-        this._view = new Date(ty, tm, 1)
+      if (ty !== this._view.getUTCFullYear() || tm !== this._view.getUTCMonth()) {
+        this._view = calendarDate(ty, tm, 1)
         this._buildDays()
       }
       const target = this._days.querySelector(`.sp-day[data-y="${ty}"][data-m="${tm}"][data-d="${td}"]`)

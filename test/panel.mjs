@@ -1133,6 +1133,59 @@ test('armazenamento indisponível durante o envio • não perde o recibo após 
   assert.equal(sent.length, 1)
 })
 
+test('canal • a lista de selecionados abre com menos de três e encolhe ao remover', async t => {
+  const { page, token } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const recipients = ['351911111111', '351922222222', '351933333333', '351944444444']
+  for (const count of [1, 2, 3, 4]) {
+    const data = { name: 'Lista ' + count, recipients: recipients.slice(0, count) }
+    const response = await page.request.post(new URL('/api/channels', page.url()).href, { headers, data })
+    assert.ok(response.ok())
+  }
+  await page.click('#channels-tab')
+  const chosen = page.locator('#chosen')
+  for (const count of [1, 3, 4, 2]) {
+    await page.click('#channels li:has-text("Lista ' + count + '") button:text("Editar")')
+    await page.waitForSelector('#editor[open]')
+    assert.equal(await chosen.isVisible(), count < 3)
+    assert.equal(await page.getAttribute('#selection', 'aria-expanded'), String(count < 3))
+    if (count === 2) {
+      const before = await chosen.boundingBox()
+      await chosen.locator('label').first().click()
+      assert.equal(await chosen.locator('label').count(), 1)
+      assert.ok((await chosen.boundingBox()).height < before.height)
+      await chosen.locator('label').click()
+      assert.ok(await chosen.isHidden())
+      assert.equal(await page.getAttribute('#selection', 'aria-expanded'), 'false')
+    }
+    await page.click('#cancel-edit')
+  }
+})
+
+test('canal • adicionar contacto atualiza os destinatários do agendamento no painel', async t => {
+  const { page, token, sent } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const post = (path, data) => page.request.post(new URL('/api/channels' + path, page.url()).href, { headers, data })
+  const { id } = await (await post('', { name: 'Equipa', recipients: [phone] })).json()
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  await post('/' + id + '/send', { scheduledAt, message: 'Amanhã' })
+  await page.click('#channels-tab')
+  await page.click('#channels button:text("Editar")')
+  assert.ok(await page.isHidden('#channel-schedule-hint'))
+  await page.check('#choices label[data-to="351900000000"] input')
+  assert.ok(await page.isVisible('#channel-schedule-hint'))
+  await page.click('#save-channel')
+  await page.waitForSelector('#editor', { state: 'hidden' })
+  await page.click('#schedules-tab')
+  assert.match(await page.innerText('#schedule-items .send-recipient small'), /2 /)
+  await page.click('#schedule-items [data-history-action=edit]')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.locator('#batch-targets li').count(), 2)
+  assert.match(await page.innerText('#batch-targets'), /351900000000/)
+  assert.equal(await page.locator('#schedule').evaluate(el => el.value), scheduledAt)
+  assert.deepEqual(sent, [])
+})
+
 test('canal • o painel recusa guardar e excluir com revisão desatualizada', async t => {
   const { page, token } = await setup(t)
   const headers = { Authorization: 'Bearer ' + token }
@@ -3094,6 +3147,53 @@ test('emojis • pesquisar mantém a pré-visualização e não repete o pedido'
   assert.equal(previews, 1)
 })
 
+test('fuso horário • guarda a preferência, converte o agendamento e permite voltar ao navegador', async t => {
+  const { page, token } = await setup(t)
+  const client = await page.context().newCDPSession(page)
+  await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Lisbon' })
+  await page.click('#settings')
+  assert.equal(await page.inputValue('#timezone'), '')
+  await page.selectOption('#timezone', 'America/Sao_Paulo')
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#timezone')
+  assert.equal(await page.inputValue('#timezone'), 'America/Sao_Paulo')
+  await page.clock.setFixedTime(new Date('2030-08-02T02:50:00Z'))
+  await page.click('#settings-back')
+  await compose(page)
+  assert.match(await page.innerText('#schedule-help'), /Fuso horário · America\/Sao_Paulo/)
+  await page.click('.sp-trigger')
+  assert.equal(await page.getAttribute('.sp-day.today', 'data-d'), '1')
+  await page.click('[data-delay="15"]')
+  await page.click('.sp-confirm')
+  assert.equal(await page.locator('#schedule').evaluate(el => el.value), '2030-08-02T00:05')
+  const request = page.waitForRequest('**/api/messages/async')
+  await page.click('#send')
+  const body = (await request).postDataJSON()
+  assert.equal(body.timeZone, 'America/Sao_Paulo')
+  assert.equal(body.scheduledAt, '2030-08-02T03:05:00.000Z')
+  await page.click('#go-schedules')
+  await page.waitForSelector('.schedule-clock b:text("00:05")')
+  await page.click('#settings')
+  await page.selectOption('#timezone', '')
+  assert.equal(await page.evaluate(() => panelTime.zone()), 'Europe/Lisbon')
+  assert.equal(await page.evaluate(() => localStorage.getItem('whatsapp.timeZone')), null)
+})
+
+test('fuso horário • usa os limites do dia e horário de verão do fuso escolhido', async t => {
+  const { page } = await setup(t)
+  await page.clock.setFixedTime(new Date('2030-03-31T12:00:00Z'))
+  await page.click('#settings')
+  await page.selectOption('#timezone', 'Europe/Lisbon')
+  assert.deepEqual(await page.evaluate(() => panelTime.todayPeriod()), {
+    from: '2030-03-31T00:00:00.000Z', until: '2030-03-31T23:00:00.000Z'
+  })
+  assert.ok(await page.evaluate(() => Number.isNaN(panelTime.timestamp('2030-03-31T01:30'))))
+  await page.selectOption('#timezone', 'UTC')
+  assert.equal(await page.evaluate(() => panelTime.timestamp('2030-03-31T01:30')), Date.parse('2030-03-31T01:30Z'))
+})
+
 test('agendamentos • rejeita horas inexistentes na mudança para a hora de verão', async t => {
   const { page } = await setup(t)
   const client = await page.context().newCDPSession(page)
@@ -3276,6 +3376,59 @@ test('agendamentos • a contagem inclui páginas anteriores e recua se a últim
   assert.equal(await page.textContent('#schedule-count'), '(60)')
   assert.ok(await page.isDisabled('#schedule-next'))
   await checkWidth(page)
+  assert.deepEqual(sent, [])
+})
+
+test('editar agendamento • abre o compositor nas duas listas e guarda sem criar outro envio', async t => {
+  const { page, token, sent } = await setup(t, true)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'Original', scheduledAt }
+  })
+  const { sendId } = await response.json()
+  await page.click('#schedules-tab')
+  await page.click('#schedule-items [data-history-action="edit"]')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.inputValue('#message'), 'Original')
+  assert.equal(await page.locator('#schedule').evaluate(el => el.value), scheduledAt)
+  assert.equal(await page.innerText('#send'), 'Guardar')
+  assert.match(await page.innerText('#recipient'), /João/)
+  await checkWidth(page)
+  await page.click('.sp-clear')
+  assert.ok(await page.isDisabled('#send'))
+  await page.click('#cancel')
+  await page.click('#history-tab')
+  await page.click('#history-items [data-history-action="edit"]')
+  await page.fill('#message', 'Alterada')
+  await page.click('#send')
+  await page.waitForSelector('#composer', { state: 'hidden' })
+  await page.waitForSelector('#history-items li:only-child[data-send-id="' + sendId + '"]:has-text("Alterada")')
+  await page.click('#schedules-tab')
+  await page.waitForSelector('#schedule-items li:only-child:has-text("Alterada")')
+  await page.click('#new-message')
+  assert.equal(await page.inputValue('#message'), '')
+  assert.equal(await page.innerText('#send'), 'Enviar')
+  assert.deepEqual(sent, [])
+})
+
+test('editar agendamento • o canal mantém a lista original e as imagens no compositor', async t => {
+  const { page, token, sent } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const post = (path, data) => page.request.post(new URL('/api/channels' + path, page.url()).href, { headers, data })
+  const { id } = await (await post('', { name: 'Equipa', recipients: [phone, group.id] })).json()
+  const image = 'data:image/png;base64,' + (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64')
+  const scheduledAt = new Date(Date.now() + 7200000).toISOString()
+  const result = await post('/' + id + '/send', { scheduledAt, message: 'Legenda', images: [image, image] })
+  assert.equal(result.status(), 202)
+  await page.click('#schedules-tab')
+  await page.click('#schedule-items [data-history-action="edit"]')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.innerText('#recipient strong'), 'Equipa')
+  assert.equal(await page.locator('#batch-targets li').count(), 2)
+  assert.equal(await page.locator('#image-list img').count(), 2)
+  await page.fill('#message', 'Nova legenda')
+  await page.click('#send')
+  await page.waitForSelector('#schedule-items li:only-child:has-text("Nova legenda")')
   assert.deepEqual(sent, [])
 })
 
@@ -4708,7 +4861,76 @@ for (const mobile of [false, true]) {
   })
 }
 
-test('Bloqueios • exclui o membro bloqueado do canal e verifica o bloqueio externo', async t => {
+for (const mobile of [false, true]) test('Agendamentos • alerta de bloqueio no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
+  const { page, token, sent } = await setup(t, mobile, {}, mobile ? 'pt-BR' : 'pt-PT')
+  const headers = { Authorization: 'Bearer ' + token }
+  const api = path => new URL('/api/' + path, page.url()).href
+  const post = async (path, data) => (await page.request.post(api(path), { headers, data })).json()
+  const schedule = { message: 'Até amanhã', scheduledAt: new Date(Date.now() + 86400000).toISOString() }
+  const direct = await post('messages/async', { ...schedule, to: phone })
+  const other = await post('messages/async', { ...schedule, to: group.id })
+  const channel = await post('channels', { name: 'Equipa', recipients: [phone, group.id] })
+  const broadcast = await post('channels/' + channel.id + '/send', schedule)
+  const warning = send => page.locator('#schedule-items [data-send-id="' + send.sendId + '"] .schedule-block-warning')
+  await page.click('#contacts li:has-text("João") .block-action')
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#contacts .block-badge')
+  await page.click('#schedules-tab')
+  const contact = mobile ? 'O contato' : 'O contacto'
+  for (const send of [direct, broadcast]) {
+    const title = await warning(send).locator('strong').innerText()
+    assert.ok(title.startsWith(contact + ' '))
+    assert.match(title, /351912345678\)? está bloqueado\.$/)
+  }
+  assert.match(await warning(broadcast).innerText(), /bloqueio/)
+  assert.ok(await warning(other).isHidden())
+  await checkWidth(page)
+  const change = (type, id, blocked) => page.request.put(api('blocks'), { headers, data: { type, id, blocked } })
+  await change('person', phone, false)
+  await change('channel', channel.id, true)
+  await page.click('#schedule-refresh')
+  await warning(direct).waitFor({ state: 'hidden' })
+  assert.equal(await warning(broadcast).locator('strong').innerText(), 'O canal Equipa está bloqueado.')
+  await change('channel', channel.id, false)
+  await page.click('#schedule-refresh')
+  await warning(broadcast).waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('#schedule-items > li').count(), 3)
+  assert.deepEqual(sent, [])
+})
+
+test('Envio parcial • guarda a opção e mostra apenas os membros disponíveis no editor', async t => {
+  const { page, token, sent } = await setup(t, true, { interval: 1000 })
+  const headers = { Authorization: 'Bearer ' + token }
+  const api = path => new URL('/api/' + path, page.url()).href
+  await page.request.post(api('channels'), { headers, data: { name: 'Equipa', recipients: [phone, group.id] } })
+  await page.request.put(api('blocks'), { headers, data: { type: 'group', id: group.id, blocked: true } })
+  await page.click('#settings')
+  await page.waitForSelector('#partial-channel-send:enabled')
+  assert.equal(await page.isChecked('#partial-channel-send'), false)
+  await page.check('#partial-channel-send')
+  await page.click('#cancel-limits')
+  assert.equal(await page.isChecked('#partial-channel-send'), false)
+  await page.check('#partial-channel-send')
+  await page.click('#limits-form button[type=submit]')
+  await page.waitForSelector('#limits-saved')
+  await checkWidth(page)
+  await page.click('#settings-back')
+  await page.click('#channels-tab')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Olá {numero}')
+  await page.waitForSelector('#partial-channel-warning:visible')
+  assert.match(await page.innerText('#recipient code'), /^1 /)
+  await page.waitForSelector('#preview-content:text("351912345678")')
+  assert.ok(await page.isHidden('#preview-to'))
+  await checkWidth(page)
+  const submitted = page.waitForResponse('**/api/channels/*/send')
+  await page.click('#send')
+  assert.equal((await (await submitted).json()).total, 1)
+  await page.waitForSelector('#reports[open]')
+  assert.deepEqual(sent.map(row => row.to), [phone])
+})
+
+test('Bloqueios • impede o envio parcial do canal e verifica o bloqueio externo', async t => {
   const { page, token, sent } = await setup(t, false, {}, 'en')
   const headers = { Authorization: 'Bearer ' + token }
   const api = path => new URL('/api/' + path, page.url()).href
@@ -4719,12 +4941,12 @@ test('Bloqueios • exclui o membro bloqueado do canal e verifica o bloqueio ext
   await page.click('#channels-tab')
   await page.click('#channels .primary')
   await page.fill('#message', 'Hello')
-  await page.waitForSelector('#send:enabled')
-  assert.match(await page.innerText('#recipient code'), /1 recipient/)
-  await page.click('#send')
-  await page.waitForSelector('#reports .send-success')
-  await page.click('#close-report')
-  assert.deepEqual(sent.map(row => row.to), [group.id])
+  await page.waitForSelector('#send-unavailable:has-text("blocked")')
+  assert.match(await page.innerText('#send-unavailable'), /351912345678/)
+  assert.match(await page.innerText('#recipient code'), /2 recipients/)
+  assert.ok(await page.isDisabled('#send'))
+  await page.click('#cancel')
+  assert.deepEqual(sent, [])
   await page.click('#groups-tab')
   await page.click('#groups .primary:enabled')
   await page.fill('#message', 'Hello')
@@ -4734,7 +4956,7 @@ test('Bloqueios • exclui o membro bloqueado do canal e verifica o bloqueio ext
   await page.waitForSelector('#send-error:has-text("blocked")')
   assert.match(await page.innerText('#send-error'), /120363012345678901@g.us/)
   await page.waitForSelector('#send:disabled')
-  assert.deepEqual(sent.map(row => row.to), [group.id])
+  assert.deepEqual(sent, [])
 })
 
 test('Bloqueios • revê apenas os destinos disponíveis após bloqueio externo', async t => {
@@ -4934,7 +5156,7 @@ test('fuso horário • abrir o campo preenchido permite procurar Lisboa', async
   const field = page.locator('#window-timezone')
   await field.click()
   await page.keyboard.type('Lisboa')
-  const option = page.getByRole('option', { name: 'Europe/Lisbon' })
+  const option = page.locator('#window-timezone-options').getByRole('option', { name: 'Europe/Lisbon' })
   assert.ok(await option.isVisible())
   await option.click()
   assert.equal(await field.inputValue(), 'Europe/Lisbon')

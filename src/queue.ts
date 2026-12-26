@@ -6,8 +6,8 @@ import type { Settings } from './config.ts'
 import { ApiError, Gateway, isStorageError, timeoutError, unavailable, type Account } from './resilience.ts'
 import { Blocks, blockedError, type Recipient } from './blocks.ts'
 import { MessageLibrary, type MessageSource } from './library.ts'
-import { fallback } from './i18n.ts'
-import { defaultZone, resolveMessage, type Personalization } from './placeholders.ts'
+import { failureDetails, fallback } from './i18n.ts'
+import { defaultZone, resolveMessage, validateRecipients, type Personalization } from './placeholders.ts'
 import { SendControls, OutsideWindow, restricted, type ControlAction, type Limits } from './send-controls.ts'
 import type { SendImage } from './images.ts'
 import type { ImageCache } from './image-cache.ts'
@@ -34,6 +34,11 @@ const uncertain = 'Resultado incerto. Verifique a conversa antes de repetir.'
 const interrupted = 'Envio interrompido antes da submissão.'
 const busy = (seconds = 1) => new ApiError(429, 'Sem capacidade para iniciar o envio.', seconds)
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
+
+function imageFingerprint(images: SendImage[]) {
+  const hashes = images.map(image => createHash('sha256').update(image.data).digest('hex'))
+  return hashes.length > 1 ? hashes : hashes[0]
+}
 
 export class SendQueue {
   readonly library: MessageLibrary
@@ -264,6 +269,198 @@ export class SendQueue {
     }
   }
 
+  private readImages(id: string, count: number) {
+    const images: SendImage[] = []
+    if (count) {
+      const rows = this.db.prepare('SELECT position,mimetype,data FROM send_images WHERE id=? ORDER BY position').all(id)
+      if (rows.length !== count) throw new ApiError(503, 'Armazenamento indisponível.')
+      for (const { position, data, mimetype } of rows) {
+        if (position !== images.length || !(data instanceof Uint8Array) || typeof mimetype !== 'string') {
+          throw new ApiError(503, 'Armazenamento indisponível.')
+        }
+        images.push({ data: Buffer.from(data.buffer, data.byteOffset, data.byteLength), mimetype })
+      }
+    }
+    return images
+  }
+
+  private insertImages(id: string, images: SendImage[]) {
+    if (!images.length) return
+    const insert = this.db.prepare('INSERT INTO send_images(id,position,mimetype,data) VALUES (?,?,?,?)')
+    for (const [position, image] of images.entries()) insert.run(id, position, image.mimetype, image.data)
+  }
+
+  // Executado na mesma transação que guarda o canal. A seleção pode incluir
+  // o mesmo destino diretamente e através de vários canais.
+  addScheduledMembers(owner: string, channel: string, added: string[]) {
+    if (!added.length) return
+    const db = this.db
+    const now = Date.now()
+    const sends = db.prepare(`SELECT s.id,s.message,s.personalization,s.total FROM channel_sends s
+      JOIN channels c ON c.id=s.channel_id
+      WHERE c.owner=? AND s.status='pending' AND s.finished_at IS NULL AND s.scheduled_at IS NOT NULL
+        AND (s.channel_id=? OR EXISTS (SELECT 1 FROM send_sources WHERE id=s.id AND channel=?))
+        AND EXISTS (SELECT 1 FROM tasks WHERE id=s.id AND scheduled>?)
+        AND NOT EXISTS (SELECT 1 FROM tasks WHERE id=s.id AND phase<>'queued')`).all(owner, channel, channel, now)
+    if (!sends.length) return
+    const opening = this.controls.schedule(owner)
+    const tasks = db.prepare('SELECT recipient,origins,scheduled,fingerprint FROM tasks WHERE owner=? AND id=? ORDER BY rowid')
+    const results = db.prepare('SELECT recipient FROM channel_send_results WHERE send_id=?')
+    const updateOrigins = db.prepare('UPDATE tasks SET origins=? WHERE id=? AND recipient=?')
+    const addResult = db.prepare("INSERT INTO channel_send_results(send_id,recipient,status) VALUES (?,?,'pending')")
+    const addTask = db.prepare(`INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,
+        session_id,fingerprint,origins,paused_at)
+      SELECT id,owner,?,direct,sync,created,expires,scheduled,session_id,fingerprint,?,paused_at
+      FROM tasks WHERE owner=? AND id=? AND recipient=?`)
+    const updateTotal = db.prepare('UPDATE channel_sends SET total=total+? WHERE id=?')
+    let available = this.config.capacity - Number(db.prepare('SELECT count(*) AS n FROM tasks WHERE owner=?').get(owner)!.n)
+    for (const send of sends) {
+      const queued = tasks.all(owner, send.id)
+      const first = queued[0]
+      const due = Number(first.scheduled)
+      const byRecipient = new Map(queued.map(task => [task.recipient, task]))
+      const known = new Set(results.all(send.id).map(result => result.recipient))
+      const fresh = added.filter(to => !known.has(to))
+      for (const to of added) {
+        const task = byRecipient.get(to)
+        if (!task) continue
+        const ids: string[] = JSON.parse(String(task.origins))
+        if (ids.includes(channel)) continue
+        const origins = JSON.stringify([...ids, channel])
+        if (!Number.isFinite(opening(due, origins))) throw incompatible()
+        updateOrigins.run(origins, send.id, to)
+      }
+      if (!fresh.length) continue
+      if (Number(send.total) + fresh.length > this.config.batchSize) {
+        throw new ApiError(400, `Máximo de ${this.config.batchSize} destinos por envio.`)
+      }
+      available -= fresh.length
+      if (available < 0) throw busy(1)
+      const origins = JSON.stringify([channel])
+      if (!Number.isFinite(opening(due, origins))) throw incompatible()
+      if (send.personalization) validateRecipients(String(send.message), JSON.parse(String(send.personalization)), fresh)
+      // A confirmação de duplicados do envio original não abrange os novos membros.
+      this.controls.admit(owner, fresh, due, String(first.fingerprint), false, String(send.id))
+      for (const to of fresh) {
+        addResult.run(send.id, to)
+        addTask.run(to, origins, owner, send.id, first.recipient)
+      }
+      updateTotal.run(fresh.length, send.id)
+    }
+    this.wake()
+  }
+
+  private pendingSchedule(owner: string, id: string) {
+    const row = this.db.prepare(`SELECT message,scheduled_at,status,personalization,image_count,1 AS total,1 AS direct
+      FROM direct_sends WHERE owner=? AND id=?
+      UNION ALL SELECT s.message,s.scheduled_at,s.status,s.personalization,s.image_count,s.total,0
+      FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id, owner, id)
+    if (!row) throw new ApiError(404, 'Envio inexistente.')
+    const tasks = this.db.prepare(`SELECT t.recipient,t.origins,t.phase,t.scheduled,t.fingerprint FROM tasks t
+      LEFT JOIN channel_send_results r ON r.send_id=t.id AND r.recipient=t.recipient
+      WHERE t.owner=? AND t.id=? ORDER BY r.rowid`).all(owner, id)
+    const conflict = () => new ApiError(409, 'O envio já está a ser processado.')
+    if (!row.scheduled_at || row.status !== 'pending' || !tasks.length || this.submitting(id) ||
+        tasks.some(task => task.phase !== 'queued' || !task.scheduled)) throw conflict()
+
+    let recipients = tasks.map(task => String(task.recipient))
+    const restore: string[] = []
+    if (tasks.length !== row.total) {
+      // Versões antigas removiam a tarefa de um membro bloqueado antes da data de envio.
+      // Só um canal simples permite recuperar a origem exata a partir de outra tarefa.
+      const due = Date.parse(String(row.scheduled_at))
+      if (row.direct || !(due > Date.now()) || tasks.some(task => task.scheduled !== due)) throw conflict()
+      const results = this.db.prepare(`SELECT r.recipient,r.status,r.error,r.finished_at FROM channel_send_results r
+        JOIN channel_sends s ON s.id=r.send_id JOIN channels c ON c.id=s.channel_id
+        WHERE r.send_id=? AND c.owner=? AND c.is_batch=0 AND s.finished_at IS NULL
+          AND r.message_id IS NULL AND r.submitted_message IS NULL ORDER BY r.rowid`).all(id, owner)
+      if (results.length !== row.total) throw conflict()
+      const queued = new Set(recipients)
+      for (const result of results) {
+        const to = String(result.recipient)
+        if (queued.has(to) && result.status === 'pending') continue
+        if (queued.has(to) || result.status !== 'failed' ||
+            failureDetails(String(result.error)).errorKey !== 'recipientBlocked' ||
+            !(Date.parse(String(result.finished_at)) < due)) throw conflict()
+        restore.push(to)
+      }
+      if (tasks.length + restore.length !== row.total) throw conflict()
+      recipients = results.map(result => String(result.recipient))
+    }
+    const revision = digest([id, row.scheduled_at, row.message, row.personalization, tasks[0].fingerprint,
+      tasks.map(task => [task.recipient, task.origins]), restore])
+    return { row, tasks, revision, recipients, restore }
+  }
+
+  scheduleDraft(id: string) {
+    const { row, revision, recipients } = this.pendingSchedule(this.wa.account().owner, id)
+    const images = this.readImages(id, Number(row.image_count)).map(image =>
+      'data:' + image.mimetype + ';base64,' + image.data.toString('base64'))
+    return { revision, recipients, scheduledAt: row.scheduled_at, message: row.message, images }
+  }
+
+  editSchedule(id: string, revision: string, scheduled: number, body: SendBody) {
+    const { owner } = this.wa.account()
+    const { db } = this
+    const images = body.images ?? []
+    const imageHash = imageFingerprint(images)
+    const result = transaction(db, () => {
+      const current = this.pendingSchedule(owner, id)
+      if (revision !== current.revision) throw new ApiError(409, 'O registo mudou. Atualize e reveja os dados.')
+      if (scheduled <= Date.now()) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
+      const { row, recipients, tasks, restore } = current
+      const origins = new Set(tasks.map(task => String(task.origins)))
+      this.blocks.check(owner, recipients, [...origins].flatMap(key => JSON.parse(key)))
+      const opening = this.controls.schedule(owner)
+      for (const key of origins) if (!Number.isFinite(opening(scheduled, key))) throw incompatible()
+      const message = this.library.text(body)
+      const personalization = message === row.message ? row.personalization : this.personalize(message, body, recipients)
+      const fingerprint = digest([message, imageHash])
+      this.controls.admit(owner, recipients, scheduled, fingerprint, body.allowDuplicate, id)
+      // Abrir o editor não altera a fila. Repor apenas ao guardar, após validar todos os destinos.
+      if (restore.length) {
+        const size = db.prepare('SELECT count(*) AS n FROM tasks WHERE owner=?').get(owner)!
+        if (Number(size.n) + restore.length > this.config.capacity) throw busy(1)
+        const insert = db.prepare(`INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,
+            session_id,fingerprint,origins,allow_duplicate,paused_at)
+          SELECT id,owner,?,direct,sync,created,expires,scheduled,session_id,fingerprint,origins,allow_duplicate,paused_at
+          FROM tasks WHERE owner=? AND id=? AND recipient=?`)
+        const reset = db.prepare(`UPDATE channel_send_results SET status='pending',error=NULL,finished_at=NULL
+          WHERE send_id=? AND recipient=?`)
+        for (const to of restore) {
+          insert.run(to, owner, id, tasks[0].recipient)
+          reset.run(id, to)
+        }
+      }
+      // Atualizar no lugar mantém o ID, os destinos, as pausas e o recibo de admissão.
+      const scheduledAt = new Date(scheduled).toISOString()
+      const table = row.direct ? 'direct_sends' : 'channel_sends'
+      db.prepare(`UPDATE ${table} SET message=?,scheduled_at=?,personalization=?,image_count=? WHERE id=?`)
+        .run(message, scheduledAt, personalization, images.length, id)
+      db.prepare('UPDATE tasks SET scheduled=?,fingerprint=?,allow_duplicate=? WHERE owner=? AND id=?')
+        .run(scheduled, fingerprint, Number(body.allowDuplicate === true), owner, id)
+      db.prepare('DELETE FROM send_images WHERE id=?').run(id)
+      this.insertImages(id, images)
+      return { sendId: id, status: 'pending', total: recipients.length, scheduledAt }
+    })
+    try {
+      if (images.length) this.images?.put(owner, id, images)
+      else this.images?.remove(owner, [id])
+    } catch { /* A fila conserva os anexos mesmo sem cache de reenvio. */ }
+    this.wake()
+    return result
+  }
+
+  private personalize(message: string, body: SendBody, recipients: string[]) {
+    const { locale = fallback, resolvePlaceholders = body.templateId !== undefined, timeZone = defaultZone } = body
+    if (!resolvePlaceholders && Array.from(message).length > 4096) throw new ApiError(400, 'Máximo de 4096 caracteres.')
+    if (resolvePlaceholders && body.placeholderRevisions !== undefined) {
+      this.library.checkPlaceholderRevisions(message, body.placeholderRevisions)
+    }
+    return resolvePlaceholders && message
+      ? JSON.stringify(this.library.snapshot(message, timeZone, recipients, locale)) : null
+  }
+
   // Remove uma mensagem agendada ainda não recolhida pela fila. Devolve false se já em processamento.
   cancel(id: string) {
     if (this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND phase<>'queued'").get(id)) return false
@@ -305,12 +502,44 @@ export class SendQueue {
     return tasks.length
   }
 
+  // Verificar as origens guardadas em cada tarefa, incluindo adições posteriores.
+  private channelPeers(task: Task) {
+    if (task.origins === '[]') return [task]
+    return this.db.prepare(`SELECT * FROM tasks WHERE owner=? AND id=? AND phase<>'submitting'
+      AND EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value IN (SELECT value FROM json_each(?)))`)
+      .all(task.owner, task.id, task.origins) as Task[]
+  }
+
+  // Antes da primeira submissão agendada, verificar também os membros que vêm depois.
+  private rejectBlockedChannels(task: Task) {
+    const blocked = this.db.prepare(`SELECT t.*, b.name, b.type FROM tasks t
+      JOIN blocks b ON b.owner=t.owner AND b.id=t.recipient
+      WHERE t.owner=? AND t.id=? AND t.origins<>'[]'`).all(task.owner, task.id) as
+      (Task & { name: string | null, type: Recipient['type'] })[]
+    if (!blocked.length) return false
+    const failed = transaction(this.db, () => {
+      let count = 0
+      for (const member of blocked) {
+        const error = blockedError({ type: member.type, id: member.recipient, name: member.name })
+        for (const peer of this.channelPeers(member)) {
+          if (this.finish(peer, { status: 'failed', error })) count++
+        }
+      }
+      return count
+    })
+    this.counts.failed += failed
+    return failed > 0
+  }
+
   setBlocks(recipients: (Recipient & { name?: string })[], blocked: boolean) {
     const { owner } = this.wa.account()
     const failed = transaction(this.db, () => {
       const failed: { task: Task, outcome: Outcome }[] = []
-      // A origem e os destinos são os do envio admitido, mesmo após editar o canal.
-      const pending = "SELECT * FROM tasks WHERE owner=:owner AND phase<>'submitting' AND "
+      const partial = this.controls.limits(owner).partialChannelSend
+      // Nos agendamentos futuros, process() verifica o bloqueio quando chegar a vez de enviar.
+      const now = Date.now()
+      const pending = `SELECT * FROM tasks WHERE owner=:owner AND phase<>'submitting'
+        AND (scheduled IS NULL OR scheduled<=:now) AND `
       const byChannel = this.db.prepare(pending + 'EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=:id)')
       const byMember = this.db.prepare(pending + 'recipient=:id')
       for (const recipient of recipients) {
@@ -320,11 +549,13 @@ export class SendQueue {
         }
         const entry = this.blocks.add(owner, recipient, recipient.name)
         const affected = recipient.type === 'channel' ? byChannel : byMember
-        const tasks = affected.all({ ':owner': owner, ':id': recipient.id }) as Task[]
+        const tasks = affected.all({ ':owner': owner, ':id': recipient.id, ':now': now }) as Task[]
         for (const task of tasks) {
-          const outcome: Outcome = { status: 'failed', error: blockedError(entry) }
-          this.finish(task, outcome)
-          failed.push({ task, outcome })
+          const affectedTasks = partial || recipient.type === 'channel' ? [task] : this.channelPeers(task)
+          for (const affectedTask of affectedTasks) {
+            const outcome: Outcome = { status: 'failed', error: blockedError(entry) }
+            if (this.finish(affectedTask, outcome)) failed.push({ task: affectedTask, outcome })
+          }
         }
       }
       return failed
@@ -502,9 +733,7 @@ export class SendQueue {
     const content = [...input.content]
     if (resolvePlaceholders) content.push(options)
     const images = body.images ?? []
-    const hashes = images.map(image => createHash('sha256').update(image.data).digest('hex'))
-    // Preservar recibos e proteção contra duplicados de texto e imagem única.
-    const imageHash = hashes.length > 1 ? hashes : hashes[0]
+    const imageHash = imageFingerprint(images)
     if (key && imageHash) content.push({ image: imageHash })
     const config = this.config
     const now = Date.now()
@@ -530,10 +759,6 @@ export class SendQueue {
       if (input.replayOnly) throw new ApiError(409, 'Recibo indisponível. Confirme a conversa.')
       if (scheduledAt !== undefined && !schedule) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
       const message = this.library.text(body)
-      if (!resolvePlaceholders && Array.from(message).length > 4096) throw new ApiError(400, 'Máximo de 4096 caracteres.')
-      if (resolvePlaceholders && body.placeholderRevisions !== undefined) {
-        this.library.checkPlaceholderRevisions(message, body.placeholderRevisions)
-      }
       const { recipients, channel, sources, origins } = input.expand()
       this.blocks.check(owner, recipients, channel ? [channel] : sources)
       const total = recipients.length
@@ -549,8 +774,7 @@ export class SendQueue {
           if (!Number.isFinite(opening(schedule ?? now, key))) throw incompatible()
         }
       }
-      const personalization = resolvePlaceholders && message
-        ? JSON.stringify(this.library.snapshot(message, timeZone, recipients, locale)) : null
+      const personalization = this.personalize(message, body, recipients)
       db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)
       const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
       if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
@@ -574,10 +798,7 @@ export class SendQueue {
       const date = new Date(now).toISOString()
       const scheduledDate = schedule ? new Date(schedule).toISOString() : null
       db.prepare('INSERT INTO admissions VALUES (?,?)').run(owner, now)
-      if (images.length) {
-        const insert = db.prepare('INSERT INTO send_images(id,position,mimetype,data) VALUES (?,?,?,?)')
-        for (const [position, image] of images.entries()) insert.run(id, position, image.mimetype, image.data)
-      }
+      this.insertImages(id, images)
       if (direct) {
         db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at,personalization,image_count)
           VALUES (?,?,?,?,'pending',?,?,?,?)`).run(id, owner, recipients[0], message, date, scheduledDate, personalization, images.length)
@@ -812,6 +1033,9 @@ export class SendQueue {
         coalesce(d.personalization,s.personalization) AS personalization FROM tasks t
       LEFT JOIN direct_sends d ON d.id=t.id LEFT JOIN channel_sends s ON s.id=t.id
       WHERE t.rowid=?`).get(rowId) as Task
+    if (task.scheduled && !task.direct && !limits.partialChannelSend &&
+        db.prepare("SELECT 1 FROM channel_sends WHERE id=? AND status='pending'").get(task.id) &&
+        this.rejectBlockedChannels(task)) return this.wake()
     if (!task.sync) task.expires = Date.now() + this.config.ttl
     this.preferDirect = !task.direct
     transaction(db, () => {
@@ -853,17 +1077,7 @@ export class SendQueue {
       const sendDeadline = Math.min(task.expires, Date.now() + this.config.timeout)
       const result = await this.gateway.call(account, 'send', () => {
         if (this.draining || this.stopped || signal.aborted || this.wa.account().owner !== owner) throw unavailable()
-        const images: SendImage[] = []
-        if (task.imageCount) {
-          const rows = this.db.prepare('SELECT position,mimetype,data FROM send_images WHERE id=? ORDER BY position').all(task.id)
-          if (rows.length !== task.imageCount) throw new ApiError(503, 'Armazenamento indisponível.')
-          for (const { position, data, mimetype } of rows) {
-            if (position !== images.length || !(data instanceof Uint8Array) || typeof mimetype !== 'string') {
-              throw new ApiError(503, 'Armazenamento indisponível.')
-            }
-            images.push({ data: Buffer.from(data.buffer, data.byteOffset, data.byteLength), mimetype })
-          }
-        }
+        const images = this.readImages(task.id, task.imageCount)
         const text = transaction(this.db, () => {
           this.blocks.checkTask(task)
           const message = task.personalization

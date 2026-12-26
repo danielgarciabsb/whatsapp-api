@@ -34,6 +34,10 @@
   <h2><label for="language">Idioma da interface</label></h2>
   <select id="language"></select>
 </section>
+<section class="card row" id="timezone-settings" hidden>
+  <h2><label for="timezone">Fuso horário</label></h2>
+  <select id="timezone" dir="auto"></select>
+</section>
 <section class="card row" id="history-settings" aria-labelledby="history-settings-title" hidden>
   <div>
     <h2 id="history-settings-title">Histórico de envios</h2>
@@ -72,6 +76,8 @@
     </div>
     <label class="check"><input type="checkbox" id="duplicate-alert"> Alertar antes de envio repetido</label>
     <p id="duplicate-alert-hint">Quando ativo, pede confirmação antes de reenviar a mesma mensagem ao mesmo destinatário.</p>
+    <label class="check"><input type="checkbox" id="partial-channel-send" aria-describedby="partial-channel-hint"> Permitir envio parcial nos canais</label>
+    <p id="partial-channel-hint">Quando ativo, envia apenas aos membros não bloqueados. Quando desativado, um membro bloqueado impede o envio a todo o canal.</p>
     <fieldset id="send-window" aria-describedby="send-window-hint">
       <legend>Janela de envio global</legend>
       <p id="send-window-hint">Quando ativa, esta janela aplica-se a todos os tipos de mensagem da conta, imediatas ou agendadas, em envios individuais, grupos, canais e seleções múltiplas. Nos canais com horário próprio, o envio só ocorre quando ambas as janelas estão abertas.</p>
@@ -198,7 +204,8 @@
   </div>
   <h2 id="message-title">Nova mensagem</h2>
   <form id="message-form" novalidate>
-    <p class="screen-description">Escreva e formate o conteúdo da mensagem.</p>
+    <p class="screen-description" id="compose-hint">Escreva e formate o conteúdo da mensagem.</p>
+    <p class="screen-description" id="schedule-edit-hint" hidden>O envio mantém o horário original até guardar as alterações.</p>
     <label id="template-field" hidden>Nome da mensagem
       <span class="field"><input id="template-name" autocomplete="off"></span>
     </label>
@@ -269,6 +276,7 @@
     </div>
     <schedule-picker id="schedule"></schedule-picker>
     <p id="send-estimate" hidden></p>
+    <p id="partial-channel-warning" role="status" hidden></p>
     <p id="send-unavailable" role="status" hidden></p>
     <p id="resend-warning" role="status" hidden></p>
     <p id="send-error" role="alert" hidden></p>
@@ -560,6 +568,7 @@
     <small data-phone-rule>Use 8 a 15 dígitos com indicativo. Pode incluir +, 00 ou espaços.</small>
     <button class="plain" type="button" id="selection" aria-live="polite" aria-controls="chosen" aria-expanded="false"></button>
     <div id="chosen"></div>
+    <small id="channel-schedule-hint" role="status" hidden>Ao guardar, os novos membros serão incluídos nos agendamentos futuros deste canal.</small>
     <div class="field"><input id="search-target" type="search" placeholder="Nome ou número" aria-label="Pesquisar destinatários"></div>
     <div id="choices"></div>
     <small id="choices-empty" role="status" hidden></small>

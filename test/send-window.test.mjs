@@ -12,8 +12,11 @@ test('limites iniciais e migração de contas com limites personalizados', t => 
   db.exec(`CREATE TABLE send_limits(owner TEXT PRIMARY KEY,interval_ms INTEGER,hourly INTEGER,daily INTEGER);
     INSERT INTO send_limits VALUES ('A',73000,10,35)`)
   const controls = new SendControls(db, settings())
-  assert.deepEqual(controls.limits('B'), { intervalEnabled: true, intervalMs: 120000, hourly: 20, daily: 50, duplicateAlert: false, sendWindow: weekdays })
-  assert.deepEqual(controls.limits('A'), { intervalEnabled: true, intervalMs: 73000, hourly: 10, daily: 35, duplicateAlert: false, sendWindow: weekdays })
+  assert.deepEqual(controls.limits('B'), { intervalEnabled: true, intervalMs: 120000, hourly: 20, daily: 50, duplicateAlert: false, partialChannelSend: false, sendWindow: weekdays })
+  assert.deepEqual(controls.limits('A'), { intervalEnabled: true, intervalMs: 73000, hourly: 10, daily: 35, duplicateAlert: false, partialChannelSend: false, sendWindow: weekdays })
+  controls.save('A', { ...controls.limits('A'), partialChannelSend: true })
+  assert.equal(controls.limits('A').partialChannelSend, true)
+  assert.equal(controls.limits('B').partialChannelSend, false)
 })
 
 function check(from, to, options = {}) {

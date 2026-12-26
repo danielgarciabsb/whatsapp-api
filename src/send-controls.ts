@@ -14,7 +14,7 @@ export class OutsideWindow extends ApiError {
     this.local = true
   }
 }
-export type Limits = { intervalMs: number, hourly: number, daily: number, sendWindow?: SendWindow, duplicateAlert?: boolean }
+export type Limits = { intervalMs: number, hourly: number, daily: number, sendWindow?: SendWindow, duplicateAlert?: boolean, partialChannelSend?: boolean }
 
 export type ControlAction = 'pause' | 'resume' | 'cancel'
 
@@ -38,6 +38,9 @@ export class SendControls {
     if (!columns.includes('send_window')) {
       db.exec('ALTER TABLE send_limits ADD COLUMN send_window TEXT')
     }
+    if (!columns.includes('partial_channel_send')) {
+      db.exec('ALTER TABLE send_limits ADD COLUMN partial_channel_send INTEGER NOT NULL DEFAULT 0')
+    }
     if (!columns.includes('duplicate_alert')) {
       db.exec('ALTER TABLE send_limits ADD COLUMN duplicate_alert INTEGER NOT NULL DEFAULT 0')
     }
@@ -51,19 +54,20 @@ export class SendControls {
       hourly: row ? Number(row.hourly) : this.config.hourly,
       daily: row ? Number(row.daily) : this.config.daily,
       sendWindow: row?.send_window ? JSON.parse(String(row.send_window)) as SendWindow : this.config.sendWindow,
+      partialChannelSend: row?.partial_channel_send === 1,
       duplicateAlert: Number(row?.duplicate_alert ?? 0) === 1
     }
   }
 
-  save(owner: string, { intervalMs, hourly, daily, sendWindow, duplicateAlert }: Limits) {
+  save(owner: string, { intervalMs, hourly, daily, sendWindow, duplicateAlert, partialChannelSend }: Limits) {
     if (sendWindow && !validWindow(sendWindow)) throw new ApiError(400, 'Horário de envio inválido.')
-    const current = this.db.prepare('SELECT duplicate_alert FROM send_limits WHERE owner=?').get(owner)
-    const alert = duplicateAlert === undefined ? Number(current?.duplicate_alert ?? 0) : Number(duplicateAlert)
-    this.db.prepare(`INSERT INTO send_limits(owner,interval_ms,hourly,daily,send_window,duplicate_alert) VALUES (?,?,?,?,?,?)
+    const current = this.limits(owner)
+    this.db.prepare(`INSERT INTO send_limits(owner,interval_ms,hourly,daily,send_window,duplicate_alert,partial_channel_send) VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(owner) DO UPDATE SET interval_ms=excluded.interval_ms,hourly=excluded.hourly,
         daily=excluded.daily,send_window=coalesce(excluded.send_window,send_limits.send_window),
-        duplicate_alert=excluded.duplicate_alert`)
-      .run(owner, intervalMs, hourly, daily, sendWindow ? serializeWindow(sendWindow) : null, alert)
+        duplicate_alert=excluded.duplicate_alert,partial_channel_send=excluded.partial_channel_send`)
+      .run(owner, intervalMs, hourly, daily, sendWindow ? serializeWindow(sendWindow) : null,
+        Number(duplicateAlert ?? current.duplicateAlert), Number(partialChannelSend ?? current.partialChannelSend))
   }
 
   setIntervalEnabled(owner: string, enabled: boolean) {
@@ -150,7 +154,7 @@ export class SendControls {
     return Infinity
   }
 
-  // Carregar cada canal usado uma vez por ciclo. Só as origens ficam congeladas.
+  // Carregar cada canal usado uma vez por ciclo, com as origens atuais da tarefa.
   schedule(owner: string, global = this.limits(owner).sendWindow) {
     const query = this.db.prepare('SELECT send_window FROM channels WHERE owner=? AND id=?')
     const windows = new Map<string, SendWindow | null>()
@@ -266,14 +270,15 @@ export class SendControls {
   }
 
   // Dentro da transação de admissão, depois de resolver a lista e o modelo.
-  admit(owner: string, recipients: string[], at: number, fingerprint: string, allowDuplicate = false) {
+  admit(owner: string, recipients: string[], at: number, fingerprint: string, allowDuplicate = false, editingId?: string) {
     if (this.hold(owner)) throw restricted()
     const limits = this.limits(owner)
     const targets = new Set(recipients)
     if (limits.duplicateAlert && !allowDuplicate) {
-      const pending = this.db.prepare(`SELECT recipient,fingerprint,coalesce(scheduled,?) AS due FROM tasks
+      const pending = this.db.prepare(`SELECT id,recipient,fingerprint,coalesce(scheduled,?) AS due FROM tasks
         WHERE owner=? AND phase<>'submitting' AND (scheduled IS NULL OR scheduled<?)`).all(Date.now(), owner, at + day)
       for (const task of pending) {
+        if (task.id === editingId) continue
         const distance = Math.abs(Math.max(Date.now(), Number(task.due)) - at)
         if (distance < this.config.duplicateWindow && task.fingerprint === fingerprint && targets.has(String(task.recipient))) throw duplicate()
       }

@@ -227,6 +227,7 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "partialChannelSend",
                     "duplicateAlert",
                     "intervalEnabled",
                     "hourlyUsed",
@@ -373,6 +374,10 @@
                       "minimum": 1,
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
+                    },
+                    "partialChannelSend": {
+                      "type": "boolean",
+                      "description": "Excluir membros bloqueados dos envios por canal. Por omissão false, um membro bloqueado impede o envio ao canal."
                     },
                     "duplicateAlert": {
                       "type": "boolean",
@@ -603,6 +608,10 @@
                     "maximum": 100000,
                     "description": "Quota de destinos em 24 horas. Predefinição 50."
                   },
+                  "partialChannelSend": {
+                    "type": "boolean",
+                    "description": "Excluir membros bloqueados dos envios por canal. Por omissão false, um membro bloqueado impede o envio ao canal."
+                  },
                   "duplicateAlert": {
                     "type": "boolean",
                     "description": "Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false."
@@ -636,6 +645,7 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "partialChannelSend",
                     "duplicateAlert",
                     "intervalEnabled",
                     "hourlyUsed",
@@ -782,6 +792,10 @@
                       "minimum": 1,
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
+                    },
+                    "partialChannelSend": {
+                      "type": "boolean",
+                      "description": "Excluir membros bloqueados dos envios por canal. Por omissão false, um membro bloqueado impede o envio ao canal."
                     },
                     "duplicateAlert": {
                       "type": "boolean",
@@ -907,6 +921,7 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "partialChannelSend",
                     "duplicateAlert",
                     "intervalEnabled",
                     "hourlyUsed",
@@ -1053,6 +1068,10 @@
                       "minimum": 1,
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
+                    },
+                    "partialChannelSend": {
+                      "type": "boolean",
+                      "description": "Excluir membros bloqueados dos envios por canal. Por omissão false, um membro bloqueado impede o envio ao canal."
                     },
                     "duplicateAlert": {
                       "type": "boolean",
@@ -1178,6 +1197,7 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "partialChannelSend",
                     "duplicateAlert",
                     "intervalEnabled",
                     "hourlyUsed",
@@ -1324,6 +1344,10 @@
                       "minimum": 1,
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
+                    },
+                    "partialChannelSend": {
+                      "type": "boolean",
+                      "description": "Excluir membros bloqueados dos envios por canal. Por omissão false, um membro bloqueado impede o envio ao canal."
                     },
                     "duplicateAlert": {
                       "type": "boolean",
@@ -2088,7 +2112,7 @@
         "tags": [
           "Bloqueados"
         ],
-        "description": "Só falham os destinos bloqueados ainda não submetidos. Desbloquear não os retoma.",
+        "description": "Os agendamentos futuros mantêm-se pendentes. A fila verifica o bloqueio ao tentar enviar. Desbloquear não repete envios que já falharam.",
         "requestBody": {
           "required": true,
           "content": {
@@ -4605,6 +4629,574 @@
         }
       }
     },
+    "/api/history/{sendId}/schedule": {
+      "get": {
+        "summary": "Abrir agendamento pendente para edição",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "sendId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "revision",
+                    "recipients",
+                    "scheduledAt",
+                    "message",
+                    "images"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "string"
+                    },
+                    "recipients": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "example": "351912345678"
+                      }
+                    },
+                    "scheduledAt": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "images": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Editar texto, imagens e horário de um agendamento pendente",
+        "description": "Mantém o ID e os destinatários originais. Envie o conteúdo completo, incluindo as imagens a manter.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "not": {
+                  "type": "object",
+                  "required": [
+                    "image",
+                    "images"
+                  ]
+                },
+                "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision.",
+                "oneOf": [
+                  {
+                    "title": "Texto livre",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "revision",
+                      "scheduledAt",
+                      "message"
+                    ],
+                    "properties": {
+                      "revision": {
+                        "type": "string"
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora futuras em ISO 8601."
+                      },
+                      "message": {
+                        "type": "string",
+                        "pattern": "^(?![\\s\\S]*[\\u0000\\p{Cs}])[\\s\\S]*[^\\s\\p{Cc}\\p{Cf}\\p{M}\\p{Default_Ignorable_Code_Point}\\u2800]",
+                        "examples": [
+                          "Olá!"
+                        ],
+                        "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
+                      },
+                      "locale": {
+                        "type": "string",
+                        "enum": [
+                          "ar",
+                          "bn",
+                          "de",
+                          "en",
+                          "es",
+                          "fr",
+                          "hi",
+                          "id",
+                          "it",
+                          "nl",
+                          "pt-BR",
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
+                        ],
+                        "description": "Idioma de preenchimento. Por omissão, pt-PT."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      }
+                    }
+                  },
+                  {
+                    "title": "Mensagem predefinida",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "revision",
+                      "scheduledAt",
+                      "templateId"
+                    ],
+                    "properties": {
+                      "revision": {
+                        "type": "string"
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora futuras em ISO 8601."
+                      },
+                      "templateId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id de uma mensagem de GET /api/templates da conta ligada."
+                      },
+                      "templateRevision": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "revision do modelo revisto. Se mudou, a API devolve 409."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
+                      },
+                      "locale": {
+                        "type": "string",
+                        "enum": [
+                          "ar",
+                          "bn",
+                          "de",
+                          "en",
+                          "es",
+                          "fr",
+                          "hi",
+                          "id",
+                          "it",
+                          "nl",
+                          "pt-BR",
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
+                        ],
+                        "description": "Idioma de preenchimento. Por omissão, pt-PT."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      }
+                    }
+                  },
+                  {
+                    "title": "Imagens sem legenda",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "image"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "images"
+                        ]
+                      }
+                    ],
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "revision",
+                      "scheduledAt"
+                    ],
+                    "properties": {
+                      "revision": {
+                        "type": "string"
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora futuras em ISO 8601."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
+                      },
+                      "locale": {
+                        "type": "string",
+                        "enum": [
+                          "ar",
+                          "bn",
+                          "de",
+                          "en",
+                          "es",
+                          "fr",
+                          "hi",
+                          "id",
+                          "it",
+                          "nl",
+                          "pt-BR",
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
+                        ],
+                        "description": "Idioma de preenchimento. Por omissão, pt-PT."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "message": {
+                        "type": "string",
+                        "maxLength": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision."
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "sendId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sendId",
+                    "status",
+                    "total",
+                    "scheduledAt"
+                  ],
+                  "properties": {
+                    "sendId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending"
+                      ]
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "scheduledAt": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/messages/receipt": {
       "get": {
         "summary": "Recuperar o recibo da conta sem voltar a enviar",
@@ -6335,7 +6927,8 @@
                   "additionalProperties": false,
                   "required": [
                     "recipients",
-                    "version"
+                    "version",
+                    "skipped"
                   ],
                   "properties": {
                     "recipients": {
@@ -6351,6 +6944,9 @@
                     },
                     "version": {
                       "type": "string"
+                    },
+                    "skipped": {
+                      "type": "integer"
                     }
                   }
                 }
@@ -10305,6 +10901,20 @@
                         "type": "string",
                         "description": "Versão opcional dos destinatários devolvida pelo canal."
                       },
+                      "expectedRecipients": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "description": "Número internacional sem + ou identificador do grupo",
+                          "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                          "examples": [
+                            "351912345678"
+                          ]
+                        },
+                        "description": "Destinos efetivos revistos, pela ordem do canal. Se mudarem, devolve 409."
+                      },
                       "scheduledAt": {
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
@@ -10386,6 +10996,20 @@
                       "version": {
                         "type": "string",
                         "description": "Versão opcional dos destinatários devolvida pelo canal."
+                      },
+                      "expectedRecipients": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "description": "Número internacional sem + ou identificador do grupo",
+                          "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                          "examples": [
+                            "351912345678"
+                          ]
+                        },
+                        "description": "Destinos efetivos revistos, pela ordem do canal. Se mudarem, devolve 409."
                       },
                       "scheduledAt": {
                         "type": "string",
@@ -10470,6 +11094,20 @@
                       "version": {
                         "type": "string",
                         "description": "Versão opcional dos destinatários devolvida pelo canal."
+                      },
+                      "expectedRecipients": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "description": "Número internacional sem + ou identificador do grupo",
+                          "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                          "examples": [
+                            "351912345678"
+                          ]
+                        },
+                        "description": "Destinos efetivos revistos, pela ordem do canal. Se mudarem, devolve 409."
                       },
                       "scheduledAt": {
                         "type": "string",

@@ -20,6 +20,8 @@ npm start
 3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
 4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
 
+Em **Configurações → Fuso horário**, escolha o fuso usado nas datas, nos agendamentos, nos totais diários e no preenchimento das mensagens. A preferência fica guardada neste navegador. Selecione **Fuso do navegador** para voltar à deteção automática. Os agendamentos já confirmados e as janelas de envio mantêm os respetivos fusos.
+
 No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
 
 **Sair** encerra o acesso ao painel. O token fica na memória da página e terá de ser introduzido ao recarregar. Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
@@ -64,7 +66,7 @@ O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela
 
 Para alterar vários destinatários, marque as caixas na lista **Bloqueados** para desbloquear ou abra **Selecionar múltiplos para bloqueio**. Os favoritos aparecem primeiro, seguidos de **Pessoas**, **Grupos** e **Canais**. Cada destinatário aparece uma única vez, com o ícone do seu tipo. **Selecionar todos** aplica-se aos resultados visíveis. A seleção mantém-se ao pesquisar e filtrar. Use **Limpar seleção** para recomeçar ou carregue no botão com a contagem e confirme a lista completa.
 
-O símbolo de proibição e a etiqueta **Bloqueado** indicam quem fica de fora de **Selecionar todos** e de **Nova mensagem**. O envio para um canal ou seleção exclui as pessoas e os grupos bloqueados. Bloquear só o canal permite contactar os membros individualmente. Na fila, só falham os destinos bloqueados ainda por submeter. Os resultados anteriores mantêm-se.
+O símbolo de proibição e a etiqueta **Bloqueado** indicam quem fica de fora de **Selecionar todos** e de **Nova mensagem**. Por predefinição, um membro bloqueado impede o envio a todo o canal. Em **Configurações → Limites de envio**, ative **Permitir envio parcial nos canais** e guarde para enviar apenas aos membros não bloqueados. Bloquear só o canal permite contactar os membros individualmente. Os agendamentos futuros mantêm-se pendentes. Se desbloquear o destinatário antes da hora agendada, o envio segue normalmente. Se o bloqueio persistir, a fila aplica a opção de envio parcial da conta. Os membros excluídos ao criar o agendamento não são acrescentados ao desbloqueá-los. Os resultados anteriores mantêm-se.
 
 Os [bloqueios da aplicação](api-rest.md#bloqueios-de-destinatários) ficam em `data/channels.sqlite` por conta até ao desbloqueio manual ou à exclusão do canal. Desconectar e limpar o histórico preservam a lista. A lista nativa do WhatsApp continua independente.
 
@@ -80,7 +82,7 @@ Ao criar, editar ou duplicar um modelo, escolha **Abrir em página inteira** par
 
 Em canais e seleções, escolha um dos destinos na pré-visualização. Se a lista incluir algum grupo, o painel bloqueia os [placeholders de telefone](api-rest.md#pré-visualizar-e-enviar) mesmo ao pré-visualizar um contacto. Use chavetas duplas como `{{nome}}` para preservar as chavetas simples na mensagem.
 
-Ao agendar, o servidor guarda o fuso do navegador, o texto original e os valores personalizados usados. A pré-visualização usa a hora atual. A data, a hora e a saudação finais correspondem à submissão de cada destinatário. Em **Histórico**, consulte o texto original e a mensagem enviada.
+Ao agendar, o servidor guarda o fuso escolhido, o texto original e os valores personalizados usados. A pré-visualização usa a hora atual. A data, a hora e a saudação finais correspondem à submissão de cada destinatário. Em **Histórico**, consulte o texto original e a mensagem enviada.
 
 ### Canais e relatórios
 
@@ -94,6 +96,8 @@ O nome exige texto Unicode visível sem NUL. A criação e a edição admitem at
 4. Para canais com mais de três destinatários, selecione **Destinatários** para ver a lista completa. **Editar** permite substituir o nome e os destinatários para envios futuros.
 5. Escolha **Enviar mensagem**. Confirme o canal e a quantidade de destinatários antes de enviar. O detalhe atualiza o progresso a cada dois segundos. Fechar a janela permite continuar a usar o painel enquanto o servidor processa o envio.
 6. Abra **Histórico** para consultar as prévias das mensagens. Selecione uma entrada para ler o texto completo, o estado de cada destinatário e o identificador ou erro. Os envios antigos sem texto guardado apresentam uma indicação de indisponibilidade.
+
+Ao guardar novos membros num canal, o sistema inclui-os nos agendamentos futuros que usam esse canal, mesmo em pausa ou numa seleção múltipla. Cada destinatário aparece uma única vez por envio. A hora, a mensagem e os anexos mantêm-se. Remover um membro do canal não o retira dos agendamentos já criados.
 
 **Excluir** pede confirmação e remove o canal e o respetivo histórico quando já não há envios ativos. **Cancelar** ou Esc conserva os dados. O sistema não consegue retirar mensagens já submetidas ao WhatsApp.
 
@@ -129,9 +133,9 @@ Os três indicadores no topo do painel abrem o histórico da conta ligada, subst
 - **Agendadas** conta os agendamentos pendentes de qualquer data. Um lote agendado conta uma vez.
 - **Falhas hoje** inclui os destinos com falha ou envio interrompido. Em **Ver detalhes**, abra **Resultados** e confira a conversa antes de tentar novamente.
 
-O dia começa à meia-noite no fuso horário do navegador. Um lote com dois sucessos e uma falha aparece nos dois filtros e acrescenta dois a **Enviadas hoje** e um a **Falhas hoje**. Os totais refletem o histórico local e mudam ao excluir registos. Enquanto há envios em curso, **Acompanhar** abre os envios cujo processamento ainda decorre.
+O dia começa à meia-noite no fuso horário escolhido. Um lote com dois sucessos e uma falha aparece nos dois filtros e acrescenta dois a **Enviadas hoje** e um a **Falhas hoje**. Os totais refletem o histórico local e mudam ao excluir registos. Enquanto há envios em curso, **Acompanhar** abre os envios cujo processamento ainda decorre.
 
-Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** para copiar o ID do envio e consultar o estado, o texto e o ID da mensagem de cada destinatário. Em **Agendamentos**, os envios mais próximos aparecem primeiro. **Ver detalhes** mostra o conteúdo e os destinatários antes de qualquer cancelamento.
+Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** para copiar o ID do envio e consultar o estado, o texto e o ID da mensagem de cada destinatário. Em **Agendamentos**, os envios mais próximos aparecem primeiro. Um aviso em cada agendamento identifica os destinatários e canais bloqueados. O aviso desaparece quando todos forem desbloqueados. **Ver detalhes** mostra o conteúdo e os destinatários antes de qualquer cancelamento.
 
 Use **Reenviar** num envio terminado para abrir o compositor preenchido, sem enviar automaticamente. O texto original e o destinatário de pessoas, grupos e canais são restaurados. Uma seleção múltipla abre apenas com o texto e as imagens disponíveis. As imagens restauram-se do cache local quando ainda existem; se já tiverem sido excluídas, o compositor preenche apenas o texto e avisa que as imagens já não estão disponíveis.
 

@@ -94,7 +94,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 41)
+  assert.equal(Object.keys(spec.paths).length, 42)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -853,6 +853,192 @@ test('Recuperação • socket bloqueado mantém a associação e só repete a c
   assert.match((await get('/metrics')).body, /whatsapp_automatic_reconnects_total 1/)
 })
 
+test('canal • novos membros entram nos agendamentos futuros, incluindo pausas e seleções sem duplicar', async t => {
+  const { app, socket, get, sent, path } = await setup(t)
+  socket.open()
+  const { post } = blockRequests(app)
+  const create = async (name, to) => (await post('channels', { name, recipients: [to] })).json().id
+  const id = await create('Equipa', phone)
+  const other = await create('Outro', groupId)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const data = { message: 'Olá {nome}', resolvePlaceholders: true, scheduledAt }
+  const schedule = async channelId => (await post('channels/' + channelId + '/send', data)).json().sendId
+  const first = await schedule(id)
+  const paused = await schedule(id)
+  const unrelated = await schedule(other)
+  await putControl(app, 'history/' + paused + '/control', { action: 'pause' })
+  const selection = { recipients: [], channelIds: [id, other] }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const batch = (await post('messages/batch', { ...selection, version, ...data })).json().sendId
+  const draft = async sendId => (await get('/api/history/' + sendId + '/schedule')).json()
+  const before = await draft(first)
+  const extra = '351900000000'
+  const save = recipients => call(app, 'PUT', '/' + id, { name: 'Equipa', recipients })
+  assert.equal((await save([phone, groupId, extra])).statusCode, 200)
+  assert.equal((await save([extra, phone, groupId])).statusCode, 200)
+  for (const sendId of [first, paused, batch]) {
+    const current = await draft(sendId)
+    assert.deepEqual(current.recipients, [phone, groupId, extra])
+    assert.equal(current.message, data.message)
+    assert.equal(current.scheduledAt, scheduledAt)
+    const item = (await get('/api/history?status=scheduled')).json().items.find(item => item.sendId === sendId)
+    assert.equal(item.total, 3)
+    assert.equal(item.destinations.length, 3)
+    assert.equal(item.paused, sendId === paused)
+  }
+  assert.deepEqual((await draft(unrelated)).recipients, [groupId])
+  assert.equal((await putControl(app, 'history/' + first + '/schedule', { ...data, revision: before.revision })).statusCode, 409)
+  const db = new DatabaseSync(path, { readOnly: true })
+  t.after(() => db.close())
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks WHERE id=? AND paused_at IS NOT NULL').get(paused).n, 3)
+  const origins = db.prepare('SELECT origins FROM tasks WHERE id=? AND recipient=?')
+  assert.deepEqual(JSON.parse(origins.get(batch, groupId).origins).sort(), [id, other].sort())
+  assert.deepEqual(JSON.parse(origins.get(batch, extra).origins), [id])
+  assert.deepEqual(sent, [])
+})
+
+test('canal • o novo contacto recebe uma vez na hora agendada e o histórico concluído mantém-se', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const { post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [groupId] })).json()
+  const due = Date.now() + 500
+  const { sendId } = (await post('channels/' + id + '/send', {
+    scheduledAt: new Date(due).toISOString(), message
+  })).json()
+  const save = recipients => call(app, 'PUT', '/' + id, { name: 'Equipa', recipients })
+  assert.equal((await save([groupId, phone])).statusCode, 200)
+  assert.deepEqual(sent, [])
+  for (let i = 0; i < 100 && sent.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(Date.now() >= due)
+  assert.deepEqual(sent.map(row => row.jid), [groupId, phone + '@s.whatsapp.net'])
+  assert.equal((await save([groupId, phone, '351900000000'])).statusCode, 200)
+  const report = (await get('/api/channels/' + id + '/sends/' + sendId)).json()
+  assert.equal(report.total, 2)
+  assert.deepEqual(report.results.map(result => result.status), ['sent', 'sent'])
+})
+
+test('canal • edição e agendamentos são atómicos se um novo grupo for incompatível com o texto', async t => {
+  const { app, socket, get } = await setup(t)
+  socket.open()
+  const { post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone] })).json()
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  for (const text of ['Olá', '{numero}']) {
+    await post('channels/' + id + '/send', { scheduledAt, message: text, resolvePlaceholders: true })
+  }
+  const result = await call(app, 'PUT', '/' + id, { name: 'Alterado', recipients: [phone, groupId] })
+  assert.equal(result.statusCode, 400)
+  const current = (await get('/api/channels/' + id)).json()
+  assert.equal(current.name, 'Equipa')
+  assert.deepEqual(current.recipients, [phone])
+  assert.deepEqual((await get('/api/history?status=scheduled')).json().items.map(item => item.total), [1, 1])
+  assert.equal((await get('/api/queue')).json().scheduled, 2)
+})
+
+test('editar agendamento • mantém o ID, protege a revisão e só envia o texto atualizado', async t => {
+  const { app, socket, get, sent } = await setup(t, { duplicateWindow: 60000 })
+  socket.open()
+  await enableDuplicateAlert(app)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const original = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message, scheduledAt } })
+  const { sendId } = original.json()
+  const url = '/api/history/' + sendId + '/schedule'
+  const edit = payload => app.inject({ method: 'PUT', url, headers, payload })
+  const { revision, recipients } = (await get(url)).json()
+  assert.deepEqual(recipients, [phone])
+  assert.equal((await edit({ revision, message })).statusCode, 400)
+  assert.equal((await edit({ revision, message, scheduledAt })).statusCode, 200)
+  const begin = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  socket.onWhatsApp = async () => {
+    begin.resolve()
+    await release.promise
+    return [{ exists: true, jid: phone + '@s.whatsapp.net' }]
+  }
+  const changed = await edit({ revision, message: 'Atualizado', scheduledAt: new Date(Date.now() + 600).toISOString() })
+  assert.equal(changed.statusCode, 200, changed.body)
+  assert.equal(changed.json().sendId, sendId)
+  assert.equal((await edit({ revision, message, scheduledAt })).statusCode, 409)
+  const draft = (await get(url)).json()
+  assert.equal(draft.message, 'Atualizado')
+  assert.equal((await get('/api/history')).json().items.length, 1)
+  await Promise.race([begin.promise, new Promise(resolve => setTimeout(resolve, 3000))])
+  try {
+    assert.equal((await get(url)).statusCode, 409)
+    assert.equal((await edit({ revision: draft.revision, message, scheduledAt })).statusCode, 409)
+  } finally { release.resolve() }
+  for (let i = 0; i < 100 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(sent.map(entry => entry.content.text), ['Atualizado'])
+  assert.equal((await edit({ revision: draft.revision, message, scheduledAt })).statusCode, 409)
+})
+
+test('editar agendamento • conserva os destinos do canal e substitui ou remove anexos', async t => {
+  const { app, socket, get } = await setup(t)
+  socket.open()
+  const id = (await call(app, 'POST', '', channel)).json().id
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const image = 'data:image/png;base64,' + (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer()).toString('base64')
+  const { sendId } = (await call(app, 'POST', '/' + id + '/send', { message, scheduledAt, image })).json()
+  const url = '/api/history/' + sendId + '/schedule'
+  const first = (await get(url)).json()
+  assert.deepEqual(first.images, [image])
+  const edit = payload => app.inject({ method: 'PUT', url, headers, payload: { scheduledAt, ...payload } })
+  assert.equal((await edit({ revision: first.revision, images: [image, image] })).statusCode, 200)
+  const second = (await get(url)).json()
+  assert.deepEqual(second.images, [image, image])
+  assert.deepEqual(second.recipients, channel.recipients)
+  assert.equal((await edit({ revision: second.revision, message: 'Sem imagem' })).statusCode, 200)
+  const item = (await get('/api/history')).json().items[0]
+  assert.equal(item.message, 'Sem imagem')
+  assert.equal(item.imageCount, 0)
+  assert.deepEqual(item.cachedImages, [])
+})
+
+test('editar agendamento • recupera ao guardar uma falha de bloqueio anterior à data do canal', async t => {
+  const { app, socket, path, get, sent } = await setup(t)
+  socket.open()
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-26T22:00:00Z') })
+  const { block, post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
+  const scheduledAt = '2027-01-02T22:08:00.000Z'
+  const { sendId } = (await post('channels/' + id + '/send', { message, scheduledAt })).json()
+  const url = '/api/history/' + sendId + '/schedule'
+  const db = new DatabaseSync(path)
+  t.after(() => db.close())
+  // Reproduzir o registo deixado pela versão que falhava o destinatário ao bloquear.
+  db.prepare('DELETE FROM tasks WHERE id=? AND recipient=?').run(sendId, phone)
+  db.prepare(`UPDATE channel_send_results SET status='failed',finished_at=?,error=?
+    WHERE send_id=? AND recipient=?`).run(new Date().toISOString(), 'O destinatário +' + phone + ' foi bloqueado.', sendId, phone)
+  const readTasks = () => db.prepare('SELECT * FROM tasks WHERE id=?').all(sendId)
+  const response = await get(url)
+  assert.equal(response.statusCode, 200, response.body)
+  const draft = response.json()
+  assert.equal(draft.scheduledAt, scheduledAt)
+  assert.deepEqual(draft.recipients, [phone, groupId])
+  assert.equal(readTasks().length, 1)
+  const edit = () => app.inject({ method: 'PUT', url, headers, payload: {
+    scheduledAt, message: 'Atualizada', revision: draft.revision
+  } })
+  await block('person', phone)
+  assertBlocked(await edit(), phone)
+  assert.equal(readTasks().length, 1)
+  await block('person', phone, false)
+  const saved = await edit()
+  assert.equal(saved.statusCode, 200, saved.body)
+  assert.equal(saved.json().total, 2)
+  assert.equal((await edit()).statusCode, 409)
+  const tasks = readTasks()
+  assert.equal(tasks.length, 2)
+  assert.ok(tasks.every(task => task.scheduled === Date.parse(scheduledAt) && task.origins === JSON.stringify([id])))
+  const report = (await get('/api/channels/' + id + '/sends/' + sendId)).json()
+  assert.ok(report.results.every(result => result.status === 'pending' && !result.error))
+  assert.deepEqual(sent, [])
+  db.prepare('DELETE FROM tasks WHERE id=? AND recipient=?').run(sendId, phone)
+  db.prepare("UPDATE channel_send_results SET status='sent',message_id='sent' WHERE send_id=? AND recipient=?").run(sendId, phone)
+  assert.equal((await get(url)).statusCode, 409)
+})
+
 test('agendamento • rejeita datas inválidas e instantes no passado', async t => {
   const { app, socket } = await setup(t)
   socket.open()
@@ -906,12 +1092,20 @@ test('agendamentos • ordem cronológica antes da paginação, sem alterar a or
 test('agendamento • envia após a data agendada', async t => {
   const { app, socket, sent } = await setup(t)
   socket.open()
-  const when = new Date(Date.now() + 150).toISOString()
+  await app.ready()
+  let submittedAt
+  const send = socket.sendMessage
+  socket.sendMessage = (...args) => {
+    submittedAt = Date.now()
+    return send.apply(socket, args)
+  }
+  const when = new Date(Date.now() + 300).toISOString()
   const response = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message, scheduledAt: when } })
   assert.equal(response.statusCode, 202)
   assert.deepEqual(sent, [])
   for (let i = 0; i < 60 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(sent.length, 1)
+  assert.ok(submittedAt >= Date.parse(when))
   assert.equal(sent[0].jid, phone + '@s.whatsapp.net')
 })
 
@@ -1793,9 +1987,11 @@ test('controlos • espera, intervalos e limites móveis sobrevivem à limpeza d
   assert.equal(sent.length, 2)
 })
 
-test('controlos • bloqueio individual durante a verificação e isolamento entre contas', async t => {
+for (const partialChannelSend of [false, true]) test('controlos • bloqueio individual durante a verificação e isolamento entre contas, envio parcial ' + partialChannelSend, async t => {
   const { app, socket, get, send, sent } = await setup(t)
   socket.open()
+  const saved = await putControl(app, 'send-controls', { ...channelLimits, partialChannelSend })
+  assert.equal(saved.json().partialChannelSend, partialChannelSend)
   const id = (await call(app, 'POST', '', { name: 'Lista', recipients: [phone, groupId] })).json().id
   const post = () => call(app, 'POST', '/' + id + '/send', { message })
   const { block } = blockRequests(app)
@@ -1808,13 +2004,14 @@ test('controlos • bloqueio individual durante a verificação e isolamento ent
   gate.resolve()
   await setImmediate()
   const report = (await call(app, 'GET', '/' + id + '/sends/' + receipt.json().sendId)).json()
-  assert.deepEqual(report.results.map(r => r.status), ['failed', 'sent'])
-  assert.deepEqual(sent.map(row => row.jid), [groupId])
+  assert.deepEqual(report.results.map(r => r.status), ['failed', partialChannelSend ? 'sent' : 'failed'])
+  assert.deepEqual(sent.map(row => row.jid), partialChannelSend ? [groupId] : [])
   assert.equal((await send({ to: phone, message })).statusCode, 409)
   assert.equal((await get('/api/blocks')).json()[0].id, phone)
   socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
   assert.deepEqual((await get('/api/blocks')).json(), [])
   assert.equal((await get(controlsPath)).json().dailyUsed, 0)
+  assert.equal((await get(controlsPath)).json().partialChannelSend, false)
 })
 
 test('controlos • idempotência e deteção de repetição entre rotas, inclusive após reinício', async t => {
@@ -2097,7 +2294,7 @@ test('Bloqueios • validação, isolamento, reinício, limpeza do histórico e 
   } finally { await restored.close() }
 })
 
-test('Bloqueios • filtra membros em canais e seleções antes de consumir quota', async t => {
+test('Bloqueios • recusa o canal inteiro antes de consumir quota se algum membro estiver bloqueado', async t => {
   const { app, socket, send, sent, get } = await setup(t)
   const { block, post } = blockRequests(app)
   socket.open()
@@ -2113,46 +2310,120 @@ test('Bloqueios • filtra membros em canais e seleções antes de consumir quot
   assertBlocked(await send({ to: phone, message }), label)
   assertBlocked(await post('messages/async', { to: phone, image: (await sampleImage('png')).url }), label)
   assertBlocked(await post('messages/preview', { message, to: groupId, recipients: [phone] }), label)
-  const preview = (await post('messages/batch/preview', selection)).json()
-  assert.deepEqual(preview.recipients, [groupId])
-  assert.equal((await post('messages/batch', { ...selection, version, message })).statusCode, 409)
-  assert.equal((await post('messages/batch', { ...selection, version: preview.version, message })).json().total, 1)
-  assert.equal((await post('channels/' + id + '/send', { templateId })).json().total, 1)
-  await setImmediate()
-  assert.deepEqual(sent.map(row => row.jid), [groupId, groupId])
+  assertBlocked(await post('messages/batch/preview', selection), label)
+  assertBlocked(await post('messages/batch', { ...selection, version, message }), label)
+  assertBlocked(await post('channels/' + id + '/send', { templateId }), label)
+  assertBlocked(await post('channels/' + id + '/send', { message, scheduledAt: new Date(Date.now() + 60000).toISOString() }), label)
+  await block('person', phone, false)
   await block('group', groupId)
   assertBlocked(await send({ to: groupId, message }), 'Projeto')
-  assertBlocked(await post('channels/' + id + '/send', { message }), label)
-  await block('person', phone, false)
-  assert.equal((await post('channels/' + id + '/send', { message })).json().total, 1)
-  await setImmediate()
-  assert.equal(sent.at(-1).jid, phone + '@s.whatsapp.net')
+  assertBlocked(await post('channels/' + id + '/send', { message }), 'Projeto')
+  assert.deepEqual((await get('/api/history')).json().items, [])
+  assert.deepEqual(sent, [])
   await block('channel', id)
   assertBlocked(await post('channels/' + id + '/send', { message }), 'Equipa')
   assert.deepEqual((await post('messages/batch/preview', { recipients: [phone], channelIds: [id] })).json().recipients, [phone])
-  assert.equal((await get('/api/send-controls')).json().dailyUsed, 3)
+  assert.equal((await get('/api/send-controls')).json().dailyUsed, 0)
 })
 
-test('Bloqueios • falha já os agendamentos afetados, incluindo canais de origem e mensagens em pausa', async t => {
+const channelLimits = { intervalMs: 1000, hourly: 50, daily: 100 }
+
+test('Envio parcial • opção da conta filtra o canal e a seleção antes da quota e da personalização', async t => {
+  const { app, socket, get, sent, path, wa } = await setup(t)
+  socket.open()
+  const { block, post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
+  const selection = { recipients: [], channelIds: [id] }
+  await block('group', groupId)
+  assert.equal((await get('/api/send-controls')).json().partialChannelSend, false)
+  assertBlocked(await post('channels/' + id + '/send', { message }), groupId)
+  const save = partialChannelSend => putControl(app, 'send-controls', { ...channelLimits, partialChannelSend })
+  assert.equal((await save(true)).json().partialChannelSend, true)
+  assert.equal((await save(undefined)).json().partialChannelSend, true)
+  const preview = (await post('messages/batch/preview', selection)).json()
+  assert.deepEqual(preview.recipients, [phone])
+  assert.equal(preview.skipped, 1)
+  const url = 'channels/' + id + '/send'
+  const response = await post(url, { message: '{numero}', resolvePlaceholders: true, expectedRecipients: [phone] })
+  assert.equal(response.statusCode, 202, response.body)
+  assert.equal(response.json().total, 1)
+  await setImmediate()
+  assert.deepEqual(sent.map(row => row.jid), [phone + '@s.whatsapp.net'])
+  assert.equal((await get('/api/send-controls')).json().dailyUsed, 1)
+  const batch = await post('messages/batch', { ...selection, version: preview.version, message,
+    scheduledAt: new Date(Date.now() + 60000).toISOString() })
+  assert.equal(batch.json().total, 1)
+  await block('person', phone)
+  assert.equal((await post(url, { message })).statusCode, 409)
+  assert.equal((await post('messages/batch/preview', selection)).statusCode, 409)
+  await block('person', phone, false)
+  await block('group', groupId, false)
+  assert.equal((await post(url, { message, expectedRecipients: [phone] })).statusCode, 409)
+  await block('channel', id)
+  assertBlocked(await post(url, { message }), 'Equipa')
+  await app.close()
+  const restored = await buildApp(wa, token, path, testSettings())
+  try {
+    assert.equal((await restored.inject({ url: '/api/send-controls', headers })).json().partialChannelSend, true)
+  } finally { await restored.close() }
+})
+
+for (const partialChannelSend of [false, true]) test('Envio parcial • bloqueio após agendar canal, opção ' + partialChannelSend, async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const { block, post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
+  await putControl(app, 'send-controls', { ...channelLimits, partialChannelSend })
+  const scheduledAt = new Date(Date.now() + 400).toISOString()
+  const { sendId } = (await post('channels/' + id + '/send', { message, scheduledAt })).json()
+  await block('group', groupId)
+  assert.equal((await get('/api/queue')).json().pending, 2)
+  for (let i = 0; i < 100 && (await get('/api/queue')).json().pending; i++) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  const report = (await get('/api/channels/' + id + '/sends/' + sendId)).json()
+  assert.deepEqual(report.results.map(r => r.status), [partialChannelSend ? 'sent' : 'failed', 'failed'])
+  assert.deepEqual(sent.map(row => row.jid), partialChannelSend ? [phone + '@s.whatsapp.net'] : [])
+})
+
+for (const unblock of [true, false]) test('Bloqueios • agendamento direto ' +
+  (unblock ? 'é enviado se desbloqueado a tempo' : 'falha apenas ao tentar enviar se continuar bloqueado'), async t => {
   const { app, socket, get, sent } = await setup(t)
   const { block, post } = blockRequests(app)
   socket.open()
-  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
-  const selection = { recipients: [], channelIds: [id] }
-  const { version } = (await post('messages/batch/preview', selection)).json()
-  const body = { message, scheduledAt: new Date(Date.now() + 60000).toISOString() }
-  const batch = (await post('messages/batch', { ...selection, version, ...body })).json()
-  const direct = (await post('messages/async', { ...body, to: phone })).json()
-  await post('history/' + direct.sendId + '/control', { action: 'pause' })
-  await block('channel', id)
-  const results = (await get('/api/messages/batch/' + batch.sendId)).json().results
-  assert.deepEqual(results.map(r => r.status), ['failed', 'failed'])
-  assert.match(results[0].error, /Equipa/)
-  assert.equal((await get('/api/queue')).json().pending, 1)
+  const scheduledAt = new Date(Date.now() + 400).toISOString()
+  const { sendId } = (await post('messages/async', { to: phone, message, scheduledAt })).json()
+  const report = async () => (await get('/api/messages/async/' + sendId)).json()
+  assert.equal((await block('person', phone)).statusCode, 200)
+  assert.equal((await report()).status, 'pending')
+  if (unblock) assert.equal((await block('person', phone, false)).statusCode, 200)
+  assert.deepEqual(sent, [])
+  for (let i = 0; i < 100 && (await get('/api/queue')).json().pending; i++) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  const result = await report()
+  assert.equal(result.status, unblock ? 'sent' : 'failed')
+  assert.ok(Date.now() >= Date.parse(scheduledAt))
+  assert.equal(sent.length, unblock ? 1 : 0)
+  if (!unblock) {
+    assert.match(result.error, /bloqueado/)
+    await block('person', phone, false)
+    assert.equal((await report()).status, 'failed')
+  }
+})
+
+test('Bloqueios • preserva a pausa de um agendamento futuro ao bloquear e desbloquear', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  const { block, post } = blockRequests(app)
+  socket.open()
+  const scheduledAt = new Date(Date.now() + 60000).toISOString()
+  const { sendId } = (await post('messages/async', { to: phone, message, scheduledAt })).json()
+  await putControl(app, 'history/' + sendId + '/control', { action: 'pause' })
   await block('person', phone)
   await block('person', phone, false)
-  assert.equal((await get('/api/queue')).json().pending, 0)
-  assert.equal((await get('/api/messages/async/' + direct.sendId)).json().status, 'failed')
+  const report = (await get('/api/messages/async/' + sendId)).json()
+  assert.equal(report.status, 'pending')
+  assert.equal(report.paused, true)
   assert.deepEqual(sent, [])
 })
 
@@ -2165,11 +2436,15 @@ test('Bloqueios • bloquear um canal agendado preserva os destinos de outros ca
   const selection = { recipients: [], channelIds }
   const { version } = (await post('messages/batch/preview', selection)).json()
   const { sendId } = (await post('messages/batch', { ...selection, version, message,
-    scheduledAt: new Date(Date.now() + 60000).toISOString() })).json()
+    scheduledAt: new Date(Date.now() + 400).toISOString() })).json()
   await block('channel', channelIds[0])
+  assert.equal((await get('/api/queue')).json().pending, 2)
+  for (let i = 0; i < 100 && (await get('/api/queue')).json().pending; i++) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
   const { results } = (await get('/api/messages/batch/' + sendId)).json()
-  assert.deepEqual(results.map(r => [r.recipient, r.status]), [[phone, 'failed'], [groupId, 'pending']])
-  assert.equal((await get('/api/queue')).json().pending, 1)
+  assert.deepEqual(results.map(r => [r.recipient, r.status]), [[phone, 'failed'], [groupId, 'sent']])
+  assert.equal((await get('/api/queue')).json().pending, 0)
 })
 
 test('Bloqueios • interrompe a verificação síncrona e conserva o recibo sem submissão', async t => {
@@ -2190,10 +2465,12 @@ test('Bloqueios • interrompe a verificação síncrona e conserva o recibo sem
   assert.deepEqual(sent, [])
 })
 
-test('Bloqueios • preserva a submissão em curso e continua o lote', async t => {
+test('Bloqueios • envio parcial preserva a submissão em curso e continua o lote', async t => {
   const { app, socket, sent, get } = await setup(t)
-  const { block, post } = blockRequests(app)
   socket.open()
+  await putControl(app, 'send-controls', { ...channelLimits, partialChannelSend: true })
+  await putControl(app, 'send-controls/interval', { intervalEnabled: false })
+  const { block, post } = blockRequests(app)
   const { id } = (await post('channels', { name: 'Equipa', recipients: [groupId, phone, '351900000000'] })).json()
   socket.onWhatsApp = async to => [{ exists: true, jid: to + '@s.whatsapp.net' }]
   const submitting = Promise.withResolvers()
@@ -2262,7 +2539,7 @@ test('Bloqueios • altera a seleção numa única operação e recusa um lote i
   for (const { id } of recipients) await post('messages/async', { to: id, message, scheduledAt })
   assert.equal((await save(true)).statusCode, 200)
   assert.equal((await get('/api/blocks')).json().length, 2)
-  assert.equal((await get('/api/queue')).json().pending, 0)
+  assert.equal((await get('/api/queue')).json().pending, 2)
   assert.equal((await save(false)).statusCode, 200)
   assert.deepEqual((await get('/api/blocks')).json(), [])
 })
