@@ -363,6 +363,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       duplicateAlert: { ...flag, description: 'Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false.' }
     }
     const controlStatus = responses(object({ ...limits, intervalEnabled: flag,
+      scheduleLimit: { ...count, description: 'Máximo de envios por operação, sujeito à quota da conta por minuto.' },
+      queueCapacity: { ...count, description: 'Capacidade total da fila em destinos, incluindo todas as ocorrências.' },
       hourlyUsed: { ...count, description: 'Destinos submetidos na última hora.' },
       dailyUsed: { ...count, description: 'Destinos submetidos nas últimas 24 horas.' },
       pending: { ...count, description: 'Destinos não pausados já elegíveis na fila.' },

@@ -326,6 +326,8 @@ wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
 
 A resposta 202 inclui `receipts` por ordem cronológica. Cada elemento contém um `sendId` próprio, `status`, `total` de destinatários e `scheduledAt` em UTC. Os campos de topo identificam a primeira ocorrência. Guarde a chave do conjunto. Se perder a resposta, consulte `GET /api/messages/receipt` ou repita o pedido com a mesma chave e conteúdo. Alterar a ordem da lista mantém o recibo. Alterar os instantes com essa chave devolve 409.
 
+Consulte `GET /api/send-controls` antes de preparar o pedido. O campo `scheduleLimit` indica o limite de envios por operação definido por `SEND_ACCOUNT_PER_MINUTE` (30 por predefinição). O campo `queueCapacity` indica a capacidade total da fila em destinos. Com vários destinatários, multiplique a quantidade de horários pelo número de destinos únicos. A quota já utilizada no último minuto e os lugares ocupados na fila podem reduzir a disponibilidade no momento do pedido.
+
 Cada ocorrência conta para o limite de envios por minuto da conta e ocupa uma vaga por destinatário na fila. Se uma falhar na admissão, a transação inteira é revertida. Em caso de aviso de repetição, confirme antes de repetir o pedido com `allowDuplicate: true`. As janelas e quotas aplicam-se à execução de cada envio. Consulte `GET /api/history?status=scheduled&order=scheduled` e use o ID da ocorrência a editar ou cancelar.
 
 Para editar antes de começar o processamento, consulte `GET /api/history/{sendId}/schedule`. A resposta contém `revision`, `recipients`, `message`, `images` e `scheduledAt`. As imagens vêm da fila em data URLs, mesmo quando já saíram da cache de reenvio.

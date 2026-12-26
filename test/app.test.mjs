@@ -2683,8 +2683,11 @@ test('agendamento múltiplo • canais, seleção, imagem, estimativa e recibo a
 })
 
 test('agendamento múltiplo • respeita a janela e a capacidade, editar só muda um envio', async t => {
-  const { app, socket, get } = await setup(t, { capacity: 2 })
+  const { app, socket, get } = await setup(t, { capacity: 2, accountSends: 7 })
   socket.open()
+  const controls = (await get(controlsPath)).json()
+  assert.equal(controls.scheduleLimit, 7)
+  assert.equal(controls.queueCapacity, 2)
   const sendWindow = { enabled: true, days: [1,2,3,4,5,6,7], allDay: false, start: '09:00', end: '18:00', timeZone: 'Europe/Lisbon' }
   const { id } = (await call(app, 'POST', '', { name: 'Janela', recipients: [phone], sendWindow })).json()
   const scheduledAts = ['2035-06-01T04:00:00.000Z', '2035-06-01T19:00:00.000Z']

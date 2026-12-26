@@ -1,9 +1,4 @@
-// Seletor de data e hora em estilo Material Design (M3).
-// Expõe um elemento <schedule-picker> com as propriedades:
-//   values — ocorrências confirmadas, por ordem cronológica
-//   value — primeira ocorrência ou "" para envio imediato
-//   min   — string no mesmo formato; os dias anteriores ficam desativados
-// Integra-se com o painel: `$('#schedule').value` e `$('#schedule').min` continuam a funcionar.
+// O rascunho guarda as regras por dia. Só os instantes confirmados saem para a API.
 ;(() => {
   const yearsAhead = 10
   const pad = n => String(n).padStart(2, '0')
@@ -26,19 +21,58 @@
     return sameDay(t, now) ? { hh: t.getUTCHours(), mm: t.getUTCMinutes() } : { hh: 23, mm: 59 }
   }
 
-  const fmt = value => new Date(panelTime.timestamp(value)).toLocaleString(i18n.locale,
-    { timeZone: panelTime.zone(), dateStyle: 'full', timeStyle: 'short' })
+  const dayKey = date => toLocal(date).slice(0, 10)
+  const civil = day => new Date(day + 'T00:00Z')
+  const emptyDay = () => ({ times: [], intervals: [] })
+  const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
+  const clock = n => pad(Math.floor(n / 60)) + ':' + pad(n % 60)
+  const unique = times => [...new Set(times)].sort()
+  const dateLabel = (day, short = false) => civil(day).toLocaleDateString(i18n.locale, {
+    timeZone: 'UTC', weekday: short ? 'short' : 'long', month: short ? 'short' : 'long', day: 'numeric', year: 'numeric'
+  })
+  const unitLabel = (every, unit, unitDisplay = 'short') => new Intl.NumberFormat(i18n.locale,
+    { style: 'unit', unit, unitDisplay }).format(every)
+  const intervalLabel = rule => rule.start + ' – ' + rule.end + ' · ' + tr('repeatEvery') + ' ' + unitLabel(rule.every, rule.unit)
+  const sendCount = count => tr(count === 1 ? 'oneSend' : 'sendCount', { count })
+
+  function expand(rule) {
+    const step = rule.every * (rule.unit === 'hour' ? 60 : 1)
+    const result = []
+    const last = minutes(rule.end)
+    for (let n = minutes(rule.start); n <= last; n += step) result.push(clock(n))
+    return result
+  }
+
+  // As exclusões pertencem à regra para que a união de duas agendas mantenha
+  // uma ocorrência presente numa delas, mesmo que esteja excluída na outra.
+  function occurrences({ times, intervals }) {
+    const included = new Set(times.filter(Boolean))
+    const excluded = new Set()
+    for (const rule of intervals) {
+      for (const time of expand(rule)) {
+        if (rule.excluded.includes(time)) excluded.add(time)
+        else included.add(time)
+      }
+    }
+    return { times: [...included].sort(), excluded: [...excluded].filter(t => !included.has(t)).sort() }
+  }
+
+  function button(label, className, click, description) {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.className = className
+    el.textContent = label
+    el.onclick = click
+    if (description) el.setAttribute('aria-label', description)
+    return el
+  }
 
   class SchedulePicker extends HTMLElement {
-    constructor() {
-      super()
-      this._values = []
-      this._min = ''
-      this._view = todayDate()
-      this._dates = new Set()
-      this._pendingTime = { hh: 9, mm: 0 }
-      this._open = false
-    }
+    _values = []
+    _min = ''
+    _limit = Infinity
+    _open = false
+    _find = selector => this.querySelector(selector)
 
     get open() { return this._open }
     close() { this._close() }
@@ -52,82 +86,59 @@
     set value(v) { this.values = v ? [String(v)] : [] }
     get values() { return [...this._values] }
     set values(values) {
-      this._omitted = []
+      this._saved = null
       this._values = [...values]
-      if (this._field) this._refresh()
+      if (this._trigger) this._refreshField()
     }
 
     get draft() {
       return { values: this.values.map(value => new Date(panelTime.timestamp(value)).toISOString()),
-        zone: panelTime.zone(), omitted: this._omitted ?? [] }
+        zone: panelTime.zone(), days: structuredClone(this._saved) }
     }
-    set draft({ values, zone, omitted }) {
+    set draft({ values, zone, days }) {
       this.values = values
-      if (zone === panelTime.zone()) this._omitted = omitted
+      if (zone === panelTime.zone()) this._saved = structuredClone(days)
+    }
+
+    get limit() { return this._limit }
+    set limit(value) {
+      if (value === this._limit) return
+      this._limit = value
+      if (this.open) this._review()
     }
 
     get min() { return this._min }
     set min(v) {
       this._min = v ? String(v) : ''
-      if (this._open) this._buildDays()
-      else if (this._field) this._refresh()
+      if (this.open) {
+        this._buildDays()
+        this._review()
+      }
     }
 
     connectedCallback() {
-      if (this._built) return
-      this._built = true
+      if (this._trigger) return
       this.innerHTML = this._template()
-      this._field = this.querySelector('.sp-field')
-      this._trigger = this.querySelector('.sp-trigger')
-      this._valueEl = this.querySelector('.sp-value')
-      this._clear = this.querySelector('.sp-clear')
-      this._pop = this.querySelector('.sp-popover')
-      this._month = this.querySelector('.sp-month')
-      this._year = this.querySelector('.sp-year')
-      this._days = this.querySelector('.sp-days')
-      this._hour = this.querySelector('.sp-hour')
-      this._minute = this.querySelector('.sp-minute')
-      this._error = this.querySelector('.sp-error')
-      this._confirm = this.querySelector('.sp-confirm')
+      this._trigger = this._find('.sp-trigger')
+      this._valueEl = this._find('.sp-value')
+      this._clear = this._find('.sp-clear')
+      this._pop = this._find('.sp-popover')
+      this._month = this._find('.sp-month')
+      this._year = this._find('.sp-year')
+      this._days = this._find('.sp-days')
+      this._error = this._find('.sp-error')
+      this._confirm = this._find('.sp-confirm')
       this._wire()
       this.localize()
     }
 
     localize() {
-      const texts = [
-        ['.sp-preset[data-preset="0"]', 'today'],
-        ['.sp-preset[data-preset="1"]', 'tomorrow'],
-        ['.sp-preset[data-preset="7"]', 'in1Week'],
-        ['.sp-hour-label', 'hour'],
-        ['.sp-add', 'addTime'],
-        ['.sp-hint', 'multiDateHint'],
-        ['.sp-minute-label', 'minute'],
-        ['.sp-error', 'chooseAFutureDateAndTime'],
-        ['.sp-clear-all', 'clear'],
-        ['.sp-cancel', 'cancel'],
-        ['.sp-confirm', 'schedule']
-      ]
-      for (const [selector, key] of texts) this.querySelector(selector).textContent = tr(key)
-      const attributes = [
-        ['.sp-trigger', 'aria-label', 'chooseDateAndTime'],
-        ['.sp-clear', 'aria-label', 'clearSchedule'],
-        ['.sp-clear', 'title', 'clearSchedule'],
-        ['.sp-popover', 'aria-label', 'chooseDateAndTime'],
-        ['.sp-days', 'aria-label', 'calendar'],
-        ['.sp-presets', 'aria-label', 'schedulingShortcuts'],
-        ['.sp-hour', 'aria-label', 'hour'],
-        ['.sp-minute', 'aria-label', 'minute']
-      ]
-      for (const [selector, attribute, key] of attributes) this.querySelector(selector).setAttribute(attribute, tr(key))
-      for (const button of this.querySelectorAll('[data-delay]')) {
-        const minutes = Number(button.dataset.delay)
-        button.textContent = '+' + new Intl.NumberFormat(i18n.locale, {
-          style: 'unit', unit: minutes === 60 ? 'hour' : 'minute', unitDisplay: 'short'
-        }).format(minutes === 60 ? 1 : minutes)
-      }
-      const digits = new Intl.NumberFormat(i18n.locale, { minimumIntegerDigits: 2 })
-      for (const option of this.querySelectorAll('.sp-hour option, .sp-minute option')) {
-        option.textContent = digits.format(+option.value)
+      for (const el of this.querySelectorAll('[data-sp-text]')) el.textContent = tr(el.dataset.spText)
+      for (const el of this.querySelectorAll('[data-sp-label]')) el.setAttribute('aria-label', tr(el.dataset.spLabel))
+      this._clear.title = tr('clearSchedule')
+      for (const el of this.querySelectorAll('[data-delay]')) {
+        const n = Number(el.dataset.delay)
+        el.textContent = '+' + (n === 60 ? unitLabel(1, 'hour') : unitLabel(n, 'minute'))
       }
       const fields = new Intl.DisplayNames(i18n.locale, { type: 'dateTimeField' })
       this._month.setAttribute('aria-label', fields.of('month'))
@@ -147,80 +158,128 @@
       this.querySelectorAll('.sp-weekdays span').forEach((el, index) => {
         el.textContent = weekday.format(calendarDate(2024, 0, index + 1))
       })
-      if (this._open) {
+      this._refreshField()
+      if (this.open) {
         this._buildYears()
-        this._buildDays()
-      } else this._refresh()
+        this._render()
+      }
     }
 
-    disconnectedCallback() {
-      if (this._open) this._close()
-    }
+    disconnectedCallback() { this._close() }
 
     _template() {
-      const hours = Array.from({ length: 24 }, (_, i) => `<option value="${i}">${pad(i)}</option>`).join('')
-      const minutes = Array.from({ length: 60 }, (_, i) => `<option value="${i}">${pad(i)}</option>`).join('')
+      const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`
       return `
         <div class="sp-field">
-          <button type="button" class="sp-trigger" aria-haspopup="dialog" aria-expanded="false">
+          <button type="button" class="sp-trigger" aria-haspopup="dialog" aria-expanded="false" data-sp-label="chooseDateAndTime">
             <svg class="sp-icon" aria-hidden="true"><use href="#calendar"/></svg>
             <span class="sp-value" data-empty></span>
             <svg class="sp-caret" aria-hidden="true"><use href="#chevron-down"/></svg>
           </button>
-          <button type="button" class="sp-clear" hidden>
-            <svg aria-hidden="true"><use href="#x"/></svg>
-          </button>
+          <button type="button" class="sp-clear" data-sp-label="clearSchedule" hidden>${icon('x')}</button>
         </div>
-        <div class="sp-popover" role="dialog" hidden>
-          <p class="sp-hint"></p>
-          <div class="sp-period">
-            <select class="sp-month"></select>
-            <div class="sp-steps">
-              <button type="button" class="sp-nav sp-next" data-step="1"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
-              <button type="button" class="sp-nav sp-prev" data-step="-1"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+        <dialog class="sp-popover" data-sp-label="chooseDateAndTime">
+          <div class="sp-heading">
+            <strong data-sp-text="scheduleMessage"></strong>
+            <small class="sp-zone"></small>
+            <button type="button" class="modal-close" data-sp-label="close">${icon('x')}</button>
+          </div>
+          <div class="sp-scroll">
+            <div class="sp-layout">
+              <div class="sp-left">
+                <button type="button" class="sp-collapse"><span data-sp-text="calendar"></span>${icon('chevron-down')}</button>
+                <div class="sp-calendar">
+                  <div class="sp-period">
+                    <select class="sp-month"></select>
+                    <div class="sp-steps">
+                      <button type="button" class="sp-nav sp-next" data-step="1"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+                      <button type="button" class="sp-nav sp-prev" data-step="-1"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+                    </div>
+                    <select class="sp-year"></select>
+                    <div class="sp-steps">
+                      <button type="button" class="sp-nav" data-step="12"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+                      <button type="button" class="sp-nav" data-step="-12"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="sp-weekdays">${Array(7).fill('<span></span>').join('')}</div>
+                  <div class="sp-days" role="group" data-sp-label="calendar"></div>
+                  <div class="sp-presets" role="group" data-sp-label="schedulingShortcuts">
+                    ${['today','tomorrow','in1Week'].map((key,i) => `<button type="button" class="sp-preset" data-preset="${[0,1,7][i]}" data-sp-text="${key}"></button>`).join('')}
+                  </div>
+                  <div class="sp-presets sp-delays">
+                    ${[15,30,60].map(n => `<button type="button" class="sp-preset" data-delay="${n}"></button>`).join('')}
+                  </div>
+                </div>
+              </div>
+              <div class="sp-editor">
+                <strong class="sp-date" tabindex="-1"></strong>
+                <div class="sp-normal">
+                  <div class="sp-times"></div>
+                  <div class="sp-intervals"></div>
+                  <div class="sp-more">
+                    <button type="button" class="sp-add"><span aria-hidden="true">＋</span><span data-sp-text="addTime"></span></button>
+                    <button type="button" class="sp-repeat" data-sp-text="addRepeat"></button>
+                    <button type="button" class="sp-copy">${icon('copy')}<span data-sp-text="copyTimes"></span></button>
+                  </div>
+                </div>
+                <div class="sp-rule" hidden>
+                  <b data-sp-text="repeatDay"></b>
+                  <div class="sp-pair">
+                    <label><span data-sp-text="startTime"></span><input type="time" class="sp-start" dir="ltr"></label>
+                    <label><span data-sp-text="endTime"></span><input type="time" class="sp-end" dir="ltr"></label>
+                  </div>
+                  <label><span data-sp-text="repeatEvery"></span><input type="number" class="sp-every" min="1" step="1" inputmode="numeric"></label>
+                  <select class="sp-unit" data-sp-label="queueInterval">
+                    <option value="minute" data-sp-text="minutesUnit"></option>
+                    <option value="hour" data-sp-text="hoursUnit"></option>
+                  </select>
+                  <div class="sp-forecast" aria-live="polite"></div>
+                </div>
+                <div class="sp-copying" hidden>
+                  <p data-sp-text="copyHint"></p>
+                  <select class="sp-mode" data-sp-label="copyTimes">
+                    <option value="merge" data-sp-text="mergeTimes"></option>
+                    <option value="replace" data-sp-text="replaceTimes"></option>
+                  </select>
+                  <div class="sp-destinations"></div>
+                </div>
+                <p class="sp-error" role="alert" hidden></p>
+              </div>
             </div>
-            <select class="sp-year"></select>
-            <div class="sp-steps">
-              <button type="button" class="sp-nav" data-step="12"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
-              <button type="button" class="sp-nav" data-step="-12"><svg aria-hidden="true"><use href="#chevron-down"/></svg></button>
+            <div class="sp-summary">
+              <strong data-sp-text="scheduleSummary"></strong>
+              <div class="sp-preview"></div>
             </div>
           </div>
-          <div class="sp-weekdays">${Array(7).fill('<span></span>').join('')}</div>
-          <div class="sp-days" role="grid"></div>
-          <div class="sp-presets" role="group">
-            <button type="button" class="sp-preset" data-preset="0"></button>
-            <button type="button" class="sp-preset" data-preset="1"></button>
-            <button type="button" class="sp-preset" data-preset="7"></button>
+          <div class="sp-footer">
+            <div class="sp-total" aria-live="polite"></div>
+            <div class="sp-subactions" hidden>
+              <button type="button" class="plain sp-abort" data-sp-text="cancel"></button>
+              <button type="button" class="primary sp-accept"></button>
+            </div>
+            <div class="sp-actions">
+              <button type="button" class="sp-clear-all" data-sp-text="clear"></button>
+              <button type="button" class="plain sp-cancel" data-sp-text="cancel"></button>
+              <button type="button" class="primary sp-confirm" data-sp-text="applyTimes"></button>
+            </div>
           </div>
-          <div class="sp-presets">
-            ${[15,30,60].map(n => `<button type="button" class="sp-preset" data-delay="${n}"></button>`).join('')}
-          </div>
-          <div class="sp-time">
-            <div class="sp-time-col"><span class="sp-hour-label"></span><select class="sp-hour">${hours}</select></div>
-            <span class="sp-colon">:</span>
-            <div class="sp-time-col"><span class="sp-minute-label"></span><select class="sp-minute">${minutes}</select></div>
-          </div>
-          <div class="sp-times"></div>
-          <button type="button" class="sp-add"></button>
-          <div class="sp-preview"></div>
-          <p class="sp-error"  role="alert" hidden></p>
-          <div class="sp-actions">
-            <button type="button" class="sp-clear-all"></button>
-            <button type="button" class="plain sp-cancel"></button>
-            <button type="button" class="sp-confirm"></button>
-          </div>
-        </div>`
+        </dialog>`
     }
 
     _wire() {
-      this.querySelector('.sp-add').onclick = () => {
-        this._times.add(this._time())
-        this._timeEdited = true
-        this._refresh()
-        this._hour.focus()
+      this._trigger.onclick = () => this._openPick()
+      this._clear.onclick = this._find('.sp-clear-all').onclick = () => this._commit([])
+      this._find('.sp-cancel').onclick = this._find('.modal-close').onclick = () => this._close()
+      this._pop.oncancel = e => { e.preventDefault(); this._close() }
+      this._pop.onclose = () => { if (!this._pop.open) this._close() }
+      this._pop.onkeydown = e => {
+        if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault()
       }
-      this._trigger.addEventListener('click', () => this._toggle())
-      this._clear.addEventListener('click', () => this._clearAll())
+      this._pop.oninput = e => {
+        e.stopPropagation()
+        if (e.target.closest('.sp-rule, .sp-copying')) this._review()
+      }
+      this._find('.sp-collapse').onclick = () => this._collapse(!this._pop.hasAttribute('data-collapsed'))
       for (const button of this.querySelectorAll('.sp-nav')) {
         button.addEventListener('click', () => this._shift(Number(button.dataset.step)))
       }
@@ -238,206 +297,406 @@
         })
       }
       this._days.addEventListener('keydown', e => this._gridKey(e))
-      this._hour.addEventListener('change', () => this._timeChanged())
-      this._minute.addEventListener('change', () => this._timeChanged())
-      this.querySelector('.sp-clear-all').addEventListener('click', () => this._clearAll())
-      this.querySelector('.sp-cancel').onclick = () => this._close()
-      for (const button of this.querySelectorAll('[data-delay]')) {
-        button.onclick = () => {
-          const date = wallDate(Date.now() + Number(button.dataset.delay) * 60000)
-          this._timeEdited = true
-          this._setTime(toLocal(date).slice(11))
-          this._view = calendarDate(date.getUTCFullYear(), date.getUTCMonth(), 1)
-          this._pickDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), true)
+      for (const el of this.querySelectorAll('[data-preset]')) {
+        el.onclick = () => {
+          const d = todayDate()
+          d.setUTCDate(d.getUTCDate() + Number(el.dataset.preset))
+          this._pickDay(dayKey(d), true)
         }
       }
-      this.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
-      this._confirm.addEventListener('click', () => { if (!this._commit()) return; this._close() })
-      this._onDocDown = e => {
-        // Não reativar o envio entre o pointerdown e o click sobre o botão desativado.
-        if (e.target.closest('button[type=submit]:disabled')) return
-        if (!this.contains(e.target)) this._close()
+      for (const el of this.querySelectorAll('[data-delay]')) {
+        el.onclick = () => {
+          const value = panelTime.localInput(Date.now() + Number(el.dataset.delay) * 60000)
+          this._pickDay(value.slice(0, 10), true, value.slice(11))
+        }
       }
-      this._onDocKey = e => {
-        if (e.key !== 'Escape' || e.target instanceof HTMLOptionElement) return
-        e.preventDefault()
-        this._close()
+      this._find('.sp-add').onclick = () => {
+        this._auto = this._initial = false
+        const times = this._current.times
+        if (!times.includes('')) times.push('')
+        this._render()
+        this.querySelectorAll('.sp-time input')[times.indexOf('')].focus()
       }
-      this._onScroll = event => {
-        if (this._pop.contains(event.target)) return
-        // O scroll que revelou o botão pode chegar depois da abertura.
-        const { top, left } = this._field.getBoundingClientRect()
-        if (top !== this._anchor.top || left !== this._anchor.left) this._close()
+      this._find('.sp-repeat').onclick = () => this._editRule()
+      this._find('.sp-copy').onclick = () => {
+        this._destinations = new Set()
+        this._find('.sp-mode').value = 'merge'
+        this._collapse(false)
+        this._render()
+        this._focusable()?.focus()
       }
-      this._onResize = () => this._position()
-    }
-
-    _time() {
-      return pad(this._pendingTime.hh) + ':' + pad(this._pendingTime.mm)
-    }
-
-    _setTime(time) {
-      const [hh, mm] = time.split(':').map(Number)
-      this._pendingTime = { hh, mm }
-      this._hour.value = String(hh)
-      this._minute.value = String(mm)
-    }
-
-    _combinations() {
-      const times = [...new Set([...this._times, this._time()])].sort()
-      return [...this._dates].sort().flatMap(day => times.map(time => day + 'T' + time))
-    }
-
-    _commit() {
-      this._refresh()
-      if (this._confirm.disabled) return false
-      const all = this._combinations()
-      this.values = all.filter(value => !this._excluded.has(value))
-      this._omitted = all.filter(value => this._excluded.has(value))
-      this.dispatchEvent(new Event('input', { bubbles: true }))
-      return true
-    }
-
-    _restoreDraft() {
-      const local = this.values.map(value => panelTime.localInput(panelTime.timestamp(value)))
-      const combinations = local.concat(this._omitted ?? [])
-      this._dates = new Set(combinations.map(value => value.slice(0, 10)))
-      this._times = new Set(combinations.map(value => value.slice(11)))
-      this._timeEdited = !!local.length
-      if (local.length) {
-        const time = local.at(-1).slice(11)
-        this._times.delete(time)
-        this._setTime(time)
-      } else {
-        this._pendingTime = defaultTime(todayDate())
-        this._setTime(this._time())
+      this._find('.sp-abort').onclick = () => this._endOperation()
+      this._find('.sp-accept').onclick = () => {
+        const result = this._review()
+        if (this._find('.sp-accept').disabled) return
+        this._agenda = result.agenda
+        this._auto = this._initial = false
+        this._endOperation()
       }
-      const selected = new Set(local)
-      this._excluded = new Set(this._combinations().filter(value => !selected.has(value)))
+      this._confirm.onclick = () => {
+        const result = this._review()
+        if (!this._confirm.disabled) this._commit(result.values)
+      }
     }
 
-    _renderSelection() {
-      const times = new Set([...this._times, this._time()])
-      const add = this.querySelector('.sp-add')
-      add.hidden = this.single
-      add.disabled = this._times.has(this._time())
-      this.querySelector('.sp-hint').hidden = this.single
-      const chips = this.querySelector('.sp-times')
-      chips.replaceChildren()
-      const button = (label, action, removed = false) => {
-        const el = document.createElement('button')
-        el.type = 'button'
-        el.textContent = label + (removed ? ' +' : ' ×')
-        el.setAttribute('aria-label', (removed ? tr('addTime') + ' ' : tr('remove')) + label)
-        el.classList.toggle('excluded', removed)
-        el.onclick = () => { action(); this._refresh() }
-        return el
-      }
-      if (times.size > 1 || add.disabled) for (const time of times) {
-        const chip = button(time, () => {
-          this._times.delete(time)
-          if (time === this._time() && this._times.size) {
-            const next = [...this._times].pop()
-            this._times.delete(next)
-            this._setTime(next)
-          }
+    _refreshField() {
+      this._valueEl.textContent = !this.value ? tr('immediate')
+        : this._values.length > 1 ? tr('scheduleMany', { count: this._values.length })
+        : new Date(panelTime.timestamp(this.value)).toLocaleString(i18n.locale, {
+          timeZone: panelTime.zone(), dateStyle: 'full', timeStyle: 'short'
         })
-        chips.append(chip)
-      }
-      const preview = this.querySelector('.sp-preview')
-      const all = this._combinations()
-      const dates = all.filter(value => !this._excluded.has(value))
-      preview.replaceChildren()
-      let error = ''
-      const format = new Intl.DateTimeFormat(i18n.locale, { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' })
-      for (const value of all) {
-        const removed = this._excluded.has(value)
-        const instant = panelTime.timestamp(value)
-        const invalid = !Number.isFinite(instant) || instant <= Date.now() || value < this._min
-        if (!removed && invalid) error = Number.isFinite(instant) ? tr('chooseAFutureDateAndTime') : tr('invalidScheduledDate')
-        if (all.length > 1 || removed) {
-          const row = button(format.format(new Date(value + 'Z')), () => {
-            if (removed) this._excluded.delete(value)
-            else this._excluded.add(value)
-          }, removed)
-          row.classList.toggle('invalid', invalid && !removed)
-          preview.append(row)
-        }
-      }
-      if (dates.length && !error) {
-        this._expiryTimer = setTimeout(() => this._refresh(), Math.min(panelTime.timestamp(dates[0]) - Date.now(), 2147483647))
-      }
-      this._error.textContent = error
-      this._error.hidden = !error
-      this._confirm.textContent = dates.length > 1 ? tr('scheduleMany', { count: dates.length }) : tr('schedule')
-      this._confirm.disabled = !dates.length || !!error || (all.length === 1 && !this._days.querySelector('.selected'))
+      this._valueEl.toggleAttribute('data-empty', !this.value)
+      this._clear.hidden = !this.value
     }
-
-    _refresh() {
-      if (this.value) {
-        this._valueEl.textContent = this._values.length > 1 ? tr('scheduleMany', { count: this._values.length }) : fmt(this.value)
-        this._valueEl.removeAttribute('data-empty')
-        this._clear.hidden = false
-      } else {
-        this._valueEl.textContent = tr('immediate')
-        this._valueEl.setAttribute('data-empty', '')
-        this._clear.hidden = true
-      }
-      clearTimeout(this._expiryTimer)
-      if (!this._pop.hidden) {
-        this._renderSelection()
-        this._position()
-      }
-      this._trigger.setAttribute('aria-expanded', String(this._open))
-    }
-
-    _toggle() { this._open ? this._close() : this._openPick() }
 
     _openPick() {
-      this._restoreDraft()
-      this._buildYears()
-      const first = this.value ? wallDate(panelTime.timestamp(this.value)) : todayDate()
-      this._view = calendarDate(first.getUTCFullYear(), first.getUTCMonth(), 1)
-      this._buildDays()
+      this._agenda = new Map(structuredClone(this._saved))
+      // Sem regras (edição individual ou mudança de fuso), manter os instantes da API.
+      if (!this._saved) for (const value of this.values) {
+        const local = panelTime.localInput(panelTime.timestamp(value))
+        const day = local.slice(0, 10)
+        if (!this._agenda.has(day)) this._agenda.set(day, emptyDay())
+        this._agenda.get(day).times.push(local.slice(11))
+      }
+      this._initial = !this.value
+      this._auto = false
+      this._ruleIndex = null
+      this._destinations = null
+      this._expanded = new Set()
+      this._instants = new Map()
       this._open = true
-      this._pop.hidden = false
+      this._collapse(false)
+      this._buildYears()
+      this._active = this.value ? dayKey(wallDate(panelTime.timestamp(this.value))) : dayKey(todayDate())
+      this._view = civil(this._active)
+      if (this._initial) this._addDay(this._active)
+      this._render()
+      this._pop.showModal()
+      this._trigger.setAttribute('aria-expanded', 'true')
       this.dispatchEvent(new Event('schedule-toggle'))
-      this._refresh()
-      const target = this._focusable()
-      if (target) target.focus()
-      else this._hour.focus()
-      document.addEventListener('pointerdown', this._onDocDown)
-      document.addEventListener('keydown', this._onDocKey)
-      document.addEventListener('scroll', this._onScroll, true)
-      window.addEventListener('resize', this._onResize)
+      this._focusable()?.focus({ preventScroll: true })
+      this._find('.sp-scroll').scrollTop = 0
+    }
+
+    _collapse(collapsed) {
+      this._pop.toggleAttribute('data-collapsed', collapsed)
+      this._find('.sp-collapse').setAttribute('aria-expanded', String(!collapsed))
     }
 
     _close() {
-      if (!this._open) return
+      if (!this.open) return
+      clearTimeout(this._expiryTimer)
       this._open = false
-      this._pop.hidden = true
-      this._refresh()
-      document.removeEventListener('pointerdown', this._onDocDown)
-      document.removeEventListener('keydown', this._onDocKey)
-      document.removeEventListener('scroll', this._onScroll, true)
-      window.removeEventListener('resize', this._onResize)
+      this._pop.close()
       this._trigger.setAttribute('aria-expanded', 'false')
       this._trigger.focus()
       this.dispatchEvent(new Event('schedule-toggle'))
     }
 
-    _clearAll() {
-      this.value = ''
-      if (this._open) this._close()
-      this._refresh()
+    _commit(values) {
+      this.values = values
+      if (values.length) {
+        this._saved = structuredClone([...this._agenda].filter(([, day]) => day.times.length || day.intervals.length))
+        for (const [, day] of this._saved) day.times = unique(day.times)
+      }
+      this._close()
       this.dispatchEvent(new Event('input', { bubbles: true }))
     }
 
-    _preset(days) {
-      const d = todayDate()
-      d.setUTCDate(d.getUTCDate() + days)
-      this._view = calendarDate(d.getUTCFullYear(), d.getUTCMonth(), 1)
-      this._pickDay(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), true)
+    get _current() { return this._agenda.get(this._active) }
+
+    _addDay(day, time) {
+      const { hh, mm } = defaultTime(civil(day))
+      this._auto = !time
+      this._agenda.set(day, { times: [time || pad(hh) + ':' + pad(mm)], intervals: [] })
+    }
+
+    _pickDay(day, shortcut = false, time) {
+      if (this._destinations) {
+        if (day === this._active) return
+        if (this._destinations.has(day)) this._destinations.delete(day)
+        else this._destinations.add(day)
+      } else {
+        const move = this.single || this._initial ||
+          (shortcut && this._values.length === 1 && this._agenda.size === 1 && this._current.times.length === 1 && !this._current.intervals.length)
+        if (move) {
+          if (!this._auto) time ??= this._current.times[0]
+          this._agenda.clear()
+        }
+        if (!this._agenda.has(day)) this._addDay(day, time)
+        else if (time) {
+          const target = this._agenda.get(day)
+          target.times = unique([...target.times, time])
+          this._auto = false
+        } else if (this._active !== day) this._auto = false
+        this._initial = false
+        this._active = day
+      }
+      this._view = civil(day)
+      this._render()
+      this._focusDate(this._view)
+      if (!this._destinations) {
+        this._find('.sp-times').scrollIntoView({ block: 'nearest' })
+      }
+    }
+
+    _endOperation() {
+      const copy = !!this._destinations
+      this._ruleIndex = null
+      this._destinations = null
+      this._view = civil(this._active)
+      this._render()
+      this._find(copy ? '.sp-copy' : '.sp-repeat').focus()
+    }
+
+    _editRule(index = -1) {
+      this._ruleIndex = index
+      const rule = this._current.intervals[index]
+      const start = this._active === dayKey(todayDate()) ? minutes(this._current.times[0] || '08:00') : 480
+      this._find('.sp-start').value = rule?.start ?? clock(start)
+      this._find('.sp-end').value = rule?.end ?? clock(Math.min(1439, start + 240))
+      this._find('.sp-every').value = rule?.every ?? 30
+      this._find('.sp-unit').value = rule?.unit ?? 'minute'
+      this._collapse(true)
+      this._render()
+      this._find('.sp-start').focus()
+    }
+
+    _render() {
+      const editing = this._ruleIndex !== null
+      const copying = !!this._destinations
+      this._find('.sp-zone').textContent = tr('timeZone') + ' · ' + panelTime.zone()
+      this._find('.sp-date').textContent = dateLabel(this._active)
+      this._find('.sp-normal').hidden = editing || copying
+      this._find('.sp-more').hidden = !!this.single
+      this._find('.sp-rule').hidden = !editing
+      this._find('.sp-copying').hidden = !copying
+      this._find('.sp-subactions').hidden = !editing && !copying
+      this._find('.sp-accept').textContent = tr(copying ? 'copy' : this._ruleIndex === -1 ? 'add' : 'save')
+      this._find('.sp-delays').hidden = copying
+      for (const el of this.querySelectorAll('[data-preset]')) {
+        const d = todayDate()
+        d.setUTCDate(d.getUTCDate() + Number(el.dataset.preset))
+        el.disabled = copying && dayKey(d) === this._active
+      }
+      this._find('.sp-left').inert = editing
+      this._find('.sp-actions').hidden = editing || copying
+      this._find('.sp-heading strong').textContent = tr(copying ? 'copyTimes' : this.single ? 'editSchedule' : 'scheduleMessage')
+      this._buildDays()
+      if (!editing && !copying) this._renderTimes()
+      this._review()
+    }
+
+    _renderTimes() {
+      const { times, intervals } = this._current
+      const list = this._find('.sp-times')
+      list.replaceChildren()
+      const remove = (items, index, label) => button('×', 'sp-remove', () => {
+        items.splice(index, 1)
+        this._auto = this._initial = false
+        this._render()
+        this._find('.sp-add').focus()
+      }, tr('remove') + ' ' + label)
+      for (const [index, time] of times.entries()) {
+        const row = document.createElement('div')
+        row.className = 'sp-time'
+        const field = document.createElement('input')
+        field.type = 'time'
+        field.dir = 'ltr'
+        field.value = time
+        field.setAttribute('aria-label', tr('hour') + ' ' + i18n.number(index + 1))
+        const clear = remove(times, index, time || tr('hour'))
+        field.oninput = () => {
+          times[index] = field.value
+          clear.setAttribute('aria-label', tr('remove') + ' ' + (field.value || tr('hour')))
+          this._auto = false
+          this._review()
+        }
+        row.append(field)
+        if (!this.single) row.append(clear)
+        list.append(row)
+      }
+      const rules = this._find('.sp-intervals')
+      rules.replaceChildren()
+      for (const [index, rule] of intervals.entries()) {
+        const row = document.createElement('div')
+        const label = intervalLabel(rule)
+        row.append(button(label, 'sp-edit', () => this._editRule(index), tr('edit') + ' ' + label),
+          remove(intervals, index, label))
+        rules.append(row)
+      }
+    }
+
+    _copyDays(agenda) {
+      const merge = this._find('.sp-mode').value === 'merge'
+      for (const day of this._destinations) {
+        const target = merge && agenda.has(day) ? agenda.get(day) : emptyDay()
+        const source = structuredClone(this._current)
+        const intervals = [...target.intervals]
+        for (const rule of source.intervals) {
+          if (!intervals.some(item => JSON.stringify(item) === JSON.stringify(rule))) intervals.push(rule)
+        }
+        agenda.set(day, { times: unique([...target.times, ...source.times]), intervals })
+      }
+      this._find('.sp-destinations').textContent = [...this._destinations].sort().map(day => dateLabel(day, true)).join(' · ')
+    }
+
+    _previewRule(agenda) {
+      const start = this._find('.sp-start').value
+      const end = this._find('.sp-end').value
+      const every = this._find('.sp-every').valueAsNumber
+      const unit = this._find('.sp-unit').value
+      const preview = this._find('.sp-forecast')
+      preview.textContent = ''
+      const validStep = Number.isSafeInteger(every) && every > 0 && every * (unit === 'hour' ? 60 : 1) < 1440
+      this._find('.sp-every').setAttribute('aria-invalid', String(!validStep))
+      this._find('.sp-start').setAttribute('aria-invalid', String(!start))
+      this._find('.sp-end').setAttribute('aria-invalid', String(!end || end <= start))
+      if (!start || !end || end <= start || !validStep) return tr('invalidRepeat')
+      for (const [selector, time] of [['.sp-start', start], ['.sp-end', end]]) {
+        if (Number.isFinite(panelTime.timestamp(this._active + 'T' + time))) continue
+        this._find(selector).setAttribute('aria-invalid', 'true')
+        return time + ' · ' + tr('invalidScheduledDate')
+      }
+      const target = structuredClone(this._current)
+      const index = this._ruleIndex
+      const rule = { start, end, every, unit, excluded: target.intervals[index]?.excluded ?? [] }
+      if (index === -1) {
+        if (this._auto) target.times = []
+        target.intervals.push(rule)
+      } else target.intervals[index] = rule
+      const times = expand(rule).filter(t => !rule.excluded.includes(t))
+      const sample = times.length > 5 ? [...times.slice(0, 3), '…', times.at(-1)] : times
+      preview.textContent = sendCount(times.length) + ' · ' + sample.join(' · ')
+      agenda.set(this._active, target)
+      return ''
+    }
+
+    // A pré-visualização e a confirmação avaliam exatamente a mesma agenda.
+    _review() {
+      const agenda = new Map(this._agenda)
+      const editing = this._ruleIndex !== null
+      const copying = !!this._destinations
+      if (copying) this._copyDays(agenda)
+      let error = editing ? this._previewRule(agenda) : ''
+      const rows = [...agenda.keys()].sort().map(day => ({ day, ...occurrences(agenda.get(day)) }))
+      const values = rows.flatMap(row => row.times.map(time => row.day + 'T' + time))
+      const excessive = !this.single && values.length > this.limit
+      const invalid = new Set()
+      let next = Infinity
+      const now = Date.now()
+      if (!excessive) for (const value of values) {
+        if (!this._instants.has(value)) this._instants.set(value, panelTime.timestamp(value))
+        const instant = this._instants.get(value)
+        if (!Number.isFinite(instant) || instant <= now || value < this._min) {
+          invalid.add(value)
+          const message = tr(Number.isFinite(instant) ? 'chooseAFutureDateAndTime' : 'invalidScheduledDate')
+          error ||= !editing && value.startsWith(this._active) ? message
+            : dateLabel(value.slice(0, 10), true) + ' · ' + value.slice(11) + ' · ' + message
+        } else next = Math.min(next, instant)
+      }
+      clearTimeout(this._expiryTimer)
+      if (Number.isFinite(next)) this._expiryTimer = setTimeout(() => this._review(), Math.min(next - now, 2147483647))
+
+      for (const [day, config] of agenda) {
+        if (config.times.includes('')) error ||= dateLabel(day, true) + ' · ' + tr('invalidScheduledDate')
+      }
+      for (const field of this.querySelectorAll('.sp-time input')) {
+        field.setAttribute('aria-invalid', String(!field.value || invalid.has(this._active + 'T' + field.value)))
+      }
+      const total = this._find('.sp-total')
+      const days = rows.filter(row => row.times.length).length
+      total.textContent = unitLabel(days, 'day', 'long') + ' · ' + sendCount(values.length)
+      total.classList.toggle('invalid', excessive)
+      if (excessive) {
+        const warning = tr('scheduleLimit', { count: this.limit })
+        total.textContent += ' · ' + warning
+        error ||= warning
+      }
+      this._error.textContent = error
+      this._error.hidden = !error
+      this._find('.sp-copy').disabled = !!error || !occurrences(this._current).times.length
+      this._find('.sp-accept').disabled = !!error || (copying && !this._destinations.size)
+      this._confirm.disabled = !!error || !values.length || editing || copying
+      this._renderSummary(rows, invalid, agenda)
+      return { values, agenda }
+    }
+
+    _renderSummary(rows, invalid, agenda) {
+      const list = this._find('.sp-preview')
+      const previewOnly = this._ruleIndex !== null || !!this._destinations
+      list.replaceChildren()
+      for (const { day, times, excluded } of rows) {
+        if (!times.length && !excluded.length && !this._agenda.get(day)?.times.includes('')) continue
+        const row = document.createElement('div')
+        row.className = 'sp-row'
+        row.dataset.day = day
+        row.classList.toggle('invalid', times.some(time => invalid.has(day + 'T' + time)))
+        const edit = button(dateLabel(day, true), 'sp-link', () => {
+          this._pickDay(day)
+          this._collapse(true)
+          this._find('.sp-date').focus()
+        })
+        edit.disabled = previewOnly
+        const details = document.createElement('details')
+        const summary = document.createElement('summary')
+        const sample = times.length > 4 ? [...times.slice(0, 2), '…', times.at(-1)] : times
+        const config = agenda.get(day)
+        const simpleRule = !config.times.length && config.intervals.length === 1 && !excluded.length
+        summary.textContent = simpleRule ? intervalLabel(config.intervals[0]) : sample.join(' · ') || tr('edit')
+        details.append(summary)
+        const chips = document.createElement('div')
+        const showTimes = () => {
+          if (chips.childElementCount) return
+          for (const time of unique([...times, ...excluded])) {
+            const removed = excluded.includes(time)
+            if (previewOnly) {
+              const label = document.createElement('span')
+              label.textContent = time
+              label.classList.toggle('excluded', removed)
+              label.classList.toggle('invalid', invalid.has(day + 'T' + time))
+              chips.append(label)
+              continue
+            }
+            const chip = button(time + (removed ? ' +' : ' ×'), removed ? 'excluded' : '', () => {
+              this._toggleOccurrence(day, time, removed)
+            }, tr(removed ? 'addTime' : 'remove') + ' ' + time)
+            chip.dataset.time = time
+            chip.classList.toggle('invalid', invalid.has(day + 'T' + time))
+            chips.append(chip)
+          }
+        }
+        details.append(chips)
+        details.open = this._expanded.has(day)
+        if (details.open) showTimes()
+        details.ontoggle = () => {
+          if (!details.isConnected) return
+          if (details.open) {
+            this._expanded.add(day)
+            showTimes()
+          } else this._expanded.delete(day)
+        }
+        const count = document.createElement('small')
+        count.textContent = sendCount(times.length)
+        row.append(edit, details, count)
+        list.append(row)
+      }
+      this._find('.sp-summary').hidden = !list.childElementCount || !!this.single
+    }
+
+    _toggleOccurrence(day, time, restore) {
+      const config = this._agenda.get(day)
+      config.times = config.times.filter(t => t !== time)
+      for (const rule of config.intervals) {
+        if (!expand(rule).includes(time)) continue
+        rule.excluded = rule.excluded.filter(t => t !== time)
+        if (!restore) rule.excluded.push(time)
+      }
+      this._auto = this._initial = false
+      this._render()
+      const row = this._find(`.sp-row[data-day="${day}"]`)
+      const focus = row?.querySelector(`[data-time="${time}"]`) ?? row?.querySelector('summary') ?? this._find('.sp-date')
+      focus.focus({ preventScroll: true })
     }
 
     _buildYears() {
@@ -467,8 +726,7 @@
       const offset = (first.getUTCDay() + 6) % 7 // semana a começar à segunda
       const total = calendarDate(y, m + 1, 0).getUTCDate()
       const today = todayDate()
-      const min = this._min ? new Date(this._min + 'Z') : null
-      const minDay = min ? calendarDate(min.getUTCFullYear(), min.getUTCMonth(), min.getUTCDate()) : null
+      const minDay = civil(this._min.slice(0, 10) || dayKey(today))
       this._month.value = String(m)
       this._year.value = String(y)
       for (const button of this.querySelectorAll('.sp-nav')) {
@@ -482,7 +740,6 @@
       this._days.querySelectorAll('.sp-day').forEach(b => { b.tabIndex = -1 })
       const target = this._focusable()
       if (target) target.tabIndex = 0
-      if (this._open) this._refresh()
     }
 
     _day(y, m, d, today, minDay) {
@@ -495,11 +752,21 @@
       btn.dataset.d = String(d)
       const date = calendarDate(y, m, d)
       btn.disabled = !!(minDay && date < minDay)
-      if (sameDay(date, today)) btn.classList.add('today')
-      if (this._dates.has(toLocal(date).slice(0, 10))) btn.classList.add('selected')
+      if (sameDay(date, today)) {
+        btn.classList.add('today')
+        btn.setAttribute('aria-current', 'date')
+      }
+      const key = dayKey(date)
+      const config = this._agenda.get(key)
+      const count = config ? occurrences(config).times.length : 0
+      if (count) btn.classList.add('scheduled')
+      if (this._active === key) btn.classList.add('selected')
+      if (this._destinations?.has(key)) btn.classList.add('destination')
+      if (this._destinations && this._active === key) btn.setAttribute('aria-disabled', 'true')
       btn.setAttribute('aria-label', date.toLocaleDateString(i18n.locale, { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }))
-      btn.setAttribute('aria-pressed', btn.classList.contains('selected') ? 'true' : 'false')
-      if (!btn.disabled) btn.addEventListener('click', () => this._pickDay(y, m, d))
+      if (count) btn.setAttribute('aria-description', sendCount(count))
+      btn.setAttribute('aria-pressed', String(this._destinations ? this._destinations.has(key) : this._active === key))
+      if (!btn.disabled) btn.addEventListener('click', () => this._pickDay(key))
       return btn
     }
 
@@ -507,26 +774,6 @@
       return this._days.querySelector('.sp-day.selected:not(:disabled)')
         || this._days.querySelector('.sp-day.today:not(:disabled)')
         || this._days.querySelector('.sp-day:not(:disabled)')
-    }
-
-    _pickDay(y, m, d, preset = false) {
-      const date = calendarDate(y, m, d)
-      const day = toLocal(date).slice(0, 10)
-      if (this.single || (preset && this._values.length === 1 && this._dates.size === 1)) this._dates.clear()
-      if (!this._dates.size && !this._timeEdited) {
-        this._pendingTime = defaultTime(date)
-        this._setTime(this._time())
-      }
-      if (this._dates.has(day) && !preset) this._dates.delete(day)
-      else this._dates.add(day)
-      this._buildDays()
-      this._focusDate(date)
-    }
-
-    _timeChanged() {
-      this._timeEdited = true
-      this._pendingTime = { hh: +this._hour.value, mm: +this._minute.value }
-      this._refresh()
     }
 
     _gridKey(e) {
@@ -557,8 +804,7 @@
 
     _focusDate(t) {
       if (this._min) {
-        const min = new Date(this._min + 'Z')
-        min.setUTCHours(0, 0, 0, 0)
+        const min = civil(this._min.slice(0, 10))
         if (t < min) t = min
       }
       const ty = t.getUTCFullYear(), tm = t.getUTCMonth(), td = t.getUTCDate()
@@ -584,20 +830,6 @@
       target.focus()
     }
 
-    _position() {
-      const pop = this._pop
-      this._anchor = this._field.getBoundingClientRect()
-      if (matchMedia('(max-width: 520px)').matches) { pop.style.cssText = ''; return }
-      const r = this._anchor
-      pop.style.maxHeight = Math.max(260, Math.max(r.top, innerHeight - r.bottom) - 16) + 'px'
-      const w = pop.offsetWidth
-      const h = pop.offsetHeight
-      const left = Math.min(r.left, innerWidth - w - 8)
-      let top = r.bottom + 8
-      if (top + h > innerHeight - 8) top = r.top - h - 8
-      pop.style.left = Math.round(Math.max(8, left)) + 'px'
-      pop.style.top = Math.round(Math.max(8, Math.min(top, innerHeight - h - 8))) + 'px'
-    }
   }
 
   customElements.define('schedule-picker', SchedulePicker)

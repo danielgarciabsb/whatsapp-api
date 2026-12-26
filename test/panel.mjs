@@ -1834,7 +1834,7 @@ test('disposição • /compose só permite deslocar o conteúdo do editor e lib
   await page.waitForFunction(() => scrollY > 0)
 })
 
-test('disposição • Limpar, Cancelar e Agendar têm o mesmo tamanho no calendário', async t => {
+test('disposição • Limpar, Cancelar e Aplicar horários cabem no rodapé do calendário', async t => {
   const { page } = await setup(t)
   await page.click('#new-message')
   for (const width of [1280, 360, 320]) {
@@ -1861,7 +1861,7 @@ test('disposição • o calendário continua aberto ao deslocar a lista dentro 
   await page.setViewportSize({ width: 320, height: 420 })
   await page.click('#new-message')
   await page.click('.sp-trigger')
-  const popup = page.locator('.sp-popover')
+  const popup = page.locator('.sp-scroll')
   assert.ok(await popup.evaluate(async node => {
     const start = node.scrollTop
     node.scrollTop = start ? 0 : node.scrollHeight
@@ -2070,9 +2070,11 @@ test('disposição • o calendário mantém espaço para a sexta semana e para 
   await page.click('.sp-trigger')
   await page.click('.sp-next')
   const calendar = await page.locator('.sp-popover').boundingBox()
-  const field = await page.locator('.sp-field').boundingBox()
-  assert.ok(calendar.y >= 0 && calendar.y + calendar.height <= field.y)
-  assert.ok(await page.isDisabled('.sp-confirm'))
+  const footer = await page.locator('.sp-footer').boundingBox()
+  const scroll = await page.locator('.sp-scroll').boundingBox()
+  assert.ok(calendar.y >= 0 && calendar.y + calendar.height <= 620)
+  assert.ok(scroll.y + scroll.height <= footer.y + 1)
+  assert.ok(await page.isVisible('.sp-preview .sp-link'))
   await page.click('.sp-prev')
   await page.click('.sp-confirm')
   assert.ok(await page.isHidden('.sp-popover'))
@@ -2395,10 +2397,10 @@ test('i18n • datepicker labels and accessible names follow the interface langu
         tomorrow: query('.sp-preset[data-preset="1"]').textContent,
         today: query('.sp-preset[data-preset="0"]').textContent,
         week: query('.sp-preset[data-preset="7"]').textContent,
-        hourLabel: query('.sp-hour-label').textContent,
-        minuteLabel: query('.sp-minute-label').textContent,
-        hour: query('.sp-hour').getAttribute('aria-label'),
-        minute: query('.sp-minute').getAttribute('aria-label'),
+        repeat: query('.sp-repeat').textContent,
+        copy: query('.sp-mode').getAttribute('aria-label'),
+        minute: query('[value="minute"]').textContent,
+        hour: query('[value="hour"]').textContent,
         clearAll: query('.sp-clear-all').textContent,
         confirm: query('.sp-confirm').textContent,
         error: error.hidden ? null : error.textContent,
@@ -2414,12 +2416,12 @@ test('i18n • datepicker labels and accessible names follow the interface langu
         today: ui.today,
         tomorrow: ui.tomorrow,
         week: ui.in1Week,
-        hourLabel: ui.hour,
-        minuteLabel: ui.minute,
-        hour: ui.hour,
-        minute: ui.minute,
+        repeat: ui.addRepeat,
+        copy: ui.copyTimes,
+        hour: ui.hoursUnit,
+        minute: ui.minutesUnit,
         clearAll: ui.clear,
-        confirm: ui.schedule,
+        confirm: ui.applyTimes,
         error: ui.chooseAFutureDateAndTime,
         value: ui.immediate,
         schedule: ui.schedule
@@ -2653,8 +2655,7 @@ test('agendamentos • preserva a hora escolhida antes do dia', async t => {
   await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
   await page.click('#new-message')
   await page.click('.sp-trigger')
-  await page.selectOption('.sp-hour', '17')
-  await page.selectOption('.sp-minute', '23')
+  await page.fill('.sp-time input', '17:23')
   await page.click('.sp-day[data-d="12"]')
   await page.click('.sp-confirm')
   assert.equal(await page.evaluate(() => document.querySelector('#schedule').value), '2030-08-12T17:23')
@@ -2670,8 +2671,7 @@ test('agendamentos • permite o próximo minuto e rejeita uma hora que entretan
   await page.click('#new-message')
   await page.click('.sp-trigger')
   await page.click('.sp-preset[data-preset="0"]')
-  assert.equal(await page.inputValue('.sp-hour'), '23')
-  assert.equal(await page.inputValue('.sp-minute'), '59')
+  assert.equal(await page.inputValue('.sp-time input'), '23:59')
   assert.ok(await page.isEnabled('.sp-confirm'))
   await page.clock.setFixedTime(new Date('2030-08-01T23:59:01'))
   await page.click('.sp-confirm')
@@ -3236,11 +3236,10 @@ test('agendamentos • rejeita horas inexistentes na mudança para a hora de ver
   await page.click('#new-message')
   await page.click('.sp-trigger')
   await page.click('.sp-day[data-d="31"]')
-  await page.selectOption('.sp-hour', '1')
-  await page.selectOption('.sp-minute', '30')
+  await page.fill('.sp-time input', '01:30')
   assert.ok(await page.isDisabled('.sp-confirm'))
   assert.equal(await page.innerText('.sp-error'), 'Data de agendamento inválida.')
-  await page.selectOption('.sp-hour', '2')
+  await page.fill('.sp-time input', '02:30')
   await page.click('.sp-confirm')
   assert.equal(await page.locator('#schedule').evaluate(field => field.value), '2030-03-31T02:30')
 })
@@ -3426,6 +3425,11 @@ test('editar agendamento • abre o compositor nas duas listas e guarda sem cria
   assert.equal(await page.inputValue('#message'), 'Original')
   assert.equal(await page.locator('#schedule').evaluate(el => el.value), scheduledAt)
   assert.equal(await page.innerText('#send'), 'Guardar')
+  await page.click('.sp-trigger')
+  assert.ok(await page.isHidden('.sp-more'))
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-confirm')
+  assert.equal(await page.locator('#schedule').evaluate(el => el.values.length), 1)
   assert.match(await page.innerText('#recipient'), /João/)
   await checkWidth(page)
   await page.click('.sp-clear')
@@ -3695,24 +3699,24 @@ test('editor • recupera emojis recentes válidos de uma lista local danificada
   assert.deepEqual(sent, [])
 })
 
-test('agendamentos • exige seleção visível ou prévia das combinações ao mudar de mês ou ano', async t => {
+test('agendamentos • preserva horários independentes no resumo ao mudar de mês ou ano', async t => {
   const { page, sent } = await setup(t)
   await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
   await compose(page)
   await page.click('.sp-trigger')
   await page.click('.sp-day[data-d="12"]')
-  await page.selectOption('.sp-hour', '17')
+  await page.fill('.sp-time input', '17:00')
   await page.click('.sp-next')
-  assert.ok(await page.isDisabled('.sp-confirm'))
-  await page.selectOption('.sp-minute', '23')
-  assert.ok(await page.isDisabled('.sp-confirm'))
+  assert.match(await page.innerText('.sp-preview'), /17:00/)
+  await page.fill('.sp-time input', '17:23')
+  assert.match(await page.innerText('.sp-preview'), /17:23/)
   await page.click('.sp-day[data-d="13"]')
   await page.selectOption('.sp-year', '2031')
   assert.equal(await page.locator('.sp-preview button').count(), 2)
   await page.click('.sp-day[data-d="14"]')
   await page.click('.sp-confirm')
   const values = () => page.locator('#schedule').evaluate(field => field.values)
-  const expected = ['2030-08-12T17:23', '2030-09-13T17:23', '2031-09-14T17:23']
+  const expected = ['2030-08-12T17:23', '2030-09-13T09:00', '2031-09-14T09:00']
   assert.deepEqual(await values(), expected)
   await page.click('.sp-trigger')
   await page.keyboard.press('PageDown')
@@ -4284,7 +4288,7 @@ test('agendamentos • bloqueia a hora vencida sem precisar de editar o rascunho
   await compose(page)
   await page.click('.sp-trigger')
   await page.click('.sp-preset[data-preset="0"]')
-  await page.selectOption('.sp-minute', '1')
+  await page.fill('.sp-time input', '10:01')
   await page.click('.sp-confirm')
   assert.ok(await page.isEnabled('#send'))
   await page.clock.fastForward(61000)
@@ -4292,7 +4296,7 @@ test('agendamentos • bloqueia a hora vencida sem precisar de editar o rascunho
   assert.ok(await page.isVisible('#send-unavailable'))
   assert.equal(await page.inputValue('#message'), 'Rascunho')
   await page.click('.sp-trigger')
-  await page.selectOption('.sp-minute', '2')
+  await page.fill('.sp-time input', '10:02')
   assert.ok(await page.isEnabled('.sp-confirm'))
   await page.clock.fastForward(60000)
   assert.ok(await page.isDisabled('.sp-confirm'))
@@ -5336,10 +5340,9 @@ test('painel UX • agendamento por teclado conserva rascunhos e não envia com 
   await compose(page)
   await page.click('.sp-trigger')
   await page.click('[data-delay="15"]')
-  assert.equal(await page.inputValue('.sp-minute'), '5')
-  await page.selectOption('.sp-hour', '14')
-  await page.selectOption('.sp-minute', '37')
-  await page.press('.sp-minute', 'Enter')
+  assert.equal(await page.inputValue('.sp-time input'), '00:05')
+  await page.fill('.sp-time input', '14:37')
+  await page.press('.sp-time input', 'Enter')
   assert.ok(await page.isVisible('.sp-popover'))
   await page.click('.sp-confirm')
   const value = () => page.locator('#schedule').evaluate(el => el.value)
@@ -5753,23 +5756,24 @@ test('agendamento múltiplo • combina meses, exclui uma ocorrência e retoma n
   await compose(page)
   await page.click('.sp-trigger')
   await page.click('.sp-day[data-d="29"]')
+  await addRule(page, '09:00', '18:00', 9, 'hour')
+  await page.click('.sp-copy')
   await page.click('.sp-day[data-d="30"]')
   await page.click('.sp-next')
   await page.click('.sp-day[data-d="1"]')
-  await page.click('.sp-add')
-  await page.selectOption('.sp-hour', '18')
-  assert.equal(await page.locator('.sp-preview button').count(), 6)
-  await page.locator('.sp-times button').last().click()
-  assert.equal(await page.locator('.sp-preview button').count(), 3)
-  await page.click('.sp-add')
-  await page.selectOption('.sp-hour', '18')
-  await page.locator('.sp-preview button').nth(1).click()
+  assert.match(await page.innerText('.sp-total'), /6 envios/)
+  await page.click('.sp-accept')
+  await page.locator('.sp-preview summary').first().click()
+  await page.locator('.sp-preview details button').nth(1).click()
   await page.click('.sp-confirm')
   assert.equal(await page.textContent('#send'), 'Agendar 5 envios')
   await saveFullpageDraft(page)
   await page.click('#draft-resume')
   await page.click('.sp-trigger')
+  await page.locator('.sp-preview summary').first().click()
+  await page.waitForSelector('.sp-preview .excluded')
   assert.equal(await page.locator('.sp-preview .excluded').count(), 1)
+  assert.equal(await page.locator('.sp-intervals .sp-edit').count(), 1)
   await page.click('.sp-confirm')
   const request = page.waitForRequest('**/api/messages/async')
   await page.click('#send')
@@ -5806,4 +5810,146 @@ test('agendamento múltiplo • recupera a resposta perdida sem duplicar o conju
   await page.waitForSelector('#schedule-items > li')
   assert.equal(await page.locator('#schedule-items > li').count(), 2)
   assert.deepEqual(sent, [])
+})
+
+async function addRule(page, start, end, every, unit = 'minute') {
+  await page.click('.sp-repeat')
+  await page.fill('.sp-start', start)
+  await page.fill('.sp-end', end)
+  await page.fill('.sp-every', String(every))
+  await page.selectOption('.sp-unit', unit)
+  await page.click('.sp-accept')
+}
+
+test('agenda diária • envia os 16 instantes do resumo por ordem cronológica', async t => {
+  const { page, sent } = await setup(t)
+  const client = await page.context().newCDPSession(page)
+  await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Lisbon' })
+  await page.clock.setFixedTime(new Date('2038-01-01T10:00:00Z'))
+  await compose(page)
+  await page.click('.sp-trigger')
+  await page.click('.sp-day[data-d="4"]')
+  await addRule(page, '08:00', '12:00', 1, 'hour')
+  await addRule(page, '14:00', '18:00', 2, 'hour')
+  await page.click('.sp-add')
+  await page.fill('.sp-time input', '20:30')
+  await page.click('.sp-day[data-d="5"]')
+  await page.fill('.sp-time input', '09:15')
+  await page.click('.sp-add')
+  await page.locator('.sp-time input').last().fill('17:45')
+  await page.click('.sp-day[data-d="8"]')
+  await addRule(page, '10:00', '11:00', 15)
+  assert.match(await page.innerText('.sp-total'), /16 envios/)
+  await page.locator('.sp-link').first().click()
+  assert.equal(await page.locator('.sp-edit').count(), 2)
+  await page.click('.sp-confirm')
+  const request = page.waitForRequest('**/api/messages/async')
+  await page.click('#send')
+  assert.deepEqual((await request).postDataJSON().scheduledAts, [
+    ...['08:00','09:00','10:00','11:00','12:00','14:00','16:00','18:00','20:30'].map(time => '2038-01-04T' + time + ':00.000Z'),
+    '2038-01-05T09:15:00.000Z', '2038-01-05T17:45:00.000Z',
+    ...['10:00','10:15','10:30','10:45','11:00'].map(time => '2038-01-08T' + time + ':00.000Z')
+  ])
+  await page.waitForSelector('#receipt:text("16 envios agendados")')
+  assert.deepEqual(sent, [])
+})
+
+test('agenda diária • deduplica intervalos, prevê cópias e valida o limite configurado', async t => {
+  const { page } = await setup(t, false, { accountSends: 10 })
+  await page.clock.setFixedTime(new Date('2030-03-01T12:00:00Z'))
+  await compose(page)
+  await page.click('.sp-trigger')
+  await page.click('.sp-day[data-d="4"]')
+  await addRule(page, '08:00', '09:00', 30)
+  await addRule(page, '08:30', '10:00', 30)
+  assert.match(await page.innerText('.sp-total'), /5 envios/)
+  await page.click('.sp-day[data-d="5"]')
+  await page.fill('.sp-time input', '14:00')
+  await page.click('.sp-day[data-d="4"]')
+  await page.click('.sp-copy')
+  await page.click('.sp-day[data-d="5"]')
+  assert.match(await page.innerText('.sp-total'), /11 envios/)
+  assert.match(await page.innerText('.sp-error'), /10 envios/)
+  assert.ok(await page.isDisabled('.sp-accept'))
+  await page.selectOption('.sp-mode', 'replace')
+  assert.match(await page.innerText('.sp-total'), /10 envios/)
+  await page.click('.sp-accept')
+  await page.locator('.sp-row summary').first().click()
+  await page.locator('.sp-row details button').nth(1).click()
+  assert.match(await page.innerText('.sp-total'), /9 envios/)
+  await page.click('.sp-confirm')
+  const values = () => page.locator('#schedule').evaluate(el => el.values)
+  const saved = await values()
+  assert.ok(!saved.includes('2030-03-04T08:30'))
+  assert.ok(saved.includes('2030-03-05T08:30'))
+  await page.click('.sp-trigger')
+  await page.locator('.sp-edit').first().click()
+  await page.fill('.sp-every', '0')
+  assert.ok(await page.isDisabled('.sp-accept'))
+  await page.fill('.sp-every', '20')
+  await page.fill('.sp-end', '07:30')
+  assert.ok(await page.isDisabled('.sp-accept'))
+  await page.click('.sp-abort')
+  await page.click('.sp-cancel')
+  assert.deepEqual(await values(), saved)
+  await page.click('.sp-trigger')
+  await page.locator('.sp-edit').last().click()
+  await page.fill('.sp-end', '09:30')
+  await page.click('.sp-accept')
+  await page.click('.sp-copy')
+  await page.click('.sp-day[data-d="5"]')
+  await page.click('.sp-accept')
+  await page.click('.sp-confirm')
+  assert.deepEqual(await values(), saved.filter(time => time !== '2030-03-04T10:00'))
+})
+
+test('agenda diária • valida a mudança da hora dentro de um intervalo e preserva instantes noutro fuso', async t => {
+  const { page } = await setup(t)
+  const client = await page.context().newCDPSession(page)
+  await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Lisbon' })
+  await page.clock.setFixedTime(new Date('2030-03-01T10:00:00Z'))
+  await compose(page)
+  await page.click('.sp-trigger')
+  await page.click('.sp-day[data-d="31"]')
+  await page.click('.sp-repeat')
+  await page.fill('.sp-start', '00:30')
+  await page.fill('.sp-end', '02:30')
+  assert.ok(await page.isDisabled('.sp-accept'))
+  assert.match(await page.innerText('.sp-error'), /01:00/)
+  await page.fill('.sp-start', '02:00')
+  await page.click('.sp-accept')
+  await page.click('.sp-confirm')
+  await saveFullpageDraft(page)
+  await page.click('#settings')
+  await page.selectOption('#timezone', 'America/Sao_Paulo')
+  await page.click('#settings-back')
+  await page.click('#draft-resume')
+  await page.click('.sp-trigger')
+  assert.match(await page.innerText('.sp-zone'), /America\/Sao_Paulo/)
+  assert.deepEqual(await page.locator('.sp-time input').evaluateAll(fields => fields.map(f => f.value)), ['22:00', '22:30'])
+  await page.click('.sp-confirm')
+  assert.deepEqual(await page.locator('#schedule').evaluate(el => el.draft.values),
+    ['2030-03-31T01:00:00.000Z', '2030-03-31T01:30:00.000Z'])
+})
+
+test('agenda diária • ecrã estreito, tema escuro, calendário e teclado em RTL', async t => {
+  const { page } = await setup(t, true, {}, 'ar')
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.clock.setFixedTime(new Date('2030-01-01T10:00:00Z'))
+  await compose(page)
+  await page.click('.sp-trigger')
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'dark')
+  await page.keyboard.press('ArrowLeft')
+  assert.equal(await page.getAttribute('.sp-day:focus', 'data-d'), '2')
+  await page.keyboard.press('Enter')
+  await page.click('.sp-collapse')
+  assert.ok(await page.isHidden('.sp-days'))
+  await page.click('.sp-repeat')
+  await checkWidth(page)
+  assert.ok(await page.locator('.sp-scroll').evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.ok(await page.locator('.sp-accept').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
+  await page.click('.sp-abort')
+  await page.keyboard.press('Escape')
+  assert.ok(await page.isVisible('.sp-trigger:focus'))
 })

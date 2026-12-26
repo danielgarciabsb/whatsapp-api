@@ -111,7 +111,12 @@ O envio fica em **Histórico → Seleção múltipla** com um resultado por dest
 
 ### Agendar mensagens
 
-Para agendar a mesma mensagem em vários dias, selecione as datas no calendário, mesmo em meses diferentes. Escolha a primeira hora, prima **Adicionar horário** e escolha a seguinte. Com três dias e dois horários, reveja as seis combinações. Use **×** junto a uma hora para a retirar de todos os dias ou junto a uma ocorrência para excluir só esse envio. Confirme no calendário e depois no editor. Em **Agendamentos**, pode editar ou cancelar cada envio separadamente.
+Em **Agendar para**, escolha um dia e ajuste a hora. Para um único envio, prima **Aplicar horários** e depois **Agendar**. No telemóvel, toque em **Calendário** para recolher ou mostrar os dias.
+
+- Cada dia tem horários independentes. Selecione a data no calendário ou no resumo para a editar. Use **Adicionar horário** para incluir outra hora ou **Adicionar intervalo** para repetir durante o dia. Por exemplo, das 08:00 às 12:00 a cada 30 minutos são nove envios, incluindo as 12:00. O primeiro intervalo substitui a hora sugerida se ainda não a tiver alterado.
+- Em **Copiar horários para outros dias**, escolha os destinos no calendário, mesmo noutro mês. Pode adicionar aos horários existentes ou substituí-los. Reveja o total antes de copiar. Alterações posteriores afetam apenas o dia em edição.
+- Expanda os horários no resumo para excluir **×** ou repor **+** uma ocorrência de um intervalo. Horários sobrepostos contam uma só vez. Verifique o fuso e o total antes de aplicar. O painel rejeita horas passadas ou inexistentes na mudança da hora e avisa se o conjunto exceder o limite configurado.
+- **Cancelar** descarta as alterações feitas no calendário. Ao retomar um rascunho no mesmo fuso, os intervalos e as exclusões continuam editáveis. Se mudar de fuso, o painel conserva os instantes e apresenta-os como horários individuais. Em **Agendamentos**, pode editar ou cancelar cada envio separadamente.
 
 ### Limites e janela de envio
 

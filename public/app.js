@@ -2971,7 +2971,10 @@ function updateComposer(skipPreview = false) {
   const checkingGroups = needsGroups && directory.groups.pending
   const allowed = !needsGroups || (!directory.groups.error && (!groupId || canSendToGroup(groupId)) &&
     !targets?.some(id => id.endsWith('@g.us') && !canSendToGroup(id)))
-  const schedules = $('#schedule').values
+  const picker = $('#schedule')
+  picker.limit = sendControls ? Math.min(sendControls.scheduleLimit ?? Infinity,
+    Math.floor((sendControls.queueCapacity ?? Infinity) / Math.max(1, targets?.length ?? 1))) : Infinity
+  const schedules = picker.values
   const schedule = schedules[0]
   $('#schedule-help').textContent = (schedule ? tr('scheduled') + ' · ' : '') + panelTime.label()
   const timeLeft = schedule ? panelTime.timestamp(schedule) - Date.now() : 0
@@ -2995,13 +2998,15 @@ function updateComposer(skipPreview = false) {
   const blockedMembers = new Set(members?.filter(id => blocks.has(id)))
   const blocked = [typed, selectedPhone, groupId, targetChannel?.id, ...(batchDraft?.channelIds ?? [])]
     .find(id => blocks.has(id)) ?? blockedMembers.values().next().value
-  const controlsReason = blocked ? updateEstimate([], null, 0) : updateEstimate(targets, groupId || selectedPhone || typed, timeLeft)
+  const overLimit = !scheduleDraft && schedules.length > picker.limit
+  const controlsReason = blocked || overLimit ? updateEstimate([], null, 0) : updateEstimate(targets, groupId || selectedPhone || typed, timeLeft)
   const reason = !online || draftSession !== sessionId ? tr('waitForWhatsappToConnectBeforeSending')
     : templateDraft ? ''
     : !blocksReady ? tr('checkingRecipients')
     : !sendControls?.partialChannelSend && blockedMembers.size > 1
       ? tr('multipleRecipientsBlocked', { count: blockedMembers.size })
     : blocked ? blockReason(blocks.get(blocked))
+    : overLimit ? tr('scheduleLimit', { count: picker.limit })
     : controlsReason ? controlsReason
     : !scheduleDraft && remaining('send') ? tr('waitForTheSendingIntervalToEnd')
     : choices.length > 1 ? tr('ambiguousNumber')

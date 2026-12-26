@@ -230,6 +230,8 @@
                     "partialChannelSend",
                     "duplicateAlert",
                     "intervalEnabled",
+                    "scheduleLimit",
+                    "queueCapacity",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -385,6 +387,14 @@
                     },
                     "intervalEnabled": {
                       "type": "boolean"
+                    },
+                    "scheduleLimit": {
+                      "type": "integer",
+                      "description": "Máximo de envios por operação, sujeito à quota da conta por minuto."
+                    },
+                    "queueCapacity": {
+                      "type": "integer",
+                      "description": "Capacidade total da fila em destinos, incluindo todas as ocorrências."
                     },
                     "hourlyUsed": {
                       "type": "integer",
@@ -648,6 +658,8 @@
                     "partialChannelSend",
                     "duplicateAlert",
                     "intervalEnabled",
+                    "scheduleLimit",
+                    "queueCapacity",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -803,6 +815,14 @@
                     },
                     "intervalEnabled": {
                       "type": "boolean"
+                    },
+                    "scheduleLimit": {
+                      "type": "integer",
+                      "description": "Máximo de envios por operação, sujeito à quota da conta por minuto."
+                    },
+                    "queueCapacity": {
+                      "type": "integer",
+                      "description": "Capacidade total da fila em destinos, incluindo todas as ocorrências."
                     },
                     "hourlyUsed": {
                       "type": "integer",
@@ -924,6 +944,8 @@
                     "partialChannelSend",
                     "duplicateAlert",
                     "intervalEnabled",
+                    "scheduleLimit",
+                    "queueCapacity",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -1079,6 +1101,14 @@
                     },
                     "intervalEnabled": {
                       "type": "boolean"
+                    },
+                    "scheduleLimit": {
+                      "type": "integer",
+                      "description": "Máximo de envios por operação, sujeito à quota da conta por minuto."
+                    },
+                    "queueCapacity": {
+                      "type": "integer",
+                      "description": "Capacidade total da fila em destinos, incluindo todas as ocorrências."
                     },
                     "hourlyUsed": {
                       "type": "integer",
@@ -1200,6 +1230,8 @@
                     "partialChannelSend",
                     "duplicateAlert",
                     "intervalEnabled",
+                    "scheduleLimit",
+                    "queueCapacity",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -1355,6 +1387,14 @@
                     },
                     "intervalEnabled": {
                       "type": "boolean"
+                    },
+                    "scheduleLimit": {
+                      "type": "integer",
+                      "description": "Máximo de envios por operação, sujeito à quota da conta por minuto."
+                    },
+                    "queueCapacity": {
+                      "type": "integer",
+                      "description": "Capacidade total da fila em destinos, incluindo todas as ocorrências."
                     },
                     "hourlyUsed": {
                       "type": "integer",
