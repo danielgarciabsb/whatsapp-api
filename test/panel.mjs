@@ -2044,6 +2044,117 @@ test('i18n • localized form hints, guide, library, picker and send', async t =
   assert.deepEqual(errors, [])
 })
 
+test('i18n • datepicker labels and accessible names follow the interface language', async t => {
+  const { page } = await setup(t, false, { queries: 180 }, 'en-US')
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  const snapshot = () => page.evaluate(() => {
+    const ui = window.catalogs[document.documentElement.lang].ui
+    const picker = document.querySelector('#schedule')
+    const query = selector => picker.querySelector(selector)
+    const error = query('.sp-error')
+    return {
+      actual: {
+        trigger: query('.sp-trigger').getAttribute('aria-label'),
+        clearLabel: query('.sp-clear').getAttribute('aria-label'),
+        clearTitle: query('.sp-clear').getAttribute('title'),
+        dialog: query('.sp-popover').getAttribute('aria-label'),
+        days: query('.sp-days').getAttribute('aria-label'),
+        presets: query('.sp-presets').getAttribute('aria-label'),
+        tomorrow: query('.sp-preset[data-preset="1"]').textContent,
+        today: query('.sp-preset[data-preset="0"]').textContent,
+        week: query('.sp-preset[data-preset="7"]').textContent,
+        hourLabel: query('.sp-hour-label').textContent,
+        minuteLabel: query('.sp-minute-label').textContent,
+        hour: query('.sp-hour').getAttribute('aria-label'),
+        minute: query('.sp-minute').getAttribute('aria-label'),
+        clearAll: query('.sp-clear-all').textContent,
+        confirm: query('.sp-confirm').textContent,
+        error: error.hidden ? null : error.textContent,
+        value: query('.sp-value').textContent
+      },
+      expected: {
+        trigger: ui.chooseDateAndTime,
+        clearLabel: ui.clearSchedule,
+        clearTitle: ui.clearSchedule,
+        dialog: ui.chooseDateAndTime,
+        days: ui.calendar,
+        presets: ui.schedulingShortcuts,
+        today: ui.today,
+        tomorrow: ui.tomorrow,
+        week: ui.in1Week,
+        hourLabel: ui.hour,
+        minuteLabel: ui.minute,
+        hour: ui.hour,
+        minute: ui.minute,
+        clearAll: ui.clear,
+        confirm: ui.schedule,
+        error: ui.chooseAFutureDateAndTime,
+        value: ui.immediate,
+        schedule: ui.schedule
+      }
+    }
+  })
+  const check = async (locale, { immediate = true } = {}) => {
+    const { actual, expected } = await snapshot()
+    for (const key of Object.keys(actual)) {
+      if (key === 'value' && !immediate) continue
+      if (key === 'error' && actual.error === null) continue
+      assert.equal(actual[key], expected[key], `${locale}: ${key}`)
+    }
+    if (!immediate) assert.notEqual(actual.value, expected.immediate, `${locale}: formatted value`)
+    return expected
+  }
+  await check('en')
+  for (const locale of ['de', 'nl', 'it', 'fr', 'pt-BR', 'pt-PT', 'es', 'en', 'ar', 'ur', 'hi', 'bn', 'ru', 'id', 'zh']) {
+    await changeLanguage(page, locale)
+    await check(locale)
+  }
+  await changeLanguage(page, 'fr')
+  let expected = await check('fr')
+  await page.click('#new-message')
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-confirm')
+  assert.ok(await page.isHidden('.sp-popover'))
+  assert.ok(await page.isVisible('.sp-clear'))
+  const scheduled = await page.locator('#schedule').evaluate(field => field.value)
+  assert.ok(scheduled)
+  assert.equal(await page.textContent('#send'), expected.schedule)
+  await page.click('.sp-trigger')
+  assert.ok(await page.isVisible('.sp-popover'))
+  await page.locator('#schedule').evaluate(field => { field.min = '2035-01-01T00:00' })
+  assert.ok(await page.isVisible('.sp-error'))
+  await check('fr', { immediate: false })
+  await page.evaluate(() => {
+    const select = document.querySelector('#language')
+    select.value = 'de'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await check('de', { immediate: false })
+  assert.equal(await page.locator('#schedule').evaluate(field => field.value), scheduled)
+  assert.ok(await page.isVisible('.sp-popover'))
+  assert.ok(await page.isVisible('.sp-error'))
+  await page.locator('#schedule').evaluate(field => { field.min = '' })
+  assert.ok(await page.isHidden('.sp-error'))
+  await page.keyboard.press('Escape')
+  assert.ok(await page.isHidden('.sp-popover'))
+  assert.equal(await page.locator('#schedule').evaluate(field => field.value), scheduled)
+  await page.click('#cancel')
+  await changeLanguage(page, 'ar')
+  expected = await check('ar', { immediate: false })
+  assert.equal(await page.locator('#schedule').evaluate(field => field.value), scheduled)
+  await page.click('#new-message')
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="7"]')
+  await page.click('.sp-confirm')
+  assert.ok(await page.locator('#schedule').evaluate(field => field.value))
+  assert.equal(await page.textContent('#send'), expected.schedule)
+  assert.equal(await page.getAttribute('html', 'dir'), 'rtl')
+  await checkWidth(page)
+  assert.deepEqual(errors, [])
+})
+
 test('i18n • unsupported browser, local emoji search and long translations on mobile', async t => {
   // A sequência abre as definições e o painel 15 vezes no mesmo minuto.
   const { page } = await setup(t, true, { queries: 180 }, 'ja-JP')

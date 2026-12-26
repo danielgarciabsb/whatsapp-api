@@ -85,6 +85,28 @@
     }
 
     localize() {
+      const texts = [
+        ['.sp-preset[data-preset="0"]', 'today'],
+        ['.sp-preset[data-preset="1"]', 'tomorrow'],
+        ['.sp-preset[data-preset="7"]', 'in1Week'],
+        ['.sp-hour-label', 'hour'],
+        ['.sp-minute-label', 'minute'],
+        ['.sp-error', 'chooseAFutureDateAndTime'],
+        ['.sp-clear-all', 'clear'],
+        ['.sp-confirm', 'schedule']
+      ]
+      for (const [selector, key] of texts) this.querySelector(selector).textContent = tr(key)
+      const attributes = [
+        ['.sp-trigger', 'aria-label', 'chooseDateAndTime'],
+        ['.sp-clear', 'aria-label', 'clearSchedule'],
+        ['.sp-clear', 'title', 'clearSchedule'],
+        ['.sp-popover', 'aria-label', 'chooseDateAndTime'],
+        ['.sp-days', 'aria-label', 'calendar'],
+        ['.sp-presets', 'aria-label', 'schedulingShortcuts'],
+        ['.sp-hour', 'aria-label', 'hour'],
+        ['.sp-minute', 'aria-label', 'minute']
+      ]
+      for (const [selector, attribute, key] of attributes) this.querySelector(selector).setAttribute(attribute, tr(key))
       const digits = new Intl.NumberFormat(i18n.locale, { minimumIntegerDigits: 2 })
       for (const option of this.querySelectorAll('.sp-hour option, .sp-minute option')) {
         option.textContent = digits.format(+option.value)
@@ -122,16 +144,16 @@
       const minutes = Array.from({ length: 60 }, (_, i) => `<option value="${i}">${pad(i)}</option>`).join('')
       return `
         <div class="sp-field">
-          <button type="button" class="sp-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="Escolher data e hora">
+          <button type="button" class="sp-trigger" aria-haspopup="dialog" aria-expanded="false">
             <svg class="sp-icon" aria-hidden="true"><use href="#calendar"/></svg>
-            <span class="sp-value" data-empty>Imediato</span>
+            <span class="sp-value" data-empty></span>
             <svg class="sp-caret" aria-hidden="true"><use href="#chevron-down"/></svg>
           </button>
-          <button type="button" class="sp-clear" aria-label="Limpar agendamento" title="Limpar agendamento" hidden>
+          <button type="button" class="sp-clear" hidden>
             <svg aria-hidden="true"><use href="#x"/></svg>
           </button>
         </div>
-        <div class="sp-popover" role="dialog" aria-label="Escolher data e hora" hidden>
+        <div class="sp-popover" role="dialog" hidden>
           <div class="sp-period">
             <select class="sp-month"></select>
             <div class="sp-steps">
@@ -145,21 +167,21 @@
             </div>
           </div>
           <div class="sp-weekdays">${Array(7).fill('<span></span>').join('')}</div>
-          <div class="sp-days" role="grid" aria-label="Calendário"></div>
-          <div class="sp-presets" role="group" aria-label="Atalhos de agendamento">
-            <button type="button" class="sp-preset" data-preset="0">Hoje</button>
-            <button type="button" class="sp-preset" data-preset="1">Amanhã</button>
-            <button type="button" class="sp-preset" data-preset="7">Em 1 semana</button>
+          <div class="sp-days" role="grid"></div>
+          <div class="sp-presets" role="group">
+            <button type="button" class="sp-preset" data-preset="0"></button>
+            <button type="button" class="sp-preset" data-preset="1"></button>
+            <button type="button" class="sp-preset" data-preset="7"></button>
           </div>
           <div class="sp-time">
-            <div class="sp-time-col"><span>Hora</span><select class="sp-hour" aria-label="Hora">${hours}</select></div>
+            <div class="sp-time-col"><span class="sp-hour-label"></span><select class="sp-hour">${hours}</select></div>
             <span class="sp-colon">:</span>
-            <div class="sp-time-col"><span>Minuto</span><select class="sp-minute" aria-label="Minuto">${minutes}</select></div>
+            <div class="sp-time-col"><span class="sp-minute-label"></span><select class="sp-minute">${minutes}</select></div>
           </div>
-          <p class="sp-error" role="alert" hidden>Escolha uma data e hora no futuro.</p>
+          <p class="sp-error" role="alert" hidden></p>
           <div class="sp-actions">
-            <button type="button" class="sp-clear-all">Limpar</button>
-            <button type="button" class="sp-confirm">Agendar</button>
+            <button type="button" class="sp-clear-all"></button>
+            <button type="button" class="sp-confirm"></button>
           </div>
         </div>`
     }
