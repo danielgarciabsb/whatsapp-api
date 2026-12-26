@@ -235,6 +235,8 @@
     "linkWhatsappToViewHistory": "Collega WhatsApp per visualizzare la cronologia.",
     "linkWhatsappToSeeScheduledMessages": "Collega WhatsApp per visualizzare i messaggi programmati.",
     "noScheduledMessagesUseScheduleForWhen": "Nessun messaggio programmato. Utilizzare l'opzione \"Programma per\" quando si crea un messaggio.",
+    "fullMessage": "Messaggio completo",
+    "viewFullMessage": "Vedi messaggio completo",
     "originalText": "Testo originale",
     "textUnavailableForThisOlderMessage": "Testo non disponibile per questo messaggio precedente.",
     "cancel": "Annulla",
@@ -565,13 +567,6 @@
     "intervalWarning": "Intervallo disattivato. WhatsApp potrebbe bloccare il tuo numero definitivamente per sospetto spam.",
     "suspendSends": "Sospendi invii",
     "checkResume": "Verifica e riprendi",
-    "consentTitle": "Consensi di contatto",
-    "consentHint": "Registra solo i consensi ricevuti. Canali e selezioni richiedono il consenso di tutti. La revoca blocca ogni invio al destinatario.",
-    "consentId": "Numero internazionale o ID gruppo",
-    "allowContact": "Autorizza",
-    "revokeContact": "Revoca",
-    "allowedContact": "Autorizzato",
-    "revokedContact": "Revocato",
     "pauseSend": "Pausa",
     "resumeSend": "Riprendi",
     "cancelSend": "Annulla invio",
@@ -579,7 +574,6 @@
     "estimatedFinish": "Fine prevista per {time}",
     "duplicateSend": "Invio duplicato. Controlla la cronologia prima di riprovare.",
     "restrictedSend": "Invii sospesi. Verifica l’account nelle Impostazioni.",
-    "missingConsent": "Manca un consenso. Verifica le autorizzazioni nelle Impostazioni.",
     "sendQuota": "Limite orario o giornaliero di destinatari superato. Vedi Impostazioni.",
     "cancelledUnsent": "Annullato prima della trasmissione.",
     "noPendingDestinations": "Nessun destinatario disponibile per questa azione.",
@@ -614,7 +608,7 @@
     "blockQuery": "Nome, numero o ID",
     "searchBlocks": "Cerca tra i bloccati",
     "recipientType": "Tipo di destinatario",
-    "confirmBlock": "Bloccare {name}? Gli invii in sospeso e programmati interessati falliranno per tutti i destinatari non ancora inoltrati a WhatsApp.",
+    "confirmBlock": "Bloccare {name}?",
     "confirmUnblock": "Sbloccare {name}? Gli invii non riusciti non riprenderanno.",
     "recipientBlocked": "Il destinatario {name} è stato bloccato.",
     "groupBlocked": "Il gruppo {name} è stato bloccato.",
@@ -633,7 +627,14 @@
     "currentOffsets": "Con gli scarti UTC attuali",
     "noWindow": "Nessun limite orario",
     "queueWait": "In attesa del turno, dell’intervallo o della finestra di invio",
-    "channelBlocked": "Il canale {name} è stato bloccato."
+    "channelBlocked": "Il canale {name} è stato bloccato.",
+    "resend": "Invia di nuovo",
+    "resendImagesUnavailable": "Le immagini di questo invio sono già state rimosse dalla cache. È stato compilato solo il testo.",
+    "duplicateAlert": "Avvisa prima di un invio ripetuto",
+    "duplicateAlertHint": "Quando attivo, chiede conferma prima di reinviare lo stesso messaggio allo stesso destinatario.",
+    "duplicateSendTitle": "Invio ripetuto?",
+    "duplicateSendDescription": "Esiste già un invio recente con lo stesso messaggio e destinatario. Controlla lo storico prima di inviare di nuovo.",
+    "sendDuplicateAnyway": "Invia di nuovo"
   },
   "guide": {
     "topic0": "Guida all'utilizzo del sistema",
@@ -721,7 +722,7 @@
     "attachImage": "Usa 📷 Allega immagine, trascina o incolla fino a 10 immagini. Puoi aggiungerne altre, sostituirle o rimuoverle singolarmente nell’anteprima. Ogni file JPEG, PNG o WebP può avere al massimo 5 MiB e 25 megapixel.",
     "imageCaption": "L’album mantiene l’ordine di selezione. La didascalia facoltativa sulla prima immagine supporta emoji, formattazione, modelli e segnaposto. I modelli salvano solo il testo. Gli album sono disponibili per tutti i destinatari e gli invii programmati. La cronologia conserva il numero di immagini e la didascalia. I file vengono eliminati al termine o all’annullamento dell’invio.",
     "intervals": "Nelle impostazioni o nel canale, aggiungi o rimuovi fasce orarie per gli stessi giorni. Possono essere consecutive. Tutto il giorno disabilita la modifica degli orari.",
-    "sendLimits": "Limiti di invio · Impostazioni — Imposta intervallo, quote orarie e giornaliere e la finestra settimanale; fuori da essa gli invii attendono la prossima apertura e quelli sincroni ricevono 429 con Retry-After. Registra solo i consensi ricevuti: canali e selezioni richiedono il consenso di tutti; la revoca blocca ogni invio.",
-    "blocks": "Scegli Blocca in Persone, Gruppi o Canali e conferma. Combina la ricerca e il filtro. In Bloccati puoi vedere la data, filtrare per tipo, sbloccare o aggiungere un numero internazionale anche fuori dai contatti. Il blocco è locale e resta attivo per questo account fino alla rimozione. Un membro bloccato impedisce tutto l’invio collettivo. Se blocchi un canale puoi ancora contattare i membri singolarmente. Gli invii in sospeso e programmati interessati falliscono. I messaggi già inoltrati restano invariati. Lo sblocco consente nuovi invii senza ripetere i precedenti."
+    "sendLimits": "Limiti di invio · Impostazioni — Imposta intervallo, quote orarie e giornaliere e la finestra settimanale; fuori da essa gli invii attendono la prossima apertura e quelli sincroni ricevono 429 con Retry-After.",
+    "blocks": "Scegli Blocca in Persone, Gruppi o Canali e conferma. Combina la ricerca e il filtro. In Bloccati puoi vedere la data, filtrare per tipo, sbloccare o aggiungere un numero internazionale anche fuori dai contatti. Il blocco è locale e resta attivo per questo account fino alla rimozione. I membri bloccati vengono esclusi e l’invio prosegue per gli altri. Se blocchi un canale puoi ancora contattare i membri singolarmente. Gli invii in sospeso e programmati interessati falliscono. I messaggi già inoltrati restano invariati. Lo sblocco consente nuovi invii senza ripetere i precedenti."
   }
 }

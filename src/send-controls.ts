@@ -14,8 +14,8 @@ export class OutsideWindow extends ApiError {
     this.local = true
   }
 }
-export type Limits = { intervalMs: number, hourly: number, daily: number, sendWindow?: SendWindow }
-export type Consent = { recipient: string, allowed: boolean }
+export type Limits = { intervalMs: number, hourly: number, daily: number, sendWindow?: SendWindow, duplicateAlert?: boolean }
+
 export type ControlAction = 'pause' | 'resume' | 'cancel'
 
 export class SendControls {
@@ -25,9 +25,6 @@ export class SendControls {
         owner TEXT PRIMARY KEY, interval_ms INTEGER NOT NULL, hourly INTEGER NOT NULL, daily INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS send_holds (owner TEXT PRIMARY KEY, until_ms INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS consents (
-        owner TEXT, recipient TEXT, allowed INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(owner,recipient)
-      );
       CREATE TABLE IF NOT EXISTS send_usage (
         owner TEXT NOT NULL, started INTEGER NOT NULL, recipient_hash TEXT NOT NULL, fingerprint TEXT
       );
@@ -41,6 +38,9 @@ export class SendControls {
     if (!columns.includes('send_window')) {
       db.exec('ALTER TABLE send_limits ADD COLUMN send_window TEXT')
     }
+    if (!columns.includes('duplicate_alert')) {
+      db.exec('ALTER TABLE send_limits ADD COLUMN duplicate_alert INTEGER NOT NULL DEFAULT 0')
+    }
   }
 
   limits(owner: string) {
@@ -50,16 +50,20 @@ export class SendControls {
       intervalMs: row ? Number(row.interval_ms) : this.config.interval,
       hourly: row ? Number(row.hourly) : this.config.hourly,
       daily: row ? Number(row.daily) : this.config.daily,
-      sendWindow: row?.send_window ? JSON.parse(String(row.send_window)) as SendWindow : this.config.sendWindow
+      sendWindow: row?.send_window ? JSON.parse(String(row.send_window)) as SendWindow : this.config.sendWindow,
+      duplicateAlert: Number(row?.duplicate_alert ?? 0) === 1
     }
   }
 
-  save(owner: string, { intervalMs, hourly, daily, sendWindow }: Limits) {
+  save(owner: string, { intervalMs, hourly, daily, sendWindow, duplicateAlert }: Limits) {
     if (sendWindow && !validWindow(sendWindow)) throw new ApiError(400, 'Horário de envio inválido.')
-    this.db.prepare(`INSERT INTO send_limits(owner,interval_ms,hourly,daily,send_window) VALUES (?,?,?,?,?)
+    const current = this.db.prepare('SELECT duplicate_alert FROM send_limits WHERE owner=?').get(owner)
+    const alert = duplicateAlert === undefined ? Number(current?.duplicate_alert ?? 0) : Number(duplicateAlert)
+    this.db.prepare(`INSERT INTO send_limits(owner,interval_ms,hourly,daily,send_window,duplicate_alert) VALUES (?,?,?,?,?,?)
       ON CONFLICT(owner) DO UPDATE SET interval_ms=excluded.interval_ms,hourly=excluded.hourly,
-        daily=excluded.daily,send_window=coalesce(excluded.send_window,send_limits.send_window)`)
-      .run(owner, intervalMs, hourly, daily, sendWindow ? serializeWindow(sendWindow) : null)
+        daily=excluded.daily,send_window=coalesce(excluded.send_window,send_limits.send_window),
+        duplicate_alert=excluded.duplicate_alert`)
+      .run(owner, intervalMs, hourly, daily, sendWindow ? serializeWindow(sendWindow) : null, alert)
   }
 
   setIntervalEnabled(owner: string, enabled: boolean) {
@@ -174,26 +178,6 @@ export class SendControls {
     }
   }
 
-  list(owner: string) {
-    return this.db.prepare('SELECT recipient,allowed,updated_at AS updatedAt FROM consents WHERE owner=? ORDER BY updated_at DESC').all(owner)
-  }
-
-  consent(owner: string, { recipient, allowed }: Consent) {
-    const updatedAt = new Date().toISOString()
-    this.db.prepare('INSERT OR REPLACE INTO consents VALUES (?,?,?,?)').run(owner, recipient, +allowed, updatedAt)
-    return { recipient, allowed, updatedAt }
-  }
-
-  private checkConsent(owner: string, recipients: string[], direct: boolean) {
-    const query = this.db.prepare('SELECT allowed FROM consents WHERE owner=? AND recipient=?')
-    for (const to of recipients) {
-      const row = query.get(owner, to)
-      if (row ? !row.allowed : !direct && this.config.requireConsent) {
-        throw new ApiError(409, 'Falta autorização de um destinatário. Reveja as autorizações em Configurações.')
-      }
-    }
-  }
-
   hold(owner: string) {
     return this.db.prepare('SELECT until_ms FROM send_holds WHERE owner=?').get(owner)
   }
@@ -268,8 +252,7 @@ export class SendControls {
       AND paused_at IS NULL AND (scheduled IS NULL OR scheduled<=?)`).get(owner, now)!
     return { ...limits, ...this.usage(owner, now), pending: Number(ahead.n),
       waitMs: Math.max(0, this.availability(owner, limits, now).at - now),
-      restricted: !!hold, until: hold?.until_ms ? new Date(Number(hold.until_ms)).toISOString() : null,
-      requireConsent: this.config.requireConsent }
+      restricted: !!hold, until: hold?.until_ms ? new Date(Number(hold.until_ms)).toISOString() : null }
   }
 
   private checkQuota(limits: Limits, hourly: number, daily: number) {
@@ -283,18 +266,19 @@ export class SendControls {
   }
 
   // Dentro da transação de admissão, depois de resolver a lista e o modelo.
-  admit(owner: string, recipients: string[], direct: boolean, at: number, fingerprint: string) {
+  admit(owner: string, recipients: string[], at: number, fingerprint: string, allowDuplicate = false) {
     if (this.hold(owner)) throw restricted()
     const limits = this.limits(owner)
-    const pending = this.db.prepare(`SELECT recipient,fingerprint,coalesce(scheduled,?) AS due FROM tasks
-      WHERE owner=? AND phase<>'submitting' AND (scheduled IS NULL OR scheduled<?)`).all(Date.now(), owner, at + day)
     const targets = new Set(recipients)
-    for (const task of pending) {
-      const distance = Math.abs(Math.max(Date.now(), Number(task.due)) - at)
-      if (distance < this.config.duplicateWindow && task.fingerprint === fingerprint && targets.has(String(task.recipient))) throw duplicate()
+    if (limits.duplicateAlert && !allowDuplicate) {
+      const pending = this.db.prepare(`SELECT recipient,fingerprint,coalesce(scheduled,?) AS due FROM tasks
+        WHERE owner=? AND phase<>'submitting' AND (scheduled IS NULL OR scheduled<?)`).all(Date.now(), owner, at + day)
+      for (const task of pending) {
+        const distance = Math.abs(Math.max(Date.now(), Number(task.due)) - at)
+        if (distance < this.config.duplicateWindow && task.fingerprint === fingerprint && targets.has(String(task.recipient))) throw duplicate()
+      }
     }
-    this.checkConsent(owner, recipients, direct)
-    if (this.config.duplicateWindow) {
+    if (limits.duplicateAlert && !allowDuplicate && this.config.duplicateWindow) {
       const recent = this.db.prepare('SELECT 1 FROM send_usage WHERE owner=? AND recipient_hash=? AND fingerprint=? AND started>?')
       for (const to of targets) {
         if (recent.get(owner, this.recipientHash(to), fingerprint, at - this.config.duplicateWindow)) throw duplicate()
@@ -304,17 +288,16 @@ export class SendControls {
   }
 
   // A tentativa conta mesmo quando se perde a resposta do WhatsApp.
-  record(owner: string, to: string, direct: boolean, fingerprint: string | null, origins = '[]') {
+  record(owner: string, to: string, fingerprint: string | null, origins = '[]', allowDuplicate = false) {
     if (this.hold(owner)) throw restricted()
     const now = Date.now()
     const limits = this.limits(owner)
     const until = origins === '[]' ? SendControls.nextAllowed(now, limits.sendWindow) : this.schedule(owner, limits.sendWindow)(now, origins)
     if (until > now) throw new OutsideWindow(until, now)
-    this.checkConsent(owner, [to], direct)
     const { hourlyUsed, dailyUsed } = this.usage(owner, now)
     this.checkQuota(limits, hourlyUsed + 1, dailyUsed + 1)
     const recipient = this.recipientHash(to)
-    if (this.config.duplicateWindow && this.db.prepare(`SELECT 1 FROM send_usage WHERE owner=? AND
+    if (limits.duplicateAlert && !allowDuplicate && this.config.duplicateWindow && this.db.prepare(`SELECT 1 FROM send_usage WHERE owner=? AND
         recipient_hash=? AND fingerprint=? AND started>?`).get(owner, recipient, fingerprint, now - this.config.duplicateWindow)) throw duplicate()
     this.db.prepare('DELETE FROM send_usage WHERE owner=? AND started<=?').run(owner, now - day)
     this.db.prepare('INSERT INTO send_usage VALUES (?,?,?,?)').run(owner, now, recipient, fingerprint)

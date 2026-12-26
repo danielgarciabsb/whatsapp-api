@@ -235,6 +235,8 @@
     "linkWhatsappToViewHistory": "Enlace a WhatsApp para ver el historial de conversaciones.",
     "linkWhatsappToSeeScheduledMessages": "Vincule WhatsApp para ver los mensajes programados.",
     "noScheduledMessagesUseScheduleForWhen": "No hay mensajes programados. Utilice la opción \"Programar para\" al crear un mensaje.",
+    "fullMessage": "Mensaje completo",
+    "viewFullMessage": "Ver mensaje completo",
     "originalText": "Texto original",
     "textUnavailableForThisOlderMessage": "No hay texto disponible para este mensaje anterior.",
     "cancel": "Cancelar",
@@ -565,13 +567,6 @@
     "intervalWarning": "Intervalo desactivado. WhatsApp podría bloquear tu número permanentemente por sospecha de spam.",
     "suspendSends": "Suspender envíos",
     "checkResume": "Verificar y reanudar",
-    "consentTitle": "Permisos de contacto",
-    "consentHint": "Registra solo los permisos recibidos. Los canales y selecciones requieren el consentimiento de todos. Revocar impide cualquier envío.",
-    "consentId": "Número internacional o ID del grupo",
-    "allowContact": "Autorizar",
-    "revokeContact": "Revocar",
-    "allowedContact": "Autorizado",
-    "revokedContact": "Revocado",
     "pauseSend": "Pausar",
     "resumeSend": "Reanudar",
     "cancelSend": "Cancelar envío",
@@ -579,7 +574,6 @@
     "estimatedFinish": "Fin previsto para {time}",
     "duplicateSend": "Envío repetido. Revisa el historial antes de volver a enviar.",
     "restrictedSend": "Envíos suspendidos. Verifica la cuenta en Configuración.",
-    "missingConsent": "Falta el consentimiento de un destinatario. Revisa los permisos en Configuración.",
     "sendQuota": "Límite horario o diario de destinatarios superado. Consulta Configuración.",
     "cancelledUnsent": "Cancelado antes del envío.",
     "noPendingDestinations": "No hay destinos disponibles para esta acción.",
@@ -614,7 +608,7 @@
     "blockQuery": "Nombre, número o ID",
     "searchBlocks": "Buscar bloqueados",
     "recipientType": "Tipo de destinatario",
-    "confirmBlock": "¿Bloquear a {name}? Los envíos pendientes y programados afectados fallarán para todos los destinos aún no enviados a WhatsApp.",
+    "confirmBlock": "¿Bloquear a {name}?",
     "confirmUnblock": "¿Desbloquear a {name}? Los envíos fallidos no se reanudarán.",
     "recipientBlocked": "Se ha bloqueado al destinatario {name}.",
     "groupBlocked": "Se ha bloqueado el grupo {name}.",
@@ -633,7 +627,14 @@
     "currentOffsets": "Con las diferencias UTC actuales",
     "noWindow": "Sin restricción horaria",
     "queueWait": "Esperando turno, intervalo o ventana de envío",
-    "channelBlocked": "Se ha bloqueado el canal {name}."
+    "channelBlocked": "Se ha bloqueado el canal {name}.",
+    "resend": "Reenviar",
+    "resendImagesUnavailable": "Las imágenes de este envío ya han sido eliminadas de la caché. Solo se ha rellenado el texto.",
+    "duplicateAlert": "Avisar antes de un envío repetido",
+    "duplicateAlertHint": "Cuando está activo, pide confirmación antes de reenviar el mismo mensaje al mismo destinatario.",
+    "duplicateSendTitle": "¿Envío repetido?",
+    "duplicateSendDescription": "Ya existe un envío reciente con el mismo mensaje y destinatario. Consulte el historial antes de enviar de nuevo.",
+    "sendDuplicateAnyway": "Enviar de nuevo"
   },
   "guide": {
     "topic0": "Guía del sistema",
@@ -721,7 +722,7 @@
     "attachImage": "Usa 📷 Adjuntar imagen, arrastra o pega hasta 10 imágenes. Puedes añadir más, sustituir o quitar cada imagen en la vista previa. Cada archivo JPEG, PNG o WebP admite hasta 5 MiB y 25 megapíxeles.",
     "imageCaption": "El álbum conserva el orden de selección. El pie de foto opcional aparece en la primera imagen y admite emojis, formato, plantillas y marcadores. Las plantillas solo guardan texto. Puedes enviar álbumes a cualquier destino y programarlos. El historial conserva la cantidad de imágenes y el pie de foto. Los archivos se eliminan al finalizar o cancelar el envío.",
     "intervals": "En Ajustes o en un canal, añade o elimina horarios para los mismos días. Pueden ser consecutivos. Todo el día desactiva la edición de horas.",
-    "sendLimits": "Límites de envío · Configuración — Define el intervalo, las cuotas por hora y por día y la ventana semanal; fuera de ella, los envíos esperan a la próxima apertura y los síncronos reciben 429 con Retry-After. Registra solo permisos recibidos: canales y selecciones requieren el consentimiento de todos; revocar impide cualquier envío.",
-    "blocks": "Elige Bloquear en Personas, Grupos o Canales y confirma. Combina la búsqueda y el filtro de bloqueo. En Bloqueados puedes consultar fechas, filtrar por tipo, desbloquear o añadir un número internacional aunque no esté en tus contactos. El bloqueo es local a la cuenta hasta que lo quites. Un miembro bloqueado impide todo el envío colectivo. Bloquear un canal permite seguir enviando mensajes individuales a sus miembros. Los envíos pendientes y programados afectados fallan. Lo ya enviado se conserva. Desbloquear permite nuevos envíos sin repetir los anteriores."
+    "sendLimits": "Límites de envío · Configuración — Define el intervalo, las cuotas por hora y por día y la ventana semanal; fuera de ella, los envíos esperan a la próxima apertura y los síncronos reciben 429 con Retry-After.",
+    "blocks": "Elige Bloquear en Personas, Grupos o Canales y confirma. Combina la búsqueda y el filtro de bloqueo. En Bloqueados puedes consultar fechas, filtrar por tipo, desbloquear o añadir un número internacional aunque no esté en tus contactos. El bloqueo es local a la cuenta hasta que lo quites. Se omiten los miembros bloqueados y se envía al resto. Bloquear un canal permite seguir enviando mensajes individuales a sus miembros. Los envíos pendientes y programados afectados fallan. Lo ya enviado se conserva. Desbloquear permite nuevos envíos sin repetir los anteriores."
   }
 }

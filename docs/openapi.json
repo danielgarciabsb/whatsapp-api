@@ -227,14 +227,14 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "duplicateAlert",
                     "intervalEnabled",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
                     "waitMs",
                     "restricted",
-                    "until",
-                    "requireConsent"
+                    "until"
                   ],
                   "properties": {
                     "sendWindow": {
@@ -374,6 +374,10 @@
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
                     },
+                    "duplicateAlert": {
+                      "type": "boolean",
+                      "description": "Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false."
+                    },
                     "intervalEnabled": {
                       "type": "boolean"
                     },
@@ -401,10 +405,6 @@
                       "type": "string",
                       "nullable": true,
                       "description": "Fim do bloqueio indicado pelo WhatsApp, quando conhecido."
-                    },
-                    "requireConsent": {
-                      "type": "boolean",
-                      "description": "Se true, canais e seleções exigem autorização registada para todos os destinos."
                     }
                   }
                 }
@@ -602,6 +602,10 @@
                     "minimum": 1,
                     "maximum": 100000,
                     "description": "Quota de destinos em 24 horas. Predefinição 50."
+                  },
+                  "duplicateAlert": {
+                    "type": "boolean",
+                    "description": "Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false."
                   }
                 }
               }
@@ -632,14 +636,14 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "duplicateAlert",
                     "intervalEnabled",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
                     "waitMs",
                     "restricted",
-                    "until",
-                    "requireConsent"
+                    "until"
                   ],
                   "properties": {
                     "sendWindow": {
@@ -779,6 +783,10 @@
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
                     },
+                    "duplicateAlert": {
+                      "type": "boolean",
+                      "description": "Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false."
+                    },
                     "intervalEnabled": {
                       "type": "boolean"
                     },
@@ -806,10 +814,6 @@
                       "type": "string",
                       "nullable": true,
                       "description": "Fim do bloqueio indicado pelo WhatsApp, quando conhecido."
-                    },
-                    "requireConsent": {
-                      "type": "boolean",
-                      "description": "Se true, canais e seleções exigem autorização registada para todos os destinos."
                     }
                   }
                 }
@@ -903,14 +907,14 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "duplicateAlert",
                     "intervalEnabled",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
                     "waitMs",
                     "restricted",
-                    "until",
-                    "requireConsent"
+                    "until"
                   ],
                   "properties": {
                     "sendWindow": {
@@ -1050,6 +1054,10 @@
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
                     },
+                    "duplicateAlert": {
+                      "type": "boolean",
+                      "description": "Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false."
+                    },
                     "intervalEnabled": {
                       "type": "boolean"
                     },
@@ -1077,10 +1085,6 @@
                       "type": "string",
                       "nullable": true,
                       "description": "Fim do bloqueio indicado pelo WhatsApp, quando conhecido."
-                    },
-                    "requireConsent": {
-                      "type": "boolean",
-                      "description": "Se true, canais e seleções exigem autorização registada para todos os destinos."
                     }
                   }
                 }
@@ -1174,14 +1178,14 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "duplicateAlert",
                     "intervalEnabled",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
                     "waitMs",
                     "restricted",
-                    "until",
-                    "requireConsent"
+                    "until"
                   ],
                   "properties": {
                     "sendWindow": {
@@ -1321,6 +1325,10 @@
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
                     },
+                    "duplicateAlert": {
+                      "type": "boolean",
+                      "description": "Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false."
+                    },
                     "intervalEnabled": {
                       "type": "boolean"
                     },
@@ -1348,209 +1356,6 @@
                       "type": "string",
                       "nullable": true,
                       "description": "Fim do bloqueio indicado pelo WhatsApp, quando conhecido."
-                    },
-                    "requireConsent": {
-                      "type": "boolean",
-                      "description": "Se true, canais e seleções exigem autorização registada para todos os destinos."
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "errorKey": {
-                      "type": "string"
-                    },
-                    "total": {
-                      "type": "integer"
-                    },
-                    "params": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [],
-                      "properties": {
-                        "count": {
-                          "type": "number"
-                        },
-                        "detail": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/consents": {
-      "get": {
-        "summary": "Consultar autorizações",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "header",
-            "name": "X-WhatsApp-Session",
-            "required": false,
-            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "recipient",
-                      "allowed",
-                      "updatedAt"
-                    ],
-                    "properties": {
-                      "recipient": {
-                        "type": "string",
-                        "description": "Número internacional sem + ou identificador do grupo",
-                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
-                        "example": "351912345678"
-                      },
-                      "allowed": {
-                        "type": "boolean"
-                      },
-                      "updatedAt": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "errorKey": {
-                      "type": "string"
-                    },
-                    "total": {
-                      "type": "integer"
-                    },
-                    "params": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [],
-                      "properties": {
-                        "count": {
-                          "type": "number"
-                        },
-                        "detail": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "summary": "Registar ou revogar autorização",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "recipient",
-                  "allowed"
-                ],
-                "properties": {
-                  "recipient": {
-                    "type": "string",
-                    "description": "Número internacional sem + ou identificador do grupo",
-                    "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
-                    "example": "351912345678"
-                  },
-                  "allowed": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "header",
-            "name": "X-WhatsApp-Session",
-            "required": false,
-            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "recipient",
-                    "allowed",
-                    "updatedAt"
-                  ],
-                  "properties": {
-                    "recipient": {
-                      "type": "string",
-                      "description": "Número internacional sem + ou identificador do grupo",
-                      "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
-                      "example": "351912345678"
-                    },
-                    "allowed": {
-                      "type": "boolean"
-                    },
-                    "updatedAt": {
-                      "type": "string"
                     }
                   }
                 }
@@ -2283,7 +2088,7 @@
         "tags": [
           "Bloqueados"
         ],
-        "description": "Um bloqueio faz falhar os destinos ainda não submetidos dos envios afetados. Desbloquear não os retoma.",
+        "description": "Só falham os destinos bloqueados ainda não submetidos. Desbloquear não os retoma.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5033,6 +4838,10 @@
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
+                      },
                       "timeZone": {
                         "type": "string",
                         "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
@@ -5111,6 +4920,10 @@
                           "type": "string"
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
                       },
                       "timeZone": {
                         "type": "string",
@@ -5193,6 +5006,10 @@
                           "type": "string"
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
                       },
                       "timeZone": {
                         "type": "string",
@@ -5698,6 +5515,10 @@
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
+                      },
                       "timeZone": {
                         "type": "string",
                         "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
@@ -5780,6 +5601,10 @@
                           "type": "string"
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
                       },
                       "timeZone": {
                         "type": "string",
@@ -5866,6 +5691,10 @@
                           "type": "string"
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
                       },
                       "timeZone": {
                         "type": "string",
@@ -6722,6 +6551,10 @@
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
+                      },
                       "timeZone": {
                         "type": "string",
                         "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
@@ -6819,6 +6652,10 @@
                           "type": "string"
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
                       },
                       "timeZone": {
                         "type": "string",
@@ -6920,6 +6757,10 @@
                           "type": "string"
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
                       },
                       "timeZone": {
                         "type": "string",
@@ -8270,7 +8111,8 @@
                           "messageId",
                           "error",
                           "destinations",
-                          "sources"
+                          "sources",
+                          "cachedImages"
                         ],
                         "properties": {
                           "sendId": {
@@ -8419,6 +8261,25 @@
                                 "name": {
                                   "type": "string",
                                   "nullable": true
+                                }
+                              }
+                            }
+                          },
+                          "cachedImages": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "position",
+                                "mimetype"
+                              ],
+                              "properties": {
+                                "position": {
+                                  "type": "integer"
+                                },
+                                "mimetype": {
+                                  "type": "string"
                                 }
                               }
                             }
@@ -8722,6 +8583,140 @@
                     }
                   },
                   "description": "Revisão desatualizada ou operação pendente."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/history/{sendId}/images/{position}": {
+      "get": {
+        "summary": "Obter uma imagem do cache para preencher novamente um envio",
+        "tags": [
+          "Histórico"
+        ],
+        "description": "Devolve a imagem em data URL quando ainda existe no cache local. O cache mantém no máximo IMAGE_CACHE_LIMIT imagens e remove as mais antigas.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "sendId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,2}$"
+            },
+            "in": "path",
+            "name": "position",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "image"
+                  ],
+                  "properties": {
+                    "image": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -10298,6 +10293,10 @@
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
                       },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
+                      },
                       "timeZone": {
                         "type": "string",
                         "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
@@ -10375,6 +10374,10 @@
                           "type": "string"
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
                       },
                       "timeZone": {
                         "type": "string",
@@ -10455,6 +10458,10 @@
                           "type": "string"
                         },
                         "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "allowDuplicate": {
+                        "type": "boolean",
+                        "description": "Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação."
                       },
                       "timeZone": {
                         "type": "string",

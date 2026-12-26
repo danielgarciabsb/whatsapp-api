@@ -235,6 +235,8 @@
     "linkWhatsappToViewHistory": "Associe o WhatsApp para consultar o histórico.",
     "linkWhatsappToSeeScheduledMessages": "Associe o WhatsApp para consultar os agendamentos.",
     "noScheduledMessagesUseScheduleForWhen": "Sem agendamentos. Use a opção “Agendar para” ao criar uma mensagem para agendar um envio.",
+    "fullMessage": "Mensagem completa",
+    "viewFullMessage": "Ver mensagem completa",
     "originalText": "Texto original",
     "textUnavailableForThisOlderMessage": "Texto indisponível para este envio antigo.",
     "cancel": "Cancelar",
@@ -565,13 +567,6 @@
     "intervalWarning": "Intervalo desativado. O WhatsApp poderá bloquear seu número permanentemente por suspeita de spam.",
     "suspendSends": "Suspender envios",
     "checkResume": "Verificar e retomar",
-    "consentTitle": "Permissões de contato",
-    "consentHint": "Registre apenas permissões recebidas. Canais e seleções exigem autorização de todos. Revogar impede qualquer envio.",
-    "consentId": "Número internacional ou ID do grupo",
-    "allowContact": "Autorizar",
-    "revokeContact": "Revogar",
-    "allowedContact": "Autorizado",
-    "revokedContact": "Revogado",
     "pauseSend": "Pausar",
     "resumeSend": "Retomar",
     "cancelSend": "Cancelar envio",
@@ -579,7 +574,6 @@
     "estimatedFinish": "Conclusão prevista em {time}",
     "duplicateSend": "Envio repetido. Confira o histórico antes de enviar novamente.",
     "restrictedSend": "Envios suspensos. Verifique a conta em Configurações.",
-    "missingConsent": "Falta autorização de um destinatário. Confira as permissões em Configurações.",
     "sendQuota": "Limite de destinatários por hora ou dia excedido. Consulte Configurações.",
     "cancelledUnsent": "Envio cancelado antes do envio ao WhatsApp.",
     "noPendingDestinations": "Nenhum destino disponível para esta operação.",
@@ -614,7 +608,7 @@
     "blockQuery": "Nome, número ou ID",
     "searchBlocks": "Pesquisar bloqueados",
     "recipientType": "Tipo de destinatário",
-    "confirmBlock": "Bloquear {name}? Os envios pendentes e agendados afetados vão falhar para todos os destinatários ainda não enviados ao WhatsApp.",
+    "confirmBlock": "Bloquear {name}?",
     "confirmUnblock": "Desbloquear {name}? Os envios que falharam não serão retomados.",
     "recipientBlocked": "O destinatário {name} foi bloqueado.",
     "groupBlocked": "O grupo {name} foi bloqueado.",
@@ -633,7 +627,14 @@
     "currentOffsets": "Com os diferenças de UTC atuais",
     "noWindow": "Sem restrição de horário",
     "queueWait": "Aguardando a vez, o intervalo ou a janela de envio",
-    "channelBlocked": "O canal {name} foi bloqueado."
+    "channelBlocked": "O canal {name} foi bloqueado.",
+    "resend": "Reenviar",
+    "resendImagesUnavailable": "As imagens deste envio já foram excluídas do cache. Apenas o texto foi preenchido.",
+    "duplicateAlert": "Alertar antes de envio repetido",
+    "duplicateAlertHint": "Quando ativo, pede confirmação antes de reenviar a mesma mensagem ao mesmo destinatário.",
+    "duplicateSendTitle": "Envio repetido?",
+    "duplicateSendDescription": "Já existe um envio recente com a mesma mensagem e destinatário. Confira o histórico antes de enviar novamente.",
+    "sendDuplicateAnyway": "Enviar novamente"
   },
   "guide": {
     "topic0": "Guia do sistema",
@@ -721,7 +722,7 @@
     "attachImage": "Use 📷 Anexar imagem, arraste ou cole até 10 imagens. Você pode adicionar mais, substituir ou remover cada imagem na prévia. Cada arquivo JPEG, PNG ou WebP pode ter até 5 MiB e 25 megapixels.",
     "imageCaption": "O álbum segue a ordem de seleção. A legenda opcional aparece na primeira imagem e aceita emojis, formatação, modelos e placeholders. Os modelos salvam apenas texto. Todos os destinos e agendamentos aceitam álbuns. O histórico mantém a quantidade de imagens e a legenda. Os arquivos são excluídos após a conclusão ou o cancelamento.",
     "intervals": "Em Configurações ou no canal, use Adicionar horário para definir vários períodos nos mesmos dias. Remova os que não usa. Os períodos podem ser consecutivos. Todo o dia desativa a edição das horas.",
-    "sendLimits": "Limites de envio · Configurações — Defina o intervalo, as cotas por hora e por dia e a janela semanal; fora dela, os envios aguardam a próxima abertura e os síncronos recebem 429 com Retry-After. Registre apenas autorizações recebidas: canais e seleções exigem autorização de todos; revogar impede qualquer envio.",
-    "blocks": "Escolha Bloquear em Pessoas, Grupos ou Canais e confirme. Combine a pesquisa com o filtro de bloqueio. Em Bloqueados, confira a data, filtre por tipo, desbloqueie ou selecione “Selecionar múltiplos para bloqueio” para adicionar um número internacional, mesmo fora dos contatos. O bloqueio é local à conta até você removê-lo. Um membro bloqueado impede todo o envio coletivo. Bloquear um canal permite continuar a enviar mensagens individuais aos membros. Os envios pendentes e agendados afetados falham. O que já foi enviado ao WhatsApp permanece. Desbloquear permite novos envios sem repetir os anteriores."
+    "sendLimits": "Limites de envio · Configurações — Defina o intervalo, as cotas por hora e por dia e a janela semanal; fora dela, os envios aguardam a próxima abertura e os síncronos recebem 429 com Retry-After.",
+    "blocks": "Escolha Bloquear em Pessoas, Grupos ou Canais e confirme. Combine a pesquisa com o filtro de bloqueio. Em Bloqueados, confira a data, filtre por tipo, desbloqueie ou selecione “Selecionar múltiplos para bloqueio” para adicionar um número internacional, mesmo fora dos contatos. O bloqueio é local à conta até você removê-lo. O envio continua para os demais membros, excluindo os bloqueados. Bloquear um canal permite continuar a enviar mensagens individuais aos membros. Os envios pendentes e agendados afetados falham. O que já foi enviado ao WhatsApp permanece. Desbloquear permite novos envios sem repetir os anteriores."
   }
 }

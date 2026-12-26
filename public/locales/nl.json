@@ -235,6 +235,8 @@
     "linkWhatsappToViewHistory": "Verbind WhatsApp om de gespreksgeschiedenis te bekijken.",
     "linkWhatsappToSeeScheduledMessages": "Verbind WhatsApp om de geplande berichten te bekijken.",
     "noScheduledMessagesUseScheduleForWhen": "Geen geplande berichten. Gebruik de optie \"Plan voor\" bij het maken van een bericht.",
+    "fullMessage": "Volledig bericht",
+    "viewFullMessage": "Volledig bericht bekijken",
     "originalText": "Oorspronkelijke tekst",
     "textUnavailableForThisOlderMessage": "Geen tekst beschikbaar voor deze oudere bericht.",
     "cancel": "Annuleren",
@@ -565,13 +567,6 @@
     "intervalWarning": "Interval uitgeschakeld. WhatsApp kan je nummer permanent blokkeren bij een vermoeden van spam.",
     "suspendSends": "Verzenden blokkeren",
     "checkResume": "Controleren en hervatten",
-    "consentTitle": "Toestemming voor contact",
-    "consentHint": "Registreer alleen ontvangen toestemming. Kanalen en selecties vereisen toestemming van iedereen. Intrekken blokkeert alle verzendingen naar de ontvanger.",
-    "consentId": "Internationaal nummer of groeps-ID",
-    "allowContact": "Toestaan",
-    "revokeContact": "Intrekken",
-    "allowedContact": "Toegestaan",
-    "revokedContact": "Ingetrokken",
     "pauseSend": "Pauzeren",
     "resumeSend": "Hervatten",
     "cancelSend": "Verzending annuleren",
@@ -579,7 +574,6 @@
     "estimatedFinish": "Verwacht einde om {time}",
     "duplicateSend": "Dubbele verzending. Controleer eerst de geschiedenis.",
     "restrictedSend": "Verzending opgeschort. Controleer het account in Instellingen.",
-    "missingConsent": "Toestemming ontbreekt. Controleer de rechten in Instellingen.",
     "sendQuota": "Uur- of daglimiet voor ontvangers overschreden. Zie Instellingen.",
     "cancelledUnsent": "Geannuleerd voor verzending.",
     "noPendingDestinations": "Geen ontvangers beschikbaar voor deze actie.",
@@ -614,7 +608,7 @@
     "blockQuery": "Naam, nummer of ID",
     "searchBlocks": "Geblokkeerde ontvangers zoeken",
     "recipientType": "Type ontvanger",
-    "confirmBlock": "{name} blokkeren? Bij betrokken wachtende en geplande verzendingen mislukt de verzending naar alle nog niet verwerkte ontvangers.",
+    "confirmBlock": "{name} blokkeren?",
     "confirmUnblock": "{name} deblokkeren? Mislukte verzendingen worden niet hervat.",
     "recipientBlocked": "Ontvanger {name} is geblokkeerd.",
     "groupBlocked": "Groep {name} is geblokkeerd.",
@@ -633,7 +627,14 @@
     "currentOffsets": "Bij huidige UTC-verschillen",
     "noWindow": "Geen tijdsbeperking",
     "queueWait": "Wacht op beurt, interval of verzendvenster",
-    "channelBlocked": "Kanaal {name} is geblokkeerd."
+    "channelBlocked": "Kanaal {name} is geblokkeerd.",
+    "resend": "Opnieuw verzenden",
+    "resendImagesUnavailable": "De afbeeldingen van deze verzending zijn al uit de cache verwijderd. Alleen de tekst is ingevuld.",
+    "duplicateAlert": "Waarschuwen voor dubbele verzending",
+    "duplicateAlertHint": "Indien ingeschakeld, wordt om bevestiging gevraagd voordat hetzelfde bericht opnieuw naar dezelfde ontvanger wordt verzonden.",
+    "duplicateSendTitle": "Dubbele verzending?",
+    "duplicateSendDescription": "Er is al een recente verzending met hetzelfde bericht en dezelfde ontvanger. Controleer de geschiedenis voordat u opnieuw verzendt.",
+    "sendDuplicateAnyway": "Opnieuw verzenden"
   },
   "guide": {
     "topic0": "Handleiding",
@@ -721,7 +722,7 @@
     "attachImage": "Gebruik 📷 Afbeelding bijvoegen, sleep of plak maximaal 10 afbeeldingen. Je kunt er meer toevoegen of afzonderlijke afbeeldingen vervangen of verwijderen in het voorbeeld. Elk JPEG-, PNG- of WebP-bestand mag maximaal 5 MiB en 25 megapixels zijn.",
     "imageCaption": "Het album behoudt de volgorde van je selectie. Het optionele bijschrift bij de eerste afbeelding ondersteunt emoji, opmaak, sjablonen en tijdelijke aanduidingen. Sjablonen bewaren alleen tekst. Albums werken voor alle ontvangers en geplande berichten. De geschiedenis toont het aantal afbeeldingen en het bijschrift. De bestanden worden na verzending of annulering verwijderd.",
     "intervals": "Voeg in de instellingen of in een kanaal tijdvakken voor dezelfde dagen toe of verwijder ze. Ze mogen op elkaar aansluiten. De hele dag schakelt tijdinvoer uit.",
-    "sendLimits": "Verzendlimieten · Instellingen — Stel het interval, de uur- en dagquota en het weekvenster in; buiten het venster wachten verzendingen op de volgende opening en synchrone verzendingen krijgen 429 met Retry-After. Registreer alleen ontvangen toestemming: kanalen en selecties vereisen toestemming van iedereen; intrekken blokkeert alle verzendingen.",
-    "blocks": "Kies Blokkeren bij Personen, Groepen of Kanalen en bevestig. Combineer zoeken en filteren. Onder Geblokkeerd kun je de datum bekijken, filteren op type, ontvangers deblokkeren of een internationaal nummer toevoegen dat niet in je contacten staat. De blokkering blijft lokaal actief voor dit account totdat je die verwijdert. Eén geblokkeerd lid voorkomt de hele verzending. Als je een kanaal blokkeert, kun je leden nog afzonderlijk berichten sturen. Betrokken wachtende en geplande verzendingen mislukken. Al ingediende berichten blijven staan. Deblokkeren staat nieuwe verzendingen toe zonder eerdere te herhalen."
+    "sendLimits": "Verzendlimieten · Instellingen — Stel het interval, de uur- en dagquota en het weekvenster in; buiten het venster wachten verzendingen op de volgende opening en synchrone verzendingen krijgen 429 met Retry-After.",
+    "blocks": "Kies Blokkeren bij Personen, Groepen of Kanalen en bevestig. Combineer zoeken en filteren. Onder Geblokkeerd kun je de datum bekijken, filteren op type, ontvangers deblokkeren of een internationaal nummer toevoegen dat niet in je contacten staat. De blokkering blijft lokaal actief voor dit account totdat je die verwijdert. Geblokkeerde leden worden overgeslagen. De anderen krijgen het bericht. Als je een kanaal blokkeert, kun je leden nog afzonderlijk berichten sturen. Betrokken wachtende en geplande verzendingen mislukken. Al ingediende berichten blijven staan. Deblokkeren staat nieuwe verzendingen toe zonder eerdere te herhalen."
   }
 }

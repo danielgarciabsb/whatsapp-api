@@ -235,6 +235,8 @@
     "linkWhatsappToViewHistory": "Link WhatsApp to view history.",
     "linkWhatsappToSeeScheduledMessages": "Link WhatsApp to see scheduled messages.",
     "noScheduledMessagesUseScheduleForWhen": "No scheduled messages. Use “Schedule for” when creating a message.",
+    "fullMessage": "Full message",
+    "viewFullMessage": "View full message",
     "originalText": "Original text",
     "textUnavailableForThisOlderMessage": "Text unavailable for this older message.",
     "cancel": "Cancel",
@@ -565,13 +567,6 @@
     "intervalWarning": "Interval disabled. WhatsApp may permanently block your number for suspected spam.",
     "suspendSends": "Suspend sending",
     "checkResume": "Check and resume",
-    "consentTitle": "Contact permissions",
-    "consentHint": "Record only permissions you received. Channels and selections require everyone’s consent. Revoking blocks all sends to that recipient.",
-    "consentId": "International number or group ID",
-    "allowContact": "Allow",
-    "revokeContact": "Revoke",
-    "allowedContact": "Allowed",
-    "revokedContact": "Revoked",
     "pauseSend": "Pause",
     "resumeSend": "Resume",
     "cancelSend": "Cancel send",
@@ -579,7 +574,6 @@
     "estimatedFinish": "Estimated finish at {time}",
     "duplicateSend": "Duplicate send. Check history before sending again.",
     "restrictedSend": "Sending suspended. Check the account in Settings.",
-    "missingConsent": "Missing recipient consent. Review permissions in Settings.",
     "sendQuota": "Hourly or daily recipient limit exceeded. See Settings.",
     "cancelledUnsent": "Cancelled before submission.",
     "noPendingDestinations": "No recipients available for this action.",
@@ -614,7 +608,7 @@
     "blockQuery": "Name, number or ID",
     "searchBlocks": "Search blocked recipients",
     "recipientType": "Recipient type",
-    "confirmBlock": "Block {name}? Affected pending and scheduled sends will fail for all recipients not yet submitted.",
+    "confirmBlock": "Block {name}?",
     "confirmUnblock": "Unblock {name}? Failed sends will not resume.",
     "recipientBlocked": "Recipient {name} has been blocked.",
     "groupBlocked": "Group {name} has been blocked.",
@@ -633,7 +627,14 @@
     "currentOffsets": "At current UTC offsets",
     "noWindow": "No time restriction",
     "queueWait": "Waiting for a queue slot, interval or sending window",
-    "channelBlocked": "Channel {name} has been blocked."
+    "channelBlocked": "Channel {name} has been blocked.",
+    "resend": "Resend",
+    "resendImagesUnavailable": "The images from this send have already been removed from the cache. Only the text was filled in.",
+    "duplicateAlert": "Warn before repeated send",
+    "duplicateAlertHint": "When enabled, asks for confirmation before resending the same message to the same recipient.",
+    "duplicateSendTitle": "Repeated send?",
+    "duplicateSendDescription": "A recent send with the same message and recipient already exists. Check the history before sending again.",
+    "sendDuplicateAnyway": "Send again"
   },
   "guide": {
     "topic0": "System guide",
@@ -721,7 +722,7 @@
     "attachImage": "Use 📷 Attach image, drag or paste up to 10 images. You can add more, replace or remove individual images in the preview. Each JPEG, PNG or WebP file can be up to 5 MiB and 25 megapixels.",
     "imageCaption": "Albums keep the order you selected. The optional caption appears on the first image and supports emoji, formatting, templates and placeholders. Templates save text only. Albums work for all recipients and scheduled sends. History keeps the image count and caption. Files are deleted when the send finishes or is cancelled.",
     "intervals": "In Settings or a channel, add or remove time slots for the same selected days. Slots can be consecutive. All day disables time editing.",
-    "sendLimits": "Sending limits · Settings — Set the interval, hourly and daily quotas and the weekly window; outside it, sends wait for the next opening and synchronous sends return 429 with Retry-After. Record only permissions you received: channels and selections require everyone’s consent; revoking blocks all sends.",
-    "blocks": "Select Block under People, Groups or Channels and confirm. Combine search with the block filter. Under Blocked, check dates, filter by type, unblock recipients or choose “Select multiple recipients to block” to add any international number, even outside your contacts. Blocks stay local to this account until removed. One blocked member prevents the entire send. Blocking a channel still allows individual messages to its members. Affected pending and scheduled sends fail. Existing submissions stand. Unblocking allows new sends without retrying failed ones."
+    "sendLimits": "Sending limits · Settings — Set the interval, hourly and daily quotas and the weekly window; outside it, sends wait for the next opening and synchronous sends return 429 with Retry-After.",
+    "blocks": "Select Block under People, Groups or Channels and confirm. Combine search with the block filter. Under Blocked, check dates, filter by type, unblock recipients or choose “Select multiple recipients to block” to add any international number, even outside your contacts. Blocks stay local to this account until removed. Blocked members are skipped. Sending continues for everyone else. Blocking a channel still allows individual messages to its members. Affected pending and scheduled sends fail. Existing submissions stand. Unblocking allows new sends without retrying failed ones."
   }
 }

@@ -47,9 +47,7 @@ export class Blocks {
     for (const id of recipients) check(id.endsWith('@g.us') ? 'group' : 'person', id)
   }
 
-  checkTask({ owner, id, recipient, direct }: { owner: string, id: string, recipient: string, direct: number }) {
-    const sources = direct ? [] : this.db.prepare(`SELECT channel_id AS channel FROM channel_sends WHERE id=?
-      UNION ALL SELECT channel FROM send_sources WHERE id=?`).all(id, id)
-    this.check(owner, [recipient], sources.map(row => String(row.channel)))
+  checkTask({ owner, recipient, origins }: { owner: string, recipient: string, origins: string }) {
+    this.check(owner, [recipient], JSON.parse(origins))
   }
 }

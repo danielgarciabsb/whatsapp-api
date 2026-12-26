@@ -10,14 +10,16 @@ import { fallback } from './i18n.ts'
 import { defaultZone, resolveMessage, type Personalization } from './placeholders.ts'
 import { SendControls, OutsideWindow, restricted, type ControlAction, type Limits } from './send-controls.ts'
 import type { SendImage } from './images.ts'
+import type { ImageCache } from './image-cache.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
-export type SendBody = MessageSource & Personalization & { images?: SendImage[] }
+export type SendBody = MessageSource & Personalization & { images?: SendImage[], allowDuplicate?: boolean }
 const incompatible = () => new ApiError(409, 'Sem horário comum. Reveja as janelas de envio da conta e dos canais.')
 type Task = {
   origins: string,
   id: string, owner: string, recipient: string, direct: number, sync: number,
-  expires: number, scheduled: number | null, phase: string, message: string, fingerprint: string | null, imageCount: number, personalization: string | null
+  expires: number, scheduled: number | null, phase: string, message: string, fingerprint: string | null, imageCount: number, personalization: string | null,
+  allow_duplicate: number
 }
 type Result = { id: string, name?: string }
 type Receipt = { sendId: string, status: 'pending', total: number, scheduledAt?: string }
@@ -60,7 +62,7 @@ export class SendQueue {
   private resetPending = false
   private storageFault = false
 
-  constructor(private db: DatabaseSync, private wa: WhatsApp, private config: Settings) {
+  constructor(private db: DatabaseSync, private wa: WhatsApp, private config: Settings, private images?: ImageCache) {
     this.library = new MessageLibrary(db, wa)
     this.blocks = new Blocks(db)
     this.controls = new SendControls(db, config)
@@ -71,6 +73,7 @@ export class SendQueue {
         id TEXT NOT NULL, owner TEXT NOT NULL, recipient TEXT NOT NULL,
         direct INTEGER NOT NULL, sync INTEGER NOT NULL, created INTEGER NOT NULL,
         expires INTEGER NOT NULL, scheduled INTEGER, phase TEXT NOT NULL DEFAULT 'queued',
+        allow_duplicate INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(id,recipient)
       );
       CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner,created);
@@ -124,6 +127,9 @@ export class SendQueue {
         DROP TABLE old_images`)
       if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'paused_at')) {
         db.exec('ALTER TABLE tasks ADD COLUMN paused_at INTEGER')
+      }
+      if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'allow_duplicate')) {
+        db.exec('ALTER TABLE tasks ADD COLUMN allow_duplicate INTEGER NOT NULL DEFAULT 0')
       }
       if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'session_id')) {
         db.exec('ALTER TABLE tasks ADD COLUMN session_id TEXT')
@@ -304,11 +310,9 @@ export class SendQueue {
     const failed = transaction(this.db, () => {
       const failed: { task: Task, outcome: Outcome }[] = []
       // A origem e os destinos são os do envio admitido, mesmo após editar o canal.
-      const pending = "SELECT * FROM tasks WHERE owner=:owner AND phase<>'submitting' AND id IN "
-      const byChannel = this.db.prepare(pending + `(SELECT id FROM channel_sends WHERE channel_id=:id
-        UNION ALL SELECT id FROM send_sources WHERE channel=:id)`)
-      const byMember = this.db.prepare(pending + `(SELECT id FROM tasks
-        WHERE owner=:owner AND recipient=:id AND phase<>'submitting')`)
+      const pending = "SELECT * FROM tasks WHERE owner=:owner AND phase<>'submitting' AND "
+      const byChannel = this.db.prepare(pending + 'EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=:id)')
+      const byMember = this.db.prepare(pending + 'recipient=:id')
       for (const recipient of recipients) {
         if (!blocked) {
           this.blocks.remove(owner, recipient)
@@ -551,7 +555,8 @@ export class SendQueue {
       const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
       if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
       const fingerprint = digest([message, imageHash])
-      const limits = this.controls.admit(owner, recipients, direct, schedule ?? now, fingerprint)
+      const allowDuplicate = body.allowDuplicate === true
+      const limits = this.controls.admit(owner, recipients, schedule ?? now, fingerprint, allowDuplicate)
       const intervalMs = SendControls.effectiveInterval(limits)
       const available = Math.max(this.controls.availability(owner, limits, now).at, now + this.gateway.delay)
       const size = db.prepare('SELECT count(*) AS n FROM tasks WHERE owner=?').get(owner)!
@@ -591,14 +596,17 @@ export class SendQueue {
       // Zero significa que a espera assíncrona não expira. O prazo de execução
       // só começa quando o destino é retirado da fila para verificação.
       const expires = deadline ?? 0
-      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id,fingerprint,origins) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      for (const [index, to] of recipients.entries()) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId, fingerprint, originKeys[index])
+      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id,fingerprint,origins,allow_duplicate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      for (const [index, to] of recipients.entries()) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId, fingerprint, originKeys[index], Number(allowDuplicate))
       const response: Receipt | undefined = deadline ? undefined
         : { sendId: id, status: 'pending', total, ...(schedule ? { scheduledAt: new Date(schedule).toISOString() } : {}) }
       if (key) db.prepare('INSERT INTO receipts(owner,key,hash,id,expires,response,code) VALUES (?,?,?,?,?,?,?)').run(owner, key, digest(content), id,
         now + config.retention, response ? JSON.stringify(response) : null, response ? 202 : null)
       return { id, recipient: recipients[0], response }
     })
+    if (images.length && !admission.replay && this.images) {
+      try { this.images.put(owner, admission.id, images) } catch {}
+    }
     this.wake()
     if (admission.response) {
       return 'sendId' in admission.response ? admission.response : Promise.resolve(admission.response)
@@ -864,7 +872,7 @@ export class SendQueue {
           const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking' AND paused_at IS NULL")
             .run(task.id, task.recipient)
           if (!change.changes || Date.now() >= sendDeadline) throw timeoutError()
-          this.controls.record(owner, task.recipient, !!task.direct, task.fingerprint, task.origins)
+          this.controls.record(owner, task.recipient, task.fingerprint, task.origins, !!task.allow_duplicate)
           if (task.direct) this.db.prepare('UPDATE direct_sends SET submitted_message=? WHERE id=?').run(message, task.id)
           else this.db.prepare('UPDATE channel_send_results SET submitted_message=? WHERE send_id=? AND recipient=?')
             .run(message, task.id, task.recipient)

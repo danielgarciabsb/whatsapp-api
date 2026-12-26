@@ -2,9 +2,9 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
 import sharp from 'sharp'
@@ -18,6 +18,12 @@ const headers = { authorization: 'Bearer ' + token }
 const phone = '351912345678'
 const groupId = '120363012345678901@g.us'
 const message = 'Teste de envio'
+
+async function enableDuplicateAlert(app) {
+  const put = (path, payload) => app.inject({ method: 'PUT', url: '/api/' + path, headers, payload })
+  assert.equal((await put('send-controls', { intervalMs: 1000, hourly: 50, daily: 50, duplicateAlert: true })).statusCode, 200)
+  assert.equal((await put('send-controls/interval', { intervalEnabled: false })).statusCode, 200)
+}
 const testSettings = () => {
   const base = settings()
   return { ...base, sendWindow: { ...base.sendWindow, enabled: false } }
@@ -60,7 +66,7 @@ async function setup(t, config = {}) {
     return socket
   })
   const path = join(dir, 'channels.sqlite')
-  const app = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, requireConsent: false, interval: 0, ...config })
+  const app = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, interval: 0, ...config })
   t.after(async () => {
     await app.close()
     await wa.stop()
@@ -76,7 +82,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   const { app, get } = await setup(t)
   await assert.rejects(() => buildApp({}, ''), /API_TOKEN/)
   for (const url of ['/panel', '/docs', '/docs/guide', '/docs/json', '/api/qrcode', '/api/status',
-    '/metrics', '/api/blocks', '/api/favorites', '/api/queue', '/api/messages/async/id', '/api/channels', '/api/channels/id/send', '/api/groups', '/api/contacts', '/api/messages/send', '/api/logout']) {
+    '/metrics', '/api/blocks', '/api/favorites', '/api/queue', '/api/messages/async/id', '/api/channels', '/api/channels/id/send', '/api/groups', '/api/contacts', '/api/messages/send', '/api/history/id/images/0', '/api/logout']) {
     const method = url.endsWith('logout') || url.endsWith('send') ? 'POST' : 'GET'
     for (const authorization of ['', 'Bearer ' + 'x'.repeat(64)]) {
       const result = await app.inject({ url, method, headers: { authorization } })
@@ -354,7 +360,7 @@ test('Canal • isola a ligação anterior, cancela no logout e interrompe envio
   db.exec('ALTER TABLE channel_send_results DROP COLUMN name; ALTER TABLE send_sources DROP COLUMN name')
   db.exec("UPDATE channel_sends SET status='running',finished_at=NULL; UPDATE channel_send_results SET status='pending'")
   db.close()
-  const restored = await buildApp(wa, token, path, { ...testSettings(), requireConsent: false })
+  const restored = await buildApp(wa, token, path, { ...testSettings() })
   try {
     const data = (await call(restored, 'GET', id + '/sends/' + sendId)).json()
     assert.equal(data.status, 'interrupted')
@@ -1448,6 +1454,36 @@ test('imagens • envio único, legenda, idempotência e histórico sem os bytes
   db.close()
 })
 
+test('reenvio • cache guarda imagens, limita as mais antigas e remove com o histórico', async t => {
+  const { app, socket, get, send, path } = await setup(t, { imageCacheLimit: 2 })
+  socket.open()
+  const png = await sampleImage('png')
+  const jpeg = await sampleImage('jpeg')
+  const cacheDir = join(dirname(path), 'image-cache')
+  const files = () => readdirSync(cacheDir).sort()
+  assert.deepEqual(files(), [])
+  assert.equal((await send({ to: phone, message: 'primeira', image: png.url })).statusCode, 202)
+  assert.equal((await send({ to: phone, message: 'segunda', image: jpeg.url })).statusCode, 202)
+  assert.equal((await send({ to: phone, message: 'terceira', image: png.url })).statusCode, 202)
+  const { items } = (await get('/api/history')).json()
+  const byMessage = new Map(items.map(item => [item.message, item]))
+  assert.deepEqual(byMessage.get('primeira').cachedImages, [])
+  assert.deepEqual(byMessage.get('segunda').cachedImages, [{ position: 0, mimetype: 'image/jpeg' }])
+  assert.deepEqual(byMessage.get('terceira').cachedImages, [{ position: 0, mimetype: 'image/png' }])
+  assert.equal(files().length, 2)
+  const read = (message, position = 0) => app.inject({ url: '/api/history/' + byMessage.get(message).sendId + '/images/' + position, headers })
+  assert.equal((await read('primeira')).statusCode, 404)
+  assert.deepEqual((await read('segunda')).json(), { image: jpeg.url })
+  assert.equal((await read('terceira')).statusCode, 200)
+  assert.equal((await read('segunda', 1)).statusCode, 404)
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/history/' + byMessage.get('segunda').sendId, headers })).statusCode, 200)
+  assert.equal(files().length, 1)
+  assert.equal((await read('segunda')).statusCode, 404)
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/history', headers })).statusCode, 200)
+  assert.equal(files().length, 0)
+  assert.equal((await read('terceira')).statusCode, 404)
+})
+
 test('imagens • agendamento, cancelamento e recuperação de um canal e uma seleção com uma cópia por envio', async t => {
   const { app, socket, path, sent, wa, get } = await setup(t)
   socket.open()
@@ -1485,7 +1521,7 @@ test('imagens • agendamento, cancelamento e recuperação de um canal e uma se
       ALTER TABLE ${table} DROP COLUMN image_count`)
   }
   db.prepare('UPDATE tasks SET scheduled=?').run(Date.now() - 1)
-  const restored = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, requireConsent: false, interval: 0 })
+  const restored = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, interval: 0 })
   try {
     await restored.ready()
     for (let i = 0; i < 50 && copies(); i++) await new Promise(resolve => setTimeout(resolve, 10))
@@ -1532,6 +1568,7 @@ test('imagens • valida formato, base64, descodificação, dimensões, tamanho 
 test('álbum • ordem, personalização, recibo do álbum e quota por destino', async t => {
   const { app, socket, sent, get, send } = await setup(t, { duplicateWindow: 600000 })
   socket.open()
+  await enableDuplicateAlert(app)
   const png = await sampleImage('png')
   const jpeg = await sampleImage('jpeg')
   const body = { to: groupId, images: [png.url, jpeg.url], message: 'Olá *{nome}* 👋', resolvePlaceholders: true }
@@ -1658,7 +1695,7 @@ test('álbum • agendamentos partilham imagens entre destinos, recuperam após 
   // Simular um reinício entre a criação do álbum e o envio da última imagem.
   db.prepare("UPDATE tasks SET phase='submitting' WHERE id=?").run(interrupted.sendId)
   db.prepare('UPDATE tasks SET scheduled=?').run(Date.now() - 1)
-  const restored = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, requireConsent: false, interval: 0 })
+  const restored = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, interval: 0 })
   try {
     await restored.ready()
     for (let i = 0; i < 100 && copies(); i++) await new Promise(resolve => setTimeout(resolve, 10))
@@ -1756,31 +1793,27 @@ test('controlos • espera, intervalos e limites móveis sobrevivem à limpeza d
   assert.equal(sent.length, 2)
 })
 
-test('controlos • autorização individual, revogação na fila e isolamento entre contas', async t => {
-  const { app, socket, get, send, sent } = await setup(t, { requireConsent: true })
+test('controlos • bloqueio individual durante a verificação e isolamento entre contas', async t => {
+  const { app, socket, get, send, sent } = await setup(t)
   socket.open()
   const id = (await call(app, 'POST', '', { name: 'Lista', recipients: [phone, groupId] })).json().id
   const post = () => call(app, 'POST', '/' + id + '/send', { message })
-  const permit = (recipient, allowed) => putControl(app, 'consents', { recipient, allowed })
-  assert.equal((await post()).json().errorKey, 'missingConsent')
-  assert.equal((await permit(phone, true)).json().allowed, true)
-  assert.equal((await post()).statusCode, 409)
-  await permit(groupId, true)
+  const { block } = blockRequests(app)
   const gate = Promise.withResolvers()
   const lookup = socket.onWhatsApp
   socket.onWhatsApp = async to => { await gate.promise; return lookup(to) }
   const receipt = await post()
   assert.equal(receipt.statusCode, 202)
-  await permit(phone, false)
+  await block('person', phone)
   gate.resolve()
   await setImmediate()
   const report = (await call(app, 'GET', '/' + id + '/sends/' + receipt.json().sendId)).json()
   assert.deepEqual(report.results.map(r => r.status), ['failed', 'sent'])
   assert.deepEqual(sent.map(row => row.jid), [groupId])
   assert.equal((await send({ to: phone, message })).statusCode, 409)
-  assert.equal((await get('/api/consents')).json().find(row => row.recipient === phone).allowed, false)
+  assert.equal((await get('/api/blocks')).json()[0].id, phone)
   socket.options.auth.creds.me = { id: '999999999@s.whatsapp.net' }
-  assert.deepEqual((await get('/api/consents')).json(), [])
+  assert.deepEqual((await get('/api/blocks')).json(), [])
   assert.equal((await get(controlsPath)).json().dailyUsed, 0)
 })
 
@@ -1788,6 +1821,7 @@ test('controlos • idempotência e deteção de repetição entre rotas, inclus
   const config = { ...testSettings(), interval: 0 }
   const { wa, app, socket, path, sent } = await setup(t, config)
   socket.open()
+  await enableDuplicateAlert(app)
   const post = (instance, key) => instance.inject({ method: 'POST', url: '/api/messages/async',
     headers: { ...headers, 'idempotency-key': key }, payload: { to: phone, message } })
   const first = await post(app, 'one')
@@ -1795,7 +1829,6 @@ test('controlos • idempotência e deteção de repetição entre rotas, inclus
   assert.deepEqual((await post(app, 'one')).json(), first.json())
   await setImmediate()
   assert.equal(sent.length, 1)
-  await putControl(app, 'consents', { recipient: phone, allowed: true })
   const id = (await call(app, 'POST', '', { name: 'Lista', recipients: [phone] })).json().id
   assert.equal((await call(app, 'POST', '/' + id + '/send', { message })).json().errorKey, 'duplicateSend')
   await app.close()
@@ -1805,6 +1838,27 @@ test('controlos • idempotência e deteção de repetição entre rotas, inclus
     assert.deepEqual((await post(restored, 'one')).json(), first.json())
     assert.equal(sent.length, 1)
   } finally { await restored.close() }
+})
+
+test('reenvio • alerta de envio repetido desativado por omissão e confirmação explícita', async t => {
+  const { app, socket, get, send, sent } = await setup(t, { duplicateWindow: 600000 })
+  socket.open()
+  assert.equal((await get('/api/send-controls')).json().duplicateAlert, false)
+  assert.equal((await send({ to: phone, message })).statusCode, 202)
+  assert.equal((await send({ to: phone, message })).statusCode, 202)
+  assert.equal(sent.length, 2)
+  await enableDuplicateAlert(app)
+  assert.equal((await get('/api/send-controls')).json().duplicateAlert, true)
+  assert.equal((await send({ to: phone, message })).json().errorKey, 'duplicateSend')
+  assert.equal((await send({ to: phone, message, allowDuplicate: true })).statusCode, 202)
+  assert.equal(sent.length, 3)
+  assert.equal((await send({ to: phone, message })).json().errorKey, 'duplicateSend')
+  const off = await app.inject({ method: 'PUT', url: '/api/send-controls', headers,
+    payload: { intervalMs: 1000, hourly: 50, daily: 50, duplicateAlert: false } })
+  assert.equal(off.statusCode, 200)
+  assert.equal(off.json().duplicateAlert, false)
+  assert.equal((await send({ to: phone, message })).statusCode, 202)
+  assert.equal(sent.length, 4)
 })
 
 test('controlos • pausar e cancelar mantém a mensagem já entregue ao socket', async t => {
@@ -2043,7 +2097,7 @@ test('Bloqueios • validação, isolamento, reinício, limpeza do histórico e 
   } finally { await restored.close() }
 })
 
-test('Bloqueios • recusa integral após prévia, imagens, modelos, grupos e canais sem consumir quota', async t => {
+test('Bloqueios • filtra membros em canais e seleções antes de consumir quota', async t => {
   const { app, socket, send, sent, get } = await setup(t)
   const { block, post } = blockRequests(app)
   socket.open()
@@ -2059,20 +2113,24 @@ test('Bloqueios • recusa integral após prévia, imagens, modelos, grupos e ca
   assertBlocked(await send({ to: phone, message }), label)
   assertBlocked(await post('messages/async', { to: phone, image: (await sampleImage('png')).url }), label)
   assertBlocked(await post('messages/preview', { message, to: groupId, recipients: [phone] }), label)
-  assertBlocked(await post('channels/' + id + '/send', { templateId }), label)
-  assertBlocked(await post('messages/batch/preview', selection), label)
-  assertBlocked(await post('messages/batch', { ...selection, version, message }), label)
-  await block('person', phone, false)
+  const preview = (await post('messages/batch/preview', selection)).json()
+  assert.deepEqual(preview.recipients, [groupId])
+  assert.equal((await post('messages/batch', { ...selection, version, message })).statusCode, 409)
+  assert.equal((await post('messages/batch', { ...selection, version: preview.version, message })).json().total, 1)
+  assert.equal((await post('channels/' + id + '/send', { templateId })).json().total, 1)
+  await setImmediate()
+  assert.deepEqual(sent.map(row => row.jid), [groupId, groupId])
   await block('group', groupId)
   assertBlocked(await send({ to: groupId, message }), 'Projeto')
-  assertBlocked(await post('channels/' + id + '/send', { message }), 'Projeto')
-  await block('group', groupId, false)
+  assertBlocked(await post('channels/' + id + '/send', { message }), label)
+  await block('person', phone, false)
+  assert.equal((await post('channels/' + id + '/send', { message })).json().total, 1)
+  await setImmediate()
+  assert.equal(sent.at(-1).jid, phone + '@s.whatsapp.net')
   await block('channel', id)
   assertBlocked(await post('channels/' + id + '/send', { message }), 'Equipa')
-  assertBlocked(await post('messages/batch', { ...selection, version, message }), 'Equipa')
-  assert.equal((await get('/api/send-controls')).json().dailyUsed, 0)
-  assert.deepEqual(sent, [])
-  assert.equal((await send({ to: phone, message })).statusCode, 202)
+  assert.deepEqual((await post('messages/batch/preview', { recipients: [phone], channelIds: [id] })).json().recipients, [phone])
+  assert.equal((await get('/api/send-controls')).json().dailyUsed, 3)
 })
 
 test('Bloqueios • falha já os agendamentos afetados, incluindo canais de origem e mensagens em pausa', async t => {
@@ -2098,6 +2156,22 @@ test('Bloqueios • falha já os agendamentos afetados, incluindo canais de orig
   assert.deepEqual(sent, [])
 })
 
+test('Bloqueios • bloquear um canal agendado preserva os destinos de outros canais', async t => {
+  const { app, socket, get } = await setup(t)
+  const { block, post } = blockRequests(app)
+  socket.open()
+  const create = async (name, to) => (await post('channels', { name, recipients: [to] })).json().id
+  const channelIds = [await create('Pessoas', phone), await create('Grupos', groupId)]
+  const selection = { recipients: [], channelIds }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const { sendId } = (await post('messages/batch', { ...selection, version, message,
+    scheduledAt: new Date(Date.now() + 60000).toISOString() })).json()
+  await block('channel', channelIds[0])
+  const { results } = (await get('/api/messages/batch/' + sendId)).json()
+  assert.deepEqual(results.map(r => [r.recipient, r.status]), [[phone, 'failed'], [groupId, 'pending']])
+  assert.equal((await get('/api/queue')).json().pending, 1)
+})
+
 test('Bloqueios • interrompe a verificação síncrona e conserva o recibo sem submissão', async t => {
   const { app, socket, sent, get } = await setup(t)
   socket.open()
@@ -2116,11 +2190,12 @@ test('Bloqueios • interrompe a verificação síncrona e conserva o recibo sem
   assert.deepEqual(sent, [])
 })
 
-test('Bloqueios • preserva a submissão em curso e falha o resto do lote', async t => {
+test('Bloqueios • preserva a submissão em curso e continua o lote', async t => {
   const { app, socket, sent, get } = await setup(t)
   const { block, post } = blockRequests(app)
   socket.open()
   const { id } = (await post('channels', { name: 'Equipa', recipients: [groupId, phone, '351900000000'] })).json()
+  socket.onWhatsApp = async to => [{ exists: true, jid: to + '@s.whatsapp.net' }]
   const submitting = Promise.withResolvers()
   const release = Promise.withResolvers()
   const submit = socket.sendMessage.bind(socket)
@@ -2132,29 +2207,25 @@ test('Bloqueios • preserva a submissão em curso e falha o resto do lote', asy
   await setImmediate()
   const report = (await get('/api/channels/' + id + '/sends/' + sendId)).json()
   assert.equal(report.status, 'completed_with_errors')
-  assert.deepEqual(report.results.map(r => r.status), ['sent', 'failed', 'failed'])
-  assert.match(report.results[2].error, /351912345678/)
-  assert.deepEqual(sent.map(s => s.jid), [groupId])
-  assert.equal((await get('/api/send-controls')).json().dailyUsed, 1)
+  assert.deepEqual(report.results.map(r => r.status), ['sent', 'failed', 'sent'])
+  assert.match(report.results[1].error, /351912345678/)
+  assert.deepEqual(sent.map(s => s.jid), [groupId, '351900000000@s.whatsapp.net'])
+  assert.equal((await get('/api/send-controls')).json().dailyUsed, 2)
 })
 
-test('Bloqueios • conserva favoritos e autorizações após desconectar e continua a exigir consentimento', async t => {
+test('Bloqueios • conserva favoritos e bloqueios após desconectar', async t => {
   const { app, wa, socket, sockets, get, send, sent } = await setup(t)
   const { block } = blockRequests(app)
   socket.open()
   const person = { type: 'person', id: phone }
   await putControl(app, 'favorites', { ...person, favorite: true })
-  await putControl(app, 'consents', { recipient: phone, allowed: false })
   await block('person', phone)
   await wa.logout()
   sockets.at(-1).open()
   assertBlocked(await send({ to: phone, message }), phone)
   await block('person', phone, false)
   assert.deepEqual((await get('/api/favorites')).json(), [person])
-  assert.equal((await get('/api/consents')).json()[0].allowed, false)
-  assert.equal((await send({ to: phone, message })).json().errorKey, 'missingConsent')
   assert.deepEqual(sent, [])
-  await putControl(app, 'consents', { recipient: phone, allowed: true })
   assert.equal((await send({ to: phone, message })).statusCode, 202)
 })
 

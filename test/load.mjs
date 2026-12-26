@@ -34,7 +34,7 @@ const testConfig = (overrides = {}) => {
 async function setup(t, overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'queue-'))
   const path = join(dir, 'load.sqlite')
-  const config = { ...testConfig(), duplicateWindow: 0, requireConsent: false, hourly: 100000, daily: 100000, interval: 0, backoff: 1, ...overrides }
+  const config = { ...testConfig(), duplicateWindow: 0, hourly: 100000, daily: 100000, interval: 0, backoff: 1, ...overrides }
   const sent = []
   const wa = {
     session: new EventEmitter(), owner: 'A', connection: new AbortController(), online: true,
@@ -962,20 +962,13 @@ test('fila vazia aceita 1000 destinos e recusa 1001 por omissão', async t => {
   assert.equal(response.json().total, 1000)
 })
 
-test('filas • 719 destinos autorizados em quatro janelas diárias, com reinício e sem repetições', async t => {
+test('filas • 719 destinos em quatro janelas diárias, com reinício e sem repetições', async t => {
   const start = Date.UTC(2026, 0, 1, 10)
   t.mock.timers.enable({ apis: ['Date'], now: start })
-  const { wa, request, post, sent, path, restart } = await setup(t, {
-    interval: 60000, hourly: 60, daily: 200, requireConsent: true, duplicateWindow: 600000
+  const { wa, request, post, sent, restart } = await setup(t, {
+    interval: 60000, hourly: 60, daily: 200, duplicateWindow: 600000
   })
   const recipients = Array.from({ length: 719 }, (_, i) => String(351910000000 + i))
-  const db = new DatabaseSync(path)
-  try {
-    const allow = db.prepare('INSERT INTO consents VALUES (?, ?, 1, ?)')
-    db.exec('BEGIN')
-    for (const to of recipients) allow.run(wa.owner, to, new Date().toISOString())
-    db.exec('COMMIT')
-  } finally { db.close() }
   const estimate = (await request('/api/queues/estimate?total=719')).json()
   const finish = start + (3 * 1440 + 118) * 60000
   assert.equal(Date.parse(estimate.estimatedAt), finish)

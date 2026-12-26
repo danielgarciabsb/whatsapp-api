@@ -70,6 +70,8 @@
       <label>Por hora<span class="field"><input type="number" min="1" max="100000" id="hourly" required></span></label>
       <label>Por dia<span class="field"><input type="number" min="1" max="100000" id="daily" required></span></label>
     </div>
+    <label class="check"><input type="checkbox" id="duplicate-alert"> Alertar antes de envio repetido</label>
+    <p id="duplicate-alert-hint">Quando ativo, pede confirmação antes de reenviar a mesma mensagem ao mesmo destinatário.</p>
     <fieldset id="send-window" aria-describedby="send-window-hint">
       <legend>Janela de envio global</legend>
       <p id="send-window-hint">Quando ativa, esta janela aplica-se a todos os tipos de mensagem da conta, imediatas ou agendadas, em envios individuais, grupos, canais e seleções múltiplas. Nos canais com horário próprio, o envio só ocorre quando ambas as janelas estão abertas.</p>
@@ -119,15 +121,6 @@
     </div>
   </form>
   <div class="row"><p id="send-usage"></p><span id="limits-saved" role="status" class="badge" hidden>✓</span></div>
-  <h2>Autorizações de contacto</h2>
-  <p>Registe apenas autorizações recebidas. Canais e seleções exigem autorização de todos. Revogar impede qualquer envio.</p>
-  <form id="consent-form">
-    <label>Número internacional ou ID do grupo<span class="field"><input id="consent-id" dir="ltr" required maxlength="48" autocomplete="off"></span></label>
-    <button class="primary" type="submit" value="allow" disabled>Autorizar</button>
-    <button class="outline" type="submit" value="revoke" disabled>Revogar</button>
-  </form>
-  <p id="controls-error" role="alert" hidden></p>
-  <div id="consent-list"></div>
 </section>
 <details class="card" id="diagnostics" hidden>
   <summary><span>Diagnóstico</span><svg aria-hidden="true"><use href="#chevron-down"/></svg></summary>
@@ -277,6 +270,7 @@
     <schedule-picker id="schedule"></schedule-picker>
     <p id="send-estimate" hidden></p>
     <p id="send-unavailable" role="status" hidden></p>
+    <p id="resend-warning" role="status" hidden></p>
     <p id="send-error" role="alert" hidden></p>
     <div class="actions">
       <button type="button" class="plain" id="cancel">Cancelar</button>
@@ -538,6 +532,13 @@
     <button class="plain" id="history-next">Seguinte →</button>
   </div>
 </section>
+<dialog id="full-message" aria-labelledby="full-message-title">
+  <form method="dialog">
+    <button class="modal-close" aria-label="Fechar" title="Fechar" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+  </form>
+  <h2 id="full-message-title">Mensagem completa</h2>
+  <div id="full-message-text" class="report-message" tabindex="0" dir="auto"></div>
+</dialog>
 <dialog id="history-recipients" aria-labelledby="history-recipients-title">
   <form method="dialog">
     <button class="modal-close" aria-label="Fechar" title="Fechar" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>

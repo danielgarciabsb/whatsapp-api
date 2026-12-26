@@ -1,9 +1,13 @@
-import type { Recipient } from './blocks.ts'
+import { blockedError, type Recipient } from './blocks.ts'
 import { instanceLock, transaction } from './storage.ts'
 import { messageKey } from './library.ts'
 import { SendQueue, type SendBody } from './queue.ts'
 import { serializeWindow, validWindow, type SendWindow, type Settings } from './config.ts'
+import { ImageCache } from './image-cache.ts'
 import { createHash, randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
 
@@ -50,16 +54,23 @@ export class Channels {
   private db!: DatabaseSync
   private lock?: DatabaseSync
   readonly queue: SendQueue
+  private images!: ImageCache
+  private temporaryImages?: string
 
   constructor(private wa: WhatsApp, path: string, private config: Settings) {
     this.lock = instanceLock(path)
     try {
       this.db = new DatabaseSync(path)
       this.initialize()
-      this.queue = new SendQueue(this.db, wa, config)
+      const directory = config.imageCacheDirectory ??
+        (path === ':memory:' ? this.temporaryImages = mkdtempSync(join(tmpdir(), 'whatsapp-images-')) : join(dirname(path), 'image-cache'))
+      this.images = new ImageCache(this.db, directory, config.imageCacheLimit)
+      this.queue = new SendQueue(this.db, wa, config, this.images)
     } catch (error) {
       this.db?.close()
       this.lock?.close()
+      if (this.temporaryImages) rmSync(this.temporaryImages, { recursive: true, force: true })
+      this.temporaryImages = undefined
       throw error
     }
   }
@@ -128,6 +139,8 @@ export class Channels {
     this.queue.stop()
     this.db.close()
     this.lock?.close()
+    if (this.temporaryImages) rmSync(this.temporaryImages, { recursive: true, force: true })
+    this.temporaryImages = undefined
   }
 
   list() {
@@ -210,16 +223,20 @@ export class Channels {
   }
 
   remove(id: string, revision?: string) {
-    return transaction(this.db, () => {
+    const owner = this.wa.account().owner
+    const sends = this.db.prepare('SELECT id FROM channel_sends WHERE channel_id=?').all(id) as { id: string }[]
+    const result = transaction(this.db, () => {
       this.checkRevision(id, revision)
       const active = this.db.prepare(`SELECT 1 FROM channel_sends s WHERE (finished_at IS NULL OR submission_pending(s.id))
         AND (channel_id=? OR EXISTS (SELECT 1 FROM send_sources WHERE id=s.id AND channel=?))`).get(id, id)
       if (active) throw new ApiError(409, 'O canal tem envios ativos.')
       this.setFavorite({ type: 'channel', id, favorite: false })
-      this.queue.blocks.remove(this.wa.account().owner, { type: 'channel', id })
+      this.queue.blocks.remove(owner, { type: 'channel', id })
       this.db.prepare('DELETE FROM channels WHERE id=?').run(id)
       return { deleted: true }
     })
+    this.images.remove(owner, sends.map(row => String(row.id)))
+    return result
   }
 
   private progress(id: string) {
@@ -305,7 +322,8 @@ export class Channels {
       destinations: row.mode === 'channel' || row.mode === 'batch'
         ? destinations.all(row.sendId)
         : [{ recipient: row.target, name: row.name, status: row.status, messageId: row.messageId, submittedMessage: row.submittedMessage, error: row.error }],
-      sources: row.mode === 'batch' ? sources.all(row.sendId) : []
+      sources: row.mode === 'batch' ? sources.all(row.sendId) : [],
+      cachedImages: this.images.list(owner, String(row.sendId))
     }))
     return { items, hasMore: rows.length > 30 }
   }
@@ -318,18 +336,23 @@ export class Channels {
 
   clearHistory() {
     const owner = this.wa.account().owner
-    return transaction(this.db, () => {
+    const directIds = this.db.prepare(`SELECT id FROM direct_sends WHERE ${clearableDirect}`).all(owner) as { id: string }[]
+    const channelIds = this.db.prepare(`SELECT s.id FROM channel_sends s JOIN channels c ON c.id=s.channel_id
+      WHERE c.owner=? AND s.finished_at IS NOT NULL AND NOT submission_pending(s.id)`).all(owner) as { id: string }[]
+    const result = transaction(this.db, () => {
       const direct = this.db.prepare(`DELETE FROM direct_sends WHERE ${clearableDirect}`).run(owner)
       const channels = this.db.prepare(`DELETE FROM channel_sends WHERE ${clearableChannel}`).run(owner)
       this.db.prepare(`DELETE FROM channels WHERE owner=? AND is_batch=1
         AND NOT EXISTS (SELECT 1 FROM channel_sends WHERE channel_id=channels.id)`).run(owner)
       return { deleted: Number(direct.changes) + Number(channels.changes) }
     })
+    this.images.remove(owner, [...directIds, ...channelIds].map(row => String(row.id)))
+    return result
   }
 
   deleteSend(id: string, cancelOnly = false) {
     const owner = this.wa.account().owner
-    return transaction(this.db, () => {
+    const result = transaction(this.db, () => {
       const direct = this.db.prepare('SELECT status,finished_at,scheduled_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
       const row = direct ?? this.db.prepare(`SELECT s.status,s.finished_at,s.scheduled_at,c.is_batch FROM channel_sends s
         JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id)
@@ -352,6 +375,12 @@ export class Channels {
       else this.db.prepare(direct ? 'DELETE FROM direct_sends WHERE id=?' : 'DELETE FROM channel_sends WHERE id=?').run(id)
       return { deleted: true }
     })
+    this.images.remove(owner, [id])
+    return result
+  }
+
+  cachedImage(sendId: string, position: number) {
+    return this.images.get(this.wa.account().owner, sendId, position)
   }
   history(id: string, sendId?: string) {
     this.get(id)
@@ -380,21 +409,31 @@ export class Channels {
 
   preview({ recipients, channelIds, channelVersions }: SelectionPreview) {
     const { owner } = this.wa.account()
-    const targets = new Set(recipients)
+    const blocked = new Map(this.queue.blocks.list(owner).map(entry => [entry.id, entry]))
+    const sources = [...new Set(channelIds)].filter(id => !blocked.has(id))
+    const targets = new Set(recipients.filter(to => !blocked.has(to)))
     const origins = new Map<string, string[]>()
-    for (const id of new Set(channelIds)) {
+    let excludedMember: string | undefined
+    for (const id of sources) {
       const channel = this.get(id)
       if (channelVersions && channelVersions[id] !== channel.version) {
         throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja o canal.')
       }
       for (const to of channel.recipients) {
+        if (blocked.has(to)) {
+          excludedMember ??= to
+          continue
+        }
         targets.add(to)
         if (!origins.has(to)) origins.set(to, [])
         origins.get(to)!.push(id)
       }
     }
-    this.queue.blocks.check(owner, targets, channelIds)
-    if (!targets.size) throw new ApiError(400, 'Selecione pelo menos um destinatário.')
+    if (!targets.size) {
+      const first = blocked.get(excludedMember ?? recipients[0] ?? channelIds[0])
+      if (first) throw blockedError(first)
+      throw new ApiError(400, 'Selecione pelo menos um destinatário.')
+    }
     if (targets.size > this.config.batchSize) {
       const error = new ApiError(400, `Máximo de ${this.config.batchSize} destinos por envio.`)
       error.total = targets.size
@@ -402,7 +441,7 @@ export class Channels {
     }
     const list = [...targets]
     const version = createHash('sha256').update(JSON.stringify([owner, list])).digest('hex')
-    return { recipients: list, version, origins }
+    return { recipients: list, version, origins, sources }
   }
 
   submitBatch(body: Selection & SendBody & { version: string }, key?: string, scheduledAt?: number) {
@@ -412,7 +451,7 @@ export class Channels {
       expand: () => {
         const preview = this.preview(body)
         if (preview.version !== version) throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja a seleção.')
-        return { recipients: preview.recipients, sources: channelIds, origins: preview.origins }
+        return { recipients: preview.recipients, sources: preview.sources, origins: preview.origins }
       }
     })
   }
@@ -424,11 +463,9 @@ export class Channels {
       key, content: version === undefined ? ['channel', id, message, scheduledAt] : ['channel', id, message, version, scheduledAt],
       body, scheduledAt,
       expand: () => {
-        const channel = this.get(id)
-        if (version !== undefined && version !== channel.version) {
-          throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja o canal.')
-        }
-        return { recipients: channel.recipients, channel: id }
+        const channelVersions = version === undefined ? undefined : { [id]: version }
+        const { recipients } = this.preview({ recipients: [], channelIds: [id], channelVersions })
+        return { recipients, channel: id }
       }
     })
   }

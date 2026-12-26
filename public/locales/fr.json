@@ -235,6 +235,8 @@
     "linkWhatsappToViewHistory": "Connectez WhatsApp pour consulter l'historique.",
     "linkWhatsappToSeeScheduledMessages": "Connectez WhatsApp pour consulter les messages programmés.",
     "noScheduledMessagesUseScheduleForWhen": "Aucun message programmé. Utilisez l'option \"Programmer pour\" lors de la création d'un message.",
+    "fullMessage": "Message complet",
+    "viewFullMessage": "Voir le message complet",
     "originalText": "Texte original",
     "textUnavailableForThisOlderMessage": "Le texte n'est pas disponible pour ce message plus ancien.",
     "cancel": "Annuler",
@@ -565,13 +567,6 @@
     "intervalWarning": "Délai désactivé. WhatsApp pourrait bloquer définitivement votre numéro en cas de suspicion de spam.",
     "suspendSends": "Suspendre les envois",
     "checkResume": "Vérifier et reprendre",
-    "consentTitle": "Autorisations de contact",
-    "consentHint": "Enregistrez uniquement les accords reçus. Les canaux et sélections exigent l’accord de tous. La révocation bloque tout envoi au destinataire.",
-    "consentId": "Numéro international ou ID du groupe",
-    "allowContact": "Autoriser",
-    "revokeContact": "Révoquer",
-    "allowedContact": "Autorisé",
-    "revokedContact": "Révoqué",
     "pauseSend": "Suspendre",
     "resumeSend": "Reprendre",
     "cancelSend": "Annuler l’envoi",
@@ -579,7 +574,6 @@
     "estimatedFinish": "Fin prévue le {time}",
     "duplicateSend": "Envoi répété. Vérifiez l’historique avant de renvoyer.",
     "restrictedSend": "Envois suspendus. Vérifiez le compte dans les paramètres.",
-    "missingConsent": "Accord manquant. Vérifiez les autorisations dans les paramètres.",
     "sendQuota": "Limite horaire ou quotidienne de destinataires dépassée. Consultez les paramètres.",
     "cancelledUnsent": "Annulé avant transmission.",
     "noPendingDestinations": "Aucun destinataire disponible pour cette action.",
@@ -614,7 +608,7 @@
     "blockQuery": "Nom, numéro ou ID",
     "searchBlocks": "Rechercher parmi les destinataires bloqués",
     "recipientType": "Type de destinataire",
-    "confirmBlock": "Bloquer {name} ? Les envois en attente et programmés concernés échoueront pour tous les destinataires encore à traiter.",
+    "confirmBlock": "Bloquer {name} ?",
     "confirmUnblock": "Débloquer {name} ? Les envois en échec ne reprendront pas.",
     "recipientBlocked": "Le destinataire {name} a été bloqué.",
     "groupBlocked": "Le groupe {name} a été bloqué.",
@@ -633,7 +627,14 @@
     "currentOffsets": "Avec les décalages UTC actuels",
     "noWindow": "Sans restriction horaire",
     "queueWait": "En attente du tour, du délai ou de la plage d’envoi",
-    "channelBlocked": "Le canal {name} a été bloqué."
+    "channelBlocked": "Le canal {name} a été bloqué.",
+    "resend": "Renvoyer",
+    "resendImagesUnavailable": "Les images de cet envoi ont déjà été supprimées du cache. Seul le texte a été prérempli.",
+    "duplicateAlert": "Avertir avant un envoi répété",
+    "duplicateAlertHint": "Lorsque cette option est active, demande confirmation avant de renvoyer le même message au même destinataire.",
+    "duplicateSendTitle": "Envoi répété ?",
+    "duplicateSendDescription": "Un envoi récent avec le même message et le même destinataire existe déjà. Consultez l’historique avant de renvoyer.",
+    "sendDuplicateAnyway": "Renvoyer"
   },
   "guide": {
     "topic0": "Guide d'utilisation",
@@ -721,7 +722,7 @@
     "attachImage": "Utilisez 📷 Joindre une image, faites glisser ou collez jusqu’à 10 images. Vous pouvez en ajouter, en remplacer ou en retirer dans l’aperçu. Chaque fichier JPEG, PNG ou WebP est limité à 5 MiB et 25 mégapixels.",
     "imageCaption": "L’album conserve l’ordre de sélection. La légende facultative de la première image accepte les émojis, la mise en forme, les modèles et les variables. Les modèles ne gardent que le texte. Les albums sont disponibles pour tous les destinataires et les envois programmés. L’historique conserve le nombre d’images et la légende. Les fichiers sont supprimés à la fin ou à l’annulation de l’envoi.",
     "intervals": "Dans les paramètres ou dans un canal, ajoutez ou retirez des plages pour les mêmes jours. Elles peuvent se suivre. Le mode journée entière désactive la saisie des heures.",
-    "sendLimits": "Limites d’envoi · Paramètres — Définissez l’intervalle, les quotas horaires et quotidiens et la plage hebdomadaire ; hors de celle-ci, les envois attendent la prochaine ouverture et les envois synchrones reçoivent 429 avec Retry-After. Enregistrez uniquement les accords reçus : les canaux et sélections exigent l’accord de tous ; la révocation bloque tout envoi.",
-    "blocks": "Choisissez Bloquer dans Personnes, Groupes ou Canaux et confirmez. Combinez la recherche avec le filtre de blocage. Dans Bloqués, consultez la date, filtrez par type, débloquez ou ajoutez un numéro international même hors de vos contacts. Le blocage reste local au compte jusqu’à sa suppression. Un membre bloqué empêche tout envoi collectif. Bloquer un canal permet toujours de contacter ses membres individuellement. Les envois concernés en attente ou programmés échouent. Les messages déjà soumis restent inchangés. Le déblocage permet de nouveaux envois sans relancer les précédents."
+    "sendLimits": "Limites d’envoi · Paramètres — Définissez l’intervalle, les quotas horaires et quotidiens et la plage hebdomadaire ; hors de celle-ci, les envois attendent la prochaine ouverture et les envois synchrones reçoivent 429 avec Retry-After.",
+    "blocks": "Choisissez Bloquer dans Personnes, Groupes ou Canaux et confirmez. Combinez la recherche avec le filtre de blocage. Dans Bloqués, consultez la date, filtrez par type, débloquez ou ajoutez un numéro international même hors de vos contacts. Le blocage reste local au compte jusqu’à sa suppression. Les membres bloqués sont ignorés et l’envoi continue pour les autres. Bloquer un canal permet toujours de contacter ses membres individuellement. Les envois concernés en attente ou programmés échouent. Les messages déjà soumis restent inchangés. Le déblocage permet de nouveaux envois sans relancer les précédents."
   }
 }

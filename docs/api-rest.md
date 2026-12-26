@@ -73,6 +73,7 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/history` | 200 | Envios de pessoas, grupos e canais da conta ligada |
 | GET | `/api/history/summary` | 200 | Resultados no período, agendamentos pendentes e progresso da conta ligada |
 | GET | `/api/history/availability` | 200 | Indica em `canClear` se a conta tem registos que podem ser excluídos |
+| GET | `/api/history/{sendId}/images/{position}` | 200 | Imagem do cache de reenvio em data URL |
 | DELETE | `/api/history` | 200 | Excluir todos os registos terminados da conta ligada |
 | DELETE | `/api/history/{sendId}` | 200 | Cancelar um agendamento pendente ou excluir um registo terminado e os seus resultados locais |
 | POST | `/api/logout` | 200 | Resultado do pedido de desconexão remota |
@@ -93,7 +94,7 @@ Envie `favorite: false` para remover. Repetir o pedido mantém o mesmo estado. A
 
 ## Bloqueios de destinatários
 
-Os bloqueios são locais à aplicação e pertencem à conta WhatsApp ligada. Mantêm-se após reiniciar, desconectar ou limpar o histórico. A lista nativa do WhatsApp, os favoritos e as autorizações de contacto são independentes. Ambos os pedidos exigem autenticação e aceitam `X-WhatsApp-Session`.
+Os bloqueios são locais à aplicação e pertencem à conta WhatsApp ligada. Mantêm-se após reiniciar, desconectar ou limpar o histórico. A lista nativa do WhatsApp e os favoritos são independentes. Ambos os pedidos exigem autenticação e aceitam `X-WhatsApp-Session`.
 
 ```bash
 wa_api "$base/api/blocks" -X PUT -H 'Content-Type: application/json' \
@@ -115,13 +116,13 @@ O GET devolve uma lista por ordem decrescente de data. O nome disponível na alt
 [{"type":"person","id":"351912345678","name":"João Silva","blockedAt":"2026-12-25T10:00:00.000Z"}]
 ```
 
-O servidor recusa a prévia ou o envio completo quando o destino, um canal escolhido ou um dos membros está bloqueado. A regra inclui seleções múltiplas, imagens, modelos e agendamentos. Bloquear um canal mantém os membros disponíveis individualmente. Uma recusa por bloqueio devolve HTTP 409 e não consome quota de submissão.
+A prévia da seleção e o envio excluem pessoas, grupos e canais bloqueados. Bloquear um canal mantém os membros disponíveis individualmente. Um destino direto bloqueado ou uma lista sem destinos disponíveis por bloqueio devolve HTTP 409. Os destinos excluídos não consomem quota.
 
 ```json
 {"error":"O destinatário João Silva (+351912345678) foi bloqueado.","errorKey":"recipientBlocked","submission":"not_submitted"}
 ```
 
-Ao bloquear, os destinos ainda por submeter dos envios afetados passam imediatamente a `failed`, mesmo em pausa ou agendados. Consulte o histórico por destino. As submissões já entregues ao WhatsApp não podem ser retiradas. O desbloqueio permite novos envios sujeitos às verificações habituais. Não recupera falhas nem altera recibos anteriores.
+Ao bloquear, apenas os destinos afetados ainda por submeter passam imediatamente a `failed`, mesmo em pausa ou agendados. Consulte o histórico por destino. As submissões já entregues ao WhatsApp não podem ser retiradas. O desbloqueio permite novos envios sujeitos às verificações habituais. Não recupera falhas nem altera recibos anteriores.
 
 ## Mensagens predefinidas e placeholders
 
@@ -168,7 +169,7 @@ As respostas de erro mantêm `error` em português e podem incluir `errorKey` e 
 
 Para pré-visualizar um canal ou seleção, passe em `recipients` a lista de destinos distintos devolvida pelo canal ou por `/api/messages/batch/preview`. Indique em `to` o destino cujo texto pretende ler. A prévia verifica os campos de telefone e o comprimento mínimo da mensagem para toda a lista e para `to`. Por exemplo, se houver um grupo e a mensagem incluir `{numero}`, recebe HTTP 400 mesmo ao consultar um contacto. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
 
-Na prévia e nos envios com texto, escolha apenas uma fonte, `message` ou `templateId`. Para usar um modelo, envie o seu `id` em `templateId`. Inclua `templateRevision` com a revisão consultada para receber 409 se o modelo tiver mudado. Para editar apenas esta mensagem, envie o texto alterado em `message`. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `true` com `templateId` e `false` com `message`) e `timeZone` (fuso IANA, por omissão `Europe/Lisbon`). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
+Na prévia e nos envios com texto, escolha apenas uma fonte, `message` ou `templateId`. Para usar um modelo, envie o seu `id` em `templateId`. Inclua `templateRevision` com a revisão consultada para receber 409 se o modelo tiver mudado. Para editar apenas esta mensagem, envie o texto alterado em `message`. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `true` com `templateId` e `false` com `message`), `timeZone` (fuso IANA, por omissão `Europe/Lisbon`) e `allowDuplicate` (booleano, por omissão `false`; confirmado apenas quando o alerta de envio repetido está ativo). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
 
 ```json
 {"to":"351912345678","message":"Olá, {primeironome}! — {empresa}","resolvePlaceholders":true,"timeZone":"Europe/Lisbon"}
@@ -228,18 +229,18 @@ O álbum conta como um envio por destinatário. O `id` síncrono e o `messageId`
 
 O servidor guarda uma cópia de cada imagem por envio no SQLite para retomar tarefas após reinícios. Elimina os bytes da fila quando termina o último destino ou quando cancela o agendamento. O histórico e os relatórios devolvem `hasImage`, `imageCount` (0 a 10), a legenda original em `message` e a legenda submetida por destino em `submittedMessage`. Sem legenda, os textos são cadeias vazias após a submissão. Os bytes das imagens ficam fora das respostas.
 
+Para permitir **Reenviar** no painel, o servidor mantém também um cache local de imagens em `data/image-cache` (ou `IMAGE_CACHE_DIR`), com no máximo `IMAGE_CACHE_LIMIT` imagens (50 por omissão). As imagens mais antigas são eliminadas primeiro. A lista de histórico expõe apenas os metadados `cachedImages` (`position` e `mimetype`); cada imagem é obtida por `GET /api/history/{sendId}/images/{position}`, que devolve `{"image":"data:image/…;base64,…"}` ou 404 quando já não existe. Excluir um envio, um canal ou o histórico elimina também as imagens em cache associadas. Os bytes continuam fora de `GET /api/history`.
+
 ## Controlos de envio
 
 Todas as rotas abaixo usam o token e a conta ligada. Recomenda-se o cabeçalho `X-WhatsApp-Session` para evitar alterações noutra sessão.
 
 | Rota | Utilização |
 | --- | --- |
-| `GET /api/send-controls` | Consulte `sendWindow`, `intervalEnabled`, `intervalMs`, `hourly`, `daily`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted`, `until` e `requireConsent`. |
-| `PUT /api/send-controls` | Guarde o intervalo, as quotas e, opcionalmente, a janela semanal. Exemplo: `{"intervalMs":5000,"hourly":60,"daily":200,"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"09:00","end":"18:00","allDay":false,"timeZone":"Europe/Lisbon"}}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. Omitir `sendWindow` preserva a janela guardada. |
+| `GET /api/send-controls` | Consulte `sendWindow`, `intervalEnabled`, `intervalMs`, `hourly`, `daily`, `duplicateAlert`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted` e `until`. |
+| `PUT /api/send-controls` | Guarde o intervalo, as quotas e, opcionalmente, a janela semanal e `duplicateAlert`. Exemplo: `{"intervalMs":5000,"hourly":60,"daily":200,"duplicateAlert":true,"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"09:00","end":"18:00","allDay":false,"timeZone":"Europe/Lisbon"}}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. Omitir `sendWindow` ou `duplicateAlert` preserva o valor guardado. |
 | `PUT /api/send-controls/interval` | `{"intervalEnabled":false}` desativa apenas a pausa entre mensagens. `{"intervalEnabled":true}` repõe o intervalo configurado. A resposta inclui o estado completo dos controlos da conta. |
 | `PUT /api/send-controls/hold` | `{"restricted":true}` suspende a conta e interrompe todos os destinos ainda por submeter, incluindo os agendados e pausados. `{"restricted":false}` verifica a conta antes de permitir novos envios. |
-| `GET /api/consents` | Lista de registos com `recipient`, `allowed` e `updatedAt`. |
-| `PUT /api/consents` | Registe uma autorização recebida com `{"recipient":"351912345678","allowed":true}`. Use `false` para revogar. Aceita também IDs de grupo. |
 | `PUT /api/history/{sendId}/control` | Envie `{"action":"pause"}`, `{"action":"resume"}` ou `{"action":"cancel"}`. A resposta indica quantos destinos mudaram em `changed`. |
 
 Para definir vários horários na conta ou num canal, envie `intervals` em `sendWindow`. O exemplo permite enviar nos dias úteis, com uma pausa das 10:00 às 12:00.
@@ -259,11 +260,13 @@ Para definir vários horários na conta ou num canal, envie `intervals` em `send
 
 Use apenas uma representação por janela. Para um único período, pode manter `start` e `end` diretamente em `sendWindow`. A API conserva o formato e ordena `intervals` pela hora de início. Uma lista vazia, formatos misturados, períodos de duração zero na lista, duplicados ou sobreposições devolvem HTTP 400. Os períodos podem tocar-se. A validação considera os dias de abertura, incluindo a passagem de domingo para segunda-feira. Por exemplo, 22:00–02:00 e 01:00–04:00 entram em conflito se selecionar domingo e segunda-feira. Sem abertura comum entre janelas válidas, a admissão e a estimativa devolvem HTTP 409.
 
-A primeira utilização assume os valores de ambiente ou, sem eles, 120000 ms de intervalo, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Os valores guardados pela API ou pelo painel persistem. Em `sendWindow`, `days` usa 1 para segunda-feira e 7 para domingo, `start` é incluído e `end` é excluído; se `end` for anterior a `start`, o período termina no dia seguinte. `allDay` ignora as horas e `enabled: false` desativa a janela. Dias vazios ou repetidos, horas inválidas, `start` igual a `end` fora de `allDay` e fusos desconhecidos são recusados com 400. Cada destinatário ou grupo consome uma tentativa quando a aplicação inicia a submissão, mesmo que a resposta se perca. As janelas móveis cobrem a última hora e as últimas 24 horas. A admissão reserva capacidade para os pendentes, incluindo agendamentos nas janelas relevantes. Um lote que não cabe inteiro é recusado com 429. O serviço volta a verificar as quotas e as autorizações antes de cada submissão.
+A primeira utilização assume os valores de ambiente ou, sem eles, 120000 ms de intervalo, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Os valores guardados pela API ou pelo painel persistem. Em `sendWindow`, `days` usa 1 para segunda-feira e 7 para domingo, `start` é incluído e `end` é excluído; se `end` for anterior a `start`, o período termina no dia seguinte. `allDay` ignora as horas e `enabled: false` desativa a janela. Dias vazios ou repetidos, horas inválidas, `start` igual a `end` fora de `allDay` e fusos desconhecidos são recusados com 400. Cada destinatário ou grupo consome uma tentativa quando a aplicação inicia a submissão, mesmo que a resposta se perca. As janelas móveis cobrem a última hora e as últimas 24 horas. A admissão reserva capacidade para os pendentes, incluindo agendamentos nas janelas relevantes. Um lote que não cabe inteiro é recusado com 429. O serviço volta a verificar as quotas e os bloqueios antes de cada submissão.
 
-Envios para canais e seleções exigem registo de autorização de todos os destinos. Uma revogação impede também envios diretos. O registo não solicita consentimento ao contacto. Obtenha a autorização antes de o criar. Limpar o histórico não remove estas decisões nem repõe as quotas.
+As rotas `/api/consents` e o campo `requireConsent` foram removidos. Use `/api/blocks` para gerir os bloqueios da conta. Os registos antigos de autorização e revogação deixaram de ter efeito.
 
 Os relatórios indicam `canControl` e `paused` sem alterar os valores de `status`. A pausa de um envio assíncrono preserva os destinos pendentes. O cancelamento marca esses destinos como `interrupted`. Nenhuma destas ações retira uma mensagem já submetida. A suspensão da conta exige retoma manual mesmo depois da data `until`. Uma retoma da conta nunca recria trabalhos interrompidos.
+
+O alerta de envio repetido (`duplicateAlert`) está desativado por predefinição: o mesmo destino pode receber a mesma mensagem várias vezes sem erro. Quando ativo, um envio igual para o mesmo destino dentro da janela de dez minutos devolve 409 `duplicateSend`, exceto se o pedido incluir `"allowDuplicate": true`. O painel mostra então um modal de confirmação e reenvia apenas se o operador confirmar. Cada confirmação exige um novo `allowDuplicate`; as tentativas seguintes voltam a pedir confirmação.
 
 O intervalo está ativo por predefinição. O estado persiste por conta até nova alteração e não muda ao guardar os restantes limites. Com o intervalo desativado, `/api/send-controls` mantém o valor configurado de `intervalMs`, enquanto `/api/queues` mostra o valor efetivo de zero. A fila, os agendamentos e as previsões aplicam a alteração imediatamente e continuam a respeitar as quotas e os horários. Desativar a pausa aumenta o risco de bloqueio temporário ou permanente do número pelo WhatsApp por suspeita de spam.
 
@@ -380,7 +383,7 @@ A resposta HTTP 202 contém, por exemplo, `{"id":"MSG-001"}`. O identificador co
 
 ## Seleção múltipla
 
-Antes do envio, confira as [autorizações dos destinatários](#controlos-de-envio). A prévia não exige autorização.
+Se os bloqueios alterarem a lista após a prévia, repita a prévia para obter a nova versão.
 
 1. Envie a seleção para `POST /api/messages/batch/preview`. Inclua os dois arrays. Um deles pode estar vazio. Use números e IDs de grupo em `recipients` e IDs de canais da conta ligada em `channelIds`.
 2. Confira `recipients` na resposta. Contém a união dos destinos diretos e dos canais, sem repetições. A prévia não envia mensagens.
@@ -457,7 +460,7 @@ wa_api -X PUT "$base/api/channels/$canal" -H 'Content-Type: application/json' \
 
 ### Enviar e acompanhar
 
-Registe previamente as [autorizações dos destinatários](#controlos-de-envio) do canal.
+O total do envio exclui os membros bloqueados.
 
 A listagem, o detalhe e as respostas de criação e edição incluem `version`. Guarde a versão dos destinatários que reviu. A ordem faz parte da versão. Alterar apenas o nome mantém a versão. O campo é opcional no envio de canal e obrigatório na seleção múltipla. O painel envia sempre a versão e o identificador da sessão.
 
@@ -540,7 +543,7 @@ Os filtros de atividade devolvem o registo completo de cada envio que tenha pelo
 
 `message` conserva o original. `submittedMessage` contém o texto submetido ao WhatsApp em cada destino de `destinations`, nos `results` de canal ou seleção e no próprio registo de envio direto, incluindo `GET /api/messages/async/{sendId}`. É nulo antes da submissão, em falhas anteriores a essa fase e em registos antigos. Verifique também `status`, `messageId` e `error` para distinguir sucesso, falha e resultado incerto. A pesquisa abrange ambos os textos.
 
-`GET /api/history` devolve `items` por data decrescente, em páginas de 30, e `hasMore`. Cada item contém `sendId`, `mode`, `target` (telefone, ID do grupo, ID do canal ou ID do envio múltiplo), `name` quando disponível, `message`, `status`, `total`, `createdAt`, `scheduledAt`, `finishedAt`, `messageId` e `error`. Campos sem valor são nulos. A lista `destinations` indica o número ou ID do grupo (`recipient`), o nome disponível (`name`), o estado (`status`) e o ID da mensagem devolvido pelo WhatsApp (`messageId`, nulo se indisponível) de cada destino. Em seleções múltiplas, `sources` identifica os canais usados por `id` e `name`. Nos restantes envios, a lista fica vazia. Para um canal, consulte os resultados por destinatário em `/api/channels/{target}/sends/{sendId}`.
+`GET /api/history` devolve `items` por data decrescente, em páginas de 30, e `hasMore`. Cada item contém `sendId`, `mode`, `target` (telefone, ID do grupo, ID do canal ou ID do envio múltiplo), `name` quando disponível, `message`, `status`, `total`, `createdAt`, `scheduledAt`, `finishedAt`, `messageId` e `error`. Campos sem valor são nulos. A lista `destinations` indica o número ou ID do grupo (`recipient`), o nome disponível (`name`), o estado (`status`) e o ID da mensagem devolvido pelo WhatsApp (`messageId`, nulo se indisponível) de cada destino. Em seleções múltiplas, `sources` identifica os canais usados por `id` e `name`. Nos restantes envios, a lista fica vazia. `cachedImages` indica as imagens ainda guardadas para reenvio, com `position` e `mimetype`; quando a lista não tem todas as imagens do envio, o painel preenche apenas o texto e avisa que as imagens já foram excluídas. Para um canal, consulte os resultados por destinatário em `/api/channels/{target}/sends/{sendId}`.
 
 | Parâmetro opcional | Valores |
 | --- | --- |
@@ -556,7 +559,7 @@ Os filtros de atividade devolvem o registo completo de cada envio que tenha pelo
 wa_api -G "$base/api/history" --data-urlencode "q=reunião" -d "mode=group" -d "offset=0"
 ```
 
-`DELETE /api/history` exclui definitivamente os registos locais terminados e os respetivos resultados em todas as páginas, independentemente dos filtros. Mantém os canais, as mensagens no WhatsApp, os agendamentos e as submissões em curso. O campo `deleted` indica o número de registos removidos.
+`DELETE /api/history` exclui definitivamente os registos locais terminados, os respetivos resultados e as imagens em cache em todas as páginas, independentemente dos filtros. Mantém os canais, as mensagens no WhatsApp, os agendamentos e as submissões em curso. O campo `deleted` indica o número de registos removidos.
 
 Para apagar uma entrada, use `DELETE /api/history/{sendId}` com o identificador do **registo** devolvido pela listagem. O `id` devolvido pelo envio direto é o identificador da mensagem no WhatsApp. A exclusão local devolve `{"deleted":true}`, preserva o canal e não apaga mensagens nas conversas. Para um agendamento ainda pendente, a mesma rota cancela o envio. Envios em curso devolvem HTTP 409. Mesmo depois de um timeout, a exclusão do histórico e dos canais associados continua bloqueada até a submissão externa terminar ou a ligação ser invalidada. Um registo inexistente ou de outra conta devolve 404.
 
@@ -574,7 +577,7 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 401 | Verifique o token e o prefixo `Bearer`. |
 | 403 | Confirme participação no grupo e autorização de envio. |
 | 404 | Verifique a rota, o número, o canal e a associação entre envio, canal e conta. |
-| 409 | Verifique suspensões, autorizações e repetições. Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
+| 409 | Verifique suspensões, bloqueios e repetições. Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
 | 413 / 415 | Respeite os 32 KiB de JSON além dos valores de `image` ou `images`, os 5 MiB por imagem e o tipo de conteúdo. |
 | 429 | Verifique as quotas horária e diária e o tamanho do lote. Para falta de capacidade, `Retry-After` estima a espera em segundos com base na quota, na fila e no intervalo entre submissões. |
 | 500 | Erro interno inesperado. Consulte os registos do servidor antes de repetir. |

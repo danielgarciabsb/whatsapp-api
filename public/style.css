@@ -359,7 +359,7 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   background: var(--subtle); padding: 1px var(--space-1); border-radius: 4px;
 }
-#send-unavailable { color: var(--warning); font-size: 14px }
+#send-unavailable, #resend-warning { color: var(--warning); font-size: 14px }
 #receipt:not(:empty) { display: block; margin-top: var(--space-3); color: var(--accent) }
 .send-success {
   position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content;
@@ -437,7 +437,7 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 /* Agendamentos e histórico */
 /* Os cabeçalhos e as linhas usam as mesmas colunas. */
 .send-list { --control: 44px; --table-inset: var(--inset); --table-gap: var(--space-4);
-  --history-columns: minmax(0, 1.15fr) minmax(0, 1.35fr) minmax(115px, .57fr) minmax(110px, .53fr) 177px;
+  --history-columns: minmax(0, 1fr) minmax(0, 1.3fr) 115px 100px 276px;
   --table-band: color-mix(in srgb, var(--subtle) 46%, var(--surface));
 }
 #panel .send-list { padding: 0 }
@@ -506,6 +506,8 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 .send-content details summary::after { content: ""; position: absolute; inset: -5px 0 }
 .send-content details .report-message { margin-block: 4px; padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--border); color: var(--muted) }
 .send-list .group-actions { flex-wrap: nowrap; gap: var(--space-2); justify-content: end }
+#history-items .group-actions { flex-wrap: wrap }
+#history-items .group-actions button { flex: none; white-space: nowrap }
 #panel .send-list .group-actions .plain { gap: var(--space-1); color: var(--accent); padding-inline: var(--space-1); border-radius: 8px; min-width: 0; line-height: 1.3 }
 .send-list .group-actions .plain:enabled:hover { background: var(--tint) }
 .send-list .send-row .outline { border: 1px solid transparent; background: transparent; color: var(--muted); min-width: 44px; padding: 0 }
@@ -548,10 +550,25 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 .schedule-clock > span::first-letter, .countdown::first-letter { text-transform: uppercase }
 .schedule-clock b { font-size: 20px; letter-spacing: -.5px; color: var(--text) }
 .countdown { color: var(--accent); font-size: 13px; font-weight: 600 }
-#schedule-items .send-content, #history-items .send-content > .report-message {
+#schedule-items .send-content, #history-items .send-content > .message-excerpt {
   justify-self: stretch; background: var(--tint); border-radius: 14px; border-start-start-radius: 4px;
   padding: var(--space-3) var(--space-4); position: relative; font-size: 15px;
 }
+.message-excerpt { width: 100%; min-width: 0 }
+.message-excerpt .report-message {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.view-full-message {
+  min-height: 44px; margin-bottom: -8px; padding: 0; color: var(--accent);
+  font-size: 14px; font-weight: 650; text-align: start; max-width: 100%;
+}
+.view-full-message:hover { text-decoration: underline; text-underline-offset: 3px }
+#full-message { width: min(94%, 560px) }
+#full-message-text {
+  margin-top: var(--space-3); max-height: 65dvh; overflow: auto; overscroll-behavior: contain;
+  line-height: 1.6; unicode-bidi: plaintext;
+}
+#full-message-text:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
 #schedule-items .group-actions { display: grid; gap: 0 }
 #schedule-items .outline { padding-inline: var(--space-2) }
 #history-pages, #schedule-pages { padding: var(--space-2) var(--table-inset); border-top: 1px solid var(--line) }
@@ -593,7 +610,7 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 @media (max-width: 1050px) {
   #history .send-list-heading { grid-template-columns: minmax(0, 1fr) auto }
   .history-filters { grid-column: 1 / -1; grid-row: 2; max-width: none }
-  .send-list { --table-gap: 10px; --history-columns: minmax(0, 1.1fr) minmax(0, 1fr) 110px 95px 165px }
+  .send-list { --table-gap: 10px; --history-columns: minmax(155px, 1fr) minmax(0, 1.2fr) 110px 95px 232px }
   #history-items .group-actions .plain svg { display: none }
   #schedule-items .send-row { grid-template-columns: 196px minmax(0, 1fr) 142px; gap: var(--space-2) var(--space-4) }
   .schedule-time { grid-row: span 2 }
@@ -612,13 +629,12 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
   .history-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) }
   .history-filters label:first-child { grid-column: 1 / -1 }
   .send-list-heading button { padding-inline: var(--space-2) }
-  #history-items .send-row { grid-template-columns: minmax(0, 1fr) 34px auto; gap: var(--space-2); padding-bottom: 6px }
-  #history-items .send-content { grid-area: 2 / 1 / 3 / -1; padding-inline-start: 0; font-size: 15px }
-  #history-items .send-recipient { font-size: 14px }
-  .history-state { grid-area: 1 / 3; justify-self: end; justify-items: end; text-align: end; max-width: 116px }
-  #history-items .send-recipient { grid-column: 1 / 3 }
-  .history-date { grid-area: 3 / 1; flex-wrap: wrap; gap: 0 5px; color: var(--muted) }
-  #history-items .group-actions { grid-area: 3 / 2 / 4 / 4; gap: var(--space-1) }
+  #history-items .send-row { display: flex; flex-wrap: wrap; gap: var(--space-2); padding-bottom: 6px }
+  #history-items .send-recipient { flex: 1; font-size: 14px }
+  .history-state { order: 1; justify-items: end; text-align: end; max-width: 116px }
+  #history-items .send-content { order: 2; flex-basis: 100%; padding-inline-start: 0; font-size: 15px }
+  .history-date { order: 3; display: block; color: var(--muted) }
+  #history-items .group-actions { order: 4; flex: auto }
   #panel .send-list .group-actions .plain { font-size: 13px }
   #schedule-items .send-row { grid-template-columns: minmax(0,1fr) auto; gap: var(--space-3); padding-block: var(--space-4) }
   #schedule-items .send-content, #schedule-items .send-recipient { grid-column: 1 / -1 }
@@ -634,6 +650,8 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
   }
 }
 @media (max-width: 355px) {
+  .history-date { display: flex }
+  #history-items .group-actions { justify-content: space-between }
   .history-filters { grid-template-columns: minmax(0, 1fr) }
   .send-list-heading button { width: 44px }
   .send-list-heading button span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden }
@@ -1126,11 +1144,6 @@ nav { flex-wrap: wrap }
 :is(#send-window, #channel-send-window) .field:has(input:disabled) { opacity: .65; background: var(--subtle); }
 #send-settings #limits-error { flex: 1 1 100%; margin: 0; }
 #send-settings > h2 { border-top: 1px solid var(--line); padding-top: var(--space-4) }
-#consent-form label { flex-basis: 290px }
-#consent-list { max-height: 260px; overflow: auto }
-#consent-list .row { border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere }
-#consent-list bdi { flex: 1 1 auto }
-#consent-list:empty { display: none }
 #send-warning, #account-warning { color: var(--warning); font-weight: 600 }
 #send-warning { margin-bottom: var(--space-3) }
 #send-estimate, #send-settings p { font-size: 14px }
@@ -1354,6 +1367,9 @@ schedule-picker .sp-actions {
 #limits-form .quota-controls label { line-height: var(--control) }
 #limits-form .quota-controls .field { margin: 0; line-height: normal }
 #limits-form .quota-controls .field-error { line-height: 1.4 }
+#limits-form label.check { display: flex; flex: 1 1 100%; align-items: center; gap: var(--space-2); font-weight: 500 }
+#limits-form label.check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--green) }
+#duplicate-alert-hint { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 13px }
 #send-settings .interval-controls .field { margin: 0; font-size: 14px; font-weight: 600 }
 #confirmation.interval-confirmation .actions { flex-flow: row nowrap; direction: ltr }
 #confirmation.interval-confirmation .actions button { min-width: 0; white-space: normal; overflow-wrap: anywhere }

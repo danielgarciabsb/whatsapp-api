@@ -64,7 +64,7 @@ O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela
 
 Para alterar vários destinatários, marque as caixas na lista **Bloqueados** para desbloquear ou abra **Selecionar múltiplos para bloqueio**. Os favoritos aparecem primeiro, seguidos de **Pessoas**, **Grupos** e **Canais**. Cada destinatário aparece uma única vez, com o ícone do seu tipo. **Selecionar todos** aplica-se aos resultados visíveis. A seleção mantém-se ao pesquisar e filtrar. Use **Limpar seleção** para recomeçar ou carregue no botão com a contagem e confirme a lista completa.
 
-O símbolo de proibição e a etiqueta **Bloqueado** indicam quem fica de fora de **Selecionar todos** e de **Nova mensagem**. Um membro bloqueado impede o envio de todo o canal ou seleção. Bloquear só o canal permite contactar os membros individualmente. Nos envios afetados já em fila, todos os destinos ainda por submeter falham de imediato. Os resultados anteriores mantêm-se.
+O símbolo de proibição e a etiqueta **Bloqueado** indicam quem fica de fora de **Selecionar todos** e de **Nova mensagem**. O envio para um canal ou seleção exclui as pessoas e os grupos bloqueados. Bloquear só o canal permite contactar os membros individualmente. Na fila, só falham os destinos bloqueados ainda por submeter. Os resultados anteriores mantêm-se.
 
 Os [bloqueios da aplicação](api-rest.md#bloqueios-de-destinatários) ficam em `data/channels.sqlite` por conta até ao desbloqueio manual ou à exclusão do canal. Desconectar e limpar o histórico preservam a lista. A lista nativa do WhatsApp continua independente.
 
@@ -109,6 +109,8 @@ O envio fica em **Histórico → Seleção múltipla** com um resultado por dest
 
 Em **Configurações → Limites de envio**, ajuste o intervalo mínimo, as quotas por hora e por dia e a janela semanal (dias, horas, dia inteiro e fuso horário). A configuração inicial é de 120 segundos, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Guardar sem indicar a janela preserva a já configurada; desativar a janela remove a restrição. Fora dela, os envios assíncronos ficam na fila até à próxima abertura sem consumir quota, e os envios síncronos recebem `429` com `Retry-After` em segundos. O painel apresenta a previsão de conclusão quando existe espera. Consulte os [controlos da API](api-rest.md#controlos-de-envio) para o formato completo.
 
+O alerta de envio repetido fica desativado por omissão. Ative **Alertar antes de envio repetido** para pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário nos últimos dez minutos. O modal permite cancelar ou enviar novamente. Com o alerta desativado, os envios repetidos são submetidos sem confirmação.
+
 **Desativar intervalo** exige duas confirmações. Sem a pausa entre mensagens, o WhatsApp poderá bloquear o número temporária ou permanentemente por suspeita de spam. A segunda confirmação aplica a alteração de imediato à conta, incluindo à fila e aos agendamentos, sem guardar outras edições do formulário. As quotas, os horários e as restantes proteções mantêm-se. Com o intervalo desativado, o interruptor fica cinzento à esquerda e o aviso permanece visível. Deslize para a direita para reativar o intervalo com o último valor guardado, sem confirmação. O interruptor volta a ficar verde.
 
 Use **＋ Adicionar horário** para criar vários períodos nos mesmos dias e **Remover** para eliminar uma linha. Ao guardar, o painel ordena os períodos pela hora de início. Pode terminar um período às 11:00 e começar outro às 11:00. Se houver sobreposição, corrija os campos assinalados. Um período das 22:00 às 02:00 começa no dia selecionado e termina no seguinte. **Todo o dia** permite enviar durante os dias selecionados e desativa a edição das horas.
@@ -131,9 +133,11 @@ O dia começa à meia-noite no fuso horário do navegador. Um lote com dois suce
 
 Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** para copiar o ID do envio e consultar o estado, o texto e o ID da mensagem de cada destinatário. Em **Agendamentos**, os envios mais próximos aparecem primeiro. **Ver detalhes** mostra o conteúdo e os destinatários antes de qualquer cancelamento.
 
-**Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
+Use **Reenviar** num envio terminado para abrir o compositor preenchido, sem enviar automaticamente. O texto original e o destinatário de pessoas, grupos e canais são restaurados. Uma seleção múltipla abre apenas com o texto e as imagens disponíveis. As imagens restauram-se do cache local quando ainda existem; se já tiverem sido excluídas, o compositor preenche apenas o texto e avisa que as imagens já não estão disponíveis.
 
-O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos novos envios diretos, incluindo falhas. Os envios anteriores para pessoas e grupos não foram guardados. O histórico de canais existente continua disponível. Desconectar a conta preserva o histórico local.
+**Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp. As imagens em cache do registo também são eliminadas.
+
+O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos novos envios diretos, incluindo falhas. Os envios anteriores para pessoas e grupos não foram guardados. O histórico de canais existente continua disponível. O cache de reenvio guarda até 50 imagens em `data/image-cache` (ou em `IMAGE_CACHE_DIR`) e elimina as mais antigas primeiro (`IMAGE_CACHE_LIMIT`). Desconectar a conta preserva o histórico e o cache locais.
 
 ## Arquitetura
 
@@ -162,7 +166,7 @@ flowchart TD
 | [Biblioteca](../src/library.ts) | Guarda modelos e valores personalizados por conta e verifica revisões e dependências. |
 | [Imagens](../src/images.ts) | Valida o Base64, o formato, as dimensões e a descodificação dos píxeis com Sharp. |
 | [Placeholders](../src/placeholders.ts) | Identifica campos, valida o texto e preenche mensagens na pré-visualização e no envio. |
-| [Controlos de envio](../src/send-controls.ts) | Guarda limites, autorizações, suspensões e consumo por conta. |
+| [Controlos de envio](../src/send-controls.ts) | Guarda limites, suspensões e consumo por conta. |
 | [Fila](../src/queue.ts) | Admite cada envio numa transação, guarda as tentativas e retoma os destinos elegíveis. |
 | [Resiliência](../src/resilience.ts) | Consolida consultas, limita a duração e suspende chamadas após falhas. |
 | [Interface](../public/app.js) | Controla acesso, navegação, pesquisa, modais e atualização de estado e progresso. |
@@ -188,7 +192,7 @@ O serviço cria e atualiza as tabelas no arranque. A fila guarda o identificador
 
 Na sincronização de contactos, o serviço remove os sufixos de dispositivo, como `:0`, dos identificadores de telefone e dos identificadores locais (LID). Uma alteração comunicada pelo Baileys substitui a associação anterior e reúne duplicados. As respostas tardias da pesquisa de números só preenchem associações ainda em falta. Ao listar contactos, procura novamente os números em falta e guarda os que o Baileys conseguir resolver.
 
-Ao planear o espaço no volume, conte com até 50 MiB de imagens por envio em fila, incluindo agendamentos. A tabela `send_images` guarda os bytes e o tipo de cada imagem por ID de envio e posição, partilhados entre destinatários. A migração automática coloca a imagem de cada agendamento anterior na primeira posição. A saída da última tarefa elimina as imagens da tabela. A eliminação lógica no SQLite pode deixar dados em páginas livres, no WAL ou em cópias de segurança.
+Ao planear o espaço no volume, conte com até 50 MiB de imagens por envio em fila, incluindo agendamentos. A tabela `send_images` guarda os bytes e o tipo de cada imagem por ID de envio e posição, partilhados entre destinatários. A migração automática coloca a imagem de cada agendamento anterior na primeira posição. A saída da última tarefa elimina as imagens da tabela. O cache de reenvio guarda até 50 imagens em `data/image-cache`, com metadados em `image_cache`; as imagens mais antigas são eliminadas primeiro. A eliminação lógica no SQLite pode deixar dados em páginas livres, no WAL ou em cópias de segurança.
 
 Os canais, modelos e placeholders são associados ao identificador normalizado da conta. A migração SQLite é automática e mantém os dados anteriores. O texto submetido por destinatário só fica disponível para novos envios. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
 
@@ -216,11 +220,12 @@ Os canais, modelos e placeholders são associados ao identificador normalizado d
 | `BLOCKED_TIMEOUT_MS` | 60000 ms com todas as vagas de consulta ou de submissão bloqueadas após os respetivos prazos. |
 | `BATCH_LIMIT`, `QUEUE_CAPACITY` | 1000 destinos únicos por lote e 1000 pendentes por conta. |
 | `QUEUE_TTL_MS`, `IDEMPOTENCY_TTL_MS` | 1800000 ms (30 min) para assíncronos e 86400000 ms (24 h) para chaves. |
+| `IMAGE_CACHE_LIMIT`, `IMAGE_CACHE_DIR` | 50 imagens no cache de reenvio, eliminando as mais antigas primeiro, em `data/image-cache` por omissão (ou no diretório indicado). |
 | `SYNC_TIMEOUT_MS`, `EXTERNAL_TIMEOUT_MS` | 20000 ms de prazo síncrono e 20000 ms por operação externa. |
 | `CIRCUIT_FAILURES`, `CIRCUIT_COOLDOWN_MS` | 5 falhas transitórias consecutivas e 30000 ms de pausa. |
 | `READ_RETRIES`, `RETRY_BASE_MS` | Até 3 repetições e espera inicial de 1000 ms. |
 
-Os limites guardados no painel prevalecem sobre as variáveis de ambiente da conta. O ficheiro `channels.sqlite` guarda cada autorização com o destino e a data da última alteração. Guarda também a hora de cada tentativa, um hash do destino e um hash do conteúdo original. O registo de utilização é independente do histórico. Os registos com mais de 24 horas são eliminados na tentativa seguinte da conta. As contagens começam com a instalação desta versão e abrangem apenas as submissões feitas pela instância.
+Os limites guardados no painel prevalecem sobre as variáveis de ambiente da conta. O ficheiro `channels.sqlite` guarda a hora de cada tentativa, um hash do destino e um hash do conteúdo original. O registo de utilização é independente do histórico. Os registos com mais de 24 horas são eliminados na tentativa seguinte da conta. As contagens começam com a instalação desta versão e abrangem apenas as submissões feitas pela instância.
 
 Antes do primeiro envio de cada ligação, a aplicação consulta `fetchAccountReachoutTimelock`. Um aviso ativo em `reachoutTimeLock`, uma rejeição de envio com código 463 ou 429 ou o fecho da ligação com código 403 ou 429 suspendem a conta por precaução. O código 463 também pode indicar a falta de um token de privacidade. Estes sinais não identificam por si só a causa de um bloqueio. Um erro 429 do próprio servidor HTTP não suspende a conta. Sem confirmação de que o bloqueio terminou, a retoma manual falha. A suspensão persiste após reiniciar.
 

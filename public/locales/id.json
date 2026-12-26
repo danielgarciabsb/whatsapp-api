@@ -235,6 +235,8 @@
     "linkWhatsappToViewHistory": "Hubungi WhatsApp untuk melihat sejarah.",
     "linkWhatsappToSeeScheduledMessages": "Hubungi WhatsApp untuk melihat pesan yang dijadwalkan.",
     "noScheduledMessagesUseScheduleForWhen": "Belum ada pesan terjadwal. Tentukan waktu pengiriman saat membuat pesan.",
+    "fullMessage": "Pesan lengkap",
+    "viewFullMessage": "Lihat pesan lengkap",
     "originalText": "Teks asli",
     "textUnavailableForThisOlderMessage": "Teks tidak tersedia untuk pesan lama ini.",
     "cancel": "Batal",
@@ -565,13 +567,6 @@
     "intervalWarning": "Jeda dinonaktifkan. WhatsApp dapat memblokir nomor Anda secara permanen jika dicurigai mengirim spam.",
     "suspendSends": "Tangguhkan pengiriman",
     "checkResume": "Periksa dan lanjutkan",
-    "consentTitle": "Izin kontak",
-    "consentHint": "Catat hanya izin yang diterima. Saluran dan pilihan memerlukan persetujuan semua penerima. Pencabutan memblokir semua pengiriman ke penerima.",
-    "consentId": "Nomor internasional atau ID grup",
-    "allowContact": "Izinkan",
-    "revokeContact": "Cabut",
-    "allowedContact": "Diizinkan",
-    "revokedContact": "Dicabut",
     "pauseSend": "Jeda",
     "resumeSend": "Lanjutkan",
     "cancelSend": "Batalkan pengiriman",
@@ -579,7 +574,6 @@
     "estimatedFinish": "Perkiraan selesai {time}",
     "duplicateSend": "Pengiriman ganda. Periksa riwayat sebelum mengirim lagi.",
     "restrictedSend": "Pengiriman ditangguhkan. Periksa akun di Pengaturan.",
-    "missingConsent": "Izin penerima belum ada. Periksa izin di Pengaturan.",
     "sendQuota": "Batas penerima per jam atau hari terlampaui. Lihat Pengaturan.",
     "cancelledUnsent": "Dibatalkan sebelum pengiriman.",
     "noPendingDestinations": "Tidak ada penerima untuk tindakan ini.",
@@ -614,7 +608,7 @@
     "blockQuery": "Nama, nomor, atau ID",
     "searchBlocks": "Cari penerima yang diblokir",
     "recipientType": "Jenis penerima",
-    "confirmBlock": "Blokir {name}? Pengiriman tertunda dan terjadwal yang terdampak akan gagal untuk semua tujuan yang belum diteruskan ke WhatsApp.",
+    "confirmBlock": "Blokir {name}?",
     "confirmUnblock": "Buka blokir {name}? Pengiriman yang gagal tidak akan dilanjutkan.",
     "recipientBlocked": "Penerima {name} telah diblokir.",
     "groupBlocked": "Grup {name} telah diblokir.",
@@ -633,7 +627,14 @@
     "currentOffsets": "Dengan selisih UTC saat ini",
     "noWindow": "Tanpa batasan waktu",
     "queueWait": "Menunggu giliran, interval, atau jendela pengiriman",
-    "channelBlocked": "Saluran {name} telah diblokir."
+    "channelBlocked": "Saluran {name} telah diblokir.",
+    "resend": "Kirim ulang",
+    "resendImagesUnavailable": "Gambar dari pengiriman ini sudah dihapus dari cache. Hanya teks yang diisi.",
+    "duplicateAlert": "Peringatkan sebelum pengiriman berulang",
+    "duplicateAlertHint": "Jika aktif, meminta konfirmasi sebelum mengirim ulang pesan yang sama ke penerima yang sama.",
+    "duplicateSendTitle": "Pengiriman berulang?",
+    "duplicateSendDescription": "Sudah ada pengiriman terbaru dengan pesan dan penerima yang sama. Periksa riwayat sebelum mengirim lagi.",
+    "sendDuplicateAnyway": "Kirim lagi"
   },
   "guide": {
     "topic0": "Panduan sistem",
@@ -721,7 +722,7 @@
     "attachImage": "Gunakan 📷 Lampirkan gambar, seret atau tempel hingga 10 gambar. Anda dapat menambahkan gambar lain, mengganti atau menghapus setiap gambar di pratinjau. Setiap file JPEG, PNG, atau WebP dibatasi hingga 5 MiB dan 25 megapiksel.",
     "imageCaption": "Album mengikuti urutan pilihan. Keterangan opsional pada gambar pertama mendukung emoji, pemformatan, templat, dan placeholder. Templat hanya menyimpan teks. Album tersedia untuk semua penerima dan pesan terjadwal. Riwayat menyimpan jumlah gambar dan keterangan. File dihapus saat pengiriman selesai atau dibatalkan.",
     "intervals": "Di pengaturan atau kanal, tambahkan atau hapus rentang waktu untuk hari yang sama. Rentang boleh berurutan. Sepanjang hari menonaktifkan pengeditan waktu.",
-    "sendLimits": "Batas pengiriman · Pengaturan — Atur interval, kuota per jam dan per hari, serta jendela mingguan; di luarnya pengiriman menunggu pembukaan berikutnya dan pengiriman sinkron mendapat 429 dengan Retry-After. Catat hanya izin yang diterima: saluran dan pilihan memerlukan persetujuan semua penerima; pencabutan memblokir semua pengiriman ke penerima.",
-    "blocks": "Pilih Blokir di Orang, Grup, atau Saluran lalu konfirmasi. Gunakan pencarian dan filter bersama. Di Diblokir, lihat tanggal, filter menurut jenis, buka blokir atau tambahkan nomor internasional di luar kontak. Blokir berlaku lokal pada akun ini hingga dihapus. Satu anggota yang diblokir mencegah pengiriman ke seluruh daftar. Jika saluran diblokir, Anda tetap dapat menghubungi anggota secara terpisah. Pengiriman tertunda dan terjadwal yang terdampak gagal. Pesan yang sudah diteruskan tetap ada. Membuka blokir memungkinkan pengiriman baru tanpa mengulangi yang lama."
+    "sendLimits": "Batas pengiriman · Pengaturan — Atur interval, kuota per jam dan per hari, serta jendela mingguan; di luarnya pengiriman menunggu pembukaan berikutnya dan pengiriman sinkron mendapat 429 dengan Retry-After.",
+    "blocks": "Pilih Blokir di Orang, Grup, atau Saluran lalu konfirmasi. Gunakan pencarian dan filter bersama. Di Diblokir, lihat tanggal, filter menurut jenis, buka blokir atau tambahkan nomor internasional di luar kontak. Blokir berlaku lokal pada akun ini hingga dihapus. Anggota yang diblokir dilewati dan pesan dikirim ke anggota lainnya. Jika saluran diblokir, Anda tetap dapat menghubungi anggota secara terpisah. Pengiriman tertunda dan terjadwal yang terdampak gagal. Pesan yang sudah diteruskan tetap ada. Membuka blokir memungkinkan pengiriman baru tanpa mengulangi yang lama."
   }
 }

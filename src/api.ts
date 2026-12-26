@@ -1,5 +1,5 @@
 import type { BlockChange, Recipient } from './blocks.ts'
-import type { Consent, Limits, ControlAction } from './send-controls.ts'
+import type { Limits, ControlAction } from './send-controls.ts'
 import { catalogs, failureDetails, fallback, locales } from './i18n.ts'
 import { automaticFor, automaticReferences, resolveMessage, visibleText } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
@@ -92,6 +92,7 @@ const options = {
   resolvePlaceholders: { ...boolean, description: 'Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message.' },
   placeholderRevisions: { type: 'object', additionalProperties: { type: 'string' },
     description: 'Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão.' },
+  allowDuplicate: { ...boolean, description: 'Confirma um envio repetido recente quando o alerta de envio repetido está ativo na conta. Sem este campo, a API devolve 409 duplicateSend nessa situação.' },
   timeZone: { ...string, description: 'Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon.' }
 }
 function messageBody(required: Record<string, unknown>, extras: Record<string, unknown>) {
@@ -341,7 +342,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       sendWindow,
       intervalMs: { ...count, minimum: 1000, maximum: 3600000, description: 'Intervalo mínimo entre submissões, em milissegundos. Predefinição 120000.' },
       hourly: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos por hora. Predefinição 20.' },
-      daily: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos em 24 horas. Predefinição 50.' }
+      daily: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos em 24 horas. Predefinição 50.' },
+      duplicateAlert: { ...flag, description: 'Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false.' }
     }
     const controlStatus = responses(object({ ...limits, intervalEnabled: flag,
       hourlyUsed: { ...count, description: 'Destinos submetidos na última hora.' },
@@ -349,13 +351,12 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       pending: { ...count, description: 'Destinos não pausados já elegíveis na fila.' },
       waitMs: { ...count, description: 'Espera estimada até à próxima submissão possível, incluindo intervalo, quotas e janela de envio.' },
       restricted: { ...flag, description: 'Conta suspensa para envios.' },
-      until: { ...nullable, description: 'Fim do bloqueio indicado pelo WhatsApp, quando conhecido.' },
-      requireConsent: { ...flag, description: 'Se true, canais e seleções exigem autorização registada para todos os destinos.' } }))
+      until: { ...nullable, description: 'Fim do bloqueio indicado pelo WhatsApp, quando conhecido.' } }))
     const controls = '/api/send-controls'
     protectedApp.get(controls, { schema: { summary: 'Limites, consumo e suspensão da conta', response: controlStatus } },
       async () => queue.controls.status(wa.account().owner))
     protectedApp.put<{ Body: Limits }>(controls, { schema: { summary: 'Alterar limites da conta', headers: sessionHeaders,
-      body: optional(limits, ['sendWindow']), response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
+      body: optional(limits, ['sendWindow', 'duplicateAlert']), response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
     protectedApp.put<{ Body: { intervalEnabled: boolean } }>(controls + '/interval', { schema: {
       summary: 'Ativar ou desativar o intervalo sem alterar o valor configurado',
       headers: sessionHeaders, body: object({ intervalEnabled: flag }), response: controlStatus
@@ -364,13 +365,6 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       summary: 'Suspender envios e interromper pendentes ou verificar a conta para retomar',
       headers: sessionHeaders, body: object({ restricted: flag }), response: controlStatus
     } }, async req => queue.setHold(req.body.restricted))
-    const consent = { recipient: destination, allowed: flag }
-    const record = object({ ...consent, updatedAt: string })
-    protectedApp.get('/api/consents', { schema: { summary: 'Consultar autorizações',
-      response: responses({ type: 'array', items: record }) } }, async () => queue.controls.list(wa.account().owner))
-    protectedApp.put<{ Body: Consent }>('/api/consents', { schema: { summary: 'Registar ou revogar autorização',
-      headers: sessionHeaders, body: object(consent), response: responses(record)
-    } }, async req => write(() => queue.controls.consent(wa.account().owner, req.body)))
     protectedApp.put<{ Params: { sendId: string }, Body: { action: ControlAction } }>('/api/history/:sendId/control', {
       schema: { summary: 'Pausar, retomar ou cancelar os destinos pendentes', headers: sessionHeaders,
         params: object({ sendId: string }), body: object({ action: { ...string, enum: ['pause', 'resume', 'cancel'] } }),
@@ -424,7 +418,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     } }, async () => queue.blocks.list(wa.account().owner))
     protectedApp.put<{ Body: BlockChange }>('/api/blocks', { schema: {
       tags: ['Bloqueados'], summary: 'Bloquear ou desbloquear um destinatário nesta conta', headers: sessionHeaders,
-      description: 'Um bloqueio faz falhar os destinos ainda não submetidos dos envios afetados. Desbloquear não os retoma.',
+      description: 'Só falham os destinos bloqueados ainda não submetidos. Desbloquear não os retoma.',
       body: { ...blockState, oneOf: recipientVariants }, response: responses(blockState)
     } }, async req => write(() => {
       channels.setBlocks([req.body], req.body.blocked)
@@ -697,7 +691,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const historyItem = object({
       ...report, submittedMessage, status: historyStatus, mode, target: string, name: nullable, messageId: nullable, error: nullable,
       destinations: { type: 'array', items: object({ recipient: string, name: nullable, status: historyStatus, messageId: nullable, submittedMessage, error: nullable }) },
-      sources: { type: 'array', items: object({ id: string, name: nullable }) }
+      sources: { type: 'array', items: object({ id: string, name: nullable }) },
+      cachedImages: { type: 'array', items: object({ position: count, mimetype: string }) }
     })
     const period = {
       from: { ...string, format: 'date-time', description: 'Início do período de conclusão, inclusive, com fuso horário.' },
@@ -743,6 +738,16 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         querystring: { type: 'object', additionalProperties: false, properties: { cancel: { ...string, enum: ['1'], description: 'Intentar apenas o cancelamento de um agendamento pendente.' } } },
         response: { ...responses(object({ deleted: boolean })), 409: conflict } }
     }, async req => write(() => channels.deleteSend(req.params.sendId, req.query.cancel === '1')))
+    protectedApp.get<{ Params: { sendId: string, position: string } }>('/api/history/:sendId/images/:position', {
+      schema: { tags: ['Histórico'], summary: 'Obter uma imagem do cache para preencher novamente um envio',
+        description: 'Devolve a imagem em data URL quando ainda existe no cache local. O cache mantém no máximo IMAGE_CACHE_LIMIT imagens e remove as mais antigas.',
+        params: object({ sendId: string, position: { ...string, pattern: '^[0-9]{1,2}$' } }),
+        response: { ...responses(object({ image: string })), 404: failure } }
+    }, async req => {
+      const cached = channels.cachedImage(req.params.sendId, Number(req.params.position))
+      if (!cached) throw new ApiError(404, 'Imagem já não está disponível no cache.')
+      return { image: 'data:' + cached.mimetype + ';base64,' + cached.data.toString('base64') }
+    })
     type Route = { Params: { id: string } }
     protectedApp.get<Search>(base, {
       schema: { tags, summary: 'Listar canais da conta', querystring: search('Parte do nome ou ID do canal.'),

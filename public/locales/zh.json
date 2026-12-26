@@ -235,6 +235,8 @@
     "linkWhatsappToViewHistory": "链接WhatsApp查看历史。",
     "linkWhatsappToSeeScheduledMessages": "链接WhatsApp查看计划的消息。",
     "noScheduledMessagesUseScheduleForWhen": "暂无定时消息。创建消息时可选择定时发送。",
+    "fullMessage": "完整消息",
+    "viewFullMessage": "查看完整消息",
     "originalText": "原文",
     "textUnavailableForThisOlderMessage": "在此旧消息中无法找到文字。",
     "cancel": "取消",
@@ -565,13 +567,6 @@
     "intervalWarning": "间隔已停用。WhatsApp 可能因涉嫌发送垃圾信息而永久封禁你的号码。",
     "suspendSends": "暂停全部发送",
     "checkResume": "检查并恢复",
-    "consentTitle": "联系授权",
-    "consentHint": "仅记录已获得的授权。频道和多选发送需要所有收件人同意。撤销后将禁止向该收件人发送任何消息。",
-    "consentId": "国际号码或群组 ID",
-    "allowContact": "授权",
-    "revokeContact": "撤销",
-    "allowedContact": "已授权",
-    "revokedContact": "已撤销",
     "pauseSend": "暂停",
     "resumeSend": "恢复",
     "cancelSend": "取消发送",
@@ -579,7 +574,6 @@
     "estimatedFinish": "预计于 {time} 完成",
     "duplicateSend": "重复发送。请先查看历史记录。",
     "restrictedSend": "已暂停发送。请在设置中检查账户。",
-    "missingConsent": "缺少收件人授权。请在设置中查看权限。",
     "sendQuota": "超出每小时或每天的收件人限制。请查看设置。",
     "cancelledUnsent": "提交前已取消。",
     "noPendingDestinations": "此操作没有可用的收件人。",
@@ -614,7 +608,7 @@
     "blockQuery": "姓名、号码或 ID",
     "searchBlocks": "搜索已屏蔽的收件人",
     "recipientType": "收件人类型",
-    "confirmBlock": "要屏蔽 {name} 吗？受影响的待发送和定时消息将对所有尚未提交的收件人标记为发送失败。",
+    "confirmBlock": "要屏蔽 {name} 吗？",
     "confirmUnblock": "要取消屏蔽 {name} 吗？失败的发送任务不会恢复。",
     "recipientBlocked": "已屏蔽收件人 {name}。",
     "groupBlocked": "已屏蔽群组 {name}。",
@@ -633,7 +627,14 @@
     "currentOffsets": "按当前 UTC 时差",
     "noWindow": "无时间限制",
     "queueWait": "等待排队、间隔或发送时段",
-    "channelBlocked": "已屏蔽频道 {name}。"
+    "channelBlocked": "已屏蔽频道 {name}。",
+    "resend": "重新发送",
+    "resendImagesUnavailable": "此发送中的图片已从缓存中删除。仅填写了文本。",
+    "duplicateAlert": "重复发送前提醒",
+    "duplicateAlertHint": "启用后，在向同一收件人重新发送相同消息前会要求确认。",
+    "duplicateSendTitle": "重复发送？",
+    "duplicateSendDescription": "已存在具有相同消息和收件人的近期发送。请先查看历史记录，然后再次发送。",
+    "sendDuplicateAnyway": "再次发送"
   },
   "guide": {
     "topic0": "系统指南",
@@ -721,7 +722,7 @@
     "attachImage": "选择 📷 添加图片，或将图片拖入或粘贴到编辑器中，最多可添加 10 张。可在预览中继续添加、单独替换或移除图片。每张 JPEG、PNG 或 WebP 图片不得超过 5 MiB 和 2500 万像素。",
     "imageCaption": "相册按选择顺序发送。可为第一张图片添加说明，支持表情符号、文本格式、模板和占位符。模板只保存文字。所有收件人和定时消息都支持相册。历史记录保留图片数量和说明。发送完成或取消后，系统会删除图片文件。",
     "intervals": "在设置或频道中，可以为选定的日期添加或删除多个时段。时段可以首尾相接。选择全天后无法编辑时间。",
-    "sendLimits": "发送限制 · 设置 — 设置最小间隔、每小时与每日配额及每周时间窗口；窗口外异步发送会等待下次开放，同步发送返回 429 和 Retry-After。仅记录已获得的授权：频道和多选发送需要所有收件人同意；撤销后将禁止向该收件人发送任何消息。",
-    "blocks": "在个人、群组或频道中选择“屏蔽”并确认。可同时使用搜索和屏蔽筛选。在“已屏蔽”中可查看日期、按类型筛选、取消屏蔽或添加不在通讯录中的国际号码。屏蔽仅在当前账号本地生效，直至手动解除。只要有一个成员被屏蔽，整批消息就无法发送。屏蔽频道后仍可单独联系成员。受影响的待发送和定时消息会失败。已提交的消息不受影响。解除屏蔽后可发送新消息，失败的消息不会重发。"
+    "sendLimits": "发送限制 · 设置 — 设置最小间隔、每小时与每日配额及每周时间窗口；窗口外异步发送会等待下次开放，同步发送返回 429 和 Retry-After。",
+    "blocks": "在个人、群组或频道中选择“屏蔽”并确认。可同时使用搜索和屏蔽筛选。在“已屏蔽”中可查看日期、按类型筛选、取消屏蔽或添加不在通讯录中的国际号码。屏蔽仅在当前账号本地生效，直至手动解除。发送时会跳过已屏蔽的成员，其他成员仍会收到消息。屏蔽频道后仍可单独联系成员。受影响的待发送和定时消息会失败。已提交的消息不受影响。解除屏蔽后可发送新消息，失败的消息不会重发。"
   }
 }

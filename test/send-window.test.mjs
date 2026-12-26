@@ -12,8 +12,8 @@ test('limites iniciais e migração de contas com limites personalizados', t => 
   db.exec(`CREATE TABLE send_limits(owner TEXT PRIMARY KEY,interval_ms INTEGER,hourly INTEGER,daily INTEGER);
     INSERT INTO send_limits VALUES ('A',73000,10,35)`)
   const controls = new SendControls(db, settings())
-  assert.deepEqual(controls.limits('B'), { intervalEnabled: true, intervalMs: 120000, hourly: 20, daily: 50, sendWindow: weekdays })
-  assert.deepEqual(controls.limits('A'), { intervalEnabled: true, intervalMs: 73000, hourly: 10, daily: 35, sendWindow: weekdays })
+  assert.deepEqual(controls.limits('B'), { intervalEnabled: true, intervalMs: 120000, hourly: 20, daily: 50, duplicateAlert: false, sendWindow: weekdays })
+  assert.deepEqual(controls.limits('A'), { intervalEnabled: true, intervalMs: 73000, hourly: 10, daily: 35, duplicateAlert: false, sendWindow: weekdays })
 })
 
 function check(from, to, options = {}) {
@@ -89,12 +89,12 @@ test('horário • registo fora da janela é rejeitado sem consumir quota', t =>
   const originalNow = Date.now
   t.after(() => { Date.now = originalNow })
   Date.now = () => closed
-  assert.throws(() => controls.record('A', '351910000000', true, 'fp'),
+  assert.throws(() => controls.record('A', '351910000000', 'fp'),
     error => error instanceof OutsideWindow && error.statusCode === 429 &&
       error.retryAfter === Math.ceil((Date.parse('2026-03-30T08:00Z') - closed) / 1000))
   assert.equal(db.prepare('SELECT count(*) AS n FROM send_usage').get().n, 0)
   Date.now = () => Date.parse('2026-03-27T09:00Z')
-  controls.record('A', '351910000000', true, 'fp')
+  controls.record('A', '351910000000', 'fp')
   assert.equal(db.prepare('SELECT count(*) AS n FROM send_usage').get().n, 1)
   assert.equal(controls.availability('A').at, Date.parse('2026-03-27T10:00Z'))
 })

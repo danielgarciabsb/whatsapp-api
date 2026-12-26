@@ -35,7 +35,7 @@ async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab 
       return { id: 'msg-' + sent.length }
     }
   }
-  const app = await buildApp(wa, token, ':memory:', { ...testWindow(), duplicateWindow: 0, requireConsent: false, interval: 0, ...config })
+  const app = await buildApp(wa, token, ':memory:', { ...testWindow(), duplicateWindow: 0, interval: 0, ...config })
   const url = await app.listen({ port: 0, host: '127.0.0.1' })
   let browser
   t.after(async () => {
@@ -570,6 +570,137 @@ for (const mobile of [false, true]) {
     await page.waitForSelector('#progress:text("Sem envios")')
   })
 }
+
+test('Histórico • reenviar preenche pessoa, grupo, canal e imagem sem enviar', async t => {
+  const { page, token, sent } = await setup(t)
+  const post = async (path, data) => {
+    const response = await page.request.post(new URL('/api/' + path, page.url()).href,
+      { headers: { Authorization: 'Bearer ' + token }, data })
+    assert.ok(response.ok())
+    return response.json()
+  }
+  const png = await sharp({ create: { width: 12, height: 8, channels: 3, background: '#009966' } }).png().toBuffer()
+  const image = 'data:image/png;base64,' + png.toString('base64')
+  await post('messages/send', { to: phone, message: 'Olá reenvio', image })
+  await post('messages/send', { to: group.id, message: 'Mensagem grupo' })
+  const channel = await post('channels', { name: 'Equipa reenvio', recipients: [phone, group.id] })
+  await post('channels/' + channel.id + '/send', { message: 'Mensagem canal' })
+  const before = sent.length
+  await page.click('#history-tab')
+  await page.waitForSelector('#history-items li:nth-child(3)')
+  const posts = []
+  page.on('request', req => {
+    if (req.method() === 'POST') posts.push(new URL(req.url()).pathname)
+  })
+  const resend = text => page.locator('#history-items li', { hasText: text })
+    .locator('[data-history-action="resend"]').click()
+  await resend('Olá reenvio')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.inputValue('#message'), 'Olá reenvio')
+  assert.equal(await page.textContent('#recipient strong'), 'João <Teste>')
+  assert.equal(await page.locator('#image-list .image-item').count(), 1)
+  assert.ok(await page.isVisible('#image-preview'))
+  assert.ok(await page.isHidden('#resend-warning'))
+  await page.click('#composer-close')
+  await page.waitForSelector('#composer', { state: 'hidden' })
+  await resend('Mensagem grupo')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.inputValue('#message'), 'Mensagem grupo')
+  assert.equal(await page.textContent('#recipient strong'), group.name)
+  assert.equal(await page.locator('#image-list .image-item').count(), 0)
+  await page.click('#composer-close')
+  await page.waitForSelector('#composer', { state: 'hidden' })
+  await resend('Mensagem canal')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.inputValue('#message'), 'Mensagem canal')
+  assert.equal(await page.textContent('#recipient strong'), 'Equipa reenvio')
+  await page.click('#composer-close')
+  await page.waitForSelector('#composer', { state: 'hidden' })
+  assert.deepEqual(posts.filter(path => /\/(messages\/(send|async|batch)|channels\/[^/]+\/send)$/.test(path)), [])
+  assert.equal(sent.length, before)
+})
+
+test('Histórico • reenviar sem imagem no cache avisa e preenche só o texto', async t => {
+  const { page, token } = await setup(t, false, { imageCacheLimit: 1 })
+  const post = async (path, data) => {
+    const response = await page.request.post(new URL('/api/' + path, page.url()).href,
+      { headers: { Authorization: 'Bearer ' + token }, data })
+    assert.ok(response.ok())
+    return response.json()
+  }
+  const png = await sharp({ create: { width: 12, height: 8, channels: 3, background: '#009966' } }).png().toBuffer()
+  const image = 'data:image/png;base64,' + png.toString('base64')
+  await post('messages/send', { to: phone, message: 'Foto antiga', image })
+  await post('messages/send', { to: phone, message: 'Foto nova', image })
+  await page.click('#history-tab')
+  await page.waitForSelector('#history-items li:nth-child(2)')
+  const resend = text => page.locator('#history-items li', { hasText: text })
+    .locator('[data-history-action="resend"]').click()
+  await resend('Foto antiga')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.inputValue('#message'), 'Foto antiga')
+  assert.equal(await page.locator('#image-list .image-item').count(), 0)
+  assert.ok(await page.isHidden('#image-preview'))
+  assert.ok(await page.isVisible('#resend-warning'))
+  assert.match(await page.textContent('#resend-warning'), /excluídas do cache/)
+  await page.click('#composer-close')
+  await page.waitForSelector('#composer', { state: 'hidden' })
+  await resend('Foto nova')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.inputValue('#message'), 'Foto nova')
+  assert.equal(await page.locator('#image-list .image-item').count(), 1)
+  assert.ok(await page.isHidden('#resend-warning'))
+})
+
+test('configurações • alerta de envio repetido desativado por omissão e modal ao ativar', async t => {
+  const { page, token, sent } = await setup(t, false, { duplicateWindow: 600000, interval: 1000 })
+  const api = async (method, path, data) => {
+    const response = await page.request.fetch(new URL('/api/' + path, page.url()).href, {
+      method, headers: { Authorization: 'Bearer ' + token }, data
+    })
+    assert.ok(response.ok())
+    return response.json()
+  }
+  await api('PUT', 'send-controls/interval', { intervalEnabled: false })
+  await api('POST', 'messages/send', { to: phone, message: 'Mensagem repetida' })
+  assert.equal(sent.length, 1)
+  await page.waitForSelector('#contacts .primary')
+  await page.click('#contacts .primary')
+  await page.fill('#message', 'Mensagem repetida')
+  const first = page.waitForResponse(r => r.url().endsWith('/api/messages/send') && r.request().method() === 'POST' && r.status() === 202)
+  await page.click('#send')
+  await first
+  await page.waitForSelector('#receipt:text("msg-2")')
+  assert.equal(sent.length, 2)
+  await page.click('#composer-close')
+  await page.waitForSelector('#composer', { state: 'hidden' })
+  await page.click('#settings')
+  await page.waitForSelector('#limits-form button:enabled')
+  assert.equal(await page.isChecked('#duplicate-alert'), false)
+  await page.check('#duplicate-alert')
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/send-controls') && r.request().method() === 'PUT' && r.status() === 200)
+  await page.click('#limits-form button[type=submit]')
+  assert.equal((await (await saved).json()).duplicateAlert, true)
+  await page.click('#settings-back')
+  await page.click('#contacts .primary')
+  await page.fill('#message', 'Mensagem repetida')
+  await page.click('#send')
+  await page.waitForSelector('#confirmation[open]')
+  assert.equal(await page.textContent('#confirmation-title'), 'Envio repetido?')
+  assert.equal(sent.length, 2)
+  await page.click('#confirmation [value=cancel]')
+  await page.waitForSelector('#confirmation', { state: 'hidden' })
+  assert.equal(sent.length, 2)
+  assert.equal(await page.inputValue('#message'), 'Mensagem repetida')
+  await page.waitForSelector('#send:enabled')
+  await page.click('#send')
+  await page.waitForSelector('#confirmation[open]')
+  const confirmed = page.waitForResponse(r => r.url().endsWith('/api/messages/send') && r.request().method() === 'POST' && r.status() === 202)
+  await page.click('#confirmation [value=confirm]')
+  await confirmed
+  await page.waitForSelector('#receipt:text("msg-3")')
+  assert.equal(sent.length, 3)
+})
 
 test('tema • segue o sistema e guarda a escolha no painel, documentação e acesso', async t => {
   const { page } = await setup(t)
@@ -1700,12 +1831,58 @@ test('disposição • agendamentos e histórico preservam datas, estados e text
       assert.equal(await row.locator('[data-status]').innerText(), 'Agendada')
       assert.equal(await row.locator('time[datetime="' + item.createdAt + '"]').count(), 1)
     } else assert.ok(await row.locator('[data-scheduled-at]').isVisible())
-    for (const width of [320, 375, 768, 1024]) {
+    for (const width of [320, 375, 700, 768, 881, 1024, 1280]) {
       await page.setViewportSize({ width, height: 640 })
       assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth), tab + ' a ' + width)
+      if (tab === 'history') {
+        const actions = row.locator('.group-actions .plain')
+        assert.ok(await actions.evaluateAll(buttons => buttons.every(button => {
+          const label = document.createRange()
+          label.selectNodeContents(button.querySelector('span') || button.firstChild)
+          return button.offsetTop === buttons[0].offsetTop && label.getClientRects().length <= 1 &&
+            button.scrollWidth <= button.clientWidth
+        })), 'Ações do histórico numa só linha a ' + width)
+      }
       assert.equal(await row.locator('.report-message').innerText(), item.message)
       assert.ok(await row.locator('button').evaluateAll(buttons => buttons.every(button => button.offsetHeight >= 44)))
     }
+  }
+})
+
+test('histórico e agendamentos • só mensagens cortadas abrem o texto completo pelo botão', async t => {
+  const { page } = await setup(t)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const long = 'Olá 👋\n\n' + 'Uma linha de texto longo.\n'.repeat(60) + 'Fim <teste>'
+  const items = [long, 'Até amanhã!', 'A'.repeat(100)].map((message, index) => ({
+    ...historyFixture(index), message, scheduledAt, status: 'pending', finishedAt: null
+  }))
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: { items } }))
+  const dialog = page.locator('#full-message')
+  for (const tab of ['history', 'schedules']) {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.click('#' + tab + '-tab')
+    const rows = page.locator('#' + tab + ' .send-row')
+    const more = rows.first().getByRole('button', { name: 'Ver mensagem completa' })
+    await more.waitFor()
+    assert.ok(await rows.nth(1).locator('.view-full-message').isHidden())
+    const preview = rows.first().locator('.report-message')
+    assert.ok(await preview.evaluate(node => node.clientHeight <= 3 * parseFloat(getComputedStyle(node).lineHeight) + 1))
+    await preview.click()
+    assert.ok(await dialog.isHidden())
+    const responsive = rows.nth(2).locator('.view-full-message')
+    await responsive.waitFor()
+    await page.setViewportSize({ width: 680, height: 640 })
+    await responsive.waitFor({ state: 'hidden' })
+    await page.setViewportSize({ width: 320, height: 640 })
+    await more.press('Enter')
+    await dialog.waitFor()
+    assert.equal(await dialog.locator('.report-message').textContent(), long)
+    assert.ok(await dialog.locator('.report-message').evaluate(node => node.scrollHeight > node.clientHeight))
+    await checkWidth(page)
+    if (tab === 'history') await page.keyboard.press('Escape')
+    else await dialog.locator('.modal-close').click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.ok(await more.evaluate(node => node === document.activeElement))
   }
 })
 
@@ -4253,8 +4430,8 @@ test('imagens • modelo só de texto, legenda numa seleção e agendamento sem 
   assert.equal(sent.length, 2)
 })
 
-test('controlos • limites, consentimento, estimativa, pausa e cancelamento no telemóvel', async t => {
-  const { page, sent } = await setup(t, true, { requireConsent: true, interval: 5000 })
+test('controlos • limites, estimativa, pausa e cancelamento no telemóvel', async t => {
+  const { page, sent } = await setup(t, true, { interval: 5000 })
   await page.click('#settings')
   await page.waitForSelector('#limits-form button:enabled')
   await checkWidth(page)
@@ -4263,11 +4440,6 @@ test('controlos • limites, consentimento, estimativa, pausa e cancelamento no 
   const saved = page.waitForResponse(r => r.url().endsWith('/api/send-controls') && r.request().method() === 'PUT')
   await page.click('#limits-form button[type=submit]')
   assert.equal((await (await saved).json()).intervalMs, 30000)
-  for (const id of [phone, '351900000000']) {
-    await page.fill('#consent-id', '+' + id)
-    await page.click('#consent-form .primary')
-    await page.waitForSelector('#consent-list bdi:text("' + id + '")')
-  }
   await checkWidth(page)
   await page.click('#settings-back')
   await page.check('#contacts li:first-child input')
@@ -4536,7 +4708,7 @@ for (const mobile of [false, true]) {
   })
 }
 
-test('Bloqueios • apresenta o membro bloqueado de um canal e recusa um bloqueio externo após abrir o editor', async t => {
+test('Bloqueios • exclui o membro bloqueado do canal e verifica o bloqueio externo', async t => {
   const { page, token, sent } = await setup(t, false, {}, 'en')
   const headers = { Authorization: 'Bearer ' + token }
   const api = path => new URL('/api/' + path, page.url()).href
@@ -4547,10 +4719,12 @@ test('Bloqueios • apresenta o membro bloqueado de um canal e recusa um bloquei
   await page.click('#channels-tab')
   await page.click('#channels .primary')
   await page.fill('#message', 'Hello')
-  await page.waitForSelector('#send-unavailable:has-text("blocked")')
-  assert.match(await page.innerText('#send-unavailable'), /351912345678/)
-  assert.ok(await page.isDisabled('#send'))
-  await page.click('#cancel')
+  await page.waitForSelector('#send:enabled')
+  assert.match(await page.innerText('#recipient code'), /1 recipient/)
+  await page.click('#send')
+  await page.waitForSelector('#reports .send-success')
+  await page.click('#close-report')
+  assert.deepEqual(sent.map(row => row.to), [group.id])
   await page.click('#groups-tab')
   await page.click('#groups .primary:enabled')
   await page.fill('#message', 'Hello')
@@ -4560,10 +4734,10 @@ test('Bloqueios • apresenta o membro bloqueado de um canal e recusa um bloquei
   await page.waitForSelector('#send-error:has-text("blocked")')
   assert.match(await page.innerText('#send-error'), /120363012345678901@g.us/)
   await page.waitForSelector('#send:disabled')
-  assert.deepEqual(sent, [])
+  assert.deepEqual(sent.map(row => row.to), [group.id])
 })
 
-test('Bloqueios • uma atualização externa não reduz silenciosamente a seleção múltipla', async t => {
+test('Bloqueios • revê apenas os destinos disponíveis após bloqueio externo', async t => {
   const { page, token, sent } = await setup(t)
   await page.check('#contacts-select-all')
   await page.request.put(new URL('/api/blocks', page.url()).href, {
@@ -4573,9 +4747,8 @@ test('Bloqueios • uma atualização externa não reduz silenciosamente a sele�
   await page.waitForSelector('#block-count:text("1")')
   assert.equal(await page.locator('#batch-list button').count(), 2)
   await page.click('#batch-review')
-  await page.waitForSelector('#notice:visible')
-  assert.match(await page.innerText('#error'), /351912345678/)
-  assert.ok(await page.isHidden('#composer'))
+  await page.waitForSelector('#composer:visible')
+  assert.match(await page.innerText('#recipient code'), /1/)
   assert.deepEqual(sent, [])
 })
 

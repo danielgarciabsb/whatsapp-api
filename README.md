@@ -82,7 +82,7 @@ Na API, envie `templateId` para usar um modelo com preenchimento automático. Pa
 
 ### Bloquear destinatários
 
-Escolha **Bloquear** junto a uma pessoa, grupo ou canal e confirme. Em [**Bloqueados**](docs/sistema.md#bloqueados), pesquise, consulte as datas, desbloqueie ou adicione números fora dos contactos. O bloqueio fica associado à conta nesta aplicação. Um membro bloqueado impede todo o envio coletivo. Os destinos ainda por submeter dos envios afetados falham imediatamente, incluindo nos agendamentos. Desbloquear permite novos envios e preserva as falhas no histórico.
+Escolha **Bloquear** junto a uma pessoa, grupo ou canal e confirme. Em [**Bloqueados**](docs/sistema.md#bloqueados), pesquise, consulte as datas, desbloqueie ou adicione números fora dos contactos. O bloqueio fica associado à conta nesta aplicação. Os envios para canais e seleções excluem os membros bloqueados. Se o envio já estiver na fila, só falham os destinos afetados pelo bloqueio, incluindo nos agendamentos. Desbloquear permite novos envios e preserva as falhas no histórico.
 
 ### Enviar a vários destinos
 
@@ -96,7 +96,11 @@ O envio fica em **Histórico → Seleção múltipla** com um resultado por dest
 
 Abra **Histórico** para consultar os envios da conta ligada pelo painel e pela API. Filtre por tipo, estado, mensagem, nome ou número. Também pode colar o ID do envio ou o ID da mensagem no WhatsApp, incluindo o de um destinatário de um canal ou seleção múltipla. Use **Atualizar** para consultar os envios mais recentes. Escolha **Resultados** para copiar o ID do envio e consultar o estado, o texto e o ID da mensagem de cada destinatário. Em **Agendamentos**, os envios mais próximos aparecem primeiro. **Ver detalhes** mostra o conteúdo e os destinatários antes de qualquer cancelamento.
 
-**Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp.
+Use **Reenviar** num envio terminado para abrir o compositor preenchido, sem enviar automaticamente. O texto original e o destinatário de pessoas, grupos e canais são restaurados. Uma seleção múltipla abre apenas com o texto e as imagens disponíveis. As imagens restauram-se do cache local quando ainda existem; se já tiverem sido excluídas, o compositor preenche apenas o texto e avisa que as imagens já não estão disponíveis.
+
+**Excluir** remove um registo terminado após confirmação. No detalhe de um canal, use **Excluir envio**. Ambas as opções removem o mesmo registo e os respetivos resultados, preservando o canal e as mensagens no WhatsApp. As imagens em cache do registo também são eliminadas.
+
+O cache de reenvio guarda até 50 imagens em `data/image-cache` (ou em `IMAGE_CACHE_DIR`) e elimina as mais antigas primeiro (`IMAGE_CACHE_LIMIT`). Desconectar a conta preserva o histórico e o cache locais.
 
 Em **Configurações → Excluir todo o histórico**, confirme duas vezes para apagar os registos locais de todos os envios terminados da conta ligada, incluindo falhas. Os agendamentos e envios em curso são preservados.
 
@@ -139,6 +143,7 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | GET | `/api/history` | Histórico filtrado de pessoas, grupos e canais |
 | GET | `/api/history/summary` | Resultados por destino entre `from` e `until`, agendamentos pendentes e progresso atual |
 | GET | `/api/history/availability` | Indica se há registos que podem ser excluídos |
+| GET | `/api/history/{sendId}/images/{position}` | Devolve uma imagem do cache de reenvio em data URL |
 | DELETE | `/api/history` | Exclui todos os envios terminados da conta e devolve a quantidade em `deleted` |
 | DELETE | `/api/history/{sendId}` | Use `?cancel=1` para cancelar apenas agendamentos pendentes e preservar os registos já concluídos. Sem esse parâmetro também pode excluir um registo terminado |
 | POST | `/api/logout` | `remoteLogoutRequested` indica se houve pedido remoto |
@@ -214,7 +219,7 @@ whatsapp_api "$base/api/channels/$canal/sends/$envio"
 
 Cada envio conserva a lista original. A fila processa um destinatário de cada vez, valida números e permissões no momento do envio e continua após falhas. O estado passa de `pending` para `running` e termina em `completed` ou `completed_with_errors`. O resultado `sent` confirma a submissão. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro do prazo de validade. Aos 30 minutos de base somam-se o tempo previsto de espera na fila e as pausas manuais. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
 
-O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. A limpeza do histórico mantém autorizações, limites, suspensões e contadores de uso.
+O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. A limpeza do histórico mantém bloqueios, limites, suspensões e contadores de uso.
 
 A instância mantém um bloqueio exclusivo em `data/channels.sqlite.instance.sqlite`. Uma segunda instância no mesmo volume falha antes de recuperar a fila ou ligar o WhatsApp. A prontidão verifica a escrita na fila e na sessão. Todas as vagas de consulta ou submissão bloqueadas durante 60 segundos provocam uma reconexão automática com a mesma associação.
 
@@ -230,8 +235,8 @@ Ao criar ou editar um canal, marque **Definir janela de envio personalizada** pa
 
 Numa seleção múltipla, cada destinatário recebe uma mensagem e aguarda a abertura de todos os canais selecionados que o incluem. Outros destinos podem avançar entretanto. A conta partilha o intervalo e as quotas. Alterar um horário atualiza também as previsões dos destinos pendentes e agendados. Se faltar uma abertura comum, o servidor recusa novos envios e mostra um aviso em **Filas** para os já aceites. Corrija os horários para retomar o envio.
 
-- Em **Autorizações de contacto**, registe uma autorização recebida pelo número internacional ou ID do grupo. Canais e seleções exigem autorização de todos os destinos, mesmo quando só há um. Os envios diretos continuam disponíveis sem registo prévio. Revogar bloqueia qualquer envio futuro para esse destino, inclusive um agendamento já na fila.
-- No relatório de um envio assíncrono, escolha **Pausar**, **Retomar** ou **Cancelar envio**. As mensagens já submetidas podem chegar. Um envio repetido para o mesmo destino em menos de dez minutos é recusado, mesmo com outra chave.
+- Os envios usam a lista de **Bloqueados** da conta. Os antigos registos de autorização ou revogação deixaram de ter efeito.
+- No relatório de um envio assíncrono, escolha **Pausar**, **Retomar** ou **Cancelar envio**. As mensagens já submetidas podem chegar. Por omissão, é possível reenviar a mesma mensagem ao mesmo destinatário. Ative **Alertar antes de envio repetido** em **Limites de envio** para mostrar um modal de confirmação antes de um envio repetido recente; o operador pode cancelar ou confirmar o envio.
 - **Suspender envios** interrompe os destinos pendentes de toda a conta, incluindo agendamentos. O serviço também suspende os envios quando recebe sinais de restrição. Aguarde o fim do bloqueio indicado pelo WhatsApp e escolha **Verificar e retomar**. Os envios interrompidos permanecem no histórico e não são repetidos.
 
 Nenhum intervalo garante que a conta ficará livre de restrições. Os [responsáveis pelo Baileys](https://github.com/WhiskeySockets/Baileys#disclaimer) desaconselham envios automáticos ou em massa. Obtenha consentimento e respeite pedidos de remoção, conforme a [política do WhatsApp Business](https://business.whatsapp.com/policy). Consulte os [controlos da API](docs/api-rest.md#controlos-de-envio).
