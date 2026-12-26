@@ -555,6 +555,8 @@
     "sendUsage": "গত ১ ও ২৪ ঘণ্টায় চেষ্টা — {hour} ও {day}",
     "disableInterval": "বিরতি বন্ধ করুন",
     "enableInterval": "আবার বিরতি চালু করুন",
+    "intervalActive": "বিরতি চালু",
+    "intervalInactive": "বিরতি বন্ধ",
     "disableIntervalTitle": "পাঠানোর বিরতি বন্ধ করবেন?",
     "intervalRisk": "বার্তার মাঝে বিরতি রাখলে WhatsApp সেগুলোকে স্প্যাম হিসেবে চিহ্নিত করার সম্ভাবনা কমে। বিরতি বন্ধ করলে আপনার নম্বর ব্লক হওয়ার ঝুঁকি বাড়ে।",
     "confirmIntervalTitle": "আপনি কি নিশ্চিতভাবে বিরতি বন্ধ করতে চান?",

@@ -555,6 +555,8 @@
     "sendUsage": "过去 1 小时和 24 小时的尝试次数分别为 {hour} 和 {day}",
     "disableInterval": "停用间隔",
     "enableInterval": "重新启用间隔",
+    "intervalActive": "间隔已启用",
+    "intervalInactive": "间隔已停用",
     "disableIntervalTitle": "停用发送间隔？",
     "intervalRisk": "消息之间的时间间隔有助于避免 WhatsApp 将消息标记为垃圾信息。停用间隔会增加号码被封禁的风险。",
     "confirmIntervalTitle": "确定要停用发送间隔吗？",

@@ -555,6 +555,8 @@
     "sendUsage": "Intentos en la última hora y en 24 h — {hour} y {day}",
     "disableInterval": "Desactivar intervalo",
     "enableInterval": "Reactivar intervalo",
+    "intervalActive": "Intervalo activo",
+    "intervalInactive": "Intervalo desactivado",
     "disableIntervalTitle": "¿Desactivar el intervalo de envío?",
     "intervalRisk": "El intervalo entre mensajes ayuda a evitar que WhatsApp los marque como spam. Desactivarlo aumenta el riesgo de bloqueo de tu número.",
     "confirmIntervalTitle": "¿Seguro que quieres desactivar el intervalo?",

@@ -555,6 +555,8 @@
     "sendUsage": "گزشتہ 1 اور 24 گھنٹوں میں کوششیں — {hour} اور {day}",
     "disableInterval": "وقفہ بند کریں",
     "enableInterval": "وقفہ دوبارہ فعال کریں",
+    "intervalActive": "وقفہ فعال",
+    "intervalInactive": "وقفہ بند",
     "disableIntervalTitle": "پیغامات بھیجنے کا وقفہ بند کریں؟",
     "intervalRisk": "پیغامات کے درمیان وقفے سے WhatsApp کے انہیں اسپام سمجھنے کا امکان کم ہوتا ہے۔ وقفہ بند کرنے سے آپ کا نمبر بلاک ہونے کا خطرہ بڑھ جاتا ہے۔",
     "confirmIntervalTitle": "کیا آپ واقعی وقفہ بند کرنا چاہتے ہیں؟",

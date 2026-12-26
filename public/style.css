@@ -1337,6 +1337,8 @@ schedule-picker .sp-actions {
 }
 #toggle-interval[aria-checked=true] .switch-track { background: #008457 }
 #toggle-interval[aria-checked=true] .switch-track::before { transform: translateX(18px) }
+#toggle-interval .switch-label { font-weight: 700; color: var(--green) }
+#toggle-interval[aria-checked=false] .switch-label { color: var(--danger) }
 @media (prefers-reduced-motion: no-preference) {
   #toggle-interval .switch-track { transition: background-color .16s }
   #toggle-interval .switch-track::before { transition: transform .16s }

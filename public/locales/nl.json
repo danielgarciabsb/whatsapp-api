@@ -555,6 +555,8 @@
     "sendUsage": "Pogingen in 1 en 24 uur — {hour} en {day}",
     "disableInterval": "Interval uitschakelen",
     "enableInterval": "Interval inschakelen",
+    "intervalActive": "Interval actief",
+    "intervalInactive": "Interval uitgeschakeld",
     "disableIntervalTitle": "Verzendinterval uitschakelen?",
     "intervalRisk": "Tijd tussen berichten helpt voorkomen dat WhatsApp ze als spam markeert. Zonder interval is de kans groter dat je nummer wordt geblokkeerd.",
     "confirmIntervalTitle": "Weet je zeker dat je het interval wilt uitschakelen?",

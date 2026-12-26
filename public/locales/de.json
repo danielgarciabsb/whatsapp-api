@@ -555,6 +555,8 @@
     "sendUsage": "Versuche in 1 und 24 Stunden — {hour} und {day}",
     "disableInterval": "Intervall deaktivieren",
     "enableInterval": "Intervall reaktivieren",
+    "intervalActive": "Intervall aktiv",
+    "intervalInactive": "Intervall deaktiviert",
     "disableIntervalTitle": "Sendeintervall deaktivieren?",
     "intervalRisk": "Der Abstand zwischen Nachrichten hilft zu verhindern, dass WhatsApp sie als Spam einstuft. Ohne Abstand steigt das Risiko einer Sperrung Ihrer Nummer.",
     "confirmIntervalTitle": "Möchten Sie das Intervall wirklich deaktivieren?",

@@ -555,6 +555,8 @@
     "sendUsage": "Попытки за 1 и 24 часа — {hour} и {day}",
     "disableInterval": "Отключить интервал",
     "enableInterval": "Включить интервал",
+    "intervalActive": "Интервал включён",
+    "intervalInactive": "Интервал отключён",
     "disableIntervalTitle": "Отключить интервал отправки?",
     "intervalRisk": "Пауза между сообщениями помогает WhatsApp не принять их за спам. Без неё риск блокировки вашего номера возрастает.",
     "confirmIntervalTitle": "Вы уверены, что хотите отключить интервал?",

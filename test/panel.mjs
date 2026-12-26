@@ -5123,7 +5123,9 @@ for (const mobile of [false, true]) test('intervalo • dupla confirmação e pe
   }
   async function checkSwitch(enabled) {
     assert.equal(await toggle.getAttribute('aria-checked'), String(enabled))
-    assert.equal(await toggle.innerText(), 'Desativar intervalo')
+    assert.equal(await toggle.innerText(), enabled ? 'Intervalo ativo' : 'Intervalo desativado')
+    assert.equal(await toggle.locator('.switch-label').evaluate(el => getComputedStyle(el).fontWeight), '700')
+    assert.equal(await toggle.locator('.switch-label').evaluate(el => getComputedStyle(el).color), enabled ? 'rgb(0, 132, 87)' : 'rgb(166, 51, 33)')
     await page.waitForFunction(on => {
       const track = document.querySelector('#toggle-interval .switch-track')
       const shift = new DOMMatrix(getComputedStyle(track, '::before').transform).m41

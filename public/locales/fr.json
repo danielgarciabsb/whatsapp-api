@@ -555,6 +555,8 @@
     "sendUsage": "Tentatives sur 1 h et 24 h — {hour} et {day}",
     "disableInterval": "Désactiver le délai",
     "enableInterval": "Réactiver le délai",
+    "intervalActive": "Délai actif",
+    "intervalInactive": "Délai désactivé",
     "disableIntervalTitle": "Désactiver le délai d’envoi ?",
     "intervalRisk": "Espacer les messages aide à éviter que WhatsApp les considère comme du spam. Désactiver le délai augmente le risque de blocage de votre numéro.",
     "confirmIntervalTitle": "Voulez-vous vraiment désactiver le délai ?",

@@ -555,6 +555,8 @@
     "sendUsage": "المحاولات خلال ساعة و24 ساعة — {hour} و{day}",
     "disableInterval": "تعطيل الفاصل",
     "enableInterval": "إعادة تفعيل الفاصل",
+    "intervalActive": "الفاصل نشط",
+    "intervalInactive": "الفاصل معطّل",
     "disableIntervalTitle": "تعطيل الفاصل بين الرسائل؟",
     "intervalRisk": "يساعد الفاصل بين الرسائل في منع واتساب من تصنيفها كرسائل مزعجة. يزيد تعطيله من خطر حظر رقمك.",
     "confirmIntervalTitle": "هل أنت متأكد من رغبتك في تعطيل الفاصل؟",

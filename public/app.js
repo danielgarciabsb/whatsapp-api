@@ -2288,7 +2288,7 @@ function renderSendControls() {
   toggle.setAttribute('aria-checked', String(!disabled))
   toggle.setAttribute('aria-label', tr('queueInterval'))
   toggle.title = tr(disabled ? 'enableInterval' : 'disableInterval')
-  toggle.querySelector('.switch-label').textContent = tr('disableInterval')
+  toggle.querySelector('.switch-label').textContent = tr(disabled ? 'intervalInactive' : 'intervalActive')
   const hold = $('#account-hold')
   hold.textContent = tr(limits?.restricted ? 'checkResume' : 'suspendSends')
   $('#send-usage').textContent = limits
@@ -3809,7 +3809,7 @@ async function poll(current) {
       if (state.status !== 'connected') setHistoryAvailability('offline')
       else if (!$('#clear-history').hidden) {
         const version = clearHistoryVersion
-        setHistoryAvailability('loading')
+        if ($('#clear-history').dataset.state === 'offline') setHistoryAvailability('loading')
         try {
           const { canClear } = await (await request('/api/history/availability')).json()
           if (generation === current && version === clearHistoryVersion) {
