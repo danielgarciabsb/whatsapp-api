@@ -569,6 +569,24 @@ export class SendQueue {
     return true
   }
 
+  // Devolve uma verificação assíncrona à fila sem consumir o seu prazo nem
+  // deixar o histórico a indicar um envio ativo que já não está em curso.
+  private requeue(task: Task) {
+    if (task.sync) return
+    transaction(this.db, () => {
+      const changed = this.db.prepare("UPDATE tasks SET phase='queued',expires=0 WHERE id=? AND recipient=? AND phase='checking'")
+        .run(task.id, task.recipient)
+      if (!changed.changes) return
+      if (this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND phase IN ('checking','submitting')").get(task.id)) return
+      if (task.direct) {
+        this.db.prepare("UPDATE direct_sends SET status='pending' WHERE id=? AND finished_at IS NULL").run(task.id)
+      } else {
+        this.db.prepare(`UPDATE channel_sends SET status='pending' WHERE id=? AND finished_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM channel_send_results WHERE send_id=? AND status<>'pending')`).run(task.id, task.id)
+      }
+    })
+  }
+
   private cancelWhere(condition: string, ...args: (string | number)[]) {
     for (const task of this.db.prepare('SELECT * FROM tasks WHERE ' + condition).all(...args) as Task[]) {
       const error = new ApiError(504, task.phase === 'submitting' ? uncertain : interrupted)
@@ -638,7 +656,7 @@ export class SendQueue {
       if (this.active.size) return
       transaction(db, () => {
         this.cancelWhere(this.resetPending ? '1' : "sync=1 OR phase='submitting'")
-        db.exec("UPDATE tasks SET phase='queued'")
+        db.exec("UPDATE tasks SET phase='queued',expires=0")
       })
       this.resetPending = this.storageFault = false
     }
@@ -705,8 +723,7 @@ export class SendQueue {
         // Uma outra validação concorrente pode ter usado a última vaga.
         // Devolver o destino à fila evita manter uma consulta ativa até amanhã.
         if (!task.sync) {
-          this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=? AND phase='checking'")
-            .run(task.id, task.recipient)
+          this.requeue(task)
           return
         }
         await sleep(Math.min(next, task.expires) - Date.now(), undefined, { signal })
@@ -760,13 +777,13 @@ export class SendQueue {
         if (task.sync) outcome = { status: 'failed', error }
         else {
           await retryBusy(() => {
-            if (!this.stopped) this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=?").run(task.id, task.recipient)
+            if (!this.stopped) this.requeue(task)
           })
           return
         }
       } else if (task.phase !== 'submitting' && !task.sync && Date.now() < task.expires && (this.draining || signal.aborted || this.gateway.delay || this.gateway.full || isBusy(error))) {
         await retryBusy(() => {
-          if (!this.stopped) this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=?").run(task.id, task.recipient)
+          if (!this.stopped) this.requeue(task)
         })
         return
       } else if (task.phase === 'submitting') {

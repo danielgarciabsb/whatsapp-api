@@ -234,6 +234,48 @@ test('mudança de conta invalida a fila e ignora uma consulta tardia', async t =
   assert.deepEqual(sent, [])
 })
 
+test('espera por quota devolve o envio à fila sem o manter em curso', async t => {
+  const { wa, post, request, sent, queue, path } = await setup(t, { hourly: 1, daily: 10, concurrency: 2, readConcurrency: 2 })
+  const gate = Promise.withResolvers()
+  let prepares = 0
+  wa.prepare = async to => {
+    prepares++
+    if (prepares === 2) gate.resolve()
+    await gate.promise
+    return () => wa.submit(to)
+  }
+  const targets = [phone, '351922222222']
+  const accepted = await Promise.all(targets.map(to => post(asyncPath, { to, message: 'aguarda quota' })))
+  assert.ok(accepted.every(result => result.statusCode === 202))
+  await gate.promise
+  const reports = () => Promise.all(accepted.map(async result => (await request(asyncPath + '/' + result.json().sendId)).json()))
+  await until(async () => {
+    const current = await reports()
+    return current.filter(item => item.status === 'sent').length === 1 && current.filter(item => item.status === 'pending').length === 1
+  })
+  const waiting = (await reports()).find(item => item.status === 'pending')
+  assert.equal(waiting.finishedAt, null)
+  assert.equal(waiting.error, null)
+  assert.equal(waiting.paused, false)
+  assert.equal(waiting.canControl, true)
+  assert.equal(sent.length, 1)
+  const db = new DatabaseSync(path)
+  try {
+    const task = db.prepare('SELECT phase,expires FROM tasks').get()
+    assert.equal(task.phase, 'queued')
+    assert.equal(task.expires, 0)
+    assert.equal(db.prepare('SELECT status FROM direct_sends WHERE id=?').get(waiting.sendId).status, 'pending')
+  } finally { db.close() }
+  const page = (await request('/api/history?activity=processing')).json()
+  assert.equal(page.items.length, 1)
+  assert.equal(page.items[0].sendId, waiting.sendId)
+  assert.equal(page.items[0].status, 'pending')
+  const state = await queue()
+  assert.equal(state.pending, 1)
+  assert.equal(state.active, 0)
+  assert.equal(state.circuit, 'closed')
+})
+
 test('sobrecarga de consultas mantém sondas públicas e quotas independentes', async t => {
   const { app, wa, post, request } = await setup(t, { queries: 5, ipSends: 1 })
   const replies = await many(100, () => request('/api/status'))

@@ -10,6 +10,7 @@ Atualizado em: 2026-12-26
 | T4 | Média | Concluída | Revalidar documentação e OpenAPI das funcionalidades recentes (bloqueios, imagens, janela) |
 | T5 | Crítica | Concluída | Libertar a sondagem do circuito após erro local e evitar bloqueio permanente de envios |
 | T6 | Alta | Concluída | Traduzir a interface e rótulos acessíveis do seletor de data e hora |
+| T7 | Alta | Concluída | Devolver à fila envios assíncronos em espera sem os manter em curso nem consumir o prazo |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
 
@@ -91,4 +92,20 @@ Atualizado em: 2026-12-26
   - Testes unitários, de painel e de carga existentes continuam a passar, acrescido o novo teste de regressão.
 - **Testes:** `npm run build`, `node --test --test-name-pattern="datepicker labels" test/panel.mjs` (1/1), `npm test` (88/88), `npm run test:panel` (178/178) e `npm run test:load` (40/40) — todos aprovados. A primeira execução completa de `test:load` teve uma falha transitória de timing em `prazos antes da submissão` (45 ms); o teste isolado e a execução completa seguinte passaram.
 - **Commit:** `Traduz a interface do seletor de data e hora` (branch `melhoria-continua`).
+- **Impedimentos:** Nenhum.
+
+## T7 — Devolver à fila envios assíncronos em espera sem os manter em curso
+
+- **Descrição:** Quando um envio assíncrono é interrompido durante a verificação, pausa ou espera por disponibilidade (quota, intervalo ou janela), a tarefa volta a `queued` mas o envio direto/canal continua `running` e o `expires` original permanece, podendo expirar antes de chegar a vez.
+- **Causa:** Os três pontos de requeue em `src/queue.ts` (`process`: espera por disponibilidade, erro local `OutsideWindow` e catch transitório/abortado) atualizavam apenas `tasks.phase='queued'`, sem limpar `expires` nem repor o estado do envio pai (`direct_sends`/`channel_sends`). A pausa termina com `interruptUnsent`/abort e o mesmo catch repunha a tarefa, mantendo o recibo em curso. O arranque (`resetPending`/`storageFault`) também repunha `phase` sem limpar `expires`.
+- **Prioridade:** Alta.
+- **Impacto:** A interface e o histórico mostram envios presos em curso sem tarefa ativa; a tarefa reenfileirada pode expirar antes da próxima vaga horária e falhar sem tentar submeter.
+- **Solução:** Centralizar o requeue assíncrono em `SendQueue.requeue(task)`, em transação: repor `phase='queued'` e `expires=0` apenas se ainda em `checking`; se não houver outra tarefa do envio em `checking`/`submitting`, repor o envio pai para `pending` (direto), ou para `pending` no canal quando não existam resultados já não pendentes; limpar `expires` no reset de arranque. Adicionar regressão em `test/load.mjs` cobrindo espera por quota, relatório pendente e estado de processamento.
+- **Critérios de aceite:**
+  - Um envio assíncrono que aguarda quota fica `pending` no histórico e no relatório, sem ser apresentado como em curso.
+  - A tarefa requeirizada fica `queued` com `expires=0` e mantém-se elegível para a próxima vaga.
+  - Pausa, cancelamento, bloqueios e falhas transitórias continuam a preservar o envio já submetido e o resultado por destino.
+  - Testes unitários, de carga e de painel passam.
+- **Testes:** `npm run build`, `node --test --test-name-pattern="espera por quota devolve" test/load.mjs` (1/1), `npm test` (88/88), `npm run test:load` (41/41) e `npm run test:panel` (178/178) — todos aprovados.
+- **Commit:** `Devolve envios em espera à fila sem manter estado em curso` (branch `melhoria-continua`).
 - **Impedimentos:** Nenhum.
