@@ -1,3 +1,5 @@
+import { restricted } from './send-controls.ts'
+import type { SendImage } from './images.ts'
 import { EventEmitter } from 'node:events'
 import { Contacts, phoneOf } from './contacts.ts'
 import { rmSync, existsSync, writeFileSync } from 'node:fs'
@@ -56,6 +58,7 @@ export class WhatsApp {
   private timeout = settings().timeout
   private connection = new AbortController()
 
+  private restrictionCheck?: Promise<void>
   private identity?: { owner: string, sessionId: string }
   private renewSession = false
   storageFailures = 0
@@ -84,6 +87,7 @@ export class WhatsApp {
         console.error('Não foi possível invalidar a associação guardada.')
       }
     }
+    this.restrictionCheck = undefined
     this.connection.abort()
     this.connection = new AbortController()
     this.session.emit(reset ? 'reset' : 'offline')
@@ -196,7 +200,16 @@ export class WhatsApp {
         this.sessionFailure()
       })
     })
+    const restrict = (end?: Date) => {
+      const account = owner()
+      if (account) this.session.emit('restricted', account, end?.getTime() || 0)
+    }
+    socket.ev.on('messages.update', updates => {
+      if (updates.some(({ key, update }) => key.fromMe && update.status === 0 &&
+          ['429', '463'].includes(String(update.messageStubParameters?.[0])))) restrict()
+    })
     socket.ev.on('connection.update', update => {
+      if (update.reachoutTimeLock?.isActive) restrict(update.reachoutTimeLock.timeEnforcementEnds)
       if (this.socket !== socket) return
       if ('qr' in update || update.connection === 'open' || update.connection === 'close') {
         this.qr = update.qr
@@ -231,6 +244,7 @@ export class WhatsApp {
       }
       if (update.connection === 'close') {
         const code = statusCode(update.lastDisconnect?.error)
+        if (code === DisconnectReason.forbidden || code === 429) restrict()
         this.status = 'reconnecting'
         if (code === DisconnectReason.loggedOut) {
           void this.reset(false).catch(() => console.error('Falha ao renovar a sessão.'))
@@ -274,6 +288,17 @@ export class WhatsApp {
     return this.socket
   }
 
+  async checkRestriction() {
+    const socket = this.connected()
+    const { signal, owner } = this.account()
+    const state = await bounded(() => socket.fetchAccountReachoutTimelock(), this.timeout, signal)
+    if (signal.aborted || this.socket !== socket || this.account().owner !== owner) throw new ApiError(409, 'A conta mudou.')
+    if (state.isActive !== false) {
+      this.session.emit('restricted', owner, state.timeEnforcementEnds?.getTime() || 0)
+      throw restricted()
+    }
+  }
+
   async contacts() {
     const socket = this.connected()
     const people = this.people
@@ -294,11 +319,21 @@ export class WhatsApp {
     return people.list(owner)
   }
 
+  // Bloquear não deve esperar por uma consulta de rede.
+  private groupNames?: { owner: string, names: Map<string, string> }
+
+  recipientName(id: string) {
+    const { owner } = this.account()
+    if (!id.endsWith('@g.us')) return this.people?.name(owner, id)
+    return this.groupNames?.owner === owner ? this.groupNames.names.get(id) : undefined
+  }
+
   async groups() {
     const socket = this.connected()
     const { owner, signal } = this.account()
     const groups = await socket.groupFetchAllParticipating()
     if (signal.aborted || this.account().owner !== owner) throw new ApiError(409, 'A conta mudou. Tente novamente.')
+    this.groupNames = { owner, names: new Map(Object.values(groups).map(group => [group.id, group.subject])) }
     return Object.values(groups).map(group => ({
       id: group.id, name: group.subject, canSend: canSend(group, socket.user)
     })).sort((a, b) => a.name.localeCompare(b.name, 'pt'))
@@ -306,6 +341,14 @@ export class WhatsApp {
 
   async prepare(to: string, message: string, account = this.account()) {
     const socket = this.connected()
+    // Uma restrição anterior à ligação pode não gerar uma nova notificação.
+    const preflight = this.restrictionCheck ??= this.checkRestriction()
+    try { await preflight } catch (error) {
+      if (this.restrictionCheck === preflight) this.restrictionCheck = undefined
+      if (account.signal.aborted || socket !== this.socket) throw new ApiError(409, 'A conta mudou.')
+      throw error
+    }
+    if (account.signal.aborted || socket !== this.socket) throw new ApiError(409, 'A conta mudou.')
     let jid = to
     let name: string | undefined
     if (to.endsWith('@g.us')) {
@@ -336,9 +379,16 @@ export class WhatsApp {
       }
     }
     check()
-    const submit = async (text = message) => {
+    const submit = async (text = message, image?: SendImage) => {
       check()
-      const result = await socket.sendMessage(jid, { text, linkPreview: null })
+      const result = await socket.sendMessage(jid, image
+        ? { image: image.data, mimetype: image.mimetype, caption: text || undefined }
+        : { text, linkPreview: null }).catch(error => {
+          if (!account.signal.aborted && [429, 463].includes(Number(statusCode(error)))) {
+            this.session.emit('restricted', account.owner)
+          }
+          throw error
+        })
       if (!result?.key.id) throw new ApiError(502, 'Envio sem identificador. Verifique a conversa.')
       return { id: result.key.id, name }
     }

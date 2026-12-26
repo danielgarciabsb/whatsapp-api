@@ -1,14 +1,14 @@
+import type { Recipient } from './blocks.ts'
 import { instanceLock, transaction } from './storage.ts'
-import type { Personalization } from './placeholders.ts'
-import { messageKey, type MessageSource } from './library.ts'
-import { SendQueue } from './queue.ts'
+import { messageKey } from './library.ts'
+import { SendQueue, type SendBody } from './queue.ts'
 import type { Settings } from './config.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
 
 export type ChannelInput = { name: string, recipients: string[], revision?: string }
-export type Favorite = { type: 'person' | 'group' | 'channel', id: string, favorite: boolean }
+export type Favorite = Recipient & { favorite: boolean }
 export type Selection = { recipients: string[], channelIds: string[] }
 export type SelectionPreview = Selection & { channelVersions?: Record<string, string> }
 export type HistoryPeriod = { from: string, until: string }
@@ -131,7 +131,7 @@ export class Channels {
       FROM channels c WHERE owner=? AND is_batch=0 ORDER BY updated_at DESC`).all(this.wa.account().owner)
       .map(({ targets, ...row }) => {
         const recipients: string[] = JSON.parse(String(targets))
-        return { ...row, id: String(row.id), name: String(row.name), ...versions(String(row.name), recipients) }
+        return { ...row, preview: recipients.length <= 3 ? recipients : undefined, id: String(row.id), name: String(row.name), ...versions(String(row.name), recipients) }
       })
   }
 
@@ -150,13 +150,26 @@ export class Channels {
     return { type, id, favorite }
   }
 
+  setBlocks(recipients: Recipient[], blocked: boolean) {
+    const channel = this.db.prepare('SELECT name FROM channels WHERE owner=? AND is_batch=0 AND id=?')
+    const { owner } = this.wa.account()
+    const targets = recipients.map(({ type, id }) => {
+      if (!blocked) return { type, id }
+      if (type !== 'channel') return { type, id, name: this.wa.recipientName?.(id) }
+      const row = channel.get(owner, id)
+      if (!row) throw new ApiError(404, 'Canal inexistente.')
+      return { type, id, name: String(row.name) }
+    })
+    this.queue.setBlocks(targets, blocked)
+  }
+
   get(id: string) {
     const row = this.db.prepare('SELECT id,name,created_at AS createdAt,updated_at AS updatedAt FROM channels WHERE owner=? AND is_batch=0 AND id=?')
       .get(this.wa.account().owner, id)
     if (!row) throw new ApiError(404, 'Canal inexistente.')
     const recipients = this.db.prepare('SELECT recipient FROM channel_recipients WHERE channel_id=? ORDER BY rowid')
       .all(id).map(row => String(row.recipient))
-    return { ...row, recipients, ...versions(String(row.name), recipients) }
+    return { ...row, name: String(row.name), recipients, ...versions(String(row.name), recipients) }
   }
 
   private checkRevision(id: string, revision?: string) {
@@ -192,17 +205,23 @@ export class Channels {
         AND (channel_id=? OR EXISTS (SELECT 1 FROM send_sources WHERE id=s.id AND channel=?))`).get(id, id)
       if (active) throw new ApiError(409, 'O canal tem envios ativos.')
       this.setFavorite({ type: 'channel', id, favorite: false })
+      this.queue.blocks.remove(this.wa.account().owner, { type: 'channel', id })
       this.db.prepare('DELETE FROM channels WHERE id=?').run(id)
       return { deleted: true }
     })
   }
 
+  private progress(id: string) {
+    const row = this.db.prepare(`SELECT paused_at FROM tasks WHERE id=? AND sync=0 AND phase<>'submitting' LIMIT 1`).get(id)
+    return { canControl: !!row, paused: row?.paused_at != null }
+  }
+
   directHistory(id: string) {
-    const row = this.db.prepare(`SELECT id AS sendId,recipient,status,message_id AS messageId,error,message,submitted_message AS submittedMessage,
+    const row = this.db.prepare(`SELECT id AS sendId,recipient,status,message_id AS messageId,error,message,image_type IS NOT NULL AS hasImage,submitted_message AS submittedMessage,
       scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt FROM direct_sends WHERE owner=? AND id=?`)
       .get(this.wa.account().owner, id)
     if (!row) throw new ApiError(404, 'Envio inexistente.')
-    return row
+    return { ...row, ...this.progress(id) }
   }
 
   summary(period: HistoryPeriod) {
@@ -239,10 +258,10 @@ export class Channels {
     const rows = this.db.prepare(`
       SELECT * FROM (
         SELECT id AS sendId, CASE WHEN recipient LIKE '%@g.us' THEN 'group' ELSE 'person' END AS mode,
-          recipient AS target, name, message, submitted_message AS submittedMessage, status, 1 AS total, created_at AS createdAt,
+          recipient AS target, name, message, image_type IS NOT NULL AS hasImage, submitted_message AS submittedMessage, status, 1 AS total, created_at AS createdAt,
           scheduled_at AS scheduledAt, finished_at AS finishedAt, message_id AS messageId, error FROM direct_sends WHERE owner=:owner
         UNION ALL
-        SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, NULL, s.status, s.total, s.created_at,
+        SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, s.image_type IS NOT NULL, NULL, s.status, s.total, s.created_at,
           s.scheduled_at, s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=:owner
       ) h
       WHERE (:mode IS NULL OR mode=:mode)
@@ -271,7 +290,7 @@ export class Channels {
       WHERE send_id=? ORDER BY rowid`)
     const sources = this.db.prepare('SELECT channel AS id,name FROM send_sources WHERE id=? ORDER BY rowid')
     const items = rows.slice(0, 30).map(row => ({
-      ...row,
+      ...row, ...this.progress(String(row.sendId)),
       destinations: row.mode === 'channel' || row.mode === 'batch'
         ? destinations.all(row.sendId)
         : [{ recipient: row.target, name: row.name, status: row.status, messageId: row.messageId, submittedMessage: row.submittedMessage, error: row.error }],
@@ -336,15 +355,16 @@ export class Channels {
   }
 
   private report(id: string, sendId?: string) {
-    const query = `SELECT id AS sendId,status,total,message,scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt,
+    const query = `SELECT id AS sendId,status,total,message,image_type IS NOT NULL AS hasImage,scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt,
       coalesce(channel_name,(SELECT name FROM channels WHERE id=channel_sends.channel_id)) AS name
       FROM channel_sends WHERE channel_id=?`
     if (!sendId) return this.db.prepare(query + ' ORDER BY rowid DESC').all(id)
+      .map(row => ({ ...row, ...this.progress(String(row.sendId)) }))
     const send = this.db.prepare(query + ' AND id=?').get(id, sendId)
     if (!send) throw new ApiError(404, 'Envio inexistente.')
     const results = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,error,submitted_message AS submittedMessage
       FROM channel_send_results WHERE send_id=? ORDER BY rowid`).all(sendId)
-    return { ...send, results }
+    return { ...send, ...this.progress(sendId), results }
   }
 
   preview({ recipients, channelIds, channelVersions }: SelectionPreview) {
@@ -357,6 +377,7 @@ export class Channels {
       }
       for (const to of channel.recipients) targets.add(to)
     }
+    this.queue.blocks.check(owner, targets, channelIds)
     if (!targets.size) throw new ApiError(400, 'Selecione pelo menos um destinatário.')
     if (targets.size > this.config.batchSize) {
       const error = new ApiError(400, `Máximo de ${this.config.batchSize} destinos por envio.`)
@@ -368,7 +389,7 @@ export class Channels {
     return { recipients: list, version }
   }
 
-  submitBatch(body: Selection & Personalization & MessageSource & { version: string }, key?: string, scheduledAt?: number) {
+  submitBatch(body: Selection & SendBody & { version: string }, key?: string, scheduledAt?: number) {
     const { recipients, channelIds, version } = body
     return this.queue.admit({
       key, content: ['batch', recipients, channelIds, version, messageKey(body), scheduledAt], body, scheduledAt,
@@ -380,7 +401,7 @@ export class Channels {
     })
   }
 
-  submit(id: string, body: MessageSource & Personalization & { version?: string }, key?: string, scheduledAt?: number) {
+  submit(id: string, body: SendBody & { version?: string }, key?: string, scheduledAt?: number) {
     const { version } = body
     const message = messageKey(body)
     return this.queue.admit({

@@ -1,0 +1,215 @@
+import { createHash } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { Temporal } from '@js-temporal/polyfill'
+import { validWindow, type Settings, type SendWindow } from './config.ts'
+import { ApiError } from './resilience.ts'
+
+const hour = 3600000
+const day = 24 * hour
+const duplicate = () => new ApiError(409, 'Envio repetido. Confira o histórico antes de voltar a enviar.')
+export const restricted = () => new ApiError(409, 'Envios suspensos. Verifique a conta em Configurações.')
+export type Limits = { intervalMs: number, hourly: number, daily: number, sendWindow?: SendWindow }
+export type Consent = { recipient: string, allowed: boolean }
+export type ControlAction = 'pause' | 'resume' | 'cancel'
+
+export class SendControls {
+  constructor(private db: DatabaseSync, private config: Settings) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS send_limits (
+        owner TEXT PRIMARY KEY, interval_ms INTEGER NOT NULL, hourly INTEGER NOT NULL, daily INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS send_holds (owner TEXT PRIMARY KEY, until_ms INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS consents (
+        owner TEXT, recipient TEXT, allowed INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(owner,recipient)
+      );
+      CREATE TABLE IF NOT EXISTS send_usage (
+        owner TEXT NOT NULL, started INTEGER NOT NULL, recipient_hash TEXT NOT NULL, fingerprint TEXT
+      );
+      CREATE INDEX IF NOT EXISTS usage_time ON send_usage(owner,started);
+      CREATE INDEX IF NOT EXISTS usage_duplicate ON send_usage(owner,recipient_hash,fingerprint,started);
+    `)
+    if (!db.prepare('PRAGMA table_info(send_limits)').all().some(column => column.name === 'send_window')) {
+      db.exec('ALTER TABLE send_limits ADD COLUMN send_window TEXT')
+    }
+  }
+
+  limits(owner: string) {
+    const row = this.db.prepare('SELECT * FROM send_limits WHERE owner=?').get(owner)
+    return {
+      intervalMs: row ? Number(row.interval_ms) : this.config.interval,
+      hourly: row ? Number(row.hourly) : this.config.hourly,
+      daily: row ? Number(row.daily) : this.config.daily,
+      sendWindow: row?.send_window ? JSON.parse(String(row.send_window)) as SendWindow : this.config.sendWindow
+    }
+  }
+
+  save(owner: string, { intervalMs, hourly, daily, sendWindow }: Limits) {
+    if (sendWindow && !validWindow(sendWindow)) throw new ApiError(400, 'Horário de envio inválido.')
+    this.db.prepare(`INSERT INTO send_limits(owner,interval_ms,hourly,daily,send_window) VALUES (?,?,?,?,?)
+      ON CONFLICT(owner) DO UPDATE SET interval_ms=excluded.interval_ms,hourly=excluded.hourly,
+        daily=excluded.daily,send_window=coalesce(excluded.send_window,send_limits.send_window)`)
+      .run(owner, intervalMs, hourly, daily, sendWindow ? JSON.stringify(sendWindow) : null)
+  }
+
+  static nextAllowed(at: number, window: SendWindow): number {
+    if (!window.enabled) return at
+    const { days, timeZone, allDay } = window
+    const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
+    const start = allDay ? 0 : minutes(window.start)
+    const end = allDay ? 1440 : minutes(window.end)
+    let local = Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO(timeZone)
+    for (;;) {
+      const minute = local.hour * 60 + local.minute
+      const today = days.includes(local.dayOfWeek)
+      const yesterday = days.includes(local.dayOfWeek === 1 ? 7 : local.dayOfWeek - 1)
+      // A parte depois da meia-noite pertence ao dia de abertura.
+      if (start < end ? today && minute >= start && minute < end
+        : (today && minute >= start) || (yesterday && minute < end)) return local.epochMilliseconds
+
+      let ahead = minute < start ? 0 : 1
+      while (!days.includes((local.dayOfWeek - 1 + ahead) % 7 + 1)) ahead++
+      // Avançar até à abertura ou à primeira mudança de fuso. Reavaliar no
+      // instante da mudança também cobre horas repetidas e inexistentes.
+      const delta = ((ahead * 1440 + start - minute) * 60 - local.second) * 1000 - local.millisecond
+      const candidate = local.add({ milliseconds: delta })
+      local = candidate.offset === local.offset ? candidate : local.getTimeZoneTransition('next')!
+    }
+  }
+
+  list(owner: string) {
+    return this.db.prepare('SELECT recipient,allowed,updated_at AS updatedAt FROM consents WHERE owner=? ORDER BY updated_at DESC').all(owner)
+  }
+
+  consent(owner: string, { recipient, allowed }: Consent) {
+    const updatedAt = new Date().toISOString()
+    this.db.prepare('INSERT OR REPLACE INTO consents VALUES (?,?,?,?)').run(owner, recipient, +allowed, updatedAt)
+    return { recipient, allowed, updatedAt }
+  }
+
+  private checkConsent(owner: string, recipients: string[], direct: boolean) {
+    const query = this.db.prepare('SELECT allowed FROM consents WHERE owner=? AND recipient=?')
+    for (const to of recipients) {
+      const row = query.get(owner, to)
+      if (row ? !row.allowed : !direct && this.config.requireConsent) {
+        throw new ApiError(409, 'Falta autorização de um destinatário. Reveja as autorizações em Configurações.')
+      }
+    }
+  }
+
+  hold(owner: string) {
+    return this.db.prepare('SELECT until_ms FROM send_holds WHERE owner=?').get(owner)
+  }
+
+  block(owner: string, until: number) {
+    this.db.prepare(`INSERT INTO send_holds VALUES (?,?) ON CONFLICT(owner) DO UPDATE
+      SET until_ms=max(until_ms,excluded.until_ms)`).run(owner, until)
+  }
+
+  checkRelease(owner: string) {
+    if (Number(this.hold(owner)?.until_ms) > Date.now()) throw restricted()
+  }
+
+  release(owner: string) {
+    this.checkRelease(owner)
+    this.db.prepare('DELETE FROM send_holds WHERE owner=?').run(owner)
+  }
+
+  // O registo persiste antes da chamada. Durante a execução, incluir também
+  // o tempo da confirmação da transação SQLite no intervalo entre chamadas.
+  private latest?: { owner: string, time: number }
+
+  submitted(owner: string) {
+    this.latest = { owner, time: Date.now() }
+  }
+
+  // A tentativa N mais recente liberta uma vaga quando sai da janela móvel.
+  // O índice evita carregar todo o dia de atividade em cada passagem da fila.
+  availability(owner: string, limits = this.limits(owner)) {
+    const query = this.db.prepare('SELECT started FROM send_usage WHERE owner=? ORDER BY started DESC LIMIT 1 OFFSET ?')
+    const after = (n: number, duration: number) => {
+      const row = query.get(owner, n - 1)
+      return row ? Number(row.started) + duration : 0
+    }
+    const interval = Math.max(after(1, limits.intervalMs),
+      this.latest?.owner === owner ? this.latest.time + limits.intervalMs : 0)
+    const hourly = after(limits.hourly, hour)
+    const daily = after(limits.daily, day)
+    return { at: Math.max(interval, hourly, daily), hourly, daily }
+  }
+
+  // Previsão isolada. As vagas simuladas nunca alteram os contadores reais.
+  projection(owner: string, now: number) {
+    const { intervalMs, hourly, daily } = this.limits(owner)
+    const starts = this.db.prepare('SELECT started FROM send_usage WHERE owner=? AND started>? ORDER BY started')
+      .all(owner, now - day).map(row => Number(row.started))
+    return (earliest: number) => {
+      const after = (n: number, duration: number) => starts.length < n ? 0 : starts[starts.length - n] + duration
+      const next = Math.max(earliest, after(1, intervalMs), after(hourly, hour), after(daily, day))
+      starts.push(next)
+      return next
+    }
+  }
+
+  private usage(owner: string, at: number) {
+    const row = this.db.prepare(`SELECT count(*) AS dailyUsed,count(*) FILTER (WHERE started>?) AS hourlyUsed
+      FROM send_usage WHERE owner=? AND started>?`).get(at - hour, owner, at - day)!
+    return { hourlyUsed: Number(row.hourlyUsed), dailyUsed: Number(row.dailyUsed) }
+  }
+
+  status(owner: string) {
+    const now = Date.now()
+    const limits = this.limits(owner)
+    const hold = this.hold(owner)
+    const ahead = this.db.prepare(`SELECT count(*) AS n FROM tasks WHERE owner=? AND phase<>'submitting'
+      AND paused_at IS NULL AND (scheduled IS NULL OR scheduled<=?)`).get(owner, now)!
+    return { ...limits, ...this.usage(owner, now), pending: Number(ahead.n),
+      waitMs: Math.max(0, this.availability(owner, limits).at - now),
+      restricted: !!hold, until: hold?.until_ms ? new Date(Number(hold.until_ms)).toISOString() : null,
+      requireConsent: this.config.requireConsent }
+  }
+
+  private checkQuota(limits: Limits, hourly: number, daily: number) {
+    if (hourly > limits.hourly || daily > limits.daily) {
+      throw new ApiError(429, 'Limite de destinatários por hora ou dia excedido. Consulte Configurações.')
+    }
+  }
+
+  private recipientHash(to: string) {
+    return createHash('sha256').update(to).digest('hex')
+  }
+
+  // Dentro da transação de admissão, depois de resolver a lista e o modelo.
+  admit(owner: string, recipients: string[], direct: boolean, at: number, fingerprint: string) {
+    if (this.hold(owner)) throw restricted()
+    const limits = this.limits(owner)
+    const pending = this.db.prepare(`SELECT recipient,fingerprint,coalesce(scheduled,?) AS due FROM tasks
+      WHERE owner=? AND phase<>'submitting' AND (scheduled IS NULL OR scheduled<?)`).all(Date.now(), owner, at + day)
+    const targets = new Set(recipients)
+    for (const task of pending) {
+      const distance = Math.abs(Math.max(Date.now(), Number(task.due)) - at)
+      if (distance < this.config.duplicateWindow && task.fingerprint === fingerprint && targets.has(String(task.recipient))) throw duplicate()
+    }
+    this.checkConsent(owner, recipients, direct)
+    if (this.config.duplicateWindow) {
+      const recent = this.db.prepare('SELECT 1 FROM send_usage WHERE owner=? AND recipient_hash=? AND fingerprint=? AND started>?')
+      for (const to of targets) {
+        if (recent.get(owner, this.recipientHash(to), fingerprint, at - this.config.duplicateWindow)) throw duplicate()
+      }
+    }
+    return limits
+  }
+
+  // A tentativa conta mesmo quando se perde a resposta do WhatsApp.
+  record(owner: string, to: string, direct: boolean, fingerprint: string | null) {
+    if (this.hold(owner)) throw restricted()
+    const now = Date.now()
+    this.checkConsent(owner, [to], direct)
+    const { hourlyUsed, dailyUsed } = this.usage(owner, now)
+    this.checkQuota(this.limits(owner), hourlyUsed + 1, dailyUsed + 1)
+    const recipient = this.recipientHash(to)
+    if (this.config.duplicateWindow && this.db.prepare(`SELECT 1 FROM send_usage WHERE owner=? AND
+        recipient_hash=? AND fingerprint=? AND started>?`).get(owner, recipient, fingerprint, now - this.config.duplicateWindow)) throw duplicate()
+    this.db.prepare('DELETE FROM send_usage WHERE owner=? AND started<=?').run(owner, now - day)
+    this.db.prepare('INSERT INTO send_usage VALUES (?,?,?,?)').run(owner, now, recipient, fingerprint)
+  }
+}

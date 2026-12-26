@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import sharp from 'sharp'
 import { chromium } from 'playwright'
 import { EventEmitter } from 'node:events'
 import { settings } from '../dist/config.js'
@@ -10,7 +11,7 @@ import { ApiError } from '../dist/whatsapp.js'
 const phone = '351912345678'
 const group = { id: '120363012345678901@g.us', name: 'Projeto <teste>', canSend: true }
 
-async function setup(t, mobile = false, config = {}, locale = 'pt-PT') {
+async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab = 'people') {
   const token = randomBytes(32).toString('hex')
   const sent = []
   const wa = {
@@ -18,18 +19,18 @@ async function setup(t, mobile = false, config = {}, locale = 'pt-PT') {
     status: 'connected', sessionId: 'session-A', owner: 'A',
     async prepare(to, text) {
       const recipientName = to === group.id ? group.name : this.contacts().find(contact => contact.phone === to)?.name
-      return Object.assign((message = text) => this.send(to, message), { recipientName })
+      return Object.assign((message = text, image) => this.send(to, message, image), { recipientName })
     },
     account() { return { owner: this.owner, sessionId: this.sessionId, signal: new AbortController().signal } },
     getStatus() { return { status: this.status, sessionId: this.sessionId, paired: true, qrAvailable: false } },
     contacts() { return [{ name: 'João <Teste>', phone }, { name: 'Ana', phone: '351900000000' }] },
     groups() { return [group, { id: '12345@g.us', name: 'Avisos', canSend: false }] },
-    async send(to, message) {
-      sent.push({ to, message })
+    async send(to, message, image) {
+      sent.push({ to, message, ...(image ? { image } : {}) })
       return { id: 'msg-' + sent.length }
     }
   }
-  const app = await buildApp(wa, token, ':memory:', { ...settings(), interval: 0, ...config })
+  const app = await buildApp(wa, token, ':memory:', { ...settings(), duplicateWindow: 0, requireConsent: false, interval: 0, ...config })
   const url = await app.listen({ port: 0, host: '127.0.0.1' })
   t.after(() => app.close())
   const browser = await chromium.launch()
@@ -51,6 +52,7 @@ async function setup(t, mobile = false, config = {}, locale = 'pt-PT') {
   await page.fill('#token', token)
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#new-message:enabled')
+  if (firstTab === 'people') await page.click('#people-tab')
   return { page, wa, sent, token }
 }
 
@@ -352,6 +354,29 @@ for (const mobile of [false, true]) {
     await page.click('#new-channel')
     await clickOutside(page, mobile)
     assert.ok(await page.isHidden('#editor'))
+  })
+
+  test('Canal • destinatários na lista e no modal ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
+    const { page, token } = await setup(t, mobile)
+    const recipients = [phone, group.id, '351911111111', '351922222222']
+    for (const total of [3, 4]) {
+      const response = await page.request.post(new URL('/api/channels', page.url()).href,
+        { headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa ' + total, recipients: recipients.slice(0, total) } })
+      assert.ok(response.ok())
+    }
+    await page.click('#channels-tab')
+    const button = page.locator('#channels .history-recipients-button')
+    await button.waitFor()
+    assert.equal(await page.locator('#channels .history-targets span').count(), 3)
+    assert.equal(await page.locator('#channels code, #channels button:text("Copiar ID")').count(), 0)
+    await checkWidth(page)
+    await button.click()
+    await page.waitForSelector('#history-recipients[open]')
+    const labels = await page.locator('#history-recipients-list span').allTextContents()
+    assert.equal(labels.length, 4)
+    recipients.forEach((id, index) => assert.ok(labels[index].includes(id)))
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#history-recipients', { state: 'hidden' })
   })
 
   test('Canal • criar, editar, enviar e consultar histórico ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
@@ -1756,6 +1781,7 @@ test('Favoritos • estrelas, persistência, pesquisa e envio no telemóvel', as
   await page.reload()
   await page.fill('#token', token)
   await page.click('#access button[type=submit]')
+  await page.click('#people-tab')
   await page.waitForSelector('#contacts .favorite[aria-pressed=true]')
   await page.click('#new-message')
   const search = page.locator('#target-search')
@@ -2014,7 +2040,8 @@ test('i18n • localized form hints, guide, library, picker and send', async t =
 })
 
 test('i18n • unsupported browser, local emoji search and long translations on mobile', async t => {
-  const { page } = await setup(t, true, {}, 'ja-JP')
+  // A sequência abre as definições e o painel 15 vezes no mesmo minuto.
+  const { page } = await setup(t, true, { queries: 180 }, 'ja-JP')
   assert.equal(await page.getAttribute('html', 'lang'), 'pt-PT')
   await page.setViewportSize({ width: 320, height: 640 })
   for (const locale of ['zh', 'hi', 'ar', 'bn', 'ru', 'ur', 'id', 'de', 'nl', 'fr', 'es', 'it', 'pt-BR', 'en']) {
@@ -2322,6 +2349,7 @@ test('arranque • recupera componentes em falta e permite repetir um painel inc
   assert.ok(await page.isVisible('#login'))
   await page.click('#notice .modal-close')
   await page.click('#access button[type=submit]')
+  await page.click('#people-tab')
   await page.waitForSelector('#contacts li')
   await page.click('#new-message')
   assert.ok(await page.isVisible('.sp-trigger'))
@@ -3923,3 +3951,427 @@ test('histórico • reflete um novo envio sem mudar de aba nem perder a pesquis
   await page.waitForSelector('#history-items li:only-child:has-text("Reunião de amanhã")')
   assert.deepEqual(sent, [{ to: phone, message: 'Reunião de amanhã' }])
 })
+
+async function panelImage() {
+  const buffer = await sharp({ create: { width: 32, height: 24, channels: 3, background: '#009966' } }).png().toBuffer()
+  return { name: 'foto.png', mimeType: 'image/png', buffer }
+}
+
+test('imagens • anexar, substituir, remover, colar e enviar sem legenda no telemóvel', async t => {
+  const { page, sent } = await setup(t, true)
+  const file = await panelImage()
+  await page.click('#contacts .primary')
+  const choose = async (button, file) => {
+    const chooser = page.waitForEvent('filechooser')
+    await page.click(button)
+    await (await chooser).setFiles(file)
+    await page.waitForSelector('#image-preview img')
+  }
+  await choose('#attach-image', file)
+  await checkWidth(page)
+  assert.ok(await page.isEnabled('#send'))
+  assert.ok(await page.isDisabled('#save-template'))
+  assert.ok(await page.isVisible('#caption-label'))
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  const jpeg = await sharp(file.buffer).jpeg().toBuffer()
+  await choose('#replace-image', { name: 'outra.jpg', mimeType: 'image/jpeg', buffer: jpeg })
+  await page.waitForSelector('#image-preview img[src^="data:image/jpeg"]')
+  await checkWidth(page)
+  await page.click('#remove-image')
+  assert.ok(await page.isDisabled('#send'))
+  assert.equal(await page.getAttribute('#image-preview img', 'src'), null)
+  await page.setInputFiles('#image-input', { ...file, buffer: Buffer.from('fake') })
+  await page.waitForSelector('#image-error')
+  assert.ok(await page.isDisabled('#send'))
+  await page.setInputFiles('#image-input', { ...file, buffer: Buffer.alloc(5242881) })
+  await page.waitForSelector('#image-error:text("excede")')
+  await page.evaluate(base64 => {
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'foto.png', { type: 'image/png' }))
+    document.querySelector('#message').dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }))
+  }, file.buffer.toString('base64'))
+  await page.waitForSelector('#image-preview img')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].message, '')
+  assert.deepEqual(sent[0].image.data, file.buffer)
+  assert.ok(await page.isHidden('#image-preview'))
+  await page.click('#cancel')
+  await page.click('#history-tab')
+  await page.waitForSelector('#history-items .report-message:text("📷 Imagem")')
+})
+
+test('imagens • arrastar, retomar rascunho e enviar legenda personalizada com formatação e emoji', async t => {
+  const { page, sent } = await setup(t, false, {}, 'en')
+  const file = await panelImage()
+  await page.click('#groups-tab')
+  await page.click('#groups li .primary:enabled')
+  assert.equal(await page.getAttribute('#attach-image', 'aria-label'), 'Attach image')
+  await page.evaluate(base64 => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'foto.png', { type: 'image/png' }))
+    document.querySelector('#message').dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true }))
+  }, file.buffer.toString('base64'))
+  await page.waitForSelector('#image-preview img')
+  await page.fill('#message', '*{name}* 👋')
+  await page.click('#composer-expand')
+  await page.click('#compose-back')
+  await page.click('#draft-resume')
+  await page.waitForSelector('#image-preview img')
+  await page.waitForSelector('#preview-content:has-text("Projeto")')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.deepEqual(sent, [{ to: group.id, message: '*' + group.name + '* 👋', image: { data: file.buffer, mimetype: 'image/png' } }])
+  await page.click('#cancel')
+  await page.click('#history-tab')
+  await page.waitForSelector('#history-items .report-message:text("📷 Image")')
+  assert.match(await page.textContent('#history-items .report-message'), /Projeto/)
+  assert.ok(await page.evaluate(() => !JSON.stringify([localStorage, sessionStorage]).includes('data:image/')))
+})
+
+test('imagens • modelo só de texto, legenda numa seleção e agendamento sem legenda', async t => {
+  const { page, sent } = await setup(t)
+  const file = await panelImage()
+  await page.check('#contacts li:first-child input')
+  await page.check('#contacts li:last-child input')
+  await page.click('#batch-review')
+  await page.waitForSelector('#composer[open] #attach-image')
+  await page.setInputFiles('#image-input', file)
+  await page.waitForSelector('#image-preview img')
+  await page.fill('#message', 'Para {primeironome}')
+  await page.click('#save-template')
+  await page.fill('#entry-name', 'Foto')
+  const save = page.waitForRequest(request => request.url().endsWith('/api/templates') && request.method() === 'POST')
+  await page.click('#library-form .primary')
+  assert.deepEqual((await save).postDataJSON(), { name: 'Foto', message: 'Para {primeironome}' })
+  await page.waitForSelector('#receipt:text("guardada")')
+  await page.fill('#message', '')
+  await page.click('#choose-template')
+  await page.click('#picker-list button')
+  await page.waitForSelector('#preview-content:text("Para João")')
+  await page.click('#send')
+  await page.waitForSelector('#progress:text("2 / 2")')
+  assert.deepEqual(sent.map(row => row.message), ['Para João', 'Para Ana'])
+  assert.ok(sent.every(row => row.image.data.equals(file.buffer)))
+  await page.waitForSelector('#results .report-message:text("📷 Imagem")')
+  await page.click('#close-report')
+  await page.click('#contacts .primary')
+  assert.ok(await page.isHidden('#image-preview'))
+  await page.setInputFiles('#image-input', file)
+  await page.waitForSelector('#image-preview img')
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-confirm')
+  await page.click('#send:text("Agendar")')
+  await page.click('#go-schedules')
+  await page.waitForSelector('#schedule-items .report-message:text("📷 Imagem")')
+  assert.equal(sent.length, 2)
+})
+
+test('controlos • limites, consentimento, estimativa, pausa e cancelamento no telemóvel', async t => {
+  const { page, sent } = await setup(t, true, { requireConsent: true, interval: 5000 })
+  await page.click('#settings')
+  await page.waitForSelector('#limits-form button:enabled')
+  await checkWidth(page)
+  await page.fill('#interval', '30')
+  await page.fill('#hourly', '15')
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/send-controls') && r.request().method() === 'PUT')
+  await page.click('#limits-form button')
+  assert.equal((await (await saved).json()).intervalMs, 30000)
+  for (const id of [phone, '351900000000']) {
+    await page.fill('#consent-id', '+' + id)
+    await page.click('#consent-form .primary')
+    await page.waitForSelector('#consent-list bdi:text("' + id + '")')
+  }
+  await checkWidth(page)
+  await page.click('#settings-back')
+  await page.check('#contacts li:first-child input')
+  await page.check('#contacts li:last-child input')
+  await page.click('#batch-review')
+  await page.fill('#message', 'Teste')
+  await page.waitForSelector('#send-estimate:text("Conclusão prevista")')
+  await page.click('#send')
+  await page.waitForSelector('#progress:text("1 / 2")')
+  await page.click('#pause-send')
+  await page.waitForSelector('#pause-send:text("Retomar")')
+  await page.click('#pause-send')
+  await page.waitForSelector('#pause-send:text("Pausar")')
+  await page.click('#cancel-send')
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#results .history-error:text("Envio cancelado")')
+  assert.equal(sent.length, 1)
+  await checkWidth(page)
+})
+
+test('filas • primeira aba, progresso, previsão e controlo de um envio real na fila simulada', async t => {
+  const { page, sent } = await setup(t, false, { interval: 60000, hourly: 1, daily: 2 }, 'pt-PT', 'queues')
+  await page.waitForSelector('#queues-empty')
+  assert.equal(await page.locator('#panel .tabs [role=tab]').first().getAttribute('id'), 'queues-tab')
+  assert.equal(await page.getAttribute('#queues-tab', 'aria-selected'), 'true')
+  await page.focus('#queues-tab')
+  await page.keyboard.press('ArrowRight')
+  await page.check('#contacts li:first-child input')
+  await page.check('#contacts li:last-child input')
+  await page.click('#batch-review')
+  await page.fill('#message', 'Teste da fila')
+  await page.waitForSelector('#send-estimate:text("Conclusão prevista")')
+  await page.click('#send')
+  await page.waitForSelector('#queues .queue-counts strong:text-is("1/2 enviados")')
+  assert.equal(await page.locator('#queues progress').evaluate(el => el.position), 0.5)
+  assert.equal(await page.textContent('#queues .queue-percent'), '50%')
+  assert.equal(await page.textContent('#queues .badge'), 'A aguardar quota horária')
+  const times = await page.locator('#queues time').evaluateAll(nodes => nodes.map(node => Date.parse(node.dateTime)))
+  assert.ok(times[2] - times[0] >= 3600000)
+  assert.equal(times[1], times[2])
+  await page.click('#queues .queue-item button')
+  await page.click('#pause-send')
+  await page.waitForSelector('#pause-send:text("Retomar")')
+  await page.click('#close-report')
+  await page.waitForSelector('#queues .badge:text("Em pausa")')
+  assert.equal(await page.textContent('#queues dd:last-of-type time >> nth=2'), '—')
+  assert.equal(sent.length, 1)
+  await page.click('#queues .queue-item button')
+  await page.click('#cancel-send')
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#results .history-error:text("Envio cancelado")')
+  await page.click('#close-report')
+  await page.waitForSelector('#queues-empty')
+  await page.click('#queues-history')
+  await page.waitForSelector('#history-items .badge:text("Interrompida")')
+})
+
+test('filas • apresenta 62/719, percentagem e falhas em ecrãs pequenos, escuros e RTL', async t => {
+  const { page } = await setup(t, true, { interval: 60000 }, 'pt-PT', 'queues')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const now = Date.now()
+  const item = { mode: 'channel', state: 'waiting', name: 'Boletim de dezembro', target: 'id', sendId: 'exemplo',
+    sent: 62, total: 719, pending: 657, failed: 0, interrupted: 0, createdAt: new Date(now - 62 * 60000),
+    nextAt: new Date(now + 53000), estimatedAt: new Date(now + 4376 * 60000) }
+  const data = { hourlyUsed: 60, dailyUsed: 62, hourly: 60, daily: 200, intervalMs: 60000, items: [item] }
+  await page.route('**/api/queues', route => route.fulfill({ json: data }))
+  await page.click('#queues-refresh')
+  await page.waitForSelector('#queues progress')
+  assert.equal(await page.textContent('.queue-counts strong:first-child'), '62/719 enviados')
+  assert.equal(await page.textContent('.queue-percent'), '8,6%')
+  assert.equal(await page.getAttribute('#queues progress', 'aria-valuetext'), '62 de 719 · 8,6%')
+  await page.click('#theme-toggle')
+  for (const [width, height] of [[320, 568], [375, 812], [812, 375], [768, 1024], [1280, 800]]) {
+    await page.setViewportSize({ width, height })
+    await checkWidth(page)
+    const details = await page.locator('#queues .queue-item button').boundingBox()
+    assert.ok(details.height >= 44 && details.width >= 44)
+  }
+  item.failed = 3
+  item.pending -= 3
+  await page.click('#queues-refresh')
+  await page.waitForSelector('#queues .history-error')
+  assert.equal(await page.getAttribute('#queues progress', 'value'), '65')
+  assert.equal(await page.textContent('.queue-counts strong:first-child'), '62/719 enviados')
+  await page.setViewportSize({ width: 375, height: 812 })
+  await changeLanguage(page, 'ar')
+  await page.waitForSelector('#queues progress')
+  assert.equal(await page.getAttribute('html', 'dir'), 'rtl')
+  await page.evaluate(() => { document.documentElement.style.fontSize = '24px' })
+  await checkWidth(page)
+})
+
+for (const mobile of [false, true]) {
+  test('Bloqueios • gestão, seleção e número manual no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
+    const { page, token, sent } = await setup(t, mobile)
+    await page.request.post(new URL('/api/channels', page.url()).href, {
+      headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+    })
+    await page.waitForSelector('#contacts li')
+    const row = page.locator('#contacts li').filter({ hasText: 'João' })
+    const confirm = () => page.click('#confirmation [value=confirm]')
+    assert.equal(await row.locator('.block-action').count(), 1)
+    await row.locator('.select-target').check()
+    await row.locator('.block-action').click()
+    await page.click('#confirmation .plain')
+    assert.ok(await row.locator('.select-target').isChecked())
+    await row.locator('.block-action').click()
+    await confirm()
+    await row.locator('.block-badge').waitFor()
+    assert.ok(await row.locator('.primary').isDisabled())
+    assert.ok(await row.locator('.select-target').isDisabled())
+    assert.ok(await page.isHidden('#selection-bar'))
+    await page.check('#contacts-select-all')
+    assert.equal(await page.locator('#contacts :checked').count(), 1)
+    assert.ok(!await row.locator('.select-target').isChecked())
+    await page.click('#batch-clear')
+    await page.selectOption('#person-block-filter', 'blocked')
+    assert.ok(await page.isDisabled('#contacts-select-all'))
+    await page.fill('#contact-filter', 'Ana')
+    assert.equal(await page.locator('#contacts li').count(), 0)
+    await page.selectOption('#person-block-filter', 'allowed')
+    assert.equal(await page.locator('#contacts li').count(), 1)
+    for (const [type, list, target] of [['group', 'groups', 'Projeto'], ['channel', 'channels', 'Equipa']]) {
+      await page.click('#' + list + '-tab')
+      const entry = page.locator('#' + list + ' li').filter({ hasText: target })
+      await entry.locator('.block-action').click()
+      await confirm()
+      await entry.locator('.block-badge').waitFor()
+      assert.ok(await entry.locator('.primary').isDisabled())
+      await page.selectOption('#' + type + '-block-filter', 'blocked')
+      assert.equal(await page.locator('#' + list + ' li').count(), 1)
+      await checkWidth(page)
+    }
+    await page.click('#blocks-tab')
+    await page.waitForSelector('#block-count:text("3")')
+    await page.selectOption('#block-type', 'group')
+    assert.equal(await page.locator('#blocks li').count(), 1)
+    await page.fill('#block-search', group.id)
+    assert.match(await page.innerText('#blocks'), /Projeto/)
+    await page.selectOption('#block-type', '')
+    await page.fill('#block-search', 'Joao')
+    await page.click('#blocks .block-action')
+    await confirm()
+    await page.waitForSelector('#block-count:text("2")')
+    await page.click('#new-block')
+    await page.fill('#block-target', '+351 911 111 111')
+    await page.click('#block-options .block-action')
+    await confirm()
+    await page.waitForSelector('#block-count:text("3")')
+    await page.fill('#block-search', '911 111')
+    assert.match(await page.innerText('#blocks'), /351911111111/)
+    await checkWidth(page)
+    await page.click('#new-message')
+    await page.fill('#target-search', '+351 911 111 111')
+    await page.waitForSelector('#target-options [aria-disabled=true]')
+    await page.press('#target-search', 'Enter')
+    await page.fill('#message', 'teste')
+    assert.ok(await page.isDisabled('#send'))
+    assert.match(await page.innerText('#send-unavailable'), /351911111111/)
+    assert.deepEqual(sent, [])
+  })
+}
+
+test('Bloqueios • apresenta o membro bloqueado de um canal e recusa um bloqueio externo após abrir o editor', async t => {
+  const { page, token, sent } = await setup(t, false, {}, 'en')
+  const headers = { Authorization: 'Bearer ' + token }
+  const api = path => new URL('/api/' + path, page.url()).href
+  await page.request.post(api('channels'), { headers, data: { name: 'Team', recipients: [phone, group.id] } })
+  await page.click('#contacts li:has-text("João") .block-action')
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#contacts .block-badge')
+  await page.click('#channels-tab')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Hello')
+  await page.waitForSelector('#send-unavailable:has-text("blocked")')
+  assert.match(await page.innerText('#send-unavailable'), /351912345678/)
+  assert.ok(await page.isDisabled('#send'))
+  await page.click('#cancel')
+  await page.click('#groups-tab')
+  await page.click('#groups .primary:enabled')
+  await page.fill('#message', 'Hello')
+  await page.waitForSelector('#send:enabled')
+  await page.request.put(api('blocks'), { headers, data: { type: 'group', id: group.id, blocked: true } })
+  await page.click('#send')
+  await page.waitForSelector('#send-error:has-text("blocked")')
+  assert.match(await page.innerText('#send-error'), /120363012345678901@g.us/)
+  await page.waitForSelector('#send:disabled')
+  assert.deepEqual(sent, [])
+})
+
+test('Bloqueios • uma atualização externa não reduz silenciosamente a seleção múltipla', async t => {
+  const { page, token, sent } = await setup(t)
+  await page.check('#contacts-select-all')
+  await page.request.put(new URL('/api/blocks', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { type: 'person', id: phone, blocked: true }
+  })
+  await page.click('#blocks-tab')
+  await page.waitForSelector('#block-count:text("1")')
+  assert.equal(await page.locator('#batch-list button').count(), 2)
+  await page.click('#batch-review')
+  await page.waitForSelector('#notice:visible')
+  assert.match(await page.innerText('#error'), /351912345678/)
+  assert.ok(await page.isHidden('#composer'))
+  assert.deepEqual(sent, [])
+})
+
+test('Bloqueios • impede adicionar números ao canal enquanto a consulta estiver indisponível', async t => {
+  const { page, token } = await setup(t)
+  await page.route('**/api/blocks', route => route.fulfill({ status: 503, json: { error: 'Indisponível' } }))
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#block-error')
+  await page.click('#channels-tab')
+  await page.click('#new-channel')
+  await page.fill('#manual', '+' + phone)
+  await page.press('#manual', 'Enter')
+  assert.equal(await page.locator('#chosen input').count(), 0)
+  await page.unroute('**/api/blocks')
+  await page.click('#edit-error button')
+  await page.waitForSelector('#choices input:enabled')
+  await page.click('#add-phone')
+  assert.equal(await page.locator('#chosen input').count(), 1)
+})
+
+test('Bloqueios • traduz a ação ao trocar de idioma', async t => {
+  const { page } = await setup(t)
+  await changeLanguage(page, 'en')
+  await page.click('#blocks-tab')
+  await page.waitForSelector('#new-block:enabled')
+  assert.equal(await page.innerText('#new-block'), 'Select multiple recipients to block')
+  await page.click('#new-block')
+  assert.equal(await page.innerText('#new-block'), 'Cancel')
+})
+
+for (const mobile of [false, true]) {
+  test('Bloqueios • seleção múltipla, pesquisa e confirmação ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
+    const { page } = await setup(t, mobile)
+    await page.click('#blocks-tab')
+    await page.click('#new-block')
+    await page.waitForSelector('#block-options li:has-text("Ana")')
+    await page.fill('#block-target', 'João')
+    await page.check('#block-options-all')
+    await page.fill('#block-target', '+351911111111')
+    await page.check('#block-options li input')
+    await page.click('#block-options-apply')
+    assert.match(await page.innerText('#confirmation-details'), /João/)
+    assert.match(await page.innerText('#confirmation-details'), /351911111111/)
+    await page.click('#confirmation [value=cancel]')
+    await page.click('#block-options-apply')
+    await page.click('#confirmation [value=confirm]')
+    await page.waitForSelector('#block-count:text("2")')
+    await page.check('#blocks-all')
+    await page.uncheck('#blocks li:first-child input')
+    assert.ok(await page.locator('#blocks-all').evaluate(box => box.indeterminate))
+    await page.check('#blocks-all')
+    await checkWidth(page)
+    await page.click('#blocks-apply')
+    await page.click('#confirmation [value=confirm]')
+    await page.waitForSelector('#block-count:text("0")')
+    assert.equal(await page.locator('#blocks li').count(), 0)
+  })
+}
+
+for (const mobile of [false, true]) {
+  test('Bloqueios • categorias e ícones sem repetir favoritos ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
+    const { page, token } = await setup(t, mobile)
+    await page.request.post(new URL('/api/channels', page.url()).href, {
+      headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+    })
+    await page.click('#contacts li:has-text("Ana") .favorite')
+    await page.waitForSelector('#contacts .favorite[aria-pressed=true]:enabled')
+    await page.click('#blocks-tab')
+    assert.equal(await page.innerText('#new-block'), 'Selecionar múltiplos para bloqueio')
+    await checkWidth(page)
+    await page.click('#new-block')
+    await page.waitForSelector('#block-options li:has-text("Equipa")')
+    const titles = page.locator('#block-options h3')
+    assert.deepEqual(await titles.allTextContents(), ['Favoritos', 'Canais', 'Grupos', 'Pessoas'])
+    assert.equal(await page.locator('#block-options li:has-text("Ana")').count(), 1)
+    assert.equal(await page.locator('#block-options section:first-child li strong').innerText(), 'Ana')
+    assert.deepEqual(await page.locator('#block-options .block-type-icon use').evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute('href'))), ['#person', '#broadcast', '#team', '#team', '#person'])
+    await page.check('#block-options-all')
+    assert.match(await page.innerText('#block-options-apply'), /5/)
+    await page.fill('#block-target', 'Equipa')
+    assert.deepEqual(await titles.allTextContents(), ['Canais'])
+    assert.ok(await page.isChecked('#block-options li input'))
+    await checkWidth(page)
+  })
+}

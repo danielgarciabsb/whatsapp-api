@@ -46,6 +46,29 @@
     <small id="clear-history-help" role="status">Associe o WhatsApp para consultar o histórico.</small>
   </div>
 </section>
+<section class="card" id="send-settings" hidden>
+  <div class="row">
+    <h2>Limites de envio</h2>
+    <button class="outline" type="button" id="account-hold" disabled>Suspender envios</button>
+  </div>
+  <p id="account-warning" hidden></p>
+  <form id="limits-form">
+    <label>Intervalo (s)<span class="field"><input type="number" step="0.001" min="1" max="3600" id="interval" required></span></label>
+    <label>Por hora<span class="field"><input type="number" min="1" max="100000" id="hourly" required></span></label>
+    <label>Por dia<span class="field"><input type="number" min="1" max="100000" id="daily" required></span></label>
+    <button class="primary" type="submit" disabled>Guardar</button>
+  </form>
+  <div class="row"><p id="send-usage"></p><span id="limits-saved" role="status" class="badge" hidden>✓</span></div>
+  <h2>Autorizações de contacto</h2>
+  <p>Registe apenas autorizações recebidas. Canais e seleções exigem autorização de todos. Revogar impede qualquer envio.</p>
+  <form id="consent-form">
+    <label>Número internacional ou ID do grupo<span class="field"><input id="consent-id" dir="ltr" required maxlength="48" autocomplete="off"></span></label>
+    <button class="primary" type="submit" value="allow" disabled>Autorizar</button>
+    <button class="outline" type="submit" value="revoke" disabled>Revogar</button>
+  </form>
+  <p id="controls-error" role="alert" hidden></p>
+  <div id="consent-list"></div>
+</section>
 <details class="card" id="diagnostics" hidden>
   <summary><span>Diagnóstico</span><svg aria-hidden="true"><use href="#chevron-down"/></svg></summary>
   <p id="queue" role="status">A consultar a fila…</p>
@@ -151,7 +174,7 @@
       <button type="button" class="plain" id="insert-placeholder" aria-haspopup="dialog">Inserir placeholder</button>
     </div>
     <div class="row">
-      <label for="message">Mensagem</label>
+      <label for="message"><span id="text-label">Mensagem</span><span id="caption-label" hidden>Legenda (opcional)</span></label>
       <small id="counter"></small>
     </div>
     <div class="editor">
@@ -161,7 +184,17 @@
         <button type="button" class="plain" data-format="strike" aria-label="Riscado" title="Riscado (~texto~)"><s aria-hidden="true">T</s></button>
         <button type="button" class="plain" data-format="mono" aria-label="Monoespaçado" title="Monoespaçado (```texto```)"><span aria-hidden="true">{ }</span></button>
         <button type="button" class="plain" id="emoji-toggle" aria-label="Inserir emoji" aria-haspopup="true" aria-expanded="false" title="Emoji"><span aria-hidden="true">😀</span></button>
+        <button type="button" class="plain" id="attach-image" aria-label="Anexar imagem" title="Anexar imagem"><span aria-hidden="true">📷</span><span>Anexar imagem</span></button>
       </div>
+      <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+      <div id="image-preview" hidden>
+        <img alt="Imagem">
+        <div>
+          <button type="button" class="plain" id="replace-image">Substituir imagem</button>
+          <button type="button" class="plain" id="remove-image">Remover imagem</button>
+        </div>
+      </div>
+      <small id="image-error" role="alert" hidden></small>
       <textarea id="message" rows="5" placeholder="Escreva a sua mensagem…" required aria-describedby="counter"></textarea>
       <div id="emoji-panel" class="emoji-panel" role="dialog" aria-label="Escolher emoji" hidden>
         <div id="emoji-tabs" class="emoji-tabs" role="tablist" aria-label="Categorias de emojis"></div>
@@ -182,6 +215,7 @@
       <small id="schedule-help">Opcional</small>
     </div>
     <schedule-picker id="schedule"></schedule-picker>
+    <p id="send-estimate" hidden></p>
     <p id="send-unavailable" role="status" hidden></p>
     <p id="send-error" role="alert" hidden></p>
     <div class="actions">
@@ -202,6 +236,7 @@
   </div>
 </template>
 <div id="dashboard">
+<p id="send-warning" role="status" hidden></p>
 <p id="session-notice" role="status" hidden>A sessão mudou. Os rascunhos e a seleção foram limpos. Confirme a conta antes de voltar a enviar.</p>
 <p id="recovery" role="status" hidden></p>
 <section id="activity" aria-label="Resumo de mensagens" hidden>
@@ -255,15 +290,37 @@
   </div>
   <div id="batch-list"></div>
 </section>
-<div class="tabs" role="tablist" aria-label="Destinatários">
-  <button role="tab" id="people-tab" aria-controls="people" aria-selected="true"><svg aria-hidden="true"><use href="#person"/></svg>Pessoas</button>
+<div class="tabs" role="tablist" aria-label="Envios e destinatários">
+  <button role="tab" id="queues-tab" aria-controls="queues" aria-selected="true"><svg aria-hidden="true"><use href="#queue-list"/></svg>Filas</button>
+  <button role="tab" id="people-tab" aria-controls="people" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#person"/></svg>Pessoas</button>
   <button role="tab" id="groups-tab" aria-controls="group-list" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#team"/></svg>Grupos</button>
   <button role="tab" id="channels-tab" aria-controls="channel-list" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#broadcast"/></svg>Canais</button>
+  <button role="tab" id="blocks-tab" aria-controls="block-list" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#blocked-icon"/></svg>Bloqueados</button>
   <button role="tab" id="schedules-tab" aria-controls="schedules" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#calendar"/></svg>Agendamentos</button>
   <button role="tab" id="history-tab" aria-controls="history" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#clock"/></svg>Histórico</button>
 </div>
+<p id="block-error" role="alert" hidden></p>
 <p id="favorite-error" role="alert" hidden></p>
-<section class="card directory" id="people" role="tabpanel" aria-labelledby="people-tab">
+<section id="queues" role="tabpanel" aria-labelledby="queues-tab">
+  <div class="row queues-heading">
+    <h2>Filas de envio</h2>
+    <button class="plain" id="queues-refresh" type="button" disabled><svg aria-hidden="true"><use href="#refresh"/></svg>Atualizar</button>
+  </div>
+  <dl id="queues-summary" hidden>
+    <div><dt>Intervalo</dt><dd id="queues-interval"></dd></div>
+    <div><dt>Última hora</dt><dd id="queues-hourly"></dd></div>
+    <div><dt>Últimas 24 h</dt><dd id="queues-daily"></dd></div>
+  </dl>
+  <p id="queues-status" role="status">Aguarde a ligação ao WhatsApp para enviar.</p>
+  <div id="queues-empty" class="card" hidden>
+    <svg aria-hidden="true"><use href="#queue-list"/></svg>
+    <h3>Sem envios na fila</h3>
+    <p>Os envios em curso, em pausa e agendados aparecem aqui.</p>
+    <button type="button" class="plain" id="queues-history">Histórico de envios<svg aria-hidden="true"><use href="#chevron-right"/></svg></button>
+  </div>
+  <div id="queue-items"></div>
+</section>
+<section class="card directory" id="people" role="tabpanel" aria-labelledby="people-tab" hidden>
   <div class="row">
     <h2>Contactos <span id="contact-count"></span></h2>
   </div>
@@ -272,7 +329,14 @@
     <div class="field"><svg><use href="#search"/></svg><input type="search" id="contact-filter" aria-label="Pesquisar contactos" placeholder="Nome ou número" disabled></div>
     <button class="plain" id="contact-reload" aria-label="Atualizar contactos" title="Atualizar contactos" disabled><svg><use href="#refresh"/></svg></button>
   </div>
-  <label class="select-all"><input type="checkbox" id="contacts-select-all" aria-label="Selecionar todos os contactos" disabled>Selecionar todos</label>
+  <div class="row block-filter">
+    <label class="select-all"><input type="checkbox" id="contacts-select-all" aria-label="Selecionar todos os contactos" disabled>Selecionar todos</label>
+    <select id="person-block-filter" aria-label="Filtrar por bloqueio">
+      <option value="">Todos</option>
+      <option value="blocked">Bloqueados</option>
+      <option value="allowed">Não bloqueados</option>
+    </select>
+  </div>
   <p id="contact-empty" role="status">Associe o WhatsApp para consultar os contactos.</p>
   <ul id="contacts"></ul>
   <template id="contact">
@@ -291,7 +355,14 @@
     <div class="field"><svg><use href="#search"/></svg><input type="search" id="filter" aria-label="Pesquisar grupos" placeholder="Pesquisar por nome" disabled></div>
     <button class="plain" id="reload" aria-label="Atualizar grupos" title="Atualizar grupos" disabled><svg><use href="#refresh"/></svg></button>
   </div>
-  <label class="select-all"><input type="checkbox" id="groups-select-all" aria-label="Selecionar todos os grupos" disabled>Selecionar todos</label>
+  <div class="row block-filter">
+    <label class="select-all"><input type="checkbox" id="groups-select-all" aria-label="Selecionar todos os grupos" disabled>Selecionar todos</label>
+    <select id="group-block-filter" aria-label="Filtrar por bloqueio">
+      <option value="">Todos</option>
+      <option value="blocked">Bloqueados</option>
+      <option value="allowed">Não bloqueados</option>
+    </select>
+  </div>
   <p id="empty" role="status">Associe o WhatsApp para consultar os grupos.</p>
   <ul id="groups"></ul>
   <template id="group">
@@ -313,9 +384,49 @@
   <div class="controls">
     <div class="field"><svg><use href="#search"/></svg><input type="search" id="channel-filter" placeholder="Pesquisar canais" aria-label="Pesquisar canais"></div>
   </div>
-  <label class="select-all"><input type="checkbox" id="channels-select-all" aria-label="Selecionar todos os canais" disabled>Selecionar todos</label>
+  <div class="row block-filter">
+    <label class="select-all"><input type="checkbox" id="channels-select-all" aria-label="Selecionar todos os canais" disabled>Selecionar todos</label>
+    <select id="channel-block-filter" aria-label="Filtrar por bloqueio">
+      <option value="">Todos</option>
+      <option value="blocked">Bloqueados</option>
+      <option value="allowed">Não bloqueados</option>
+    </select>
+  </div>
   <p id="channel-info" role="status">Associe o WhatsApp para consultar os canais.</p>
   <ul id="channels"></ul>
+</section>
+<section class="card directory" id="block-list" role="tabpanel" aria-labelledby="blocks-tab" hidden>
+  <div class="row">
+    <h2>Bloqueados <span id="block-count" aria-live="polite"></span></h2>
+    <button class="primary" id="new-block" aria-expanded="false" aria-controls="block-picker" disabled><span><svg aria-hidden="true"><use href="#team"/></svg>Selecionar múltiplos para bloqueio</span><span hidden>Cancelar</span></button>
+  </div>
+  <p class="screen-description">Os bloqueios aplicam-se apenas nesta aplicação e nesta conta.</p>
+  <div id="block-picker" hidden>
+    <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input type="search" id="block-target" aria-label="Bloquear" placeholder="Nome, número ou ID"></div>
+    <div class="block-bulk" id="block-options-bar" hidden>
+      <label class="select-all"><input type="checkbox" id="block-options-all">Selecionar todos</label>
+      <button type="button" class="plain" id="block-options-clear" hidden>Limpar seleção</button>
+      <button type="button" class="primary" id="block-options-apply" hidden></button>
+    </div>
+    <div id="block-options"></div>
+    <p id="block-options-empty" role="status" hidden>Sem resultados.</p>
+  </div>
+  <div class="controls block-filter">
+    <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input type="search" id="block-search" aria-label="Pesquisar bloqueados" placeholder="Nome, número ou ID"></div>
+    <select id="block-type" aria-label="Tipo de destinatário">
+      <option value="">Todos os tipos</option>
+      <option value="person">Pessoa</option>
+      <option value="group">Grupo</option>
+      <option value="channel">Canal</option>
+    </select>
+  </div>
+  <p id="block-empty" role="status">Sem resultados.</p>
+  <div class="block-bulk" id="blocks-bar" hidden>
+    <label class="select-all"><input type="checkbox" id="blocks-all">Selecionar todos</label>
+    <button type="button" class="plain" id="blocks-clear" hidden>Limpar seleção</button>
+    <button type="button" class="primary" id="blocks-apply" hidden></button>
+  </div>
+  <ul id="blocks"></ul>
 </section>
 <section id="schedules" class="card directory send-list" role="tabpanel" aria-labelledby="schedules-tab" hidden>
   <div class="row send-list-heading">
@@ -399,6 +510,10 @@
   <div class="row"><h2 id="report-title"></h2></div>
   <button class="plain" id="all-sends">← Histórico</button>
   <p role="status" id="progress"></p>
+  <div id="report-controls" class="actions" hidden>
+    <button class="plain" id="pause-send" type="button"></button>
+    <button class="outline" id="cancel-send" type="button">Cancelar envio</button>
+  </div>
   <div id="results"></div>
   <div id="report-reference" hidden>
     <small class="send-id"><span></span> <code dir="ltr"></code></small>

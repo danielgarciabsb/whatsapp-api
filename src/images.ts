@@ -1,0 +1,33 @@
+import sharp from 'sharp'
+import { ApiError } from './resilience.ts'
+
+export type SendImage = { data: Buffer, mimetype: string }
+const maxBytes = 5 * 1024 * 1024
+export const maxImageUrlLength = 'data:image/jpeg;base64,'.length + 4 * Math.ceil(maxBytes / 3)
+const invalid = () => new ApiError(400, 'Imagem inválida. Escolha uma imagem JPEG, PNG ou WebP até 5 MiB e 25 megapíxeis.')
+
+export async function decodeImage(url: string): Promise<SendImage> {
+  const prefix = /^data:image\/(jpeg|png|webp);base64,/.exec(url)
+  if (!prefix) throw invalid()
+  const encoded = url.slice(prefix[0].length)
+  const data = Buffer.from(encoded, 'base64')
+  if (data.length > maxBytes) throw new ApiError(413, 'A imagem excede 5 MiB.')
+  // Buffer.from aceita caracteres inválidos e padding incompleto.
+  if (!data.length || data.toString('base64') !== encoded) throw invalid()
+  const format = prefix[1]
+  // Evitar que dados de outros formatos sejam encaminhados para outros descodificadores.
+  const signature = format === 'jpeg' ? data[0] === 0xff && data[1] === 0xd8
+    : format === 'png' ? data.toString('hex', 0, 8) === '89504e470d0a1a0a'
+    : data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP'
+  if (!signature) throw invalid()
+  try {
+    const image = sharp(data, { limitInputPixels: 25_000_000, animated: true, failOn: 'warning' })
+    const info = await image.metadata()
+    if (info.format !== format || !info.width || !info.height) throw invalid()
+    // Ler os píxeis também deteta ficheiros truncados com cabeçalhos válidos.
+    await image.stats()
+  } catch {
+    throw invalid()
+  }
+  return { data, mimetype: 'image/' + format }
+}

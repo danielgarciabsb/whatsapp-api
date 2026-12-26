@@ -36,6 +36,12 @@ const i18n = (() => {
   }
   const keys = new Map(Object.entries(base.ui).map(([key, value]) => [value, key]))
   function error({ error, errorKey, params }) {
+    // As falhas guardadas no histórico contêm apenas o texto original da API.
+    const blocked = /^O (destinatário|grupo|canal) ([\s\S]+) foi bloqueado\.$/.exec(error)
+    if (blocked) {
+      const key = { destinatário: 'recipientBlocked', grupo: 'groupBlocked', canal: 'channelBlocked' }[blocked[1]]
+      return text(key, { name: blocked[2] })
+    }
     const key = errorKey ?? keys.get(error)
     return key ? text(key, params) + (params?.detail ?? '') : error
   }

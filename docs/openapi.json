@@ -200,6 +200,911 @@
         }
       }
     },
+    "/api/send-controls": {
+      "get": {
+        "summary": "Limites, consumo e suspensão da conta",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sendWindow",
+                    "intervalMs",
+                    "hourly",
+                    "daily",
+                    "hourlyUsed",
+                    "dailyUsed",
+                    "pending",
+                    "waitMs",
+                    "restricted",
+                    "until",
+                    "requireConsent"
+                  ],
+                  "properties": {
+                    "sendWindow": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "enabled",
+                        "days",
+                        "start",
+                        "end",
+                        "allDay",
+                        "timeZone"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "days": {
+                          "type": "array",
+                          "uniqueItems": true,
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 7
+                          },
+                          "description": "1 = segunda-feira, 7 = domingo. Dia de abertura."
+                        },
+                        "start": {
+                          "type": "string",
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "description": "Hora local incluída."
+                        },
+                        "end": {
+                          "type": "string",
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "description": "Hora excluída. Se anterior ao início, termina no dia seguinte."
+                        },
+                        "allDay": {
+                          "type": "boolean"
+                        },
+                        "timeZone": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "description": "Fuso IANA, por exemplo Europe/Lisbon."
+                        }
+                      }
+                    },
+                    "intervalMs": {
+                      "type": "integer",
+                      "minimum": 1000,
+                      "maximum": 3600000
+                    },
+                    "hourly": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "daily": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "hourlyUsed": {
+                      "type": "integer"
+                    },
+                    "dailyUsed": {
+                      "type": "integer"
+                    },
+                    "pending": {
+                      "type": "integer"
+                    },
+                    "waitMs": {
+                      "type": "integer"
+                    },
+                    "restricted": {
+                      "type": "boolean"
+                    },
+                    "until": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "requireConsent": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Alterar limites da conta",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "intervalMs",
+                  "hourly",
+                  "daily"
+                ],
+                "properties": {
+                  "sendWindow": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "enabled",
+                      "days",
+                      "start",
+                      "end",
+                      "allDay",
+                      "timeZone"
+                    ],
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "days": {
+                        "type": "array",
+                        "uniqueItems": true,
+                        "minItems": 1,
+                        "maxItems": 7,
+                        "items": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 7
+                        },
+                        "description": "1 = segunda-feira, 7 = domingo. Dia de abertura."
+                      },
+                      "start": {
+                        "type": "string",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "description": "Hora local incluída."
+                      },
+                      "end": {
+                        "type": "string",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "description": "Hora excluída. Se anterior ao início, termina no dia seguinte."
+                      },
+                      "allDay": {
+                        "type": "boolean"
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100,
+                        "description": "Fuso IANA, por exemplo Europe/Lisbon."
+                      }
+                    }
+                  },
+                  "intervalMs": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 3600000
+                  },
+                  "hourly": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "daily": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sendWindow",
+                    "intervalMs",
+                    "hourly",
+                    "daily",
+                    "hourlyUsed",
+                    "dailyUsed",
+                    "pending",
+                    "waitMs",
+                    "restricted",
+                    "until",
+                    "requireConsent"
+                  ],
+                  "properties": {
+                    "sendWindow": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "enabled",
+                        "days",
+                        "start",
+                        "end",
+                        "allDay",
+                        "timeZone"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "days": {
+                          "type": "array",
+                          "uniqueItems": true,
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 7
+                          },
+                          "description": "1 = segunda-feira, 7 = domingo. Dia de abertura."
+                        },
+                        "start": {
+                          "type": "string",
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "description": "Hora local incluída."
+                        },
+                        "end": {
+                          "type": "string",
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "description": "Hora excluída. Se anterior ao início, termina no dia seguinte."
+                        },
+                        "allDay": {
+                          "type": "boolean"
+                        },
+                        "timeZone": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "description": "Fuso IANA, por exemplo Europe/Lisbon."
+                        }
+                      }
+                    },
+                    "intervalMs": {
+                      "type": "integer",
+                      "minimum": 1000,
+                      "maximum": 3600000
+                    },
+                    "hourly": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "daily": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "hourlyUsed": {
+                      "type": "integer"
+                    },
+                    "dailyUsed": {
+                      "type": "integer"
+                    },
+                    "pending": {
+                      "type": "integer"
+                    },
+                    "waitMs": {
+                      "type": "integer"
+                    },
+                    "restricted": {
+                      "type": "boolean"
+                    },
+                    "until": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "requireConsent": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/send-controls/hold": {
+      "put": {
+        "summary": "Suspender envios e interromper pendentes ou verificar a conta para retomar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "restricted"
+                ],
+                "properties": {
+                  "restricted": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sendWindow",
+                    "intervalMs",
+                    "hourly",
+                    "daily",
+                    "hourlyUsed",
+                    "dailyUsed",
+                    "pending",
+                    "waitMs",
+                    "restricted",
+                    "until",
+                    "requireConsent"
+                  ],
+                  "properties": {
+                    "sendWindow": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "enabled",
+                        "days",
+                        "start",
+                        "end",
+                        "allDay",
+                        "timeZone"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "days": {
+                          "type": "array",
+                          "uniqueItems": true,
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 7
+                          },
+                          "description": "1 = segunda-feira, 7 = domingo. Dia de abertura."
+                        },
+                        "start": {
+                          "type": "string",
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "description": "Hora local incluída."
+                        },
+                        "end": {
+                          "type": "string",
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "description": "Hora excluída. Se anterior ao início, termina no dia seguinte."
+                        },
+                        "allDay": {
+                          "type": "boolean"
+                        },
+                        "timeZone": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "description": "Fuso IANA, por exemplo Europe/Lisbon."
+                        }
+                      }
+                    },
+                    "intervalMs": {
+                      "type": "integer",
+                      "minimum": 1000,
+                      "maximum": 3600000
+                    },
+                    "hourly": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "daily": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "hourlyUsed": {
+                      "type": "integer"
+                    },
+                    "dailyUsed": {
+                      "type": "integer"
+                    },
+                    "pending": {
+                      "type": "integer"
+                    },
+                    "waitMs": {
+                      "type": "integer"
+                    },
+                    "restricted": {
+                      "type": "boolean"
+                    },
+                    "until": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "requireConsent": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/consents": {
+      "get": {
+        "summary": "Consultar autorizações",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "recipient",
+                      "allowed",
+                      "updatedAt"
+                    ],
+                    "properties": {
+                      "recipient": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "example": "351912345678"
+                      },
+                      "allowed": {
+                        "type": "boolean"
+                      },
+                      "updatedAt": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Registar ou revogar autorização",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "recipient",
+                  "allowed"
+                ],
+                "properties": {
+                  "recipient": {
+                    "type": "string",
+                    "description": "Número internacional sem + ou identificador do grupo",
+                    "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                    "example": "351912345678"
+                  },
+                  "allowed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "recipient",
+                    "allowed",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "recipient": {
+                      "type": "string",
+                      "description": "Número internacional sem + ou identificador do grupo",
+                      "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                      "example": "351912345678"
+                    },
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/history/{sendId}/control": {
+      "put": {
+        "summary": "Pausar, retomar ou cancelar os destinos pendentes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "pause",
+                      "resume",
+                      "cancel"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "sendId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "changed"
+                  ],
+                  "properties": {
+                    "changed": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/queue": {
       "get": {
         "summary": "Ocupação e processamento da fila",
@@ -627,6 +1532,438 @@
                       "canSend": {
                         "type": "boolean"
                       }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/blocks": {
+      "get": {
+        "summary": "Listar bloqueios locais da conta",
+        "tags": [
+          "Bloqueados"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "id",
+                      "name",
+                      "blockedAt"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "person",
+                          "group",
+                          "channel"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "blockedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Bloquear ou desbloquear um destinatário nesta conta",
+        "tags": [
+          "Bloqueados"
+        ],
+        "description": "Um bloqueio faz falhar os destinos ainda não submetidos dos envios afetados. Desbloquear não os retoma.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "id",
+                  "blocked"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "person",
+                      "group",
+                      "channel"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "blocked": {
+                    "type": "boolean"
+                  }
+                },
+                "oneOf": [
+                  {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "person"
+                        ]
+                      },
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{7,14}$"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "group"
+                        ]
+                      },
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us$"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "channel"
+                        ]
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "type",
+                    "id",
+                    "blocked"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "person",
+                        "group",
+                        "channel"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "blocked": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/blocks/batch": {
+      "put": {
+        "summary": "Bloquear ou desbloquear uma seleção numa única transação",
+        "tags": [
+          "Bloqueados"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "blocked",
+                  "recipients"
+                ],
+                "properties": {
+                  "blocked": {
+                    "type": "boolean"
+                  },
+                  "recipients": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "type",
+                        "id"
+                      ],
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "person",
+                            "group",
+                            "channel"
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "person"
+                              ]
+                            },
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[1-9][0-9]{7,14}$"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "group"
+                              ]
+                            },
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us$"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "channel"
+                              ]
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "blocked",
+                    "total"
+                  ],
+                  "properties": {
+                    "blocked": {
+                      "type": "boolean"
+                    },
+                    "total": {
+                      "type": "integer"
                     }
                   }
                 }
@@ -2777,7 +4114,7 @@
             }
           },
           "409": {
-            "description": "Revisão desatualizada ou operação pendente.",
+            "description": "Default Response",
             "content": {
               "application/json": {
                 "schema": {
@@ -2808,9 +4145,16 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
-                  },
-                  "description": "Revisão desatualizada ou operação pendente."
+                  }
                 }
               }
             }
@@ -3002,14 +4346,14 @@
     },
     "/api/messages/send": {
       "post": {
-        "summary": "Submeter texto e aguardar o ID do WhatsApp",
+        "summary": "Submeter texto ou imagem e aguardar o ID do WhatsApp",
         "description": "Prazo total de 20 segundos por omissão. Um resultado incerto exige verificação manual.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
                 "oneOf": [
                   {
                     "title": "Texto livre",
@@ -3035,6 +4379,10 @@
                           "Olá!"
                         ],
                         "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
                       },
                       "locale": {
                         "type": "string",
@@ -3101,6 +4449,10 @@
                         "format": "uuid",
                         "description": "revision do modelo revisto. Se mudou, a API devolve 409."
                       },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
                       "locale": {
                         "type": "string",
                         "enum": [
@@ -3138,12 +4490,75 @@
                         "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
                       }
                     }
+                  },
+                  {
+                    "title": "Imagem sem legenda",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "to",
+                      "image"
+                    ],
+                    "properties": {
+                      "to": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "examples": [
+                          "351912345678"
+                        ]
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "locale": {
+                        "type": "string",
+                        "enum": [
+                          "ar",
+                          "bn",
+                          "de",
+                          "en",
+                          "es",
+                          "fr",
+                          "hi",
+                          "id",
+                          "it",
+                          "nl",
+                          "pt-BR",
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
+                        ],
+                        "description": "Idioma de preenchimento. Por omissão, pt-PT."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "message": {
+                        "type": "string",
+                        "maxLength": 0
+                      }
+                    }
                   }
                 ]
               }
             }
           },
-          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
+          "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -3246,7 +4661,7 @@
             }
           },
           "409": {
-            "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
+            "description": "Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
             "headers": {
               "X-Session-Changed": {
                 "schema": {
@@ -3295,7 +4710,7 @@
                       "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
+                  "description": "Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
                 }
               }
             }
@@ -3553,7 +4968,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
                 "oneOf": [
                   {
                     "title": "Texto livre",
@@ -3579,6 +4994,10 @@
                           "Olá!"
                         ],
                         "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
                       },
                       "locale": {
                         "type": "string",
@@ -3649,6 +5068,10 @@
                         "format": "uuid",
                         "description": "revision do modelo revisto. Se mudou, a API devolve 409."
                       },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
                       "locale": {
                         "type": "string",
                         "enum": [
@@ -3690,12 +5113,79 @@
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       }
                     }
+                  },
+                  {
+                    "title": "Imagem sem legenda",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "to",
+                      "image"
+                    ],
+                    "properties": {
+                      "to": {
+                        "type": "string",
+                        "description": "Número internacional sem + ou identificador do grupo",
+                        "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                        "examples": [
+                          "351912345678"
+                        ]
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "locale": {
+                        "type": "string",
+                        "enum": [
+                          "ar",
+                          "bn",
+                          "de",
+                          "en",
+                          "es",
+                          "fr",
+                          "hi",
+                          "id",
+                          "it",
+                          "nl",
+                          "pt-BR",
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
+                        ],
+                        "description": "Idioma de preenchimento. Por omissão, pt-PT."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "message": {
+                        "type": "string",
+                        "maxLength": 0
+                      }
+                    }
                   }
                 ]
               }
             }
           },
-          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
+          "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -3801,7 +5291,7 @@
             }
           },
           "409": {
-            "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
+            "description": "Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
             "headers": {
               "X-Session-Changed": {
                 "schema": {
@@ -3850,7 +5340,7 @@
                       "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
+                  "description": "Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
                 }
               }
             }
@@ -4131,11 +5621,14 @@
                   "type": "object",
                   "additionalProperties": false,
                   "required": [
+                    "canControl",
+                    "paused",
                     "sendId",
                     "recipient",
                     "messageId",
                     "error",
                     "message",
+                    "hasImage",
                     "submittedMessage",
                     "scheduledAt",
                     "createdAt",
@@ -4143,6 +5636,12 @@
                     "status"
                   ],
                   "properties": {
+                    "canControl": {
+                      "type": "boolean"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
                     "sendId": {
                       "type": "string"
                     },
@@ -4159,6 +5658,10 @@
                     },
                     "message": {
                       "type": "string"
+                    },
+                    "hasImage": {
+                      "type": "boolean",
+                      "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
                     },
                     "submittedMessage": {
                       "type": "string",
@@ -4319,7 +5822,7 @@
             }
           },
           "409": {
-            "description": "Revisão desatualizada ou operação pendente.",
+            "description": "Default Response",
             "content": {
               "application/json": {
                 "schema": {
@@ -4350,9 +5853,16 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "submission": {
+                      "type": "string",
+                      "enum": [
+                        "not_submitted",
+                        "unknown"
+                      ],
+                      "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
-                  },
-                  "description": "Revisão desatualizada ou operação pendente."
+                  }
                 }
               }
             }
@@ -4406,7 +5916,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
                 "oneOf": [
                   {
                     "title": "Texto livre",
@@ -4451,6 +5961,10 @@
                       "scheduledAt": {
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
                       },
                       "locale": {
                         "type": "string",
@@ -4536,6 +6050,10 @@
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
                       "locale": {
                         "type": "string",
                         "enum": [
@@ -4573,12 +6091,94 @@
                         "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
                       }
                     }
+                  },
+                  {
+                    "title": "Imagem sem legenda",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "recipients",
+                      "channelIds",
+                      "version",
+                      "image"
+                    ],
+                    "properties": {
+                      "recipients": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "description": "Número internacional sem + ou identificador do grupo",
+                          "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                          "examples": [
+                            "351912345678"
+                          ]
+                        }
+                      },
+                      "channelIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "locale": {
+                        "type": "string",
+                        "enum": [
+                          "ar",
+                          "bn",
+                          "de",
+                          "en",
+                          "es",
+                          "fr",
+                          "hi",
+                          "id",
+                          "it",
+                          "nl",
+                          "pt-BR",
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
+                        ],
+                        "description": "Idioma de preenchimento. Por omissão, pt-PT."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "message": {
+                        "type": "string",
+                        "maxLength": 0
+                      }
+                    }
                   }
                 ]
               }
             }
           },
-          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
+          "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -4684,7 +6284,7 @@
             }
           },
           "409": {
-            "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
+            "description": "Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
             "headers": {
               "X-Session-Changed": {
                 "schema": {
@@ -4733,7 +6333,7 @@
                       "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
+                  "description": "Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
                 }
               }
             }
@@ -5018,7 +6618,10 @@
                     "status",
                     "total",
                     "scheduledAt",
+                    "canControl",
+                    "paused",
                     "name",
+                    "hasImage",
                     "message",
                     "createdAt",
                     "finishedAt",
@@ -5045,8 +6648,18 @@
                       "type": "string",
                       "nullable": true
                     },
+                    "canControl": {
+                      "type": "boolean"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
                     "name": {
                       "type": "string"
+                    },
+                    "hasImage": {
+                      "type": "boolean",
+                      "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
                     },
                     "message": {
                       "type": "string",
@@ -5105,6 +6718,304 @@
                           }
                         }
                       }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/queues": {
+      "get": {
+        "summary": "Acompanhar as filas da conta, com progresso e previsão por envio",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "hourly",
+                    "daily",
+                    "hourlyUsed",
+                    "dailyUsed",
+                    "intervalMs",
+                    "items"
+                  ],
+                  "properties": {
+                    "hourly": {
+                      "type": "integer"
+                    },
+                    "daily": {
+                      "type": "integer"
+                    },
+                    "hourlyUsed": {
+                      "type": "integer"
+                    },
+                    "dailyUsed": {
+                      "type": "integer"
+                    },
+                    "intervalMs": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "nextAt",
+                          "estimatedAt",
+                          "mode",
+                          "sendId",
+                          "target",
+                          "name",
+                          "state",
+                          "status",
+                          "paused",
+                          "createdAt",
+                          "scheduledAt",
+                          "total",
+                          "pending",
+                          "sent",
+                          "failed",
+                          "interrupted"
+                        ],
+                        "properties": {
+                          "nextAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "estimatedAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "person",
+                              "group",
+                              "channel",
+                              "batch"
+                            ]
+                          },
+                          "sendId": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "paused",
+                              "submitting",
+                              "scheduled",
+                              "blocked",
+                              "hourly",
+                              "daily",
+                              "waiting",
+                              "processing"
+                            ]
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "paused": {
+                            "type": "boolean"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "scheduledAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "pending": {
+                            "type": "integer"
+                          },
+                          "sent": {
+                            "type": "integer"
+                          },
+                          "failed": {
+                            "type": "integer"
+                          },
+                          "interrupted": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/queues/estimate": {
+      "get": {
+        "summary": "Prever a primeira e última submissão de um novo envio sem reservar vagas",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,4}$"
+            },
+            "in": "query",
+            "name": "total",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "direct",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "scheduledAt",
+            "required": false,
+            "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "nextAt",
+                    "estimatedAt"
+                  ],
+                  "properties": {
+                    "nextAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "estimatedAt": {
+                      "type": "string",
+                      "nullable": true
                     }
                   }
                 }
@@ -5411,7 +7322,10 @@
                           "status",
                           "total",
                           "scheduledAt",
+                          "canControl",
+                          "paused",
                           "name",
+                          "hasImage",
                           "message",
                           "createdAt",
                           "finishedAt",
@@ -5447,9 +7361,19 @@
                             "type": "string",
                             "nullable": true
                           },
+                          "canControl": {
+                            "type": "boolean"
+                          },
+                          "paused": {
+                            "type": "boolean"
+                          },
                           "name": {
                             "type": "string",
                             "nullable": true
+                          },
+                          "hasImage": {
+                            "type": "boolean",
+                            "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
                           },
                           "message": {
                             "type": "string",
@@ -5969,6 +7893,18 @@
                       },
                       "updatedAt": {
                         "type": "string"
+                      },
+                      "preview": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "description": "Número internacional sem + ou identificador do grupo",
+                          "pattern": "^(?:[1-9][0-9]{7,14}|[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us)$",
+                          "example": "351912345678"
+                        },
+                        "maxItems": 3
                       }
                     }
                   }
@@ -6626,7 +8562,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
                 "oneOf": [
                   {
                     "title": "Texto livre",
@@ -6643,6 +8579,10 @@
                           "Olá!"
                         ],
                         "description": "Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição."
+                      },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
                       },
                       "locale": {
                         "type": "string",
@@ -6708,6 +8648,10 @@
                         "format": "uuid",
                         "description": "revision do modelo revisto. Se mudou, a API devolve 409."
                       },
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
                       "locale": {
                         "type": "string",
                         "enum": [
@@ -6753,12 +8697,74 @@
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       }
                     }
+                  },
+                  {
+                    "title": "Imagem sem legenda",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "image"
+                    ],
+                    "properties": {
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "locale": {
+                        "type": "string",
+                        "enum": [
+                          "ar",
+                          "bn",
+                          "de",
+                          "en",
+                          "es",
+                          "fr",
+                          "hi",
+                          "id",
+                          "it",
+                          "nl",
+                          "pt-BR",
+                          "pt-PT",
+                          "ru",
+                          "ur",
+                          "zh"
+                        ],
+                        "description": "Idioma de preenchimento. Por omissão, pt-PT."
+                      },
+                      "resolvePlaceholders": {
+                        "type": "boolean",
+                        "description": "Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message."
+                      },
+                      "placeholderRevisions": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Revisões dos valores personalizados vistas na última prévia. Se um valor usado tiver mudado, a submissão falha com 409 sem nova admissão."
+                      },
+                      "timeZone": {
+                        "type": "string",
+                        "description": "Fuso horário IANA para o preenchimento. Por omissão, Europe/Lisbon."
+                      },
+                      "version": {
+                        "type": "string",
+                        "description": "Versão opcional dos destinatários devolvida pelo canal."
+                      },
+                      "scheduledAt": {
+                        "type": "string",
+                        "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "message": {
+                        "type": "string",
+                        "maxLength": 0
+                      }
+                    }
                   }
                 ]
               }
             }
           },
-          "description": "Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
+          "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -6872,7 +8878,7 @@
             }
           },
           "409": {
-            "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
+            "description": "Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários.",
             "headers": {
               "X-Session-Changed": {
                 "schema": {
@@ -6921,7 +8927,7 @@
                       "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
                     }
                   },
-                  "description": "Conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
+                  "description": "Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários."
                 }
               }
             }
@@ -7211,7 +9217,10 @@
                       "status",
                       "total",
                       "scheduledAt",
+                      "canControl",
+                      "paused",
                       "name",
+                      "hasImage",
                       "message",
                       "createdAt",
                       "finishedAt"
@@ -7237,8 +9246,18 @@
                         "type": "string",
                         "nullable": true
                       },
+                      "canControl": {
+                        "type": "boolean"
+                      },
+                      "paused": {
+                        "type": "boolean"
+                      },
                       "name": {
                         "type": "string"
+                      },
+                      "hasImage": {
+                        "type": "boolean",
+                        "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
                       },
                       "message": {
                         "type": "string",
@@ -7345,7 +9364,10 @@
                     "status",
                     "total",
                     "scheduledAt",
+                    "canControl",
+                    "paused",
                     "name",
+                    "hasImage",
                     "message",
                     "createdAt",
                     "finishedAt",
@@ -7372,8 +9394,18 @@
                       "type": "string",
                       "nullable": true
                     },
+                    "canControl": {
+                      "type": "boolean"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
                     "name": {
                       "type": "string"
+                    },
+                    "hasImage": {
+                      "type": "boolean",
+                      "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
                     },
                     "message": {
                       "type": "string",

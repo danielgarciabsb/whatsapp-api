@@ -1,6 +1,6 @@
 # WhatsApp API
 
-Aplicação local para associar **uma conta** por QR Code e enviar texto para números individuais, grupos ou canais. Cada canal é uma lista de destinatários guardada na aplicação. O painel está disponível em 15 idiomas e o Swagger em português. O serviço usa Node.js, TypeScript, Fastify, Baileys e SQLite.
+Aplicação local para associar **uma conta** por QR Code e enviar texto e imagens para números individuais, grupos ou canais. Cada canal é uma lista de destinatários guardada na aplicação. O painel está disponível em 15 idiomas e o Swagger em português. O serviço usa Node.js, TypeScript, Fastify, Baileys e SQLite.
 
 **Integração não oficial.** O funcionamento pode mudar e a conta pode ser bloqueada. Use uma conta de teste e envie apenas para destinatários que autorizaram o contacto. Consulte as [orientações do WhatsApp](https://faq.whatsapp.com/361005896189245/?eea=0&locale=pt_BR).
 
@@ -37,7 +37,7 @@ Escolha **Enviadas hoje**, **Agendadas** ou **Falhas hoje** para abrir o [histó
 
 ### Enviar pelo painel
 
-Pode enviar texto a uma pessoa, a um grupo ou a uma [lista de destinatários](#canais).
+Pode enviar texto e imagens a uma pessoa, a um grupo ou a uma [lista de destinatários](#canais).
 
 - Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem**. Introduza `+` ou `00`, o indicativo do país e o número (8 a 15 dígitos com o indicativo). Sem prefixo, o painel também considera a região do navegador. Se houver duas interpretações, escolha o destinatário na lista ou indique o número completo com `+`.
 - Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
@@ -48,13 +48,17 @@ A lista mostra os contactos sincronizados pelo WhatsApp com nome e número dispo
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
+Use **📷 Anexar imagem** junto aos emojis, arraste uma imagem para o editor ou cole-a. Na pré-visualização, pode substituir ou remover a imagem. Cada mensagem aceita uma imagem JPEG, PNG ou WebP até **5 MiB e 25 megapíxeis**. Pode enviá-la sem legenda ou usar texto, formatação, emojis, mensagens predefinidas e placeholders. Os modelos guardam apenas o texto.
+
+As imagens estão disponíveis para pessoas, grupos, canais, seleções múltiplas e agendamentos. O servidor guarda uma cópia por envio no SQLite até à conclusão ou ao cancelamento. O histórico identifica a imagem e conserva a legenda dos envios terminados.
+
 O texto preenchido admite até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
 Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em `sessionStorage` apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.
 
 Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
 
-O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi enviada, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
+O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e a imagem e indica o motivo. Se o painel indicar que a mensagem não foi enviada, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
 
 ### Idioma da aplicação e das mensagens
 
@@ -73,6 +77,10 @@ Os idiomas disponíveis são `pt-PT`, `pt-BR`, `en`, `es`, `fr`, `de`, `it`, `nl
 O painel preenche também mensagens livres, com o fuso horário do navegador. Use `{{nome}}` para enviar `{nome}` literalmente. Para grupos, use o nome do grupo e retire os placeholders de telefone. A biblioteca pertence à conta e permanece após desconectar. A fila guarda os valores personalizados ao aceitar cada envio. A hora e a data são calculadas no momento da submissão de cada mensagem.
 
 Na API, envie `templateId` para usar um modelo com preenchimento automático. Para texto livre em `message`, o preenchimento é opcional. Envie `"resolvePlaceholders": true` e, se necessário, `"locale": "en"` e `"timeZone": "Europe/Lisbon"`. Consulte os [campos disponíveis e exemplos de pré-visualização](docs/api-rest.md#mensagens-predefinidas-e-placeholders).
+
+### Bloquear destinatários
+
+Escolha **Bloquear** junto a uma pessoa, grupo ou canal e confirme. Em [**Bloqueados**](docs/sistema.md#bloqueados), pesquise, consulte as datas, desbloqueie ou adicione números fora dos contactos. O bloqueio fica associado à conta nesta aplicação. Um membro bloqueado impede todo o envio coletivo. Os destinos ainda por submeter dos envios afetados falham imediatamente, incluindo nos agendamentos. Desbloquear permite novos envios e preserva as falhas no histórico.
 
 ### Enviar a vários destinos
 
@@ -104,6 +112,9 @@ As sondas públicas `GET /health/live` e `GET /health/ready` verificam o process
 | --- | --- | --- |
 | GET | `/api/status` | `status`, `paired`, `qrAvailable` e `sessionId` |
 | GET | `/api/qrcode` | `qrcode` em data URL PNG ou `null` |
+| GET | `/api/blocks` | [Bloqueios da conta](docs/api-rest.md#bloqueios-de-destinatários) |
+| PUT | `/api/blocks` | Bloquear ou desbloquear uma pessoa, grupo ou canal |
+| PUT | `/api/blocks/batch` | Bloquear ou desbloquear uma seleção de destinatários |
 | GET | `/api/favorites` | Favoritos da conta WhatsApp ligada |
 | PUT | `/api/favorites` | Adicionar ou remover uma pessoa, grupo ou canal dos favoritos |
 | GET | `/api/contacts` | Lista de contactos com `name` e `phone` (indicativo e número sem `+`) |
@@ -164,7 +175,7 @@ whatsapp_api "$base/api/messages/send" \
   -d '{"to":"120363012345678901@g.us","message":"Bom dia, pessoal!"}'
 ```
 
-O campo `message` aceita até 4096 pontos de código Unicode após preenchimento e deve conter texto visível. O identificador devolvido confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar. Se houver erro ou timeout, verifique a conversa antes de repetir para evitar duplicados.
+Para enviar uma [imagem com legenda opcional](docs/api-rest.md#imagens-e-legendas), inclua `image` em Base64 com o prefixo do formato. O campo `message` aceita até 4096 pontos de código Unicode após preenchimento e deve conter texto visível. O identificador devolvido confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar. Se houver erro ou timeout, verifique a conversa antes de repetir para evitar duplicados.
 
 Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X POST "$base/api/logout"`.
 
@@ -172,7 +183,7 @@ Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X PO
 
 O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 1000 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
 
-Em **Canais**, escolha **Criar canal**. Indique um nome, selecione contactos e grupos ou adicione números internacionais. Os grupos têm uma etiqueta verde **Grupo** à direita. Pesquise por nome ou número e desmarque itens em **Selecionados** para os remover. Guarde a lista e use **Enviar mensagem**. O painel atualiza o progresso a cada dois segundos. **Histórico** mostra os resultados de cada envio. Use **Copiar ID** para obter o identificador para a API.
+Em **Canais**, escolha **Criar canal**. Indique um nome, selecione contactos e grupos ou adicione números internacionais. Os grupos têm uma etiqueta verde **Grupo** à direita. Pesquise por nome ou número e desmarque itens em **Selecionados** para os remover. Guarde a lista e use **Enviar mensagem**. O painel atualiza o progresso a cada dois segundos. **Histórico** mostra os resultados de cada envio. Para canais com mais de três destinatários, selecione **Destinatários** para ver a lista completa.
 
 Com a conta ligada e o mesmo Bearer token dos exemplos anteriores, crie um canal com pelo menos um destinatário único. Substitua os exemplos por destinatários autorizados.
 
@@ -199,11 +210,21 @@ whatsapp_api "$base/api/channels/$canal/sends/$envio"
 | `GET /api/channels/{id}/sends` | Histórico do mais recente para o mais antigo |
 | `GET /api/channels/{id}/sends/{sendId}` | Estado e resultados por destinatário, com `messageId` ou `error` quando disponível |
 
-Cada envio conserva a lista original. A fila processa um destinatário de cada vez, valida números e permissões no momento do envio e continua após falhas. O estado passa de `pending` para `running` e termina em `completed` ou `completed_with_errors`. O resultado `sent` confirma a submissão. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
+Cada envio conserva a lista original. A fila processa um destinatário de cada vez, valida números e permissões no momento do envio e continua após falhas. O estado passa de `pending` para `running` e termina em `completed` ou `completed_with_errors`. O resultado `sent` confirma a submissão. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro do prazo de validade. Aos 30 minutos de base somam-se o tempo previsto de espera na fila e as pausas manuais. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
 
-O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. Para apagar os dados locais da conta, exclua os canais e os registos de envios diretos antes de desconectar.
+O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. A limpeza do histórico mantém autorizações, limites, suspensões e contadores de uso.
 
 A instância mantém um bloqueio exclusivo em `data/channels.sqlite.instance.sqlite`. Uma segunda instância no mesmo volume falha antes de recuperar a fila ou ligar o WhatsApp. A prontidão verifica a escrita na fila e na sessão. Todas as vagas de consulta ou submissão bloqueadas durante 60 segundos provocam uma reconexão automática com a mesma associação.
+
+### Controlar os envios
+
+Em **Configurações → Limites de envio**, defina o intervalo mínimo entre submissões e as quotas por destinatário. A configuração inicial é de 5 segundos, 60 tentativas por hora e 200 em 24 horas. Um grupo conta como um destino. O editor apresenta a previsão de conclusão quando existe espera. O tempo real depende da ligação e da fila.
+
+- Em **Autorizações de contacto**, registe uma autorização recebida pelo número internacional ou ID do grupo. Canais e seleções exigem autorização de todos os destinos, mesmo quando só há um. Os envios diretos continuam disponíveis sem registo prévio. Revogar bloqueia qualquer envio futuro para esse destino, inclusive um agendamento já na fila.
+- No relatório de um envio assíncrono, escolha **Pausar**, **Retomar** ou **Cancelar envio**. As mensagens já submetidas podem chegar. Um envio repetido para o mesmo destino em menos de dez minutos é recusado, mesmo com outra chave.
+- **Suspender envios** interrompe os destinos pendentes de toda a conta, incluindo agendamentos. O serviço também suspende os envios quando recebe sinais de restrição. Aguarde o fim do bloqueio indicado pelo WhatsApp e escolha **Verificar e retomar**. Os envios interrompidos permanecem no histórico e não são repetidos.
+
+Nenhum intervalo garante que a conta ficará livre de restrições. Os [responsáveis pelo Baileys](https://github.com/WhiskeySockets/Baileys#disclaimer) desaconselham envios automáticos ou em massa. Obtenha consentimento e respeite pedidos de remoção, conforme a [política do WhatsApp Business](https://business.whatsapp.com/policy). Consulte os [controlos da API](docs/api-rest.md#controlos-de-envio).
 
 ### Falhas e limites
 
@@ -213,11 +234,11 @@ Para verificar a sessão, envie o `sessionId` de `GET /api/status` no cabeçalho
 
 Envie uma `Idempotency-Key` por operação. Se perder a resposta, consulte `GET /api/messages/receipt` com essa chave. O recibo mantém-se durante 24 horas por omissão e enquanto houver tarefas ou submissões em curso. Um 404 exige verificação manual. O envio síncrono tem um prazo de 20 segundos. Para acompanhar um envio em segundo plano, [consulte o exemplo assíncrono](docs/api-rest.md#envio-assíncrono-e-idempotência).
 
-A fila comum alterna envios diretos e lotes. Por omissão, aceita 1000 destinos únicos por lote e 1000 pendentes por conta, com uma submissão de cada vez e um intervalo mínimo de um segundo. Os [limites configuráveis](docs/sistema.md#configuração) são parâmetros de engenharia. O WhatsApp pode aplicar outras restrições ou bloquear a conta.
+A fila comum alterna envios diretos e lotes. A capacidade técnica inicial é de 1000 destinos únicos por lote e 1000 pendentes por conta na execução local. As quotas de destinatários também se aplicam a cada lote completo. Os [limites configuráveis](docs/sistema.md#configuração) são parâmetros de engenharia. O WhatsApp pode aplicar outras restrições ou bloquear a conta.
 
 | HTTP | Significado |
 | --- | --- |
-| 400, 413, 415 | Dados inválidos, corpo acima de 32 KiB ou conteúdo incompatível |
+| 400, 413, 415 | Dados inválidos, mais de 32 KiB de JSON além do valor de `image`, imagem acima de 5 MiB ou conteúdo incompatível |
 | 401 | Token ausente ou inválido |
 | 403 | Grupo inacessível ou sem permissão de envio |
 | 404 | Número sem registo, canal, envio ou rota inexistente |

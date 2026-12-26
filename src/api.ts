@@ -1,16 +1,20 @@
+import type { BlockChange, Recipient } from './blocks.ts'
+import type { Consent, Limits, ControlAction } from './send-controls.ts'
 import { catalogs, failureDetails, locales } from './i18n.ts'
-import { automaticFor, automaticReferences, resolveMessage, visibleText, type Personalization } from './placeholders.ts'
+import { automaticFor, automaticReferences, resolveMessage, visibleText } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
+import type { SendBody } from './queue.ts'
 import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery } from './channels.ts'
+import { decodeImage, maxImageUrlLength } from './images.ts'
 import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { settings } from './config.ts'
+import { clockPattern, settings } from './config.ts'
 import { isStorageError } from './resilience.ts'
 import { retryBusy } from './storage.ts'
 import { Metrics } from './metrics.ts'
-import Fastify, { type FastifyRequest } from 'fastify'
+import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 import rateLimit from '@fastify/rate-limit'
 import swagger from '@fastify/swagger'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
@@ -21,6 +25,7 @@ const html = 'text/html; charset=utf-8'
 const css = 'text/css; charset=utf-8'
 const js = 'text/javascript; charset=utf-8'
 const hidden = { hide: true }
+const bodyLimit = 32 * 1024
 const string = { type: 'string' }
 const boolean = { type: 'boolean' }
 const object = (properties: Record<string, unknown>) => ({
@@ -51,7 +56,7 @@ const keyOf = (req: FastifyRequest) => req.headers['idempotency-key'] as string 
 const accepted = (schema: object) => ({
   202: schema, default: sendFailure,
   404: { ...sendFailure, description: 'Modelo, canal ou destinatário inexistente.' },
-  409: { ...sendFailure, description: 'Conflito de sessão, chave, revisão do modelo ou versão dos destinatários.', headers: {
+  409: { ...sendFailure, description: 'Destinatário bloqueado (recipientBlocked, not_submitted) ou conflito de sessão, chave, revisão do modelo ou versão dos destinatários.', headers: {
     'X-Session-Changed': { ...string, description: 'Vale 1 quando a sessão indicada deixou de corresponder à conta.' }
   } },
   429: { ...sendFailure, description: 'Limite de pedidos ou capacidade.', headers: {
@@ -79,6 +84,7 @@ const destination = {
 const message = { type: 'string', pattern: visibleText, examples: ['Olá!'],
   description: 'Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.' }
 const options = {
+  image: { ...string, description: 'Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413.' },
   locale: { type: 'string', enum: locales, description: 'Idioma de preenchimento. Por omissão, pt-PT.' },
   resolvePlaceholders: { ...boolean, description: 'Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message.' },
   placeholderRevisions: { type: 'object', additionalProperties: { type: 'string' },
@@ -88,7 +94,8 @@ const options = {
 function messageBody(required: Record<string, unknown>, extras: Record<string, unknown>) {
   const keys = Object.keys(extras)
   return {
-    description: 'Escolha message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.',
+    description: ('image' in extras ? 'Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId.'
+      : 'Escolha message ou templateId.') + ' Para conferir a revisão do modelo, inclua templateRevision.',
     oneOf: [
       { title: 'Texto livre', ...optional({ ...required, message, ...extras }, keys) },
       { title: 'Mensagem predefinida', ...optional({
@@ -96,7 +103,10 @@ function messageBody(required: Record<string, unknown>, extras: Record<string, u
         templateId: { ...string, format: 'uuid', description: 'Id de uma mensagem de GET /api/templates da conta ligada.' },
         templateRevision: { ...string, format: 'uuid', description: 'revision do modelo revisto. Se mudou, a API devolve 409.' },
         ...extras
-      }, [...keys, 'templateRevision']) }
+      }, [...keys, 'templateRevision']) },
+      ...('image' in extras ? [{ title: 'Imagem sem legenda', ...optional({
+        ...required, ...extras, message: { ...string, maxLength: 0 }
+      }, [...keys.filter(key => key !== 'image'), 'message']) }] : [])
     ]
   }
 }
@@ -138,7 +148,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   const expected = Buffer.from('Bearer ' + token)
   const app = Fastify({
     logger: logging, logController: new Fastify.LogController({ disableRequestLogging: true }),
-    requestIdHeader: false, bodyLimit: 32768,
+    requestIdHeader: false, bodyLimit,
     requestTimeout: 25000, connectionTimeout: 30000, keepAliveTimeout: 5000,
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } }
   })
@@ -146,7 +156,16 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.removeContentTypeParser('application/json')
   app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
     if (typeof body !== 'string' && !isUtf8(body)) return done(new ApiError(400, 'UTF-8 inválido.'))
-    parseJson(request, body.toString(), done)
+    const bytes = body.length
+    if (bytes <= bodyLimit) return parseJson(request, body.toString(), done)
+    parseJson(request, body.toString(), (error, value) => {
+      // Só o campo image pode aumentar o limite normal de 32 KiB.
+      const imageBytes = typeof value?.image === 'string' ? value.image.length : 0
+      if (!error && bytes - imageBytes > bodyLimit) {
+        return done(new ApiError(413, 'Pedido inválido. Verifique o formato e os limites em /docs.'))
+      }
+      done(error, value)
+    })
   })
   app.addHook('onRequest', async (_, reply) => {
     reply.header('Cache-Control', 'no-store')
@@ -287,6 +306,42 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       response: { 200: { content: { 'text/plain': { schema: string } } }, default: failure } } }, async (_, reply) =>
       reply.type('text/plain; version=0.0.4; charset=utf-8').send(metrics.render(queue)))
     const count = { type: 'integer' }
+    const nullable = { ...string, nullable: true }
+    const flag = { type: 'boolean' }
+    const progress = { canControl: flag, paused: flag }
+    const clock = { ...string, pattern: clockPattern.source }
+    const sendWindow = object({
+      enabled: flag, days: { type: 'array', uniqueItems: true, minItems: 1, maxItems: 7,
+        items: { ...count, minimum: 1, maximum: 7 }, description: '1 = segunda-feira, 7 = domingo. Dia de abertura.' },
+      start: { ...clock, description: 'Hora local incluída.' },
+      end: { ...clock, description: 'Hora excluída. Se anterior ao início, termina no dia seguinte.' },
+      allDay: flag, timeZone: { ...string, minLength: 1, maxLength: 100, description: 'Fuso IANA, por exemplo Europe/Lisbon.' }
+    })
+    const limits = { sendWindow, intervalMs: { ...count, minimum: 1000, maximum: 3600000 },
+      hourly: { ...count, minimum: 1, maximum: 100000 }, daily: { ...count, minimum: 1, maximum: 100000 } }
+    const controlStatus = responses(object({ ...limits, hourlyUsed: count, dailyUsed: count, pending: count,
+      waitMs: count, restricted: flag, until: nullable, requireConsent: flag }))
+    const controls = '/api/send-controls'
+    protectedApp.get(controls, { schema: { summary: 'Limites, consumo e suspensão da conta', response: controlStatus } },
+      async () => queue.controls.status(wa.account().owner))
+    protectedApp.put<{ Body: Limits }>(controls, { schema: { summary: 'Alterar limites da conta', headers: sessionHeaders,
+      body: optional(limits, ['sendWindow']), response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
+    protectedApp.put<{ Body: { restricted: boolean } }>(controls + '/hold', { schema: {
+      summary: 'Suspender envios e interromper pendentes ou verificar a conta para retomar',
+      headers: sessionHeaders, body: object({ restricted: flag }), response: controlStatus
+    } }, async req => queue.setHold(req.body.restricted))
+    const consent = { recipient: destination, allowed: flag }
+    const record = object({ ...consent, updatedAt: string })
+    protectedApp.get('/api/consents', { schema: { summary: 'Consultar autorizações',
+      response: responses({ type: 'array', items: record }) } }, async () => queue.controls.list(wa.account().owner))
+    protectedApp.put<{ Body: Consent }>('/api/consents', { schema: { summary: 'Registar ou revogar autorização',
+      headers: sessionHeaders, body: object(consent), response: responses(record)
+    } }, async req => write(() => queue.controls.consent(wa.account().owner, req.body)))
+    protectedApp.put<{ Params: { sendId: string }, Body: { action: ControlAction } }>('/api/history/:sendId/control', {
+      schema: { summary: 'Pausar, retomar ou cancelar os destinos pendentes', headers: sessionHeaders,
+        params: object({ sendId: string }), body: object({ action: { ...string, enum: ['pause', 'resume', 'cancel'] } }),
+        response: responses(object({ changed: count })) }
+    }, async req => write(() => queue.control(req.params.sendId, req.body.action)))
     protectedApp.get('/api/queue', { schema: { summary: 'Ocupação e processamento da fila',
       response: responses(object({ pending: count, scheduled: count, pendingReads: count, blocked: count, capacity: count, active: count, oldestSeconds: { type: 'number' },
         state: { ...string, enum: ['paused', 'processing', 'idle'] }, circuit: { ...string, enum: ['closed', 'open', 'half_open'] } }))
@@ -322,19 +377,46 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       }
     }, async req => filterTargets(await queue.gateway.shared(wa.account(), 'groups', () => wa.groups()),
       req.query.q, group => [group.name, group.id]))
-    const favoriteKey = { type: { ...string, enum: ['person', 'group', 'channel'] }, id: string }
-    const favoriteState = object({ ...favoriteKey, favorite: boolean })
+    const recipientKey = { type: { ...string, enum: ['person', 'group', 'channel'] }, id: string }
+    const recipientVariants = [
+      { properties: { type: { enum: ['person'] }, id: { ...string, pattern: '^[1-9][0-9]{7,14}$' } } },
+      { properties: { type: { enum: ['group'] }, id: { ...string, pattern: '^[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us$' } } },
+      { properties: { type: { enum: ['channel'] }, id: { ...string, format: 'uuid' } } }
+    ]
+    const blockState = object({ ...recipientKey, blocked: boolean })
+    protectedApp.get('/api/blocks', { schema: {
+      tags: ['Bloqueados'], summary: 'Listar bloqueios locais da conta', headers: sessionHeaders,
+      response: responses({ type: 'array', items: object({ ...recipientKey, name: nullable, blockedAt: { ...string, format: 'date-time' } }) })
+    } }, async () => queue.blocks.list(wa.account().owner))
+    protectedApp.put<{ Body: BlockChange }>('/api/blocks', { schema: {
+      tags: ['Bloqueados'], summary: 'Bloquear ou desbloquear um destinatário nesta conta', headers: sessionHeaders,
+      description: 'Um bloqueio faz falhar os destinos ainda não submetidos dos envios afetados. Desbloquear não os retoma.',
+      body: { ...blockState, oneOf: recipientVariants }, response: responses(blockState)
+    } }, async req => write(() => {
+      channels.setBlocks([req.body], req.body.blocked)
+      return req.body
+    }))
+    protectedApp.put<{ Body: { recipients: Recipient[], blocked: boolean } }>('/api/blocks/batch', {
+      bodyLimit: 1024 * 1024,
+      schema: {
+        tags: ['Bloqueados'], summary: 'Bloquear ou desbloquear uma seleção numa única transação', headers: sessionHeaders,
+        body: object({ blocked: boolean, recipients: { type: 'array', minItems: 1, uniqueItems: true,
+          items: { ...object(recipientKey), oneOf: recipientVariants } } }),
+        response: responses(object({ blocked: boolean, total: count }))
+      }
+    }, async req => write(() => {
+      const { recipients, blocked } = req.body
+      channels.setBlocks(recipients, blocked)
+      return { blocked, total: recipients.length }
+    }))
+    const favoriteState = object({ ...recipientKey, favorite: boolean })
     protectedApp.get('/api/favorites', { schema: {
       tags: ['Favoritos'], summary: 'Listar favoritos da conta', headers: sessionHeaders,
-      response: responses({ type: 'array', items: object(favoriteKey) })
+      response: responses({ type: 'array', items: object(recipientKey) })
     } }, async () => channels.favorites())
     protectedApp.put<{ Body: Favorite }>('/api/favorites', { schema: {
       tags: ['Favoritos'], summary: 'Adicionar ou remover um favorito da conta', headers: sessionHeaders,
-      body: { ...favoriteState, oneOf: [
-        { properties: { type: { enum: ['person'] }, id: { ...string, pattern: '^[1-9][0-9]{7,14}$' } } },
-        { properties: { type: { enum: ['group'] }, id: { ...string, pattern: '^[0-9]{5,20}(?:-[0-9]{5,15})?@g[.]us$' } } },
-        { properties: { type: { enum: ['channel'] }, id: { ...string, format: 'uuid' } } }
-      ] },
+      body: { ...favoriteState, oneOf: recipientVariants },
       response: responses(favoriteState)
     } }, async req => write(() => channels.setFavorite(req.body)))
 
@@ -343,7 +425,6 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const params = object({ id: string })
     const tags = ['Canal']
     const total = { type: 'integer' }
-    const nullable = { ...string, nullable: true }
     const recipients = { type: 'array', minItems: 1, uniqueItems: true, items: destination }
     const fields = { name: { ...string, pattern: message.pattern }, recipients: { ...recipients, maxItems: config.batchSize } }
     const body = object(fields)
@@ -353,6 +434,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const detail = responses(object({ ...channel, recipients }))
     const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total, scheduledAt: nullable }
     const { library } = queue
+    const hasImage = { ...boolean, description: 'Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia.' }
     const submittedMessage = { ...nullable, description: 'Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos.' }
     const automaticItem = object({ name: string, description: string, example: string,
       aliases: { type: 'array', items: string, description: 'Nomes reservados deste campo nos restantes idiomas.' } })
@@ -420,13 +502,14 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
           to: destination, timeZone: options.timeZone, locale: options.locale,
           recipients: { ...fields.recipients, description: 'Destinos a validar em conjunto com o destino da prévia.' }
         }),
-        response: { ...responses(object({ message: string, length: count, placeholderRevisions: { type: 'object', additionalProperties: { type: 'string' } } })), 409: conflict } }
+        response: { ...responses(object({ message: string, length: count, placeholderRevisions: { type: 'object', additionalProperties: { type: 'string' } } })), 409: sendFailure } }
     }, async req => {
       const { to, timeZone } = req.body
       const account = wa.account()
       const message = library.text(req.body)
       const targets = new Set(req.body.recipients)
       if (to) targets.add(to)
+      queue.blocks.check(account.owner, targets)
       const data = library.snapshot(message, timeZone, [...targets], req.body.locale)
       let name: string | undefined
       const names = automaticReferences(message, data.values)
@@ -441,12 +524,30 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         }
       }
       if (account.signal.aborted || account.sessionId !== wa.account().sessionId) throw new ApiError(409, 'A sessão mudou.')
+      queue.blocks.check(account.owner, targets)
       const text = resolveMessage(message, data, to ?? '351912345678', to ? name : 'João Silva')
       return { message: text, length: Array.from(text).length, placeholderRevisions: data.revisions ?? {} }
     })
 
-    type Direct = { Body: MessageSource & Personalization & { to: string } }
-    type Scheduled = MessageSource & Personalization & { scheduledAt?: string }
+    // O esquema valida o JSON. O handler recebe os bytes verificados e uma
+    // legenda vazia quando o pedido inclui apenas a imagem.
+    const sendOptions = {
+      bodyLimit: bodyLimit + maxImageUrlLength,
+      preHandler: async (req: FastifyRequest, reply: FastifyReply) => {
+        const body = req.body as { image?: string, message?: string, templateId?: string }
+        if (body.image === undefined) return
+        const { sessionId } = wa.account()
+        const image = await decodeImage(body.image)
+        if (sessionId !== wa.account().sessionId) {
+          reply.header('X-Session-Changed', '1')
+          throw new ApiError(409, 'A sessão mudou. Reveja os destinatários.')
+        }
+        if (body.templateId === undefined) body.message ??= ''
+        req.body = { ...body, image }
+      }
+    }
+    type Direct = { Body: SendBody & { to: string } }
+    type Scheduled = SendBody & { scheduledAt?: string }
     protectedApp.get('/api/messages/receipt', {
       schema: { summary: 'Recuperar o recibo da conta sem voltar a enviar',
         headers: { ...sendHeaders, required: ['Idempotency-Key'] },
@@ -456,9 +557,10 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       }
     }, async req => queue.receipt(keyOf(req)!))
     protectedApp.post<Direct>('/api/messages/send', {
+      ...sendOptions,
       schema: { body: messageBody({ to: destination }, options), headers: { ...sendHeaders, properties: { ...sendHeaders.properties,
           'Idempotency-Replay-Only': { ...string, enum: ['1'], description: 'Devolve apenas um resultado existente. Impede nova admissão.' }
-        } }, summary: 'Submeter texto e aguardar o ID do WhatsApp',
+        } }, summary: 'Submeter texto ou imagem e aguardar o ID do WhatsApp',
         description: 'Prazo total de 20 segundos por omissão. Um resultado incerto exige verificação manual.', response: accepted(object({ id: string })) }
     }, async (req, reply) => {
       const { to } = req.body
@@ -470,6 +572,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       return reply.code(202).send({ id: result.id })
     })
     protectedApp.post<{ Body: Scheduled & { to: string } }>('/api/messages/async', {
+      ...sendOptions,
       schema: { headers: sendHeaders, body: messageBody({ to: destination }, { ...options, scheduledAt }),
         summary: 'Enviar em segundo plano ou agendar para pessoa ou grupo', response: accepted(optional(receipt, ['scheduledAt'])) }
     }, async (req, reply) => {
@@ -482,12 +585,12 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     })
     protectedApp.get<{ Params: { sendId: string } }>('/api/messages/async/:sendId', {
       schema: { summary: 'Consultar um envio direto', params: object({ sendId: string }),
-        response: responses(object({ sendId: string, recipient: string, messageId: nullable, error: nullable, message: string, submittedMessage,
+        response: responses(object({ ...progress, sendId: string, recipient: string, messageId: nullable, error: nullable, message: string, hasImage, submittedMessage,
           scheduledAt: nullable, createdAt: string, finishedAt: nullable,
           status: { ...string, enum: ['pending','running','sent','failed','interrupted'] } })) }
     }, async req => channels.directHistory(req.params.sendId))
     const report = {
-      ...receipt, name: string, message: { ...nullable, description: 'Texto do envio ou null para envios antigos.' },
+      ...receipt, ...progress, name: string, hasImage, message: { ...nullable, description: 'Texto do envio ou null para envios antigos.' },
       createdAt: string, finishedAt: nullable,
       status: { type: 'string', enum: ['pending', 'running', 'completed', 'completed_with_errors', 'interrupted'] }
     }
@@ -505,9 +608,10 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.post<{ Body: SelectionPreview }>(batch + '/preview', {
       schema: { summary: 'Rever destinos únicos de uma seleção múltipla',
         body: optional({ ...selection, channelVersions }, ['channelVersions']),
-        response: { ...responses(object({ recipients, version: string })), 409: conflict } }
+        response: { ...responses(object({ recipients, version: string })), 409: sendFailure } }
     }, async req => channels.preview(req.body))
     protectedApp.post<{ Body: Selection & Scheduled & { version: string } }>(batch, {
+      ...sendOptions,
       schema: { headers: sendHeaders, summary: 'Enviar à seleção revista',
         body: messageBody({ ...selection, version: string }, { scheduledAt, ...options }),
         response: accepted(optional(receipt, ['scheduledAt'])) }
@@ -517,6 +621,27 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         response: responses(object({ ...report, results })) }
     }, async req => channels.batchHistory(req.params.sendId))
     const mode = { type: 'string', enum: ['person', 'group', 'channel', 'batch'] }
+    const timing = { nextAt: nullable, estimatedAt: nullable }
+    protectedApp.get('/api/queues', { schema: {
+      summary: 'Acompanhar as filas da conta, com progresso e previsão por envio',
+      response: responses(object({ hourly: count, daily: count, hourlyUsed: count, dailyUsed: count, intervalMs: count,
+        items: { type: 'array', items: object({ ...timing, mode, sendId: string, target: string, name: nullable,
+          state: { ...string, enum: ['paused','submitting','scheduled','blocked','hourly','daily','waiting','processing'] },
+          status: string, paused: flag, createdAt: string, scheduledAt: nullable, total: count,
+          pending: count, sent: count, failed: count, interrupted: count }) } }))
+    } }, async () => queue.queues())
+    protectedApp.get<{ Querystring: { total: string, direct?: string, scheduledAt?: string } }>('/api/queues/estimate', {
+      schema: { summary: 'Prever a primeira e última submissão de um novo envio sem reservar vagas',
+        querystring: optional({ total: { ...string, pattern: '^[1-9][0-9]{0,4}$' },
+          direct: { ...string, enum: ['true','false'] }, scheduledAt }, ['direct','scheduledAt']),
+        response: responses(object(timing)) }
+    }, async req => {
+      const { total, direct, scheduledAt } = req.query
+      if (Number(total) > config.batchSize || (direct === 'true' && total !== '1')) {
+        throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+      }
+      return queue.estimate(Number(total), direct === 'true', parseScheduledAt(scheduledAt))
+    })
     const historyStatus = { type: 'string', enum: [...report.status.enum, 'sent', 'failed', 'scheduled'] }
     const historyItem = object({
       ...report, submittedMessage, status: historyStatus, mode, target: string, name: nullable, messageId: nullable, error: nullable,
@@ -570,7 +695,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     type Route = { Params: { id: string } }
     protectedApp.get<Search>(base, {
       schema: { tags, summary: 'Listar canais da conta', querystring: search('Parte do nome ou ID do canal.'),
-        response: responses({ type: 'array', items: object(channel) }) }
+        response: responses({ type: 'array', items: optional({ ...channel, preview: { ...recipients, maxItems: 3 } }, ['preview']) }) }
     }, async req => filterTargets(channels.list(), req.query.q, item => [item.name, item.id]))
     protectedApp.post<{ Body: ChannelInput }>(base, {
       schema: { tags, summary: 'Criar canal', body, response: responses(object({ ...channel, recipients }), 201) }
@@ -587,6 +712,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         querystring: { type: 'object', properties: { revision } }, response: { ...responses(object({ deleted: boolean })), 409: conflict } }
     }, async req => write(() => channels.remove(req.params.id, req.query.revision)))
     protectedApp.post<Route & { Body: Scheduled & { version?: string } }>(item + '/send', {
+      ...sendOptions,
       schema: { tags, headers: sendHeaders, summary: 'Enviar de forma assíncrona ao canal', params,
         body: messageBody({}, { ...options, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' }, scheduledAt }),
         response: accepted(optional(receipt, ['scheduledAt'])) }
