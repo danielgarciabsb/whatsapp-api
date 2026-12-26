@@ -4513,7 +4513,7 @@ function editChannel(channel) {
   editorReady = online
   chosen = new Set(channel?.recipients)
   $('#channel-form').inert = $('#editor-close').disabled = false
-  resetChannelForm(chosen.size > 0 && chosen.size < 3)
+  resetChannelForm(chosen.size > 0 && chosen.size < 5)
   $('#editor-title').textContent = channel ? tr('editChannel') : tr('createChannel')
   $('#channel-name').value = channel?.name ?? ''
   const defaults = sendControls?.sendWindow ?? { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00',

@@ -1133,22 +1133,22 @@ test('armazenamento indisponível durante o envio • não perde o recibo após 
   assert.equal(sent.length, 1)
 })
 
-test('canal • a lista de selecionados abre com menos de três e encolhe ao remover', async t => {
+test('canal • a lista de selecionados abre com menos de cinco e encolhe ao remover', async t => {
   const { page, token } = await setup(t)
   const headers = { Authorization: 'Bearer ' + token }
-  const recipients = ['351911111111', '351922222222', '351933333333', '351944444444']
-  for (const count of [1, 2, 3, 4]) {
+  const recipients = ['351911111111', '351922222222', '351933333333', '351944444444', '351955555555']
+  for (const count of [1, 2, 3, 4, 5]) {
     const data = { name: 'Lista ' + count, recipients: recipients.slice(0, count) }
     const response = await page.request.post(new URL('/api/channels', page.url()).href, { headers, data })
     assert.ok(response.ok())
   }
   await page.click('#channels-tab')
   const chosen = page.locator('#chosen')
-  for (const count of [1, 3, 4, 2]) {
+  for (const count of [1, 3, 4, 5, 2]) {
     await page.click('#channels li:has-text("Lista ' + count + '") button:text("Editar")')
     await page.waitForSelector('#editor[open]')
-    assert.equal(await chosen.isVisible(), count < 3)
-    assert.equal(await page.getAttribute('#selection', 'aria-expanded'), String(count < 3))
+    assert.equal(await chosen.isVisible(), count < 5)
+    assert.equal(await page.getAttribute('#selection', 'aria-expanded'), String(count < 5))
     if (count === 2) {
       const before = await chosen.boundingBox()
       await chosen.locator('label').first().click()
