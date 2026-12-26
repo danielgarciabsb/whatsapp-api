@@ -229,20 +229,20 @@ Todas as rotas abaixo usam o token e a conta ligada. Recomenda-se o cabeçalho `
 
 | Rota | Utilização |
 | --- | --- |
-| `GET /api/send-controls` | Consulte `intervalMs`, `hourly`, `daily`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted`, `until` e `requireConsent`. |
-| `PUT /api/send-controls` | Guarde os três valores, por exemplo `{"intervalMs":5000,"hourly":60,"daily":200}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. |
+| `GET /api/send-controls` | Consulte `sendWindow`, `intervalMs`, `hourly`, `daily`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted`, `until` e `requireConsent`. |
+| `PUT /api/send-controls` | Guarde o intervalo, as quotas e, opcionalmente, a janela semanal. Exemplo: `{"intervalMs":5000,"hourly":60,"daily":200,"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"09:00","end":"18:00","allDay":false,"timeZone":"Europe/Lisbon"}}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. Omitir `sendWindow` preserva a janela guardada. |
 | `PUT /api/send-controls/hold` | `{"restricted":true}` suspende a conta e interrompe todos os destinos ainda por submeter, incluindo os agendados e pausados. `{"restricted":false}` verifica a conta antes de permitir novos envios. |
 | `GET /api/consents` | Lista de registos com `recipient`, `allowed` e `updatedAt`. |
 | `PUT /api/consents` | Registe uma autorização recebida com `{"recipient":"351912345678","allowed":true}`. Use `false` para revogar. Aceita também IDs de grupo. |
 | `PUT /api/history/{sendId}/control` | Envie `{"action":"pause"}`, `{"action":"resume"}` ou `{"action":"cancel"}`. A resposta indica quantos destinos mudaram em `changed`. |
 
-A conta começa com os valores de ambiente. Os valores guardados pela API ou pelo painel persistem. Cada destinatário ou grupo consome uma tentativa quando a aplicação inicia a submissão, mesmo que a resposta se perca. As janelas móveis cobrem a última hora e as últimas 24 horas. A admissão reserva capacidade para os pendentes, incluindo agendamentos nas janelas relevantes. Um lote que não cabe inteiro é recusado com 429. O serviço volta a verificar as quotas e as autorizações antes de cada submissão.
+A primeira utilização assume os valores de ambiente ou, sem eles, 120000 ms de intervalo, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Os valores guardados pela API ou pelo painel persistem. Em `sendWindow`, `days` usa 1 para segunda-feira e 7 para domingo, `start` é incluído e `end` é excluído; se `end` for anterior a `start`, o período termina no dia seguinte. `allDay` ignora as horas e `enabled: false` desativa a janela. Dias vazios ou repetidos, horas inválidas, `start` igual a `end` fora de `allDay` e fusos desconhecidos são recusados com 400. Cada destinatário ou grupo consome uma tentativa quando a aplicação inicia a submissão, mesmo que a resposta se perca. As janelas móveis cobrem a última hora e as últimas 24 horas. A admissão reserva capacidade para os pendentes, incluindo agendamentos nas janelas relevantes. Um lote que não cabe inteiro é recusado com 429. O serviço volta a verificar as quotas e as autorizações antes de cada submissão.
 
 Envios para canais e seleções exigem registo de autorização de todos os destinos. Uma revogação impede também envios diretos. O registo não solicita consentimento ao contacto. Obtenha a autorização antes de o criar. Limpar o histórico não remove estas decisões nem repõe as quotas.
 
 Os relatórios indicam `canControl` e `paused` sem alterar os valores de `status`. A pausa de um envio assíncrono preserva os destinos pendentes. O cancelamento marca esses destinos como `interrupted`. Nenhuma destas ações retira uma mensagem já submetida. A suspensão da conta exige retoma manual mesmo depois da data `until`. Uma retoma da conta nunca recria trabalhos interrompidos.
 
-O indicador `waitMs` estima a espera pelo intervalo mínimo e `pending` conta destinos não pausados já elegíveis. O editor usa ambos, a hora agendada e o tamanho do lote para estimar a conclusão. Os tempos de rede e a chegada de outros trabalhos podem alterar a previsão. O prazo do envio síncrono mantém-se em 20 segundos.
+O indicador `waitMs` estima a espera até à próxima submissão possível, considerando o intervalo mínimo, as quotas e a janela de envio; `pending` conta destinos não pausados já elegíveis. O editor usa ambos, a hora agendada e o tamanho do lote para estimar a conclusão. Fora da janela, os envios assíncronos permanecem em `waiting` na fila até à próxima abertura sem consumir quota; os envios síncronos recebem `429` com `Retry-After` em segundos e também não consomem quota. Os tempos de rede e a chegada de outros trabalhos podem alterar a previsão. O prazo do envio síncrono mantém-se em 20 segundos.
 
 ## Envio assíncrono e idempotência
 

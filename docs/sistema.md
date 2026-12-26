@@ -103,6 +103,10 @@ Escolha **Enviar aos selecionados** para rever os destinos antes de escrever e e
 
 O envio fica em **Histórico → Seleção múltipla** com um resultado por destino. A seleção não cria um canal reutilizável. A aba **Histórico** permite consultar o progresso mesmo depois de fechar o modal.
 
+### Limites e janela de envio
+
+Em **Configurações → Limites de envio**, ajuste o intervalo mínimo, as quotas por hora e por dia e a janela semanal (dias, horas, dia inteiro e fuso horário). A configuração inicial é de 120 segundos, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Guardar sem indicar a janela preserva a já configurada; desativar a janela remove a restrição. Fora dela, os envios assíncronos ficam na fila até à próxima abertura sem consumir quota, e os envios síncronos recebem `429` com `Retry-After` em segundos. O painel apresenta a previsão de conclusão quando existe espera. Consulte os [controlos da API](api-rest.md#controlos-de-envio) para o formato completo.
+
 ### Histórico de envios
 
 O filtro **Em curso** inclui a fila e os envios em processamento. **Agendada** identifica as mensagens que aguardam a hora marcada. **Enviada** indica sucesso em todos os destinos. O filtro **Com falhas** reúne mensagens que falharam e lotes com pelo menos uma falha. Abra **Resultados** para verificar cada destinatário. Se aparecer **Interrompida**, confirme a conversa antes de tentar novamente.

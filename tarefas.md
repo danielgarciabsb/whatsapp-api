@@ -7,7 +7,7 @@ Atualizado em: 2026-12-26
 | T1 | Crítica | Concluída | Aplicar a janela de envio configurada na fila, admissão e disponibilidade |
 | T2 | Alta | Concluída | Expor a janela de envio na interface de configurações e respetivas traduções |
 | T3 | Alta | Concluída | Harmonizar predefinições e documentação de limites, ambiente e Compose |
-| T4 | Média | Pendente | Revalidar documentação e OpenAPI das funcionalidades recentes (bloqueios, imagens, janela) |
+| T4 | Média | Concluída | Revalidar documentação e OpenAPI das funcionalidades recentes (bloqueios, imagens, janela) |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
 
@@ -56,8 +56,8 @@ Atualizado em: 2026-12-26
 - **Causa:** Alterações recentes podem ter deixado lacunas ou exemplos desatualizados.
 - **Prioridade:** Média.
 - **Impacto:** Integrações e utilizadores podem interpretar mal limites e respostas.
-- **Solução:** Auditoria documental e atualização dos pontos divergentes.
-- **Critérios de aceite:** Exemplos e esquemas coerentes com a implementação e testes.
-- **Testes:** Teste de OpenAPI e revisão.
-- **Commit:** Pendente.
+- **Solução:** Auditar documentação e esquemas; incluir `sendWindow` nas rotas, exemplos e texto de `waitMs`; documentar formato, validação, predefinições e comportamento síncrono/assíncrono fora da janela; enriquecer descrições do OpenAPI e regenerar `docs/openapi.json`; atualizar guia localizado e fallback de `public/guide.html`.
+- **Critérios de aceite:** Exemplos e esquemas coerentes com a implementação e testes; documentação cobre bloqueios, imagens, janela e predefinições sem contradições; todas as traduções do guia atualizadas.
+- **Testes:** `npm run build`, `npm test` (87/87, incluindo igualdade do OpenAPI gerado com `docs/openapi.json` e catálogos i18n) e `node --test --test-name-pattern="Documentação" test/panel.mjs` (1/1) aprovados.
+- **Commit:** `Revalida documentação e OpenAPI dos limites e janela de envio` (branch `melhoria-continua`).
 - **Impedimentos:** Nenhum.
