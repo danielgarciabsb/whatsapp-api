@@ -13,6 +13,7 @@ Atualizado em: 2026-12-26
 | T7 | Alta | Concluída | Devolver à fila envios assíncronos em espera sem os manter em curso nem consumir o prazo |
 | T8 | Alta | Concluída | Distinguir erros internos de falhas externas do WhatsApp e registar erros inesperados |
 | T9 | Alta | Concluída | Isolar o envio de falhas ou indisponibilidade do armazenamento do separador |
+| T10 | Alta | Concluída | Repor envios pendentes após reinício em vez de os manter em curso |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
 
@@ -149,4 +150,20 @@ Atualizado em: 2026-12-26
   - Testes unitários, de painel e de carga existentes continuam a passar, acrescidos os novos testes de regressão.
 - **Testes:** `npm run build`; `node --test --test-name-pattern="armazenamento bloqueado|armazenamento indisponível durante o envio" test/panel.mjs` (2/2); `npm test` (90/90); `npm run test:panel` (180/180); `npm run test:load` (41/41) — todos aprovados.
 - **Commit:** `Isola o envio de falhas do armazenamento do separador` (branch `melhoria-continua`).
+- **Impedimentos:** Nenhum.
+
+## T10 — Repor envios pendentes após reinício em vez de os manter em curso
+
+- **Descrição:** Um envio assíncrono (direto ou canal/seleção) interrompido durante a verificação e recuperado no arranque ou após falha de armazenamento fica com a tarefa em fila (`queued`), mas o envio pai permanece `running` e aparece como em curso no histórico e nos relatórios.
+- **Causa:** O construtor e o reset de `pump` em `src/queue.ts` alteram apenas `tasks.phase='queued'`/`expires=0`, sem repor os pais que estavam `running`. O `requeue` de T7 só cobre a devolução em execução normal; no encerramento gracioso/arranque a tarefa `checking` sobrevive sem transitar por `requeue` e o pai fica órfão em `running`. Reproduzido com `prepare` pendente, encerramento e reinício: tarefas `queued`/`expires=0`, mas `direct_sends.status='running'` e `/api/messages/async/:id` com `status: "running"`.
+- **Prioridade:** Alta.
+- **Impacto:** Estado inconsistente no histórico, filtros e relatórios (`running`/`em curso` para trabalho apenas em fila), perda da distinção entre execução ativa e espera e risco de decisões erradas por integrações que consultam o estado.
+- **Solução:** Centralizar em `SendQueue.resetTasks()` o reset transacional de tarefas para `queued`/`expires=0` e a reparação dos envios pais sem tarefas em `checking`/`submitting` (`direct_sends.status='pending'` e `channel_sends.status='pending'` apenas quando não existam resultados não pendentes), usado no arranque e no reset de `pump`. Adicionar regressões em `test/load.mjs`: envios direto e de canal bloqueados em `prepare`, reinício com a janela de envio fechada para manter a fila em espera e API online, e conclusão após reabrir a janela; e lote parcial com um resultado já entregue que conserva estado e resultados.
+- **Critérios de aceite:**
+  - Após reinício com verificação interrompida, envio direto e canal sem resultados entregues ficam `pending` no histórico/relatório, tarefas `queued` com `expires=0` e fila sem envio ativo.
+  - Após reabrir a janela e retomar a ligação, os envios pendentes são submetidos uma única vez e concluídos.
+  - Resultados já entregues de um canal não são revertidos para `pending`; num lote parcial o envio mantém-se `running` e conclui os restantes destinos.
+  - Testes unitários, de carga e de painel existentes continuam a passar com as novas regressões.
+- **Testes:** `npm run build`; `node --test --test-name-pattern="reinício durante verificação|719 destinos" test/load.mjs` (3/3); `npm test` (90/90); `npm run test:load` (43/43); `npm run test:panel` (180/180) — todos aprovados.
+- **Commit:** `Repõe envios pendentes após reinício durante verificação` (branch `melhoria-continua`).
 - **Impedimentos:** Nenhum.

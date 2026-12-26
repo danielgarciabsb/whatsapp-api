@@ -69,7 +69,7 @@ async function setup(t, overrides = {}) {
     app = await buildApp(wa, token, file, config)
     await app.ready()
   }
-  return { app, wa, post, request, sent, queue, path, restart }
+  return { app, wa, post, request, sent, queue, path, restart, config }
 }
 
 test('100 admissões simultâneas e rajada de 1000 com SQLite em disco', async t => {
@@ -274,6 +274,85 @@ test('espera por quota devolve o envio à fila sem o manter em curso', async t =
   assert.equal(state.pending, 1)
   assert.equal(state.active, 0)
   assert.equal(state.circuit, 'closed')
+})
+
+test('reinício durante verificação • envios em fila deixam de ficar em curso', async t => {
+  const { wa, post, request, sent, queue, path, restart, config } = await setup(t, { concurrency: 2, readConcurrency: 2 })
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  wa.prepare = async to => {
+    await gate.promise
+    return () => wa.submit(to)
+  }
+  const direct = (await post(asyncPath, { to: phone, message: 'direto' })).json()
+  const { id } = (await post('/api/channels', { name: 'Lista', recipients: [phone, '351922222222'] })).json()
+  const channel = (await post('/api/channels/' + id + '/send', { message: 'canal' })).json()
+  const directReport = async () => (await request(asyncPath + '/' + direct.sendId)).json()
+  const channelReport = async () => (await request('/api/channels/' + id + '/sends/' + channel.sendId)).json()
+  await until(async () => (await directReport()).status === 'running' && (await channelReport()).status === 'running')
+  const openWindow = config.sendWindow
+  const isoToday = new Date().getDay() || 7
+  config.sendWindow = {
+    ...openWindow, enabled: true, days: [1, 2, 3, 4, 5, 6, 7].filter(day => day !== isoToday),
+    start: '09:00', end: '18:00', allDay: false
+  }
+  await restart()
+  assert.equal((await directReport()).status, 'pending')
+  assert.equal((await channelReport()).status, 'pending')
+  assert.equal((await request('/api/history?status=running')).json().items.length, 0)
+  assert.deepEqual((await request('/api/history?status=pending')).json().items.map(item => item.sendId).sort(),
+    [direct.sendId, channel.sendId].sort())
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS n FROM tasks WHERE phase='queued' AND expires=0").get().n, 3)
+    assert.equal(db.prepare('SELECT status FROM direct_sends WHERE id=?').get(direct.sendId).status, 'pending')
+    assert.equal(db.prepare('SELECT status FROM channel_sends WHERE id=?').get(channel.sendId).status, 'pending')
+  } finally { db.close() }
+  const state = await queue()
+  assert.equal(state.pending, 3)
+  assert.equal(state.active, 0)
+  gate.resolve()
+  config.sendWindow = openWindow
+  wa.session.emit('online')
+  await until(async () => (await directReport()).status === 'sent' && (await channelReport()).status === 'completed')
+  assert.deepEqual((await channelReport()).results.map(result => result.status), ['sent', 'sent'])
+  assert.equal(sent.length, 3)
+})
+
+test('reinício durante verificação • lote parcial conserva estado e resultados entregues', async t => {
+  const { wa, post, request, sent, queue, restart, config } = await setup(t, { concurrency: 2, readConcurrency: 2 })
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  let prepares = 0
+  wa.prepare = async to => {
+    prepares++
+    if (prepares === 2) await gate.promise
+    return () => wa.submit(to)
+  }
+  const { id } = (await post('/api/channels', { name: 'Parcial', recipients: [phone, '351922222222'] })).json()
+  const channel = (await post('/api/channels/' + id + '/send', { message: 'parcial' })).json()
+  const report = async () => (await request('/api/channels/' + id + '/sends/' + channel.sendId)).json()
+  await until(async () => {
+    const value = await report()
+    return prepares === 2 && value.results[0].status === 'sent' && value.results[1].status === 'pending'
+  })
+  const openWindow = config.sendWindow
+  const isoToday = new Date().getDay() || 7
+  config.sendWindow = {
+    ...openWindow, enabled: true, days: [1, 2, 3, 4, 5, 6, 7].filter(day => day !== isoToday),
+    start: '09:00', end: '18:00', allDay: false
+  }
+  await restart()
+  const waiting = await report()
+  assert.equal(waiting.status, 'running')
+  assert.deepEqual(waiting.results.map(result => result.status), ['sent', 'pending'])
+  assert.equal((await queue()).pending, 1)
+  gate.resolve()
+  config.sendWindow = openWindow
+  wa.session.emit('online')
+  await until(async () => (await report()).status === 'completed')
+  assert.deepEqual((await report()).results.map(result => result.status), ['sent', 'sent'])
+  assert.equal(sent.length, 2)
 })
 
 test('sobrecarga de consultas mantém sondas públicas e quotas independentes', async t => {
