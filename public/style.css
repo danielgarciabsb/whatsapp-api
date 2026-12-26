@@ -404,8 +404,8 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 #editor h3 { margin: var(--space-2) 0 var(--space-1); font-size: 15px }
 #editor .field { flex: 1 }
 #manual::placeholder { font-size: 13px }
-#choices, #chosen { overflow: auto; max-height: 25vh }
-#chosen { max-height: min(16vh, 132px); background: var(--tint); border-radius: 10px }
+#choices { overflow: auto; max-height: 25vh }
+#chosen { overflow: auto; background: var(--tint); border-radius: 10px }
 #editor div>label { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); min-height: var(--control); font-size: 14px }
 #editor input[type=checkbox] { flex: none; width: 18px; height: 18px; accent-color: var(--green) }
 #results>* { width: 100%; padding: var(--space-2) 0; border-top: 1px solid var(--line); text-align: start; justify-content: flex-start }
@@ -1010,10 +1010,16 @@ schedule-picker .sp-time select {
 }
 schedule-picker .sp-colon { font-weight: 700; color: var(--muted); font-size: 18px; padding-bottom: var(--space-2); }
 schedule-picker .sp-error { color: var(--danger); font-size: 14px; margin-top: var(--space-3); }
-schedule-picker .sp-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-schedule-picker .sp-clear-all { color: var(--action); font-weight: 600; padding: var(--space-2) var(--space-3); border-radius: 10px; min-height: var(--control); }
+schedule-picker .sp-actions {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: var(--space-2);
+}
+schedule-picker .sp-actions button {
+  min-height: var(--control); padding: var(--space-2) 6px; border-radius: 10px;
+  font-size: 15px; font-weight: 600; overflow-wrap: anywhere;
+}
+schedule-picker .sp-clear-all { color: var(--action); }
 schedule-picker .sp-clear-all:hover { background: var(--subtle); }
-schedule-picker .sp-confirm { background: var(--green); color: white; font-weight: 700; padding: var(--space-2) var(--space-4); border-radius: 10px; min-height: var(--control); font-size: 15px; }
+schedule-picker .sp-actions .sp-confirm { background: var(--green); color: white; font-weight: 700; }
 schedule-picker .sp-confirm:disabled { opacity: .55; cursor: default; }
 [data-theme=dark] schedule-picker .sp-confirm { color: #08251d; }
 [data-theme=dark] schedule-picker .sp-popover { box-shadow: 0 20px 56px #000a, 0 6px 16px #0008; }
@@ -1444,8 +1450,6 @@ schedule-picker .sp-actions {
 #panel :is(#send-window,#channel-send-window) output { padding: 10px; background: var(--tint); color: var(--accent); font-size: 14px; border-radius: 10px; overflow-wrap: anywhere }
 #panel #window-conflict { color: var(--warning) }
 schedule-picker .sp-popover { scroll-padding-bottom: 70px }
-schedule-picker .sp-actions { gap: 6px }
-schedule-picker .sp-actions button { padding-inline: 8px }
 #schedule-label { flex-wrap: wrap }
 #schedule-help { overflow-wrap: anywhere }
 #send-estimate { background: var(--tint); color: var(--accent); padding: 8px; border-radius: 10px }

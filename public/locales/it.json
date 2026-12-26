@@ -641,6 +641,7 @@
     "duplicateAlert": "Avvisa prima di un invio ripetuto",
     "partialChannelSend": "Consenti invii parziali nei canali",
     "partialChannelHint": "Se attivo, invia solo ai membri non bloccati. Se disattivo, un membro bloccato impedisce l’invio a tutto il canale.",
+    "multipleRecipientsBlocked": "Impossibile inviare il messaggio. Ci sono {count} destinatari bloccati.",
     "partialSkipped": "Invio parziale. Destinatari bloccati esclusi — {count}.",
     "channelBlockWarning": "Se il blocco rimane attivo, nessun membro del canale interessato riceverà il messaggio.",
     "duplicateAlertHint": "Quando attivo, chiede conferma prima di reinviare lo stesso messaggio allo stesso destinatario.",

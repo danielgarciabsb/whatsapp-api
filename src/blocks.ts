@@ -5,10 +5,12 @@ export type Recipient = { type: 'person' | 'group' | 'channel', id: string }
 export type BlockChange = Recipient & { blocked: boolean }
 type Block = Recipient & { name: string | null, blockedAt: string }
 
-export function blockedError({ type, id, name }: Omit<Block, 'blockedAt'>) {
+export function blockedError({ type, id, name }: Omit<Block, 'blockedAt'>, count = 1) {
   const label = type === 'person' ? (name ? `${name} (+${id})` : '+' + id) : name || id
   const subject = type === 'channel' ? 'canal' : type === 'group' ? 'grupo' : 'destinatário'
-  const error = new ApiError(409, `O ${subject} ${label} foi bloqueado.`)
+  const error = new ApiError(409, count > 1
+    ? `Não é possível enviar a mensagem. Há ${count} destinatários bloqueados.`
+    : `O ${subject} ${label} foi bloqueado.`)
   error.submission = 'not_submitted'
   return error
 }

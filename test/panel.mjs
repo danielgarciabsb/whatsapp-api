@@ -409,7 +409,6 @@ for (const mobile of [false, true]) {
     await page.click('#channels button:text("Editar")')
     assert.deepEqual(await page.locator('#chosen .recipient-type').allTextContents(), ['Grupo'])
     assert.equal(await page.locator('#chosen input').count(), 3)
-    await page.click('#selection')
     await page.click('#chosen label:text("351911111111")')
     await page.click('#save-channel')
     await page.waitForSelector('#channels small:text("2 destinatários")')
@@ -1133,22 +1132,35 @@ test('armazenamento indisponível durante o envio • não perde o recibo após 
   assert.equal(sent.length, 1)
 })
 
-test('canal • a lista de selecionados abre com menos de cinco e encolhe ao remover', async t => {
+test('canal • mostra até cinco selecionados, permite deslocar a lista e encolhe ao remover', async t => {
   const { page, token } = await setup(t)
   const headers = { Authorization: 'Bearer ' + token }
-  const recipients = ['351911111111', '351922222222', '351933333333', '351944444444', '351955555555']
-  for (const count of [1, 2, 3, 4, 5]) {
+  const recipients = ['351911111111', '351922222222', '351933333333', '351944444444', '351955555555', '351966666666']
+  for (const count of [1, 2, 3, 4, 5, 6]) {
     const data = { name: 'Lista ' + count, recipients: recipients.slice(0, count) }
     const response = await page.request.post(new URL('/api/channels', page.url()).href, { headers, data })
     assert.ok(response.ok())
   }
   await page.click('#channels-tab')
   const chosen = page.locator('#chosen')
-  for (const count of [1, 3, 4, 5, 2]) {
+  for (const count of [1, 3, 4, 5, 6, 2]) {
     await page.click('#channels li:has-text("Lista ' + count + '") button:text("Editar")')
     await page.waitForSelector('#editor[open]')
-    assert.equal(await chosen.isVisible(), count < 5)
-    assert.equal(await page.getAttribute('#selection', 'aria-expanded'), String(count < 5))
+    assert.ok(await chosen.isVisible())
+    assert.equal(await page.getAttribute('#selection', 'aria-expanded'), 'true')
+    assert.equal(await chosen.evaluate(list => list.scrollHeight > list.clientHeight), count > 5)
+    if (count === 6) {
+      const gap = () => chosen.evaluate(list =>
+        list.getBoundingClientRect().bottom - list.children[4].getBoundingClientRect().bottom)
+      assert.equal(await gap(), 0)
+      await chosen.locator('label').first().evaluate(row => { row.style.minHeight = '95px' })
+      await page.waitForFunction(() => {
+        const list = document.querySelector('#chosen')
+        return list.getBoundingClientRect().bottom === list.children[4].getBoundingClientRect().bottom
+      })
+      await chosen.locator('label').last().scrollIntoViewIfNeeded()
+      assert.ok(await chosen.evaluate(list => list.scrollTop > 0))
+    }
     if (count === 2) {
       const before = await chosen.boundingBox()
       await chosen.locator('label').first().click()
@@ -1820,6 +1832,28 @@ test('disposição • /compose só permite deslocar o conteúdo do editor e lib
   await page.click('#compose-back')
   await scrollDown()
   await page.waitForFunction(() => scrollY > 0)
+})
+
+test('disposição • Limpar, Cancelar e Agendar têm o mesmo tamanho no calendário', async t => {
+  const { page } = await setup(t)
+  await page.click('#new-message')
+  for (const width of [1280, 360, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.click('.sp-trigger')
+    await page.waitForSelector('.sp-actions:visible')
+    const buttons = await page.locator('.sp-actions:visible button').evaluateAll(nodes => nodes.map(button => {
+      const { width, height, top } = button.getBoundingClientRect()
+      return { width, height, top, fits: button.scrollWidth <= button.clientWidth }
+    }))
+    assert.equal(buttons.length, 3)
+    for (const button of buttons) {
+      assert.ok(Math.abs(button.width - buttons[0].width) < 1)
+      assert.equal(button.height, buttons[0].height)
+      assert.equal(button.top, buttons[0].top)
+      assert.ok(button.fits)
+    }
+    await page.click('.sp-cancel')
+  }
 })
 
 test('disposição • o calendário continua aberto ao deslocar a lista dentro dele', async t => {
@@ -4928,6 +4962,41 @@ test('Envio parcial • guarda a opção e mostra apenas os membros disponíveis
   assert.equal((await (await submitted).json()).total, 1)
   await page.waitForSelector('#reports[open]')
   assert.deepEqual(sent.map(row => row.to), [phone])
+})
+
+test('Envio parcial • passa de envio impedido a enviar apenas ao membro disponível', async t => {
+  const { page, token, sent } = await setup(t, false, { interval: 1000 })
+  const headers = { Authorization: 'Bearer ' + token }
+  const api = path => new URL('/api/' + path, page.url()).href
+  await page.request.post(api('channels'), { headers, data: { name: 'Equipa', recipients: [phone, group.id, '351911111111'] } })
+  await page.request.put(api('blocks/batch'), { headers, data: {
+    recipients: [{ type: 'person', id: phone }, { type: 'group', id: group.id }], blocked: true
+  } })
+  await page.click('#channels-tab')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Olá')
+  await page.waitForSelector('#send-unavailable:has-text("2 destinatários bloqueados")')
+  assert.equal(await page.innerText('#send-unavailable'), 'Não é possível enviar a mensagem. Há 2 destinatários bloqueados.')
+  assert.ok(await page.isDisabled('#send'))
+  assert.deepEqual(sent, [])
+  assert.ok(await page.isHidden('#partial-channel-warning'))
+  await page.click('#cancel')
+
+  await page.click('#settings')
+  await page.check('#partial-channel-send')
+  await page.click('#limits-form button[type=submit]')
+  await page.waitForSelector('#limits-saved')
+  await page.click('#settings-back')
+  await page.click('#channels-tab')
+  await page.click('#channels .primary')
+  await page.fill('#message', 'Olá')
+  await page.waitForSelector('#partial-channel-warning:visible')
+  assert.equal(await page.innerText('#partial-channel-warning'), 'Envio parcial. Destinatários bloqueados excluídos — 2.')
+  await page.waitForSelector('#send:enabled')
+  assert.ok(await page.isHidden('#send-unavailable'))
+  await page.click('#send')
+  await page.waitForSelector('#reports[open]')
+  assert.deepEqual(sent, [{ to: '351911111111', message: 'Olá' }])
 })
 
 test('Bloqueios • impede o envio parcial do canal e verifica o bloqueio externo', async t => {

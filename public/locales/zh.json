@@ -641,6 +641,7 @@
     "duplicateAlert": "重复发送前提醒",
     "partialChannelSend": "允许向频道部分成员发送",
     "partialChannelHint": "开启后，仅向未被屏蔽的成员发送。关闭后，只要有一名成员被屏蔽，整个频道都不会收到消息。",
+    "multipleRecipientsBlocked": "无法发送消息。已屏蔽 {count} 位收件人。",
     "partialSkipped": "部分发送。已跳过 {count} 名被屏蔽的接收者。",
     "channelBlockWarning": "如果未解除屏蔽，相关频道的所有成员都将无法收到消息。",
     "duplicateAlertHint": "启用后，在向同一收件人重新发送相同消息前会要求确认。",

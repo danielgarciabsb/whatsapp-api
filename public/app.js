@@ -2981,13 +2981,16 @@ function updateComposer(skipPreview = false) {
   const warning = $('#partial-channel-warning')
   warning.hidden = !skipped || !targets?.length || sending
   if (!warning.hidden) warning.textContent = tr('partialSkipped', { count: i18n.number(skipped) })
-  const blocked = [typed, selectedPhone, groupId, targetChannel?.id,
-    ...(targetChannel && targets?.length === 0 ? targetChannel.members : []), ...(batchDraft?.channelIds ?? []),
-    ...(targets ?? [])].find(id => blocks.has(id))
+  const members = targetChannel && targets?.length === 0 ? targetChannel.members : targets
+  const blockedMembers = new Set(members?.filter(id => blocks.has(id)))
+  const blocked = [typed, selectedPhone, groupId, targetChannel?.id, ...(batchDraft?.channelIds ?? [])]
+    .find(id => blocks.has(id)) ?? blockedMembers.values().next().value
   const controlsReason = blocked ? updateEstimate([], null, 0) : updateEstimate(targets, groupId || selectedPhone || typed, timeLeft)
   const reason = !online || draftSession !== sessionId ? tr('waitForWhatsappToConnectBeforeSending')
     : templateDraft ? ''
     : !blocksReady ? tr('checkingRecipients')
+    : !sendControls?.partialChannelSend && blockedMembers.size > 1
+      ? tr('multipleRecipientsBlocked', { count: blockedMembers.size })
     : blocked ? blockReason(blocks.get(blocked))
     : controlsReason ? controlsReason
     : !scheduleDraft && remaining('send') ? tr('waitForTheSendingIntervalToEnd')
@@ -4143,9 +4146,21 @@ async function channelRequest(path, method, data) {
   return (await request('/api/channels' + path, method, data)).json()
 }
 
+const visibleChosenRows = 5
+const chosenObserver = new ResizeObserver(sizeChosenList)
+
+function sizeChosenList() {
+  const list = $('#chosen')
+  if (list.hidden || list.childElementCount <= visibleChosenRows) return
+  const top = list.firstElementChild.getBoundingClientRect().top
+  const bottom = list.children[visibleChosenRows - 1].getBoundingClientRect().bottom
+  list.style.maxHeight = (bottom - top) + 'px'
+}
+
 function setChosenExpanded(expanded) {
   $('#chosen').hidden = !expanded
   $('#selection').setAttribute('aria-expanded', String(expanded))
+  if (expanded) sizeChosenList()
 }
 
 function resetChannelForm(expanded = false) {
@@ -4513,7 +4528,7 @@ function editChannel(channel) {
   editorReady = online
   chosen = new Set(channel?.recipients)
   $('#channel-form').inert = $('#editor-close').disabled = false
-  resetChannelForm(chosen.size > 0 && chosen.size < 5)
+  resetChannelForm(chosen.size > 0)
   $('#editor-title').textContent = channel ? tr('editChannel') : tr('createChannel')
   $('#channel-name').value = channel?.name ?? ''
   const defaults = sendControls?.sendWindow ?? { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00',
@@ -4619,7 +4634,14 @@ function renderChoices() {
     if (include) available.append(label)
   }
   $('#choices').replaceChildren(available)
-  $('#chosen').replaceChildren(selectedRows)
+  const list = $('#chosen')
+  chosenObserver.disconnect()
+  list.replaceChildren(selectedRows)
+  list.style.maxHeight = ''
+  if (list.childElementCount > visibleChosenRows) {
+    for (let i = 0; i < visibleChosenRows; i++) chosenObserver.observe(list.children[i])
+    sizeChosenList()
+  }
   $('#choices-empty').hidden = !!$('#choices').childElementCount || !$('#search-target').value
   $('#choices-empty').textContent = tr('noResults')
   $('#choices').scrollTop = scroll

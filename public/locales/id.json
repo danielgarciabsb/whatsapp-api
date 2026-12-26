@@ -641,6 +641,7 @@
     "duplicateAlert": "Peringatkan sebelum pengiriman berulang",
     "partialChannelSend": "Izinkan pengiriman sebagian di saluran",
     "partialChannelHint": "Jika aktif, pesan hanya dikirim kepada anggota yang tidak diblokir. Jika nonaktif, satu anggota yang diblokir mencegah pengiriman ke seluruh saluran.",
+    "multipleRecipientsBlocked": "Pesan tidak dapat dikirim. Ada {count} penerima yang diblokir.",
     "partialSkipped": "Pengiriman sebagian. Penerima yang diblokir dan dilewati — {count}.",
     "channelBlockWarning": "Jika blokir tetap berlaku, tidak ada anggota saluran terkait yang akan menerima pesan.",
     "duplicateAlertHint": "Jika aktif, meminta konfirmasi sebelum mengirim ulang pesan yang sama ke penerima yang sama.",

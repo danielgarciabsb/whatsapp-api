@@ -426,9 +426,7 @@ export class Channels {
         throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja o canal.')
       }
       for (const to of channel.recipients) {
-        const member = blocked.get(to)
-        if (member) {
-          if (!partial) throw blockedError(member)
+        if (blocked.has(to)) {
           skipped.add(to)
           continue
         }
@@ -437,9 +435,9 @@ export class Channels {
         origins.get(to)!.push(id)
       }
     }
-    if (!targets.size) {
+    if ((!partial && skipped.size) || !targets.size) {
       const first = blocked.get(skipped.values().next().value ?? recipients[0] ?? channelIds[0])
-      if (first) throw blockedError(first)
+      if (first) throw blockedError(first, partial ? 1 : skipped.size)
       throw new ApiError(400, 'Selecione pelo menos um destinatário.')
     }
     if (targets.size > this.config.batchSize) {

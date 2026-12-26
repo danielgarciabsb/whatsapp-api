@@ -641,6 +641,7 @@
     "duplicateAlert": "Vor wiederholtem Versand warnen",
     "partialChannelSend": "Teilversand in Kanälen zulassen",
     "partialChannelHint": "Bei aktivierter Option erhalten nur nicht blockierte Mitglieder Nachrichten. Andernfalls verhindert ein blockiertes Mitglied den Versand an den gesamten Kanal.",
+    "multipleRecipientsBlocked": "Die Nachricht kann nicht gesendet werden. {count} Empfänger sind blockiert.",
     "partialSkipped": "Teilversand. Übersprungene blockierte Empfänger — {count}.",
     "channelBlockWarning": "Bleibt die Blockierung bestehen, erhält niemand im betroffenen Kanal die Nachricht.",
     "duplicateAlertHint": "Wenn aktiviert, wird vor dem erneuten Senden derselben Nachricht an denselben Empfänger eine Bestätigung angefordert.",

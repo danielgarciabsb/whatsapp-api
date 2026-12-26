@@ -641,6 +641,7 @@
     "duplicateAlert": "Alertar antes de envio repetido",
     "partialChannelSend": "Permitir envio parcial nos canais",
     "partialChannelHint": "Quando ativo, envia apenas aos membros não bloqueados. Quando desativado, um membro bloqueado impede o envio a todo o canal.",
+    "multipleRecipientsBlocked": "Não é possível enviar a mensagem. Há {count} destinatários bloqueados.",
     "partialSkipped": "Envio parcial. Destinatários bloqueados excluídos — {count}.",
     "channelBlockWarning": "Se o bloqueio continuar, nenhum membro do canal afetado receberá a mensagem.",
     "duplicateAlertHint": "Quando ativo, pede confirmação antes de reenviar a mesma mensagem ao mesmo destinatário.",

@@ -21,6 +21,8 @@ export const catalog = (locale: string) => Object.hasOwn(catalogs, locale) ? cat
 const errors = new Map(Object.entries(catalogs[fallback].ui).map(([key, text]) => [text, key]))
 export function failureDetails(error: string) {
   if (/^O (destinatário|grupo|canal) [\s\S]+ foi bloqueado\.$/.test(error)) return { error, errorKey: 'recipientBlocked' }
+  const blocked = /^Não é possível enviar a mensagem\. Há (\d+) destinatários bloqueados\.$/.exec(error)
+  if (blocked) return { error, errorKey: 'recipientBlocked', params: { count: Number(blocked[1]) } }
   const match = /^Máximo de (\d+) destinos por envio\.$/.exec(error)
   if (match) return { error, errorKey: 'batchLimit', params: { count: Number(match[1]) } }
   for (const key of ['unknownPlaceholders', 'phoneGroups', 'placeholderInUse']) {

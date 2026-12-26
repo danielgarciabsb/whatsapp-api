@@ -641,6 +641,7 @@
     "duplicateAlert": "Warn before repeated send",
     "partialChannelSend": "Allow partial channel sends",
     "partialChannelHint": "When enabled, only unblocked members receive messages. When disabled, one blocked member prevents sending to the entire channel.",
+    "multipleRecipientsBlocked": "Cannot send the message. {count} recipients are blocked.",
     "partialSkipped": "Partial send. Blocked recipients skipped — {count}.",
     "channelBlockWarning": "If the block remains, nobody in the affected channel will receive the message.",
     "duplicateAlertHint": "When enabled, asks for confirmation before resending the same message to the same recipient.",

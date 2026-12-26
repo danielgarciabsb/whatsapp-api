@@ -2328,6 +2328,64 @@ test('Bloqueios • recusa o canal inteiro antes de consumir quota se algum memb
 
 const channelLimits = { intervalMs: 1000, hourly: 50, daily: 100 }
 
+test('Bloqueios • conta membros bloqueados uma única vez entre canais', async t => {
+  const { app, socket, sent } = await setup(t)
+  socket.open()
+  const { block, post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId, '351911111111'] })).json()
+  const other = (await post('channels', { name: 'Outra', recipients: [phone] })).json()
+  await block('person', phone)
+  await block('group', groupId)
+  for (const response of [
+    await post('channels/' + id + '/send', { message }),
+    await post('messages/batch/preview', { recipients: [], channelIds: [id, other.id] })
+  ]) {
+    assertBlocked(response, 'Não é possível enviar a mensagem. Há 2 destinatários bloqueados.')
+    assert.equal(response.json().params.count, 2)
+  }
+  assert.deepEqual(sent, [])
+})
+
+test('Envio parcial • revalida a configuração entre a prévia e o envio com vários bloqueados', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const { block, post } = blockRequests(app)
+  const other = '351911111111'
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId, other] })).json()
+  const selection = { recipients: [], channelIds: [id] }
+  const save = async partialChannelSend => {
+    const response = await putControl(app, 'send-controls', { ...channelLimits, partialChannelSend })
+    assert.equal(response.json().partialChannelSend, partialChannelSend)
+  }
+  await block('person', other)
+  await block('group', groupId)
+  await save(true)
+  const preview = (await post('messages/batch/preview', selection)).json()
+  assert.deepEqual(preview.recipients, [phone])
+  assert.equal(preview.skipped, 2)
+  const submit = () => post('messages/batch', { ...selection, version: preview.version, message })
+
+  await save(false)
+  assertBlocked(await submit(), 'Há 2 destinatários bloqueados.')
+  assert.equal((await get('/api/send-controls')).json().dailyUsed, 0)
+  assert.deepEqual(sent, [])
+
+  await save(true)
+  const accepted = await submit()
+  assert.equal(accepted.statusCode, 202, accepted.body)
+  assert.equal(accepted.json().total, 1)
+  await setImmediate()
+  assert.deepEqual(sent.map(row => row.jid), [phone + '@s.whatsapp.net'])
+  assert.equal((await get('/api/send-controls')).json().dailyUsed, 1)
+
+  await block('person', phone)
+  const rejected = await post('channels/' + id + '/send', { message: 'Todos bloqueados' })
+  assert.equal(rejected.statusCode, 409, rejected.body)
+  assert.equal(rejected.json().submission, 'not_submitted')
+  assert.equal((await get('/api/send-controls')).json().dailyUsed, 1)
+  assert.equal(sent.length, 1)
+})
+
 test('Envio parcial • opção da conta filtra o canal e a seleção antes da quota e da personalização', async t => {
   const { app, socket, get, sent, path, wa } = await setup(t)
   socket.open()

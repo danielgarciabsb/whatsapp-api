@@ -42,6 +42,7 @@ const i18n = (() => {
       const key = { destinatário: 'recipientBlocked', grupo: 'groupBlocked', canal: 'channelBlocked' }[blocked[1]]
       return text(key, { name: blocked[2] })
     }
+    if (errorKey === 'recipientBlocked' && params?.count > 1) return text('multipleRecipientsBlocked', params)
     const key = errorKey ?? keys.get(error)
     return key ? text(key, params) + (params?.detail ?? '') : error
   }

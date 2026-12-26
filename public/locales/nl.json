@@ -641,6 +641,7 @@
     "duplicateAlert": "Waarschuwen voor dubbele verzending",
     "partialChannelSend": "Gedeeltelijk verzenden in kanalen toestaan",
     "partialChannelHint": "Indien ingeschakeld ontvangen alleen niet-geblokkeerde leden berichten. Anders verhindert één geblokkeerd lid verzending naar het hele kanaal.",
+    "multipleRecipientsBlocked": "Het bericht kan niet worden verzonden. Er zijn {count} ontvangers geblokkeerd.",
     "partialSkipped": "Gedeeltelijke verzending. Overgeslagen geblokkeerde ontvangers — {count}.",
     "channelBlockWarning": "Als de blokkering blijft, ontvangt niemand in het betreffende kanaal het bericht.",
     "duplicateAlertHint": "Indien ingeschakeld, wordt om bevestiging gevraagd voordat hetzelfde bericht opnieuw naar dezelfde ontvanger wordt verzonden.",
