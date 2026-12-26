@@ -312,17 +312,23 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const flag = { type: 'boolean' }
     const progress = { canControl: flag, paused: flag }
     const clock = { ...string, pattern: clockPattern.source }
+    const interval = {
+      start: { ...clock, description: 'Hora local incluída.' },
+      end: { ...clock, description: 'Hora excluída. Se anterior ao início, termina no dia seguinte.' }
+    }
+    const weekly = {
+      enabled: { ...flag, description: 'Quando false, a janela não restringe envios.' },
+      days: { type: 'array', uniqueItems: true, minItems: 1, maxItems: 7,
+        items: { ...count, minimum: 1, maximum: 7 }, description: '1 = segunda-feira, 7 = domingo. Dia de abertura.' },
+      allDay: { ...flag, description: 'Quando true, permite todo o dia selecionado.' },
+      timeZone: { ...string, minLength: 1, maxLength: 100, description: 'Fuso IANA, por exemplo Europe/Lisbon.' }
+    }
+    const single = object({ ...weekly, ...interval })
+    const multiple = object({ ...weekly, intervals: { type: 'array', minItems: 1, items: object(interval),
+      description: 'Ordenados ao guardar. Podem ser consecutivos. Sobreposições, duplicados e horas iguais devolvem 400.' } })
     const sendWindow = {
-      ...object({
-        enabled: { ...flag, description: 'Quando false, a janela não restringe envios.' },
-        days: { type: 'array', uniqueItems: true, minItems: 1, maxItems: 7,
-          items: { ...count, minimum: 1, maximum: 7 }, description: '1 = segunda-feira, 7 = domingo. Dia de abertura.' },
-        start: { ...clock, description: 'Hora local incluída.' },
-        end: { ...clock, description: 'Hora excluída. Se anterior ao início, termina no dia seguinte.' },
-        allDay: { ...flag, description: 'Quando true, ignora start e end no dia de abertura.' },
-        timeZone: { ...string, minLength: 1, maxLength: 100, description: 'Fuso IANA, por exemplo Europe/Lisbon.' }
-      }),
-      description: 'Janela semanal. Fora dela, envios síncronos devolvem 429 com Retry-After e envios assíncronos aguardam a próxima abertura sem consumir quota. A predefinição é segunda a sexta, 09:00–18:00 em Europe/Lisbon.'
+      oneOf: [single, multiple],
+      description: 'Janela semanal. Use start e end ou intervals. Fora dela, envios síncronos devolvem 429 com Retry-After e envios assíncronos aguardam a próxima abertura sem consumir quota.'
     }
     const limits = {
       sendWindow,
@@ -443,11 +449,13 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const tags = ['Canal']
     const total = { type: 'integer' }
     const recipients = { type: 'array', minItems: 1, uniqueItems: true, items: destination }
-    const fields = { name: { ...string, pattern: message.pattern }, recipients: { ...recipients, maxItems: config.batchSize } }
-    const body = object(fields)
-    const revision = { ...string, description: 'Revisão do nome e dos destinatários. Se indicada, uma alteração concorrente devolve 409.' }
+    const channelWindow = { oneOf: [{ ...single, nullable: true }, multiple],
+      description: 'Restringe a janela global. Omitir na edição conserva o valor. null repõe a herança global.' }
+    const fields = { sendWindow: channelWindow, name: { ...string, pattern: message.pattern }, recipients: { ...recipients, maxItems: config.batchSize } }
+    const body = optional(fields, ['sendWindow'])
+    const revision = { ...string, description: 'Revisão do nome, janela e destinatários. Se indicada, uma alteração concorrente devolve 409.' }
     const conflict = { ...failure, description: 'Revisão desatualizada ou operação pendente.' }
-    const channel = { id: string, name: string, total, version: string, revision, createdAt: string, updatedAt: string }
+    const channel = { sendWindow: channelWindow, id: string, name: string, total, version: string, revision, createdAt: string, updatedAt: string }
     const detail = responses(object({ ...channel, recipients }))
     const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total, scheduledAt: nullable }
     const { library } = queue
@@ -643,10 +651,19 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       summary: 'Acompanhar as filas da conta, com progresso e previsão por envio',
       response: responses(object({ hourly: count, daily: count, hourlyUsed: count, dailyUsed: count, intervalMs: count,
         items: { type: 'array', items: object({ ...timing, mode, sendId: string, target: string, name: nullable,
-          state: { ...string, enum: ['paused','submitting','scheduled','blocked','hourly','daily','waiting','processing'] },
+          state: { ...string, enum: ['paused','submitting','scheduled','blocked','hourly','daily','waiting','processing','incompatible'] },
           status: string, paused: flag, createdAt: string, scheduledAt: nullable, total: count,
           pending: count, sent: count, failed: count, interrupted: count }) } }))
     } }, async () => queue.queues())
+    protectedApp.post<{ Body: SelectionPreview & { scheduledAt?: string } }>('/api/queues/estimate', {
+      schema: { summary: 'Prever um envio com as janelas de todos os canais selecionados',
+        body: optional({ ...selection, channelVersions, scheduledAt }, ['channelVersions', 'scheduledAt']),
+        response: { ...responses(object(timing)), 409: sendFailure } }
+    }, async req => {
+      const { recipients, origins } = channels.preview(req.body)
+      return queue.estimate(recipients.length, false, parseScheduledAt(req.body.scheduledAt),
+        recipients.map(to => origins.get(to) ?? []))
+    })
     protectedApp.get<{ Querystring: { total: string, direct?: string, scheduledAt?: string } }>('/api/queues/estimate', {
       schema: { summary: 'Prever a primeira e última submissão de um novo envio sem reservar vagas',
         querystring: optional({ total: { ...string, pattern: '^[1-9][0-9]{0,4}$' },

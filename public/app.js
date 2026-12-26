@@ -542,6 +542,7 @@ async function loadGuide() {
     panel.innerHTML = await (await request('/docs/guide')).text()
     i18n.bind(panel)
     translateGuide(panel)
+    initSearchFields(panel)
     const search = $('#guide-search')
     const status = $('#guide-status')
     const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(i18n.locale)
@@ -603,10 +604,47 @@ async function loadSwagger() {
   }
 }
 
+function initSearchFields(root = $('#panel')) {
+  for (const input of root.querySelectorAll('.field input[type=search]')) {
+    const clear = element('button', '', 'plain clear-search')
+    clear.type = 'button'
+    clear.setAttribute('aria-label', tr('clear'))
+    clear.append(iconFor('x'))
+    clear.onmousedown = event => event.preventDefault()
+    clear.onclick = () => {
+      input.value = ''
+      input.focus()
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    input.after(clear)
+  }
+}
+
 function initPanel() {
   i18n.initLanguage($('#language'))
+  const custom = $('#send-window').cloneNode(true)
+  custom.id = 'channel-send-window'
+  custom.querySelector('legend').textContent = 'Janela de envio'
+  for (const field of custom.querySelectorAll('[id]')) field.id = 'channel-' + field.id
+  custom.setAttribute('aria-describedby', 'channel-send-window-hint')
+  custom.querySelector('.check').lastChild.textContent = ' Definir janela de envio personalizada'
+  custom.querySelector('p').textContent = 'O envio só ocorre quando a janela global e a do canal estão abertas. Se uma delas fechar, as mensagens ainda não enviadas ficam pendentes na fila. O envio é retomado automaticamente quando ambas voltam a estar abertas.'
+  const globalSummary = element('small', '')
+  globalSummary.id = 'global-summary'
+  const conflict = element('small', '', 'field-error')
+  conflict.id = 'window-conflict'
+  conflict.setAttribute('role', 'status')
+  custom.querySelector('legend').after(globalSummary)
+  custom.append(conflict)
+  $('#edit-error').before(custom)
+  custom.oninput = () => {
+    syncWindowInputs('channel-')
+    markWindowInvalid([], 'channel-')
+    $('#edit-error').hidden = true
+  }
   i18n.bind($('#panel'))
   applyPhoneLocale()
+  initSearchFields()
   initChannels()
   initBlocks()
   initHistory()
@@ -1256,11 +1294,11 @@ function syncStickyOffset() {
   const barOffset = bar && !bar.hidden ? Math.ceil(bar.getBoundingClientRect().height) + 16 : 0
   const errorOffset = error && !error.hidden ? Math.ceil(error.getBoundingClientRect().height) + 12 : 0
   document.documentElement.style.setProperty('--selection-offset', barOffset + 'px')
-  document.documentElement.style.setProperty('--sticky-offset', barOffset + errorOffset + 'px')
+  document.documentElement.style.setProperty('--sticky-offset', errorOffset + 'px')
 }
 
 function syncBatchList() {
-  const expanded = batchExpanded ?? selection.size <= 3
+  const expanded = batchExpanded ?? !!$('#batch-list .selection-warning')
   $('#batch-toggle').setAttribute('aria-expanded', String(expanded))
   $('#batch-list').hidden = !expanded
   syncStickyOffset()
@@ -1916,21 +1954,92 @@ let windowBaseline = null
 
 const clockValue = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
 
+function channelSchedule(channel) {
+  const win = channel.sendWindow
+  if (!win?.enabled) return tr('globalWindow')
+  const format = new Intl.DateTimeFormat(i18n.locale, { weekday: 'short', timeZone: 'UTC' })
+  const days = win.days.map(day => format.format(new Date(Date.UTC(2024, 0, day))))
+  const period = win.allDay ? tr('allDay') : windowIntervals(win).map(({ start, end }) => {
+    const range = start + '–' + end
+    return (document.documentElement.dir === 'rtl' ? '\u2066' + range + '\u2069' : range) +
+      (end < start ? ' (' + tr('nextDay') + ')' : '')
+  }).join(', ')
+  return [days.join(', '), period, win.timeZone].join(' · ')
+}
+
 function updateWeekdayLabels() {
   const format = new Intl.DateTimeFormat(i18n.locale, { weekday: 'short', timeZone: 'UTC' })
   for (let day = 1; day <= 7; day++) {
-    $('[data-weekday="' + day + '"]').textContent = format.format(new Date(Date.UTC(2024, 0, day)))
+    for (const label of document.querySelectorAll('[data-weekday="' + day + '"]')) {
+      label.textContent = format.format(new Date(Date.UTC(2024, 0, day)))
+    }
   }
 }
 
-function readWindow() {
+function windowIntervals(win) {
+  return win.intervals ?? [{ start: win.start, end: win.end }]
+}
+
+function timeRows(prefix) {
+  return [...$('#' + prefix + 'send-window').querySelectorAll('.window-times')]
+}
+
+let timeTemplate
+
+function writeIntervals(prefix, intervals) {
+  const rows = timeRows(prefix)
+  for (const extra of rows.splice(intervals.length)) extra.remove()
+  const add = $('#' + prefix + 'send-window .add-interval')
+  intervals.forEach(({ start, end }, i) => {
+    if (!rows[i]) {
+      const row = timeTemplate.cloneNode(true)
+      for (const input of row.querySelectorAll('input')) {
+        input.id = prefix + 'window-' + i + '-' + input.id.split('-').at(-1)
+        initWindowTime(input)
+      }
+      add.before(row)
+      labelTimeButtons(row)
+      rows.push(row)
+    }
+    const [left, right] = rows[i].querySelectorAll('input')
+    left.value = start
+    right.value = end
+    const remove = rows[i].querySelector('.remove-interval')
+    remove.hidden = intervals.length === 1
+    remove.onclick = () => {
+      const remaining = windowIntervals(readWindow(prefix))
+      remaining.splice(i, 1)
+      writeIntervals(prefix, remaining)
+      add.dispatchEvent(new Event('input', { bubbles: true }))
+      timeRows(prefix)[Math.min(i, remaining.length - 1)].querySelector('input').focus()
+    }
+  })
+  labelIntervals(prefix)
+}
+
+function labelIntervals(prefix) {
+  timeRows(prefix).forEach((row, i) => {
+    const labels = row.querySelectorAll('label')
+    labels[0].firstChild.data = tr('startTime')
+    labels[1].firstChild.data = tr('endTime')
+    const remove = row.querySelector('.remove-interval')
+    if (!remove.firstChild) remove.append(iconFor('trash'))
+    remove.title = tr('remove').trim() + ' ' + i18n.number(i + 1)
+    remove.setAttribute('aria-label', remove.title)
+  })
+}
+
+function readWindow(prefix = '') {
+  const intervals = timeRows(prefix).map(row => {
+    const [start, end] = row.querySelectorAll('input')
+    return { start: start.value, end: end.value }
+  })
   return {
-    enabled: $('#window-enabled').checked,
-    days: [1, 2, 3, 4, 5, 6, 7].filter(day => $('#window-day-' + day).checked),
-    start: $('#window-start').value,
-    end: $('#window-end').value,
-    allDay: $('#window-allday').checked,
-    timeZone: $('#window-timezone').value.trim()
+    enabled: $('#' + prefix + 'window-enabled').checked,
+    days: [1, 2, 3, 4, 5, 6, 7].filter(day => $('#' + prefix + 'window-day-' + day).checked),
+    ...(intervals.length === 1 ? intervals[0] : { intervals }),
+    allDay: $('#' + prefix + 'window-allday').checked,
+    timeZone: $('#' + prefix + 'window-timezone').value.trim()
   }
 }
 
@@ -1939,47 +2048,69 @@ function normalizeWindow(value) {
 }
 
 function sameWindow(a, b) {
-  return !!a && !!b && a.enabled === b.enabled && a.start === b.start && a.end === b.end &&
+  if (!a || !b) return false
+  const left = windowIntervals(a)
+  const right = windowIntervals(b)
+  return a.enabled === b.enabled && left.length === right.length &&
+    left.every(({ start, end }, i) => start === right[i].start && end === right[i].end) &&
     a.allDay === b.allDay && a.timeZone === b.timeZone && a.days.length === b.days.length &&
     a.days.every((day, index) => day === b.days[index])
 }
 
-function writeWindow(value) {
+function writeWindow(value, prefix = '') {
   const win = normalizeWindow(value)
-  $('#window-enabled').checked = win.enabled
-  for (let day = 1; day <= 7; day++) $('#window-day-' + day).checked = win.days.includes(day)
-  $('#window-start').value = win.start
-  $('#window-end').value = win.end
-  $('#window-allday').checked = win.allDay
-  $('#window-timezone').value = win.timeZone
+  $('#' + prefix + 'window-enabled').checked = win.enabled
+  for (let day = 1; day <= 7; day++) $('#' + prefix + 'window-day-' + day).checked = win.days.includes(day)
+  writeIntervals(prefix, windowIntervals(win))
+  $('#' + prefix + 'window-allday').checked = win.allDay
+  $('#' + prefix + 'window-timezone').value = win.timeZone
 }
 
-function syncWindowInputs() {
-  const ready = !!sendControls && !controlsBusy
-  const enabled = $('#window-enabled').checked
-  const allDay = $('#window-allday').checked
-  if (allDay) {
-    if (!$('#window-start').value) $('#window-start').value = '00:00'
-    if (!$('#window-end').value) $('#window-end').value = '23:59'
+function syncWindowInputs(prefix = '') {
+  const ready = !!prefix || (!!sendControls && !controlsBusy)
+  const enabled = $('#' + prefix + 'window-enabled').checked
+  const allDay = $('#' + prefix + 'window-allday').checked
+  if (allDay && timeRows(prefix).length === 1) {
+    if (!clockValue.test($('#' + prefix + 'window-start').value)) $('#' + prefix + 'window-start').value = '00:00'
+    if (!clockValue.test($('#' + prefix + 'window-end').value)) $('#' + prefix + 'window-end').value = '23:59'
   }
-  $('#window-enabled').disabled = !ready
-  for (let day = 1; day <= 7; day++) $('#window-day-' + day).disabled = !ready || !enabled
-  $('#window-allday').disabled = !ready || !enabled
-  $('#window-start').disabled = $('#window-end').disabled = !ready || !enabled || allDay
-  $('#window-timezone').disabled = !ready || !enabled
+  $('#' + prefix + 'window-enabled').disabled = !ready
+  for (let day = 1; day <= 7; day++) $('#' + prefix + 'window-day-' + day).disabled = !ready || !enabled
+  $('#' + prefix + 'window-allday').disabled = !ready || !enabled
+  for (const control of $('#' + prefix + 'send-window').querySelectorAll('.window-intervals :is(input, button)')) {
+    control.disabled = !ready || !enabled || allDay
+  }
+  $('#' + prefix + 'window-timezone').disabled = !ready || !enabled
+  summarizeWindow(prefix)
 }
 
 function windowError(value) {
   if (!value.days.length) return { key: 'selectAtLeastOneDay', invalid: ['#window-days'] }
-  const startOk = clockValue.test(value.start)
-  const endOk = clockValue.test(value.end)
-  const sameTime = value.start === value.end
-  if (!startOk || !endOk || (!value.allDay && sameTime)) {
-    return { key: 'invalidSendWindow', invalid: [
-      ...(!startOk || (!value.allDay && sameTime) ? ['#window-start'] : []),
-      ...(!endOk || (!value.allDay && sameTime) ? ['#window-end'] : [])
-    ] }
+  const rows = windowIntervals(value)
+  const invalid = []
+  const ranges = []
+  rows.forEach(({ start, end }, i) => {
+    const id = '#window-' + (i ? i + '-' : '')
+    const equal = start === end && (!value.allDay || rows.length > 1)
+    if (!clockValue.test(start) || equal) invalid.push(id + 'start')
+    if (!clockValue.test(end) || equal) invalid.push(id + 'end')
+    if (clockValue.test(start) && clockValue.test(end) && start !== end) {
+      const from = clockMinutes(start)
+      ranges.push({ from, to: clockMinutes(end) + (end < start ? 1440 : 0), id })
+    }
+  })
+  const adjacent = value.days.some(day => value.days.includes(day % 7 + 1))
+  const conflicts = new Set()
+  for (const a of ranges) for (const b of ranges) {
+    if (a === b) continue
+    if ((a.from < b.to && b.from < a.to) || (adjacent && a.to > 1440 + b.from)) {
+      conflicts.add(a.id)
+      conflicts.add(b.id)
+    }
   }
+  if (conflicts.size) return { key: 'overlappingIntervals',
+    invalid: [...conflicts].flatMap(id => [id + 'start', id + 'end']) }
+  if (invalid.length) return { key: 'invalidSendWindow', invalid }
   let zoneOk = /^[A-Za-z]/.test(value.timeZone)
   if (zoneOk) {
     try { new Intl.DateTimeFormat('en', { timeZone: value.timeZone }) } catch { zoneOk = false }
@@ -1987,11 +2118,128 @@ function windowError(value) {
   return zoneOk ? null : { key: 'invalidSendWindow', invalid: ['#window-timezone'] }
 }
 
-function markWindowInvalid(invalid = []) {
-  for (const selector of ['#window-days', '#window-start', '#window-end', '#window-timezone']) {
-    if (invalid.includes(selector)) $(selector).setAttribute('aria-invalid', 'true')
-    else $(selector).removeAttribute('aria-invalid')
+function zoneInfo(zone) {
+  const format = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, hour: '2-digit', minute: '2-digit', timeZoneName: 'longOffset'
+  })
+  const parts = format.formatToParts()
+  const part = type => parts.find(item => item.type === type).value
+  const offset = part('timeZoneName').slice(3) || '+00:00'
+  const minutes = (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4))) * (offset.startsWith('-') ? -1 : 1)
+  return { minutes, label: part('hour') + ':' + part('minute') + ' UTC' + offset }
+}
+
+function clockMinutes(time) {
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
+}
+
+// Pré-visualização semanal com os desvios atuais. O servidor valida as transições futuras.
+function windowsOverlap(a, b) {
+  function intervals(win) {
+    const offset = zoneInfo(win.timeZone).minutes
+    return (win.allDay ? [win] : windowIntervals(win)).flatMap(row => {
+      const start = win.allDay ? 0 : clockMinutes(row.start)
+      const end = win.allDay ? 1440 : clockMinutes(row.end)
+      return win.days.map(day => {
+        const base = day * 1440 - offset
+        return [base + start, base + end + (end < start ? 1440 : 0)]
+      })
+    })
   }
+  const week = 7 * 1440
+  const right = intervals(b)
+  return intervals(a).some(([start, end]) => right.some(([from, to]) =>
+    [-week, 0, week].some(shift => start < to + shift && end > from + shift)))
+}
+
+function summarizeWindow(prefix) {
+  const win = readWindow(prefix)
+  const valid = win.enabled && !windowError(win)
+  const summary = $('#' + prefix + 'window-summary')
+  summary.hidden = !valid
+  summary.textContent = valid ? channelSchedule({ sendWindow: win }) : ''
+  const local = $('#' + prefix + 'window-local')
+  try { local.textContent = zoneInfo(win.timeZone).label } catch { local.textContent = '' }
+  local.hidden = !win.enabled || !local.textContent
+  for (const button of $('#' + prefix + 'window-days').querySelectorAll('[data-days]')) {
+    button.disabled = !win.enabled || $('#' + prefix + 'window-enabled').disabled
+    button.setAttribute('aria-pressed', String(button.dataset.days === win.days.join('')))
+  }
+  if (!prefix) return
+  const global = sendControls?.sendWindow
+  $('#global-summary').textContent = tr('globalWindow') + ' · ' +
+    (!global ? tr('loading') : global.enabled ? channelSchedule({ sendWindow: global }) : tr('noWindow'))
+  const warning = $('#window-conflict')
+  warning.hidden = !valid || !global?.enabled || windowsOverlap(global, win)
+  warning.textContent = warning.hidden ? '' : tr('currentOffsets') + ' · ' + tr('incompatibleWindow')
+}
+
+function fieldError(field, message) {
+  const id = field.id + '-error-note'
+  let note = document.getElementById(id)
+  if (!message) {
+    note?.remove()
+    field.removeAttribute('aria-invalid')
+    field.removeAttribute('aria-errormessage')
+    return
+  }
+  if (!note) {
+    note = element('small', '', 'field-error')
+    note.id = id
+    const time = field.closest('.window-times > div')
+    if (time) time.append(note)
+    else (field.closest('.zone-picker') ?? field.closest('.field') ?? field).after(note)
+  }
+  note.textContent = message
+  field.setAttribute('aria-invalid', 'true')
+  field.setAttribute('aria-errormessage', id)
+}
+
+function revealError(field) {
+  const input = field.querySelector('input') ?? field
+  input.focus({ preventScroll: true })
+  field.scrollIntoView({ block: 'center' })
+}
+
+function markWindowInvalid(invalid = [], prefix = '') {
+  const win = readWindow(prefix)
+  const error = win.enabled && windowError(win)
+  const overlap = error?.key === 'overlappingIntervals'
+  const fields = new Set(overlap ? error.invalid : invalid)
+  const hasError = field => fields.has('#' + field.id.slice(prefix.length))
+  const days = $('#' + prefix + 'window-days')
+  const zone = $('#' + prefix + 'window-timezone')
+  fieldError(days, hasError(days) ? tr('selectAtLeastOneDay') : '')
+  fieldError(zone, hasError(zone) ? tr('invalidZone') : '')
+  for (const row of timeRows(prefix)) {
+    const [start, end] = row.querySelectorAll('input')
+    row.querySelector('.interval-error')?.remove()
+    for (const field of [start, end]) {
+      fieldError(field, !overlap && hasError(field)
+        ? tr(clockValue.test(field.value) ? 'differentTimes' : 'clockFormat') : '')
+    }
+    if (overlap && hasError(start)) {
+      const note = element('small', tr('overlappingIntervals'), 'field-error interval-error')
+      note.id = start.id + '-error-note'
+      row.querySelector('.remove-interval').before(note)
+      for (const field of [start, end]) {
+        field.setAttribute('aria-invalid', 'true')
+        field.setAttribute('aria-errormessage', note.id)
+      }
+    }
+  }
+  if (invalid.length) revealError($('#' + prefix + invalid[0].slice(1)))
+}
+
+function updateIntervalUnit(from) {
+  const field = $('#interval')
+  const unit = Number($('#interval-unit').value)
+  const convert = value => value === '' ? '' : String(Math.round(Number(value) * from) / unit)
+  field.value = convert(field.value)
+  field.defaultValue = convert(field.defaultValue)
+  field.min = 1000 / unit
+  field.max = 3600000 / unit
+  field.step = unit === 1000 ? '0.001' : 'any'
 }
 
 function resetSendControls() {
@@ -2002,8 +2250,13 @@ function resetSendControls() {
   consents.clear()
   consentsLoaded = false
   controlsBusy = false
-  for (const input of $('#limits-form').querySelectorAll('input')) input.defaultValue = ''
+  for (const input of $('#limits-form').querySelectorAll('input')) {
+    input.defaultValue = ''
+    fieldError(input, '')
+  }
   $('#limits-form').reset()
+  $('#interval-unit').dataset.previous = $('#interval-unit').value
+  updateIntervalUnit(1000)
   $('#consent-form').reset()
   $('#limits-saved').hidden = true
   $('#limits-error').hidden = true
@@ -2014,7 +2267,6 @@ function resetSendControls() {
 
 function renderSendControls() {
   updateWeekdayLabels()
-  syncWindowInputs()
   const limits = sendControls
   const warning = limits?.restricted ? tr('restrictedSend') +
     (limits.until ? ' · ' + new Date(limits.until).toLocaleString(i18n.locale) : '') : ''
@@ -2041,6 +2293,8 @@ function renderSendControls() {
     filterConsents()
   }
   for (const button of $('#send-settings').querySelectorAll('button')) button.disabled = !limits || controlsBusy
+  syncWindowInputs()
+  if ($('#editor').open) summarizeWindow('channel-')
   if (limits?.until && Date.parse(limits.until) > Date.now()) hold.disabled = true
   if ($('#composer').open) updateComposer(true)
 }
@@ -2048,7 +2302,7 @@ function renderSendControls() {
 function applyLimits(data) {
   for (const key of ['interval', 'hourly', 'daily']) {
     const field = $('#' + key)
-    const value = key === 'interval' ? data.intervalMs / 1000 : data[key]
+    const value = key === 'interval' ? data.intervalMs / Number($('#interval-unit').value) : data[key]
     if (field.value === field.defaultValue || !sendControls) field.value = value
     field.defaultValue = value
   }
@@ -2096,7 +2350,10 @@ async function updateControls(path, body) {
       $('#consent-id').value = ''
     } else {
       applyLimits(data)
-      if (path === 'send-controls') $('#limits-saved').hidden = false
+      if (path === 'send-controls') {
+        writeWindow(windowBaseline)
+        $('#limits-saved').hidden = false
+      }
     }
   } catch (error) {
     if (session === current) showError(errorBox, error)
@@ -2117,21 +2374,309 @@ function filterConsents() {
   for (const row of $('#consent-list').children) row.hidden = !row.firstChild.textContent.includes(q)
 }
 
-function initSendControls() {
-  const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
-  const options = document.createDocumentFragment()
-  for (const zone of zones) {
-    const option = document.createElement('option')
-    option.value = zone
-    options.append(option)
+function initZonePicker(input, zones) {
+  const aliases = { 'Europe/Lisbon': 'Lisboa Portugal', 'Atlantic/Azores': 'Açores Portugal',
+    'Atlantic/Madeira': 'Funchal Portugal', 'America/Sao_Paulo': 'Brasília Rio de Janeiro' }
+  const list = element('div', '', 'zone-options')
+  list.id = input.id + '-options'
+  list.setAttribute('role', 'listbox')
+  list.hidden = true
+  input.closest('label').after(list)
+  input.setAttribute('role', 'combobox')
+  input.setAttribute('aria-autocomplete', 'list')
+  input.setAttribute('aria-controls', list.id)
+  input.setAttribute('aria-expanded', 'false')
+  let active = -1
+
+  function close() {
+    list.hidden = true
+    input.setAttribute('aria-expanded', 'false')
+    input.removeAttribute('aria-activedescendant')
+    active = -1
   }
-  $('#timezones').replaceChildren(options)
+
+  function choose(option) {
+    input.value = option.dataset.zone
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    close()
+  }
+
+  function show(query) {
+    const term = normalizeTargetSearch(query).replaceAll('_', ' ')
+    const matches = zones.filter(zone => normalizeTargetSearch(zone + ' ' + (aliases[zone] ?? '')).replaceAll('_', ' ').includes(term))
+    close()
+    list.setAttribute('aria-label', tr('timeZone'))
+    list.replaceChildren(...matches.map((zone, index) => {
+      const option = element('div', zone)
+      option.dataset.zone = zone
+      option.setAttribute('aria-label', zone)
+      if (matches.length <= 30) option.append(element('small', ' · ' + zoneInfo(zone).label))
+      option.id = list.id + '-' + index
+      option.setAttribute('role', 'option')
+      option.setAttribute('aria-selected', 'false')
+      return option
+    }))
+    if (!matches.length) list.textContent = tr('noResults')
+    list.classList.toggle('above', input.getBoundingClientRect().bottom + 200 > window.innerHeight)
+    list.hidden = false
+    list.scrollTop = 0
+    input.setAttribute('aria-expanded', 'true')
+  }
+
+  input.onfocus = () => {
+    input.select()
+    if (!input.hasAttribute('aria-invalid')) show('')
+  }
+  input.onclick = () => { if (list.hidden) show('') }
+  input.oninput = () => show(input.value)
+  input.onblur = close
+  list.onmousedown = event => event.preventDefault()
+  list.onclick = event => {
+    const option = event.target.closest('[role=option]')
+    if (option) choose(option)
+  }
+  input.onkeydown = event => {
+    if (event.key === 'Escape' && !list.hidden) {
+      event.preventDefault()
+      close()
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      if (active >= 0) choose(list.children[active])
+      else if (list.childElementCount === 1) choose(list.firstElementChild)
+      else close()
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (list.hidden) show('')
+      if (!list.childElementCount) return
+      list.children[active]?.setAttribute('aria-selected', 'false')
+      const last = list.childElementCount - 1
+      active = event.key === 'ArrowDown' ? Math.min(last, active + 1) : active <= 0 ? last : active - 1
+      const option = list.children[active]
+      option.setAttribute('aria-selected', 'true')
+      input.setAttribute('aria-activedescendant', option.id)
+      option.scrollIntoView({ block: 'nearest' })
+    }
+  }
+}
+
+function labelTimeButtons(root = document) {
+  for (const button of root.querySelectorAll('.time-step')) {
+    const field = button.getAttribute('aria-controls').endsWith('start') ? 'startTime' : 'endTime'
+    const delta = Number(button.dataset.minutes)
+    const unit = Math.abs(delta) === 60 ? 'hour' : 'minute'
+    const label = tr(field) + ' · ' + (delta > 0 ? '+1 ' : '−1 ') + tr(unit)
+    button.title = label
+    button.setAttribute('aria-label', label)
+  }
+}
+
+function bindTimeStep(button, step) {
+  let repeated = false
+  button.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0 || button.disabled) return
+    repeated = false
+    const listeners = new AbortController()
+    const options = { signal: listeners.signal }
+    let delay = 190
+    let timer = setTimeout(repeat, 400)
+    function stop() {
+      clearTimeout(timer)
+      listeners.abort()
+    }
+    function repeat() {
+      if (button.disabled || !button.getClientRects().length || button.closest('[inert]')) return stop()
+      repeated = true
+      step()
+      timer = setTimeout(repeat, delay)
+      delay = Math.max(60, delay - 15)
+    }
+    button.setPointerCapture(event.pointerId)
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      button.addEventListener(type, e => {
+        if (e.pointerId === event.pointerId) stop()
+      }, options)
+    }
+    button.addEventListener('pointermove', e => {
+      if (e.pointerId !== event.pointerId) return
+      const { left, right, top, bottom } = button.getBoundingClientRect()
+      if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) {
+        button.releasePointerCapture(e.pointerId)
+        stop()
+      }
+    }, options)
+    window.addEventListener('blur', stop, options)
+    document.addEventListener('visibilitychange', stop, options)
+  }
+  // O clique ao soltar não deve somar outro passo. Teclado e leitores de ecrã usam detail 0.
+  button.onclick = event => {
+    if (!repeated || event.detail === 0) step()
+  }
+  button.oncontextmenu = event => event.preventDefault()
+}
+
+function initWindowTime(input) {
+  const field = input.closest('.field')
+  const label = input.closest('label')
+  label.htmlFor = input.id
+  const picker = element('div', '', 'time-steps')
+  picker.dir = 'ltr'
+  label.after(picker)
+  picker.append(iconFor('clock'), field)
+  let original
+  let digits = ''
+
+  // Um único par de setas acompanha a parte selecionada do horário.
+  function selectPart(hours) {
+    digits = ''
+    for (const button of picker.querySelectorAll('button')) {
+      button.dataset.minutes = Math.sign(Number(button.dataset.minutes)) * (hours ? 60 : 1)
+    }
+    labelTimeButtons(picker)
+    input.setSelectionRange(hours ? 0 : 3, hours ? 2 : 5)
+  }
+
+  function setValue(value) {
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  function adjust(delta) {
+    const [hour, minute] = clockValue.test(input.value) ? input.value.split(':').map(Number) : [0, 0]
+    const total = (hour * 60 + minute + delta + 1440) % 1440
+    setValue(String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0'))
+    selectPart(Math.abs(delta) === 60)
+  }
+
+  for (const direction of [1, -1]) {
+    const button = element('button', '', 'time-step')
+    button.type = 'button'
+    button.dataset.minutes = direction
+    button.setAttribute('aria-controls', input.id)
+    button.append(iconFor('chevron-down'))
+    // Manter a seleção visível ao usar o rato, sem abrir o teclado ao tocar nas setas.
+    button.onmousedown = event => event.preventDefault()
+    bindTimeStep(button, () => adjust(Number(button.dataset.minutes)))
+    picker.append(button)
+  }
+
+  input.onfocus = () => {
+    original = input.value
+    input.select()
+  }
+  input.onclick = event => {
+    if (!clockValue.test(input.value)) return
+    const box = input.getBoundingClientRect()
+    const offset = event.clientX - box.left - box.width / 2
+    selectPart(event.detail > 0 && offset < -4)
+    if (!event.detail || Math.abs(offset) <= 4) input.select()
+  }
+  picker.onfocusout = event => {
+    if (!picker.contains(event.relatedTarget)) selectPart(false)
+  }
+  const normalize = value => value.replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15))
+  input.onpaste = event => {
+    const text = normalize(event.clipboardData.getData('text').trim())
+    if (!/^\d{2}:?\d{2}$/.test(text)) return
+    event.preventDefault()
+    setValue(text)
+    selectPart(false)
+  }
+  input.onbeforeinput = event => {
+    if (!event.cancelable || event.isComposing || event.inputType !== 'insertText') return
+    const text = normalize(event.data ?? '')
+    const hours = input.selectionStart === 0
+    if (input.selectionEnd - input.selectionStart !== 2 || !/^\d\d:\d\d$/.test(input.value)) return
+    if (text === ':') {
+      event.preventDefault()
+      if (!hours && digits.length === 2) setValue(digits + ':00')
+      selectPart(false)
+      return
+    }
+    if (!/^\d$/.test(text)) return
+    event.preventDefault()
+    const typed = digits + text
+    // Aceitar também HHMM quando o primeiro toque caiu nos minutos.
+    if (typed.length > 2) {
+      setValue(typed.slice(0, 2) + ':' + typed.slice(2).padStart(2, '0'))
+    } else {
+      const pair = typed.padStart(2, '0')
+      setValue(hours ? pair + input.value.slice(2) : input.value.slice(0, 3) + pair)
+    }
+    selectPart(hours && typed.length === 1)
+    if (typed.length < 4 && !(hours && typed.length === 2)) digits = typed
+  }
+  input.oninput = () => {
+    digits = ''
+    const value = normalize(input.value).replace(/^(\d{2})(\d{2})$/, '$1:$2')
+    if (value !== input.value) input.value = value
+  }
+  input.onkeydown = event => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      input.blur()
+      return
+    }
+    if (event.key === 'Escape' && input.value !== original) {
+      setValue(original)
+      input.select()
+    } else if (['ArrowLeft', 'ArrowRight'].includes(event.key) && clockValue.test(input.value)) {
+      selectPart(event.key === 'ArrowLeft')
+    } else if (['ArrowUp', 'ArrowDown'].includes(event.key) && clockValue.test(input.value)) {
+      const hours = event.shiftKey || input.selectionEnd <= 2
+      adjust((event.key === 'ArrowUp' ? 1 : -1) * (hours ? 60 : 1))
+    } else return
+    event.preventDefault()
+  }
+}
+
+function initSendControls() {
+  timeTemplate = $('#send-window .window-times').cloneNode(true)
+  for (const input of document.querySelectorAll('.window-times input')) initWindowTime(input)
+  labelTimeButtons()
+  for (const prefix of ['', 'channel-']) {
+    const add = $('#' + prefix + 'send-window .add-interval')
+    add.onclick = () => {
+      writeIntervals(prefix, [...windowIntervals(readWindow(prefix)), { start: '', end: '' }])
+      add.dispatchEvent(new Event('input', { bubbles: true }))
+      timeRows(prefix).at(-1).querySelector('input').focus()
+    }
+    for (const button of $('#' + prefix + 'window-days').querySelectorAll('[data-days]')) {
+      button.onclick = () => {
+        for (let day = 1; day <= 7; day++) {
+          $('#' + prefix + 'window-day-' + day).checked = button.dataset.days.includes(String(day))
+        }
+        button.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    }
+  }
+  const unit = $('#interval-unit')
+  unit.onchange = () => {
+    updateIntervalUnit(Number(unit.dataset.previous))
+    unit.dataset.previous = unit.value
+    fieldError($('#interval'), '')
+  }
+  unit.dataset.previous = unit.value
+  for (const input of document.querySelectorAll('#limits-form input[type=number]')) {
+    input.oninvalid = () => fieldError(input, input.validationMessage)
+    input.oninput = () => fieldError(input, '')
+  }
+  const zones = [...new Set(['UTC', browserZone(), 'Europe/Lisbon', 'America/Sao_Paulo',
+    ...(Intl.supportedValuesOf?.('timeZone') ?? [])])]
+  for (const input of document.querySelectorAll('.zone-picker input')) initZonePicker(input, zones)
   updateWeekdayLabels()
   syncWindowInputs()
-  $('#limits-form').oninput = event => {
+  $('#cancel-limits').onclick = () => {
+    for (const field of document.querySelectorAll('#limits-form input[type=number]')) {
+      field.value = field.defaultValue
+      fieldError(field, '')
+    }
+    if (windowBaseline) writeWindow(windowBaseline)
+    $('#limits-form').dispatchEvent(new Event('input'))
+  }
+  $('#limits-form').oninput = () => {
     $('#limits-saved').hidden = true
     $('#limits-error').hidden = true
-    if (event.target instanceof HTMLElement) event.target.removeAttribute('aria-invalid')
+    markWindowInvalid()
     syncWindowInputs()
   }
   $('#limits-form').onsubmit = event => {
@@ -2150,7 +2695,7 @@ function initSendControls() {
       return
     }
     $('#limits-error').hidden = true
-    void updateControls('send-controls', { intervalMs: Math.round($('#interval').valueAsNumber * 1000),
+    void updateControls('send-controls', { intervalMs: Math.round($('#interval').valueAsNumber * Number($('#interval-unit').value)),
       hourly: $('#hourly').valueAsNumber, daily: $('#daily').valueAsNumber, sendWindow: draft })
   }
   $('#consent-form').onsubmit = event => {
@@ -2198,6 +2743,7 @@ function queueDuration(iso) {
 }
 
 const queueLabels = {
+  incompatible: 'incompatibleWindow',
   hourly: 'hourlyWait', daily: 'dailyWait', waiting: 'queued', submitting: 'sending',
   paused: 'paused', scheduled: 'scheduled', processing: 'processing', blocked: 'servicePaused'
 }
@@ -2251,7 +2797,9 @@ function queueCard(job, names) {
     ? { name: label, direct: job }
     : { id: job.target, name: job.name, batch: job.mode === 'batch' }, job.sendId)
   footer.append(pending, details)
-  card.append(header, counts, progress, facts, footer)
+  card.append(header)
+  if (job.state === 'waiting') card.append(element('small', tr('queueWait')))
+  card.append(counts, progress, facts, element('small', tr('browserTime') + ' · ' + browserZone()), footer)
   return card
 }
 
@@ -2314,16 +2862,24 @@ function updateEstimate(targets, direct, timeLeft) {
   if (consentsLoaded && missing.length) {
     return clear(tr('missingConsent') + ' ' + missing.slice(0, 3).join(', ') + (missing.length > 3 ? '…' : ''))
   }
-  if ((!timeLeft && !limits.waitMs && !limits.pending && recipients.length === 1) || timeLeft < 0) return clear()
+  const selection = targetChannel ? { recipients: [], channelIds: [targetChannel.id],
+    channelVersions: { [targetChannel.id]: targetChannel.version } }
+    : batchDraft?.channelIds.length ? { recipients: batchDraft.recipients, channelIds: batchDraft.channelIds,
+      channelVersions: batchDraft.channelVersions } : null
+  if ((!selection && !timeLeft && !limits.waitMs && !limits.pending && recipients.length === 1) || timeLeft < 0) return clear()
   const query = new URLSearchParams({ total: String(recipients.length), direct: String(!targets) })
   if (timeLeft > 0) query.set('scheduledAt', new Date($('#schedule').value).toISOString())
-  const key = query + ':' + controlsRead + ':' + i18n.locale
+  if (selection && timeLeft > 0) selection.scheduledAt = query.get('scheduledAt')
+  const key = query + ':' + JSON.stringify(selection) + ':' + controlsRead + ':' + i18n.locale
   if (estimateKey !== key) {
     estimateKey = key
     estimate.hidden = true
-    void request('/api/queues/estimate?' + query).then(response => response.json()).then(data => {
+    const prediction = selection ? request('/api/queues/estimate', 'POST', selection)
+      : request('/api/queues/estimate?' + query)
+    void prediction.then(response => response.json()).then(data => {
       if (estimateKey !== key) return
-      estimate.textContent = tr('estimatedFinish', { time: queueTime(data.estimatedAt) })
+      estimate.textContent = [tr('expectedSubmission') + ' ' + queueTime(data.nextAt),
+        tr('estimatedFinish', { time: queueTime(data.estimatedAt) }), browserZone()].join(' · ')
       estimate.hidden = false
     }).catch(error => {
       if (estimateKey === key) showError(estimate, error)
@@ -2344,6 +2900,7 @@ function updateComposer(skipPreview = false) {
   const allowed = !needsGroups || (!directory.groups.error && (!groupId || canSendToGroup(groupId)) &&
     !targets?.some(id => id.endsWith('@g.us') && !canSendToGroup(id)))
   const schedule = $('#schedule').value
+  $('#schedule-help').textContent = (schedule ? tr('scheduled') + ' · ' : '') + tr('browserTime') + ' · ' + browserZone()
   const timeLeft = schedule ? Date.parse(schedule) - Date.now() : 0
   const scheduleInvalid = !!schedule && !(timeLeft > 0)
   clearTimeout(scheduleExpiryTimer)
@@ -3447,6 +4004,15 @@ async function channelRequest(path, method, data) {
   return (await request('/api/channels' + path, method, data)).json()
 }
 
+function resetChannelForm() {
+  $('#channel-form').reset()
+  for (const field of document.querySelectorAll('#channel-form [aria-invalid]')) fieldError(field, '')
+  $('#chosen').hidden = true
+  $('#selection').setAttribute('aria-expanded', 'false')
+  $('#choices').scrollTop = 0
+  $('#chosen').scrollTop = 0
+}
+
 function resetChannels(temporary) {
   ++listVersion
   channelsLoading = false
@@ -3467,7 +4033,7 @@ function resetChannels(temporary) {
   }
   $('#editor').close()
   $('#reports').close()
-  $('#channel-form').reset()
+  resetChannelForm()
   for (const id of ['#chosen', '#choices', '#results', '#report-title', '#progress']) $(id).replaceChildren()
   if (!temporary) {
     clearSelection()
@@ -3484,7 +4050,23 @@ function resetChannels(temporary) {
 function initChannels() {
   $('#new-channel').onclick = () => editChannel()
   $('#channel-filter').oninput = renderChannels
-  $('#search-target').oninput = renderChoices
+  $('#selection').onclick = () => {
+    $('#chosen').hidden = !$('#chosen').hidden
+    $('#selection').setAttribute('aria-expanded', String(!$('#chosen').hidden))
+  }
+  for (const id of ['channel-name', 'manual', 'search-target']) {
+    const input = $('#' + id)
+    input.addEventListener('input', () => {
+      if (input.hasAttribute('aria-invalid')) {
+        fieldError(input, '')
+        $('#edit-error').hidden = true
+      }
+    })
+  }
+  $('#search-target').oninput = () => {
+    renderChoices()
+    $('#choices').scrollTop = 0
+  }
   $('#search-target').onkeydown = event => {
     if (event.key === 'Enter') event.preventDefault()
   }
@@ -3531,15 +4113,20 @@ function initChannels() {
     if (!online || editorConflict || !editorReady) return updateEditorAvailability()
     const current = session
     const name = $('#channel-name').value.trim()
+    if (!visibleValue.test(name)) return channelError($('#channel-name'), tr('nameRequired'))
     if ($('#manual').value.trim() && !addPhone()) return
-    if (!visibleValue.test(name) || !chosen.size) {
-      return showError($('#edit-error'), new Error(tr('enterANameAndAtLeastOne')))
+    if (!chosen.size) return channelError($('#search-target'), tr('selectAtLeastOneRecipient'))
+    const draft = readWindow('channel-')
+    const invalid = draft.enabled && windowError(draft)
+    if (invalid) {
+      markWindowInvalid(invalid.invalid, 'channel-')
+      return showError($('#edit-error'), new Error(tr(invalid.key)))
     }
     form.inert = $('#editor-close').disabled = $('#save-channel').disabled = true
     prepareActionSound()
     try {
       await channelRequest(editing ? '/' + editing.id : '', editing ? 'PUT' : 'POST',
-        { name, recipients: [...recipients], revision: editing?.revision })
+        { name, recipients: [...recipients], sendWindow: draft.enabled ? draft : null, revision: editing?.revision })
       if (current !== session || chosen !== recipients) return
       notifyActionSuccess()
       editorConflict = false
@@ -3616,7 +4203,7 @@ function renderChannels() {
   for (const channel of matches) {
     const row = element('li', '', 'row')
     const info = element('div', '')
-    info.append(element('strong', channel.name))
+    info.append(element('strong', channel.name), element('small', channelSchedule(channel)))
     items.push(addSelection(info, 'channel', channel))
     const actions = element('div', '', 'group-actions')
     function action(label, run, style = 'plain') {
@@ -3657,7 +4244,7 @@ function renderChannels() {
         button.setAttribute('aria-busy', 'true')
         try {
           await withChannelDetail(detail => {
-            showRecipients(detail.name + ' · ' + i18n.plural('recipient', detail.total),
+            showRecipients(detail.name + ' · ' + i18n.plural('recipient', detail.total) + ' · ' + channelSchedule(detail),
               channelTargets(detail.recipients, historyNames()))
           })
         } catch (error) {
@@ -3772,6 +4359,12 @@ async function prepareChannelEditor(current) {
   }
 }
 
+function channelError(field, message) {
+  showError($('#edit-error'), new Error(message))
+  fieldError(field, message)
+  revealError(field)
+}
+
 function editChannel(channel) {
   ++editorLoadId
   editorLoading = false
@@ -3780,11 +4373,17 @@ function editChannel(channel) {
   editorReady = online
   chosen = new Set(channel?.recipients)
   $('#channel-form').inert = $('#editor-close').disabled = false
-  $('#channel-form').reset()
+  resetChannelForm()
   $('#editor-title').textContent = channel ? tr('editChannel') : tr('createChannel')
   $('#channel-name').value = channel?.name ?? ''
+  const defaults = sendControls?.sendWindow ?? { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00',
+    allDay: false, timeZone: 'Europe/Lisbon' }
+  writeWindow(channel?.sendWindow ?? { ...defaults, enabled: false }, 'channel-')
+  markWindowInvalid([], 'channel-')
+  syncWindowInputs('channel-')
   $('#edit-error').hidden = true
   $('#editor').showModal()
+  $('#editor').scrollTop = 0
   renderChoices()
   updateEditorAvailability()
   if (Date.now() >= directory.contacts.next) void loadContacts()
@@ -3802,12 +4401,11 @@ function addPhone() {
   }
   const { phone, choices } = phoneInput($('#manual').value)
   if (!phone) {
-    showError($('#edit-error'), new Error(tr(choices.length > 1 ? 'ambiguousNumber' : 'invalidInternationalNumber')))
-    $('#manual').focus()
+    channelError($('#manual'), tr(choices.length > 1 ? 'ambiguousNumber' : 'invalidInternationalNumber'))
     return false
   }
   if (blocks.has(phone)) {
-    showError($('#edit-error'), new Error(blockReason(blocks.get(phone))))
+    channelError($('#manual'), blockReason(blocks.get(phone)))
     return false
   }
   chosen.add(phone)
@@ -3834,8 +4432,20 @@ function renderChoices() {
   const blocked = new Set(groups.filter(group => !group.canSend).map(group => group.id))
   const matches = targetMatcher($('#search-target').value)
   $('#selection').textContent = tr('selected') + i18n.number(chosen.size) + ')'
-  $('#chosen').replaceChildren()
-  $('#choices').replaceChildren()
+  $('#selection').append(iconFor('chevron-down'))
+  $('#selection').disabled = !chosen.size
+  if (!chosen.size) {
+    $('#chosen').hidden = true
+    $('#selection').setAttribute('aria-expanded', 'false')
+  }
+  if (chosen.size && $('#search-target').hasAttribute('aria-invalid')) {
+    fieldError($('#search-target'), '')
+    $('#edit-error').hidden = true
+  }
+  const scroll = $('#choices').scrollTop
+  const chosenScroll = $('#chosen').scrollTop
+  const available = document.createDocumentFragment()
+  const selectedRows = document.createDocumentFragment()
   const recipients = [...new Set([...chosen, ...options.keys()])]
   recipients.sort((a, b) => {
     const groupFirst = Number(b.endsWith('@g.us')) - Number(a.endsWith('@g.us'))
@@ -3846,7 +4456,8 @@ function renderChoices() {
     const selected = chosen.has(to)
     const name = options.get(to)
     const text = (name ? name + ' · ' : '') + to
-    if (!selected && !matches(name ?? '', to)) continue
+    const include = options.has(to) && matches(name ?? '', to)
+    if (!selected && !include) continue
     const label = element('label', text + (blocked.has(to) ? tr('noPermissionSuffix') : ''))
     label.dataset.to = to
     const checkbox = document.createElement('input')
@@ -3854,15 +4465,26 @@ function renderChoices() {
     checkbox.checked = selected
     if (blocks.has(to)) label.append(blockBadge())
     checkbox.disabled = !selected && (!blocksReady || blocks.has(to) || blocked.has(to))
-    checkbox.onchange = () => {
-      if (checkbox.checked) chosen.add(to)
+    checkbox.onchange = event => {
+      if (event.target.checked) chosen.add(to)
       else chosen.delete(to)
       renderChoices()
     }
     label.prepend(checkbox)
     if (to.endsWith('@g.us')) label.append(element('span', tr('group'), 'recipient-type'))
-    $(selected ? '#chosen' : '#choices').append(label)
+    if (selected) {
+      const row = label.cloneNode(true)
+      row.querySelector('input').onchange = checkbox.onchange
+      selectedRows.append(row)
+    }
+    if (include) available.append(label)
   }
+  $('#choices').replaceChildren(available)
+  $('#chosen').replaceChildren(selectedRows)
+  $('#choices-empty').hidden = !!$('#choices').childElementCount || !$('#search-target').value
+  $('#choices-empty').textContent = tr('noResults')
+  $('#choices').scrollTop = scroll
+  $('#chosen').scrollTop = chosenScroll
   if (focused) restoreChoiceFocus(focused)
 }
 
@@ -3872,13 +4494,12 @@ function restoreChoiceFocus(focused) {
   const find = (inputs, to) => inputs.find(input => input.closest('label')?.dataset.to === to)
   let target = null
   if (focused.list === 'choices') {
-    if (focused.checked) target = choiceInputs[Math.min(focused.index, choiceInputs.length - 1)] ?? null
-    else target = find(choiceInputs, focused.to) ?? choiceInputs[Math.min(focused.index, choiceInputs.length - 1)] ?? null
+    target = find(choiceInputs, focused.to) ?? choiceInputs[Math.min(focused.index, choiceInputs.length - 1)]
   } else {
     if (!focused.checked) target = chosenInputs[Math.min(focused.index, chosenInputs.length - 1)] ?? choiceInputs[0] ?? null
     else target = find(chosenInputs, focused.to) ?? chosenInputs[Math.min(focused.index, chosenInputs.length - 1)] ?? null
   }
-  ;(target ?? $('#search-target')).focus()
+  ;(target ?? $('#search-target')).focus({ preventScroll: true })
 }
 
 const statusKeys = {
@@ -4641,6 +5262,13 @@ document.addEventListener('localechange', () => {
   favoriteNames = new Intl.Collator(i18n.locale, { sensitivity: 'base' })
   recipientOrder = new Intl.Collator(i18n.locale, { sensitivity: 'base', numeric: true })
   updateWeekdayLabels()
+  labelTimeButtons()
+  for (const prefix of ['', 'channel-']) {
+    labelIntervals(prefix)
+    if ($('#' + prefix + 'send-window .interval-error')) markWindowInvalid([], prefix)
+  }
+  if (!$('#limits-error').hidden && $('#send-window .interval-error')) $('#limits-error').textContent = tr('overlappingIntervals')
+  for (const button of document.querySelectorAll('.clear-search')) button.setAttribute('aria-label', tr('clear'))
   applyPhoneLocale()
   void localizeEmojis()
   $('#schedule').localize()

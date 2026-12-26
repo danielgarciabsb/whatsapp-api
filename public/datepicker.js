@@ -93,6 +93,7 @@
         ['.sp-minute-label', 'minute'],
         ['.sp-error', 'chooseAFutureDateAndTime'],
         ['.sp-clear-all', 'clear'],
+        ['.sp-cancel', 'cancel'],
         ['.sp-confirm', 'schedule']
       ]
       for (const [selector, key] of texts) this.querySelector(selector).textContent = tr(key)
@@ -107,6 +108,12 @@
         ['.sp-minute', 'aria-label', 'minute']
       ]
       for (const [selector, attribute, key] of attributes) this.querySelector(selector).setAttribute(attribute, tr(key))
+      for (const button of this.querySelectorAll('[data-delay]')) {
+        const minutes = Number(button.dataset.delay)
+        button.textContent = '+' + new Intl.NumberFormat(i18n.locale, {
+          style: 'unit', unit: minutes === 60 ? 'hour' : 'minute', unitDisplay: 'short'
+        }).format(minutes === 60 ? 1 : minutes)
+      }
       const digits = new Intl.NumberFormat(i18n.locale, { minimumIntegerDigits: 2 })
       for (const option of this.querySelectorAll('.sp-hour option, .sp-minute option')) {
         option.textContent = digits.format(+option.value)
@@ -173,6 +180,9 @@
             <button type="button" class="sp-preset" data-preset="1"></button>
             <button type="button" class="sp-preset" data-preset="7"></button>
           </div>
+          <div class="sp-presets">
+            ${[15,30,60].map(n => `<button type="button" class="sp-preset" data-delay="${n}"></button>`).join('')}
+          </div>
           <div class="sp-time">
             <div class="sp-time-col"><span class="sp-hour-label"></span><select class="sp-hour">${hours}</select></div>
             <span class="sp-colon">:</span>
@@ -181,6 +191,7 @@
           <p class="sp-error" role="alert" hidden></p>
           <div class="sp-actions">
             <button type="button" class="sp-clear-all"></button>
+            <button type="button" class="plain sp-cancel"></button>
             <button type="button" class="sp-confirm"></button>
           </div>
         </div>`
@@ -209,7 +220,17 @@
       this._hour.addEventListener('change', () => this._timeChanged())
       this._minute.addEventListener('change', () => this._timeChanged())
       this.querySelector('.sp-clear-all').addEventListener('click', () => this._clearAll())
-      this.querySelectorAll('.sp-preset').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
+      this.querySelector('.sp-cancel').onclick = () => this._close()
+      for (const button of this.querySelectorAll('[data-delay]')) {
+        button.onclick = () => {
+          const date = new Date(Date.now() + Number(button.dataset.delay) * 60000)
+          this._timeEdited = true
+          this._pendingTime = { hh: date.getHours(), mm: date.getMinutes() }
+          this._view = new Date(date.getFullYear(), date.getMonth(), 1)
+          this._pickDay(date.getFullYear(), date.getMonth(), date.getDate())
+        }
+      }
+      this.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
       this._confirm.addEventListener('click', () => { if (!this._commit()) return; this._close() })
       this._onDocDown = e => {
         // Não reativar o envio entre o pointerdown e o click sobre o botão desativado.
@@ -512,8 +533,9 @@
     _position() {
       const pop = this._pop
       this._anchor = this._field.getBoundingClientRect()
-      if (matchMedia('(max-width: 520px)').matches) { pop.style.left = ''; pop.style.top = ''; return }
+      if (matchMedia('(max-width: 520px)').matches) { pop.style.cssText = ''; return }
       const r = this._anchor
+      pop.style.maxHeight = Math.max(260, Math.max(r.top, innerHeight - r.bottom) - 16) + 'px'
       const w = pop.offsetWidth
       const h = pop.offsetHeight
       const left = Math.min(r.left, innerWidth - w - 8)

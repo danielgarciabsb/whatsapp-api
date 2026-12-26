@@ -53,15 +53,21 @@
   </div>
   <p id="account-warning" hidden></p>
   <form id="limits-form">
-    <label>Intervalo (s)<span class="field"><input type="number" step="0.001" min="1" max="3600" id="interval" required></span></label>
+    <label>Intervalo<span class="field"><input type="number" step="0.001" min="1" max="3600" id="interval" required></span></label>
+    <select id="interval-unit" aria-label="Intervalo"><option value="1000">s</option><option value="60000">min</option></select>
     <label>Por hora<span class="field"><input type="number" min="1" max="100000" id="hourly" required></span></label>
     <label>Por dia<span class="field"><input type="number" min="1" max="100000" id="daily" required></span></label>
     <fieldset id="send-window" aria-describedby="send-window-hint">
-      <legend>Janela de envio</legend>
-      <p id="send-window-hint">Fora deste horário os envios ficam em espera.</p>
+      <legend>Janela de envio global</legend>
+      <p id="send-window-hint">Quando ativa, esta janela aplica-se a todos os tipos de mensagem da conta, imediatas ou agendadas, em envios individuais, grupos, canais e seleções múltiplas. Nos canais com horário próprio, o envio só ocorre quando ambas as janelas estão abertas.</p>
       <label class="check"><input type="checkbox" id="window-enabled"> Ativar janela de envio</label>
       <fieldset id="window-days">
         <legend>Dias</legend>
+        <div class="quick-actions">
+          <button type="button" class="plain" data-days="12345">Dias úteis</button>
+          <button type="button" class="plain" data-days="1234567">Todos os dias</button>
+          <button type="button" class="plain" data-days="67">Fim de semana</button>
+        </div>
         <div class="window-days-list">
           <label><input type="checkbox" id="window-day-1"><span data-weekday="1"></span></label>
           <label><input type="checkbox" id="window-day-2"><span data-weekday="2"></span></label>
@@ -72,16 +78,32 @@
           <label><input type="checkbox" id="window-day-7"><span data-weekday="7"></span></label>
         </div>
       </fieldset>
-      <div class="window-times">
-        <label>Início<span class="field"><input type="time" id="window-start"></span></label>
-        <label>Fim<span class="field"><input type="time" id="window-end"></span></label>
+      <div class="window-details">
+        <div class="window-intervals">
+          <div class="window-times">
+            <div><label>Início<span class="field"><input inputmode="numeric" dir="ltr" maxlength="5" placeholder="14:35" autocomplete="off" id="window-start"></span></label></div>
+            <div><label>Fim<span class="field"><input inputmode="numeric" dir="ltr" maxlength="5" placeholder="14:35" autocomplete="off" id="window-end"></span></label></div>
+            <button type="button" class="plain remove-interval" hidden></button>
+          </div>
+          <button type="button" class="plain add-interval">＋ Adicionar horário</button>
+        </div>
+        <label class="check"><input type="checkbox" id="window-allday"> Todo o dia</label>
+        <div class="window-zone">
+          <div class="zone-picker">
+            <label>
+              <span class="zone-title">Fuso horário<small id="window-local" dir="ltr"></small></span>
+              <span class="field"><input id="window-timezone" maxlength="100" dir="ltr" autocomplete="off" spellcheck="false"></span>
+            </label>
+          </div>
+        </div>
       </div>
-      <label class="check"><input type="checkbox" id="window-allday"> Todo o dia</label>
-      <label>Fuso horário<span class="field"><input id="window-timezone" list="timezones" maxlength="100" dir="ltr" autocomplete="off" spellcheck="false"></span></label>
-      <datalist id="timezones"></datalist>
+      <output id="window-summary"></output>
     </fieldset>
     <p id="limits-error" role="alert" hidden></p>
-    <button class="primary" type="submit" disabled>Guardar</button>
+    <div class="actions">
+      <button class="plain" id="cancel-limits" type="button" disabled>Cancelar</button>
+      <button class="primary" type="submit" disabled>Guardar</button>
+    </div>
   </form>
   <div class="row"><p id="send-usage"></p><span id="limits-saved" role="status" class="badge" hidden>✓</span></div>
   <h2>Autorizações de contacto</h2>
@@ -196,6 +218,7 @@
     </div>
     <div class="message-tools">
       <button type="button" class="plain" id="choose-template" aria-haspopup="dialog">Escolher mensagem predefinida</button>
+      <button type="button" class="plain" id="save-template" aria-haspopup="dialog">Guardar como predefinida</button>
       <button type="button" class="plain" id="insert-placeholder" aria-haspopup="dialog">Inserir placeholder</button>
     </div>
     <div class="row">
@@ -223,7 +246,7 @@
       <textarea id="message" rows="5" placeholder="Escreva a sua mensagem…" required aria-describedby="counter"></textarea>
       <div id="emoji-panel" class="emoji-panel" role="dialog" aria-label="Escolher emoji" hidden>
         <div id="emoji-tabs" class="emoji-tabs" role="tablist" aria-label="Categorias de emojis"></div>
-        <input type="search" id="emoji-search" placeholder="Pesquisar emoji" aria-label="Pesquisar emoji" autocomplete="off">
+        <div class="field"><input type="search" id="emoji-search" placeholder="Pesquisar emoji" aria-label="Pesquisar emoji" autocomplete="off"></div>
         <div id="emoji-list" role="tabpanel" aria-label="Emojis"></div>
         <small id="emoji-empty" hidden>Sem emojis encontrados.</small>
       </div>
@@ -234,7 +257,6 @@
         <p id="preview-content"></p>
       </div>
     </div>
-    <button type="button" class="plain" id="save-template" aria-haspopup="dialog">Guardar como predefinida</button>
     <div id="schedule-label" class="row">
       <label for="schedule">Agendar para</label>
       <small id="schedule-help">Opcional</small>
@@ -515,16 +537,18 @@
   <button type="button" class="modal-close" id="editor-close" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
   <h2 id="editor-title">Criar canal</h2>
   <form id="channel-form" novalidate>
-    <label>Nome do canal<span class="field"><input id="channel-name" required></span></label>
+    <label>Nome do canal<span class="field"><input id="channel-name" autofocus required></span></label>
+    <h3>Destinatários</h3>
     <div class="row">
       <div class="field"><input id="manual" type="tel" inputmode="tel" placeholder="Ex.: +351 912 345 678" aria-label="Número internacional"></div>
       <button type="button" class="plain" id="add-phone">Adicionar</button>
     </div>
     <small data-phone-rule>Use 8 a 15 dígitos com indicativo. Pode incluir +, 00 ou espaços.</small>
-    <h3 id="selection" aria-live="polite"></h3>
+    <button class="plain" type="button" id="selection" aria-live="polite" aria-controls="chosen" aria-expanded="false"></button>
     <div id="chosen"></div>
     <div class="field"><input id="search-target" type="search" placeholder="Nome ou número" aria-label="Pesquisar destinatários"></div>
     <div id="choices"></div>
+    <small id="choices-empty" role="status" hidden></small>
     <p role="alert" id="edit-error" hidden></p>
     <div class="actions"><button type="button" class="plain" id="cancel-edit">Cancelar</button>
       <button class="primary" id="save-channel">Guardar</button></div>

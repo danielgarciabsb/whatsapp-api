@@ -2,12 +2,12 @@ import type { Recipient } from './blocks.ts'
 import { instanceLock, transaction } from './storage.ts'
 import { messageKey } from './library.ts'
 import { SendQueue, type SendBody } from './queue.ts'
-import type { Settings } from './config.ts'
+import { serializeWindow, validWindow, type SendWindow, type Settings } from './config.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
 
-export type ChannelInput = { name: string, recipients: string[], revision?: string }
+export type ChannelInput = { name: string, recipients: string[], sendWindow?: SendWindow | null, revision?: string }
 export type Favorite = Recipient & { favorite: boolean }
 export type Selection = { recipients: string[], channelIds: string[] }
 export type SelectionPreview = Selection & { channelVersions?: Record<string, string> }
@@ -40,8 +40,10 @@ function periodParams({ from, until }: Partial<HistoryPeriod>) {
 
 const versionOf = (recipients: string[]) => createHash('sha256').update(JSON.stringify(recipients)).digest('hex')
 
-function versions(name: string, recipients: string[]) {
-  return { total: recipients.length, version: versionOf(recipients), revision: versionOf([name, ...recipients]) }
+function versions(name: string, recipients: string[], raw: unknown) {
+  const sendWindow: SendWindow | null = raw ? JSON.parse(String(raw)) : null
+  return { sendWindow, total: recipients.length, version: versionOf(recipients),
+    revision: versionOf([name, ...recipients, ...(raw ? [String(raw)] : [])]) }
 }
 
 export class Channels {
@@ -99,6 +101,9 @@ export class Channels {
         PRIMARY KEY(send_id, recipient)
       );
     `)
+    if (!this.db.prepare('PRAGMA table_info(channels)').all().some(column => column.name === 'send_window')) {
+      this.db.exec('ALTER TABLE channels ADD COLUMN send_window TEXT')
+    }
     this.db.function('normalize', value => normalize(String(value)))
     this.db.function('digits', value => String(value ?? '').replace(/[^0-9]/g, ''))
     const columns = this.db.prepare('PRAGMA table_info(channel_sends)').all()
@@ -126,12 +131,12 @@ export class Channels {
   }
 
   list() {
-    return this.db.prepare(`SELECT c.id, c.name, c.created_at AS createdAt, c.updated_at AS updatedAt,
+    return this.db.prepare(`SELECT c.id, c.name, c.send_window AS sendWindow, c.created_at AS createdAt, c.updated_at AS updatedAt,
       (SELECT json_group_array(recipient ORDER BY rowid) FROM channel_recipients WHERE channel_id=c.id) AS targets
       FROM channels c WHERE owner=? AND is_batch=0 ORDER BY updated_at DESC`).all(this.wa.account().owner)
       .map(({ targets, ...row }) => {
         const recipients: string[] = JSON.parse(String(targets))
-        return { ...row, preview: recipients.length <= 3 ? recipients : undefined, id: String(row.id), name: String(row.name), ...versions(String(row.name), recipients) }
+        return { ...row, preview: recipients.length <= 3 ? recipients : undefined, id: String(row.id), name: String(row.name), ...versions(String(row.name), recipients, row.sendWindow) }
       })
   }
 
@@ -164,12 +169,12 @@ export class Channels {
   }
 
   get(id: string) {
-    const row = this.db.prepare('SELECT id,name,created_at AS createdAt,updated_at AS updatedAt FROM channels WHERE owner=? AND is_batch=0 AND id=?')
+    const row = this.db.prepare('SELECT id,name,send_window AS sendWindow,created_at AS createdAt,updated_at AS updatedAt FROM channels WHERE owner=? AND is_batch=0 AND id=?')
       .get(this.wa.account().owner, id)
     if (!row) throw new ApiError(404, 'Canal inexistente.')
     const recipients = this.db.prepare('SELECT recipient FROM channel_recipients WHERE channel_id=? ORDER BY rowid')
       .all(id).map(row => String(row.recipient))
-    return { ...row, name: String(row.name), recipients, ...versions(String(row.name), recipients) }
+    return { ...row, name: String(row.name), recipients, ...versions(String(row.name), recipients, row.sendWindow) }
   }
 
   private checkRevision(id: string, revision?: string) {
@@ -184,6 +189,7 @@ export class Channels {
     const id = existing ?? randomUUID()
     const now = new Date().toISOString()
     const name = input.name.trim()
+    if (input.sendWindow && !validWindow(input.sendWindow)) throw new ApiError(400, 'Horário de envio inválido.')
     return transaction(this.db, () => {
       if (existing) {
         this.checkRevision(id, input.revision)
@@ -191,6 +197,11 @@ export class Channels {
         this.db.prepare('DELETE FROM channel_recipients WHERE channel_id=?').run(id)
       } else {
         this.db.prepare('INSERT INTO channels(id,owner,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, this.wa.account().owner, name, now, now)
+      }
+      if (input.sendWindow !== undefined) {
+        this.db.prepare('UPDATE channels SET send_window=? WHERE id=?')
+          .run(input.sendWindow ? serializeWindow(input.sendWindow) : null, id)
+        if (existing) this.queue.wake()
       }
       const insert = this.db.prepare('INSERT INTO channel_recipients(channel_id,type,recipient) VALUES (?,?,?)')
       for (const to of input.recipients) insert.run(id, to.endsWith('@g.us') ? 'group' : 'person', to)
@@ -370,12 +381,17 @@ export class Channels {
   preview({ recipients, channelIds, channelVersions }: SelectionPreview) {
     const { owner } = this.wa.account()
     const targets = new Set(recipients)
+    const origins = new Map<string, string[]>()
     for (const id of new Set(channelIds)) {
       const channel = this.get(id)
       if (channelVersions && channelVersions[id] !== channel.version) {
         throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja o canal.')
       }
-      for (const to of channel.recipients) targets.add(to)
+      for (const to of channel.recipients) {
+        targets.add(to)
+        if (!origins.has(to)) origins.set(to, [])
+        origins.get(to)!.push(id)
+      }
     }
     this.queue.blocks.check(owner, targets, channelIds)
     if (!targets.size) throw new ApiError(400, 'Selecione pelo menos um destinatário.')
@@ -386,7 +402,7 @@ export class Channels {
     }
     const list = [...targets]
     const version = createHash('sha256').update(JSON.stringify([owner, list])).digest('hex')
-    return { recipients: list, version }
+    return { recipients: list, version, origins }
   }
 
   submitBatch(body: Selection & SendBody & { version: string }, key?: string, scheduledAt?: number) {
@@ -396,7 +412,7 @@ export class Channels {
       expand: () => {
         const preview = this.preview(body)
         if (preview.version !== version) throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja a seleção.')
-        return { recipients: preview.recipients, sources: channelIds }
+        return { recipients: preview.recipients, sources: channelIds, origins: preview.origins }
       }
     })
   }

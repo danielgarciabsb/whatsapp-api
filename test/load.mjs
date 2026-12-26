@@ -1035,3 +1035,208 @@ test('filas • aguarda a quota horária mesmo com intervalo menor e recalcula a
   await until(() => sent.length === 2)
   assert.deepEqual(await queues(), [])
 })
+
+const windowAt = (start, end) => ({ enabled: true, days: [1,2,3,4,5,6,7], start, end, timeZone: 'UTC', allDay: false })
+const morning = windowAt('09:00', '18:00')
+const late = windowAt('15:00', '21:00')
+const night = windowAt('20:00', '23:00')
+
+for (const globalCloses of [true, false]) {
+  test('fila • retoma automaticamente o lote após fechar a janela ' + (globalCloses ? 'global' : 'do canal'), async t => {
+    const start = Date.UTC(2026, 0, 5, 17, 59)
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start })
+    const { request, post, sent, restart } = await setup(t, {
+      interval: 60000, sendWindow: globalCloses ? morning : late
+    })
+    const recipients = [phone, '351911111112', '351911111113']
+    const { id } = (await post('/api/channels', {
+      name: 'Horário', recipients, sendWindow: globalCloses ? late : morning
+    })).json()
+    const result = await post('/api/channels/' + id + '/send', { message: 'Teste' })
+    assert.equal(result.statusCode, 202)
+    const advance = async ms => {
+      t.mock.timers.tick(ms)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    await advance(0)
+    await advance(60000) // 18:00, fim exclusivo
+    const queues = async () => (await request('/api/queues')).json().items
+    const [job] = await queues()
+    assert.equal(job.sent, 1)
+    assert.equal(job.pending, 2)
+    assert.equal(job.nextAt, '2026-01-06T15:00:00.000Z')
+    if (globalCloses) await restart()
+    await advance(21 * 3600000 - 1)
+    assert.deepEqual(sent, [phone])
+    assert.equal((await queues())[0].pending, 2)
+    await advance(1)
+    assert.deepEqual(sent, recipients.slice(0, 2))
+    await advance(60000)
+    assert.deepEqual(sent, recipients)
+    assert.deepEqual(await queues(), [])
+  })
+}
+
+test('canais • migração, revisão, agendamento e janela persistente', async t => {
+  const now = Date.UTC(2026, 0, 5, 10)
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { request, post, restart, path, sent } = await setup(t, { sendWindow: morning })
+  const body = { name: 'Equipa', recipients: [phone] }
+  const old = (await post('/api/channels', body)).json()
+  const url = '/api/channels/' + old.id
+  const db = new DatabaseSync(path)
+  db.exec('ALTER TABLE channels DROP COLUMN send_window')
+  db.close()
+  await restart()
+  assert.equal((await request(url)).json().sendWindow, null)
+  const edit = changes => request(url, 'PUT', { ...body, ...changes })
+  assert.equal((await edit({ sendWindow: { ...late, end: late.start } })).statusCode, 400)
+  const updated = (await edit({ sendWindow: late, revision: old.revision })).json()
+  assert.notEqual(updated.revision, old.revision)
+  assert.equal(updated.version, old.version)
+  assert.equal((await edit({ revision: old.revision })).statusCode, 409)
+  assert.deepEqual((await edit({})).json().sendWindow, late)
+  const scheduledAt = new Date(now + 60000).toISOString()
+  assert.equal((await post(url + '/send', { message: 'amanhã', scheduledAt })).statusCode, 202)
+  await restart()
+  assert.deepEqual((await request('/api/channels')).json()[0].sendWindow, late)
+  const job = async () => (await request('/api/queues')).json().items[0]
+  assert.equal((await job()).nextAt, '2026-01-05T15:00:00.000Z')
+  await edit({ sendWindow: night })
+  assert.equal((await job()).state, 'incompatible')
+  assert.equal((await job()).estimatedAt, null)
+  assert.equal((await post(url + '/send', { message: 'novo' })).statusCode, 409)
+  assert.equal((await edit({ sendWindow: null })).json().sendWindow, null)
+  assert.equal((await job()).nextAt, scheduledAt)
+  assert.deepEqual(sent, [])
+})
+
+test('lote • canais abertos avançam e destinatário comum aguarda todas as janelas após reinício', async t => {
+  const now = Date.UTC(2026, 0, 5, 10)
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { request, post, restart, sent } = await setup(t, { sendWindow: morning })
+  const other = '351911111112'
+  const first = { name: 'Tarde', recipients: [phone], sendWindow: late }
+  const second = { name: 'Dia', recipients: [phone, other], sendWindow: morning }
+  const a = (await post('/api/channels', first)).json().id
+  const b = (await post('/api/channels', second)).json().id
+  const selection = { recipients: [phone], channelIds: [a,b] }
+  const estimate = (await post('/api/queues/estimate', selection)).json()
+  assert.equal(Date.parse(estimate.nextAt), now)
+  assert.equal(estimate.estimatedAt, '2026-01-05T15:00:00.000Z')
+  const batch = '/api/messages/batch'
+  const { version } = (await post(batch + '/preview', selection)).json()
+  assert.equal((await post(batch, { ...selection, version, message: 'teste' })).json().total, 2)
+  await sleep(20)
+  assert.deepEqual(sent, [other])
+  assert.equal((await request('/api/queues')).json().hourlyUsed, 1)
+  await restart()
+  await request('/api/channels/' + a, 'PUT', { ...first, recipients: [other], sendWindow: night })
+  assert.equal((await request('/api/queues')).json().items[0].state, 'incompatible')
+  await request('/api/channels/' + a, 'PUT', { ...first, sendWindow: null })
+  await sleep(20)
+  assert.deepEqual(sent, [other, phone])
+})
+
+test('fila • revalida o canal depois da preparação e deixa outro canal avançar', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 5, 10) })
+  const { request, post, sent, wa } = await setup(t)
+  const gate = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const prepare = wa.prepare.bind(wa)
+  wa.prepare = async to => {
+    started.resolve()
+    await gate.promise
+    return prepare(to)
+  }
+  const body = { name: 'A', recipients: [phone] }
+  const a = (await post('/api/channels', body)).json().id
+  const other = '351911111112'
+  const b = (await post('/api/channels', { ...body, recipients: [other], sendWindow: morning })).json().id
+  await post('/api/channels/' + a + '/send', { message: 'a' })
+  await started.promise
+  await request('/api/channels/' + a, 'PUT', { ...body, sendWindow: night })
+  gate.resolve()
+  await post('/api/channels/' + b + '/send', { message: 'b' })
+  await sleep(20)
+  assert.deepEqual(sent, [other])
+  const queues = (await request('/api/queues')).json()
+  assert.equal(queues.hourlyUsed, 1)
+  assert.equal(queues.items[0].nextAt, '2026-01-05T20:00:00.000Z')
+})
+
+test('lote • só os destinos em comum exigem sobreposição entre canais', async t => {
+  const now = Date.UTC(2026, 0, 5, 10)
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { request, post, sent, path, restart } = await setup(t)
+  const other = '351911111112'
+  const first = { name: 'Noite', recipients: [phone], sendWindow: night }
+  const second = { name: 'Dia', recipients: [phone, other], sendWindow: morning }
+  const a = (await post('/api/channels', first)).json().id
+  const b = (await post('/api/channels', second)).json().id
+  const selection = { recipients: [], channelIds: [a, b] }
+  const batch = '/api/messages/batch'
+  const send = async () => {
+    const { version } = (await post(batch + '/preview', selection)).json()
+    return post(batch, { ...selection, version, message: 'lote' })
+  }
+  assert.equal((await post('/api/queues/estimate', selection)).statusCode, 409)
+  assert.equal((await send()).json().errorKey, 'incompatibleWindow')
+  assert.deepEqual(sent, [])
+  await request('/api/channels/' + b, 'PUT', { ...second, recipients: [other] })
+  assert.equal((await send()).statusCode, 202)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(sent, [other])
+  const db = new DatabaseSync(path)
+  db.exec('ALTER TABLE tasks DROP COLUMN origins')
+  db.close()
+  await restart()
+  const pending = (await request('/api/queues')).json().items[0]
+  assert.equal(pending.nextAt, '2026-01-05T20:00:00.000Z')
+  const limits = { intervalMs: 1000, hourly: 20, daily: 50, sendWindow: morning }
+  await request('/api/send-controls', 'PUT', limits)
+  assert.equal((await request('/api/queues')).json().items[0].state, 'incompatible')
+  t.mock.timers.setTime(now + 10 * 3600000)
+  await request('/api/send-controls', 'PUT', { ...limits, sendWindow: night })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(sent, [other, phone])
+})
+
+test('fila • vários horários, pausa às 10h e retoma automática às 12h após reinício', async t => {
+  const hour = 3600000
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 0, 5, 9) })
+  const { request, post, sent, restart } = await setup(t)
+  const intervals = [{ start: '09:00', end: '10:00' }, { start: '12:00', end: '18:00' }]
+  const sendWindow = { enabled: true, days: [1], allDay: false, timeZone: 'UTC', intervals }
+  const limits = { intervalMs: hour, hourly: 10, daily: 20, sendWindow }
+  assert.equal((await request('/api/send-controls', 'PUT', limits)).statusCode, 200)
+  const recipients = [phone, '351911111112']
+  const body = { name: 'Turnos', recipients, sendWindow: { ...sendWindow, intervals: [...intervals].reverse() } }
+  const channel = (await post('/api/channels', body)).json()
+  assert.deepEqual(channel.sendWindow, sendWindow)
+  const url = '/api/channels/' + channel.id
+  const queues = async () => (await request('/api/queues')).json()
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  assert.equal((await post(url + '/send', { message: 'teste' })).statusCode, 202)
+  await flush()
+  assert.deepEqual(sent, [phone])
+  assert.equal((await queues()).items[0].estimatedAt, '2026-01-05T12:00:00.000Z')
+  t.mock.timers.tick(hour)
+  await flush()
+  assert.equal((await queues()).dailyUsed, 1)
+  await restart()
+  await flush()
+  assert.deepEqual((await request(url)).json().sendWindow, sendWindow)
+  const later = { ...sendWindow, intervals: [intervals[0], { start: '13:00', end: '17:00' }] }
+  await request(url, 'PUT', { ...body, sendWindow: later })
+  assert.equal((await queues()).items[0].nextAt, '2026-01-05T13:00:00.000Z')
+  await request(url, 'PUT', body)
+  assert.equal((await queues()).items[0].nextAt, '2026-01-05T12:00:00.000Z')
+  t.mock.timers.tick(2 * hour - 1)
+  await flush()
+  assert.deepEqual(sent, [phone])
+  t.mock.timers.tick(1)
+  await flush()
+  assert.deepEqual(sent, recipients)
+  assert.equal((await queues()).dailyUsed, 2)
+})
