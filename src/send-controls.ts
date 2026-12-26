@@ -34,7 +34,11 @@ export class SendControls {
       CREATE INDEX IF NOT EXISTS usage_time ON send_usage(owner,started);
       CREATE INDEX IF NOT EXISTS usage_duplicate ON send_usage(owner,recipient_hash,fingerprint,started);
     `)
-    if (!db.prepare('PRAGMA table_info(send_limits)').all().some(column => column.name === 'send_window')) {
+    const columns = db.prepare('PRAGMA table_info(send_limits)').all().map(column => column.name)
+    if (!columns.includes('interval_enabled')) {
+      db.exec('ALTER TABLE send_limits ADD COLUMN interval_enabled INTEGER NOT NULL DEFAULT 1')
+    }
+    if (!columns.includes('send_window')) {
       db.exec('ALTER TABLE send_limits ADD COLUMN send_window TEXT')
     }
   }
@@ -42,6 +46,7 @@ export class SendControls {
   limits(owner: string) {
     const row = this.db.prepare('SELECT * FROM send_limits WHERE owner=?').get(owner)
     return {
+      intervalEnabled: row?.interval_enabled !== 0,
       intervalMs: row ? Number(row.interval_ms) : this.config.interval,
       hourly: row ? Number(row.hourly) : this.config.hourly,
       daily: row ? Number(row.daily) : this.config.daily,
@@ -55,6 +60,16 @@ export class SendControls {
       ON CONFLICT(owner) DO UPDATE SET interval_ms=excluded.interval_ms,hourly=excluded.hourly,
         daily=excluded.daily,send_window=coalesce(excluded.send_window,send_limits.send_window)`)
       .run(owner, intervalMs, hourly, daily, sendWindow ? serializeWindow(sendWindow) : null)
+  }
+
+  setIntervalEnabled(owner: string, enabled: boolean) {
+    this.db.prepare(`INSERT INTO send_limits(owner,interval_ms,hourly,daily,interval_enabled) VALUES (?,?,?,?,?)
+      ON CONFLICT(owner) DO UPDATE SET interval_enabled=excluded.interval_enabled`)
+      .run(owner, this.config.interval, this.config.hourly, this.config.daily, Number(enabled))
+  }
+
+  static effectiveInterval(limits: { intervalMs: number, intervalEnabled: boolean }) {
+    return limits.intervalEnabled ? limits.intervalMs : 0
   }
 
   static nextAllowed(at: number, window: SendWindow): number {
@@ -213,8 +228,9 @@ export class SendControls {
       const row = query.get(owner, n - 1)
       return row ? Number(row.started) + duration : 0
     }
-    const interval = Math.max(after(1, limits.intervalMs),
-      this.latest?.owner === owner ? this.latest.time + limits.intervalMs : 0)
+    const intervalMs = SendControls.effectiveInterval(limits)
+    const interval = Math.max(after(1, intervalMs),
+      this.latest?.owner === owner ? this.latest.time + intervalMs : 0)
     const hourly = after(limits.hourly, hour)
     const daily = after(limits.daily, day)
     const at = SendControls.nextAllowed(Math.max(now, interval, hourly, daily),
@@ -224,7 +240,9 @@ export class SendControls {
 
   // Previsão isolada. As vagas simuladas nunca alteram os contadores reais.
   projection(owner: string, now: number) {
-    const { intervalMs, hourly, daily, sendWindow = this.config.sendWindow } = this.limits(owner)
+    const limits = this.limits(owner)
+    const intervalMs = SendControls.effectiveInterval(limits)
+    const { hourly, daily, sendWindow } = limits
     const starts = this.db.prepare('SELECT started FROM send_usage WHERE owner=? AND started>? ORDER BY started')
       .all(owner, now - day).map(row => Number(row.started))
     return (earliest: number, commit = true) => {

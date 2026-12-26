@@ -88,7 +88,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 40)
+  assert.equal(Object.keys(spec.paths).length, 41)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -1517,6 +1517,39 @@ test('imagens • valida formato, base64, descodificação, dimensões, tamanho 
 
 const putControl = (app, path, payload) => app.inject({ method: 'PUT', url: '/api/' + path, headers, payload })
 const controlsPath = '/api/send-controls'
+
+test('intervalo • acorda a fila, mantém quotas e recupera o valor após reiniciar', async t => {
+  const { app, wa, path, socket, send, sent, get } = await setup(t, { interval: 120000 })
+  socket.open()
+  const toggle = 'send-controls/interval'
+  assert.equal((await get(controlsPath)).json().intervalEnabled, true)
+  assert.equal((await putControl(app, toggle, {})).statusCode, 400)
+  const limits = { intervalMs: 73000, hourly: 2, daily: 3 }
+  await putControl(app, 'send-controls', limits)
+  assert.equal((await send({ to: phone, message })).statusCode, 202)
+  const result = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message } })
+  assert.equal(result.statusCode, 202)
+  assert.ok((await get(controlsPath)).json().waitMs > 60000)
+  const off = (await putControl(app, toggle, { intervalEnabled: false })).json()
+  assert.equal(off.intervalEnabled, false)
+  assert.equal(off.intervalMs, 73000)
+  for (let i = 0; i < 100 && sent.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(sent.length, 2)
+  assert.equal((await get('/api/queues')).json().intervalMs, 0)
+  assert.equal((await send({ to: phone, message })).statusCode, 429)
+  assert.equal((await putControl(app, 'send-controls', { ...limits, hourly: 4 })).json().intervalEnabled, false)
+  assert.equal((await send({ to: phone, message })).statusCode, 202)
+  assert.equal((await send({ to: phone, message })).statusCode, 429)
+  await app.close()
+  const restored = await buildApp(wa, token, path, testSettings())
+  try {
+    assert.equal((await restored.inject({ url: controlsPath, headers })).json().intervalEnabled, false)
+    const on = (await putControl(restored, toggle, { intervalEnabled: true })).json()
+    assert.equal(on.intervalEnabled, true)
+    assert.equal(on.intervalMs, 73000)
+    assert.equal(on.hourly, 4)
+  } finally { await restored.close() }
+})
 
 test('controlos • espera, intervalos e limites móveis sobrevivem à limpeza do histórico', async t => {
   const { app, socket, send, sent, get, path } = await setup(t)

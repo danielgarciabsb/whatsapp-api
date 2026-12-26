@@ -433,6 +433,7 @@ async function render() {
   $('#settings').hidden = docs || settings
   $('#settings-back').hidden = !settings && !libraryTitle()
   $('#settings-description').hidden = !settings
+  $('#settings-interval-warning').hidden = !settings || sendControls?.intervalEnabled !== false
   $('#language-settings').hidden = !settings
   $('#history-settings').hidden = !settings
   $('#send-settings').hidden = !settings
@@ -2274,6 +2275,18 @@ function renderSendControls() {
     $(id).hidden = !warning
     $(id).textContent = warning
   }
+  const disabled = limits?.intervalEnabled === false
+  $('#interval').disabled = $('#interval-unit').disabled = disabled || !limits || controlsBusy
+  const intervalWarning = disabled ? `⚠️ ${tr('intervalWarning')} ⚠️` : ''
+  $('#interval-warning').hidden = !disabled
+  $('#interval-warning').textContent = intervalWarning
+  $('#settings-interval-warning').hidden = !disabled || $('#send-settings').hidden
+  $('#settings-interval-warning').textContent = intervalWarning
+  const toggle = $('#toggle-interval')
+  toggle.setAttribute('aria-checked', String(!disabled))
+  toggle.setAttribute('aria-label', tr('queueInterval'))
+  toggle.title = tr(disabled ? 'enableInterval' : 'disableInterval')
+  toggle.querySelector('.switch-label').textContent = tr('disableInterval')
   const hold = $('#account-hold')
   hold.textContent = tr(limits?.restricted ? 'checkResume' : 'suspendSends')
   $('#send-usage').textContent = limits
@@ -2303,7 +2316,10 @@ function applyLimits(data) {
   for (const key of ['interval', 'hourly', 'daily']) {
     const field = $('#' + key)
     const value = key === 'interval' ? data.intervalMs / Number($('#interval-unit').value) : data[key]
-    if (field.value === field.defaultValue || !sendControls) field.value = value
+    if (field.value === field.defaultValue || !sendControls || (key === 'interval' && !data.intervalEnabled)) {
+      field.value = value
+      if (key === 'interval') fieldError(field, '')
+    }
     field.defaultValue = value
   }
   if (data.sendWindow) {
@@ -2705,6 +2721,45 @@ function initSendControls() {
     void changeConsent(id, event.submitter?.value === 'allow')
   }
   $('#consent-id').oninput = filterConsents
+  const toggle = $('#toggle-interval')
+  let startX, dragged = false
+  toggle.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0 || toggle.disabled) return
+    dragged = false
+    startX = event.clientX
+    toggle.setPointerCapture(event.pointerId)
+  }
+  toggle.onpointercancel = () => { startX = undefined }
+  toggle.onpointerup = event => {
+    if (!event.isPrimary || startX === undefined) return
+    const distance = event.clientX - startX
+    startX = undefined
+    dragged = Math.abs(distance) >= 8
+    if (dragged && (distance > 0) !== sendControls?.intervalEnabled) void toggleInterval()
+  }
+  toggle.onclick = event => {
+    if (!dragged || !event.detail) void toggleInterval()
+  }
+  async function toggleInterval() {
+    if (toggle.disabled || !sendControls) return
+    const current = session
+    const enabled = sendControls.intervalEnabled
+    if (enabled) {
+      const dialog = $('#confirmation')
+      dialog.classList.add('interval-confirmation')
+      try {
+        if (!await askConfirmation(tr('disableIntervalTitle'), tr('intervalRisk'), tr('continue'), true)
+          || current !== session || !sendControls?.intervalEnabled) return
+        if (!await askConfirmation(tr('confirmIntervalTitle'), tr('intervalConsequence'),
+          tr('confirmIntervalOff'), true, null, true)) return
+      } finally {
+        dialog.classList.remove('interval-confirmation')
+      }
+    }
+    if (current === session && enabled === sendControls?.intervalEnabled) {
+      await updateControls('send-controls/interval', { intervalEnabled: !enabled })
+    }
+  }
   $('#account-hold').onclick = async () => {
     const current = session
     const restricted = !sendControls.restricted
@@ -2843,6 +2898,10 @@ async function loadQueues(manual = false) {
   } finally {
     if (version === queuesVersion) $('#queues-refresh').disabled = false
   }
+}
+
+function effectiveInterval() {
+  return sendControls?.intervalEnabled ? sendControls.intervalMs : 0
 }
 
 function updateEstimate(targets, direct, timeLeft) {
@@ -3459,7 +3518,7 @@ async function sendMessage(event) {
     $('#message').value = ''
     if (online && $('#composer').open) {
       closeComposer()
-      if (total > 1 && (total - 1) * (sendControls?.intervalMs ?? 0) >= 60000 && !$('#dashboard').hidden) {
+      if (total > 1 && (total - 1) * effectiveInterval() >= 60000 && !$('#dashboard').hidden) {
         $('#queues-tab').click()
         $('#queues-tab').focus()
       } else void showReports(channel, sendId, { notifyOnSuccess: true })
@@ -3497,7 +3556,7 @@ async function sendMessage(event) {
     }
     const to = groupId ?? selectedPhone ?? typedRecipient()
     const wait = sendControls && controlsRead + sendControls.waitMs - Date.now()
-    if (scheduledAt || wait > 15000 || (sendControls?.pending && sendControls.intervalMs >= 15000)) {
+    if (scheduledAt || wait > 15000 || (sendControls?.pending && effectiveInterval() >= 15000)) {
       const response = await request('/api/messages/async', 'POST', { to, scheduledAt, ...options })
       const result = await response.json().catch(() => null)
       if (current !== session) return

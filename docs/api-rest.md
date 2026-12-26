@@ -229,8 +229,9 @@ Todas as rotas abaixo usam o token e a conta ligada. Recomenda-se o cabeçalho `
 
 | Rota | Utilização |
 | --- | --- |
-| `GET /api/send-controls` | Consulte `sendWindow`, `intervalMs`, `hourly`, `daily`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted`, `until` e `requireConsent`. |
+| `GET /api/send-controls` | Consulte `sendWindow`, `intervalEnabled`, `intervalMs`, `hourly`, `daily`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted`, `until` e `requireConsent`. |
 | `PUT /api/send-controls` | Guarde o intervalo, as quotas e, opcionalmente, a janela semanal. Exemplo: `{"intervalMs":5000,"hourly":60,"daily":200,"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"09:00","end":"18:00","allDay":false,"timeZone":"Europe/Lisbon"}}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. Omitir `sendWindow` preserva a janela guardada. |
+| `PUT /api/send-controls/interval` | `{"intervalEnabled":false}` desativa apenas a pausa entre mensagens. `{"intervalEnabled":true}` repõe o intervalo configurado. A resposta inclui o estado completo dos controlos da conta. |
 | `PUT /api/send-controls/hold` | `{"restricted":true}` suspende a conta e interrompe todos os destinos ainda por submeter, incluindo os agendados e pausados. `{"restricted":false}` verifica a conta antes de permitir novos envios. |
 | `GET /api/consents` | Lista de registos com `recipient`, `allowed` e `updatedAt`. |
 | `PUT /api/consents` | Registe uma autorização recebida com `{"recipient":"351912345678","allowed":true}`. Use `false` para revogar. Aceita também IDs de grupo. |
@@ -258,6 +259,8 @@ A primeira utilização assume os valores de ambiente ou, sem eles, 120000 ms de
 Envios para canais e seleções exigem registo de autorização de todos os destinos. Uma revogação impede também envios diretos. O registo não solicita consentimento ao contacto. Obtenha a autorização antes de o criar. Limpar o histórico não remove estas decisões nem repõe as quotas.
 
 Os relatórios indicam `canControl` e `paused` sem alterar os valores de `status`. A pausa de um envio assíncrono preserva os destinos pendentes. O cancelamento marca esses destinos como `interrupted`. Nenhuma destas ações retira uma mensagem já submetida. A suspensão da conta exige retoma manual mesmo depois da data `until`. Uma retoma da conta nunca recria trabalhos interrompidos.
+
+O intervalo está ativo por predefinição. O estado persiste por conta até nova alteração e não muda ao guardar os restantes limites. Com o intervalo desativado, `/api/send-controls` mantém o valor configurado de `intervalMs`, enquanto `/api/queues` mostra o valor efetivo de zero. A fila, os agendamentos e as previsões aplicam a alteração imediatamente e continuam a respeitar as quotas e os horários. Desativar a pausa aumenta o risco de bloqueio temporário ou permanente do número pelo WhatsApp por suspeita de spam.
 
 O indicador `waitMs` estima a espera até à próxima submissão possível, considerando o intervalo mínimo, as quotas e a janela de envio; `pending` conta destinos não pausados já elegíveis. O editor usa ambos, a hora agendada e o tamanho do lote para estimar a conclusão. Fora da janela, os envios assíncronos permanecem em `waiting` na fila até à próxima abertura sem consumir quota; os envios síncronos recebem `429` com `Retry-After` em segundos e também não consomem quota. Os tempos de rede e a chegada de outros trabalhos podem alterar a previsão. O prazo do envio síncrono mantém-se em 20 segundos.
 

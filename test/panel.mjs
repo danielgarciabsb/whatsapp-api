@@ -5090,3 +5090,116 @@ test('horários múltiplos • remoção na mesma linha e dois períodos lado a 
     await checkWidth(page)
   }
 })
+
+for (const mobile of [false, true]) test('intervalo • dupla confirmação e persistência ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
+  const { page, token } = await setup(t, mobile, { interval: 73000, hourly: 20 })
+  const writes = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/api/send-controls')) writes.push(req.postDataJSON())
+  })
+  await page.click('#settings')
+  const toggle = page.locator('#toggle-interval')
+  async function slide(right) {
+    await toggle.scrollIntoViewIfNeeded()
+    const { x, y } = await toggle.locator('.switch-track').boundingBox()
+    const from = Math.round(x) + (right ? 12 : 30)
+    const to = from + (right ? 18 : -18)
+    const top = Math.round(y) + 12
+    if (mobile) {
+      const session = await page.context().newCDPSession(page)
+      const touch = (type, x) => session.send('Input.dispatchTouchEvent', {
+        type, touchPoints: x == null ? [] : [{ x, y: top }]
+      })
+      await touch('touchStart', from)
+      await touch('touchMove', to)
+      await touch('touchEnd')
+      await session.detach()
+    } else {
+      await page.mouse.move(from, top)
+      await page.mouse.down()
+      await page.mouse.move(to, top, { steps: 4 })
+      await page.mouse.up()
+    }
+  }
+  async function checkSwitch(enabled) {
+    assert.equal(await toggle.getAttribute('aria-checked'), String(enabled))
+    assert.equal(await toggle.innerText(), 'Desativar intervalo')
+    await page.waitForFunction(on => {
+      const track = document.querySelector('#toggle-interval .switch-track')
+      const shift = new DOMMatrix(getComputedStyle(track, '::before').transform).m41
+      return shift === (on ? 18 : 0) && getComputedStyle(track).backgroundColor ===
+        (on ? 'rgb(0, 132, 87)' : 'rgb(113, 119, 128)')
+    }, enabled)
+  }
+  const confirm = page.locator('#confirmation [value=confirm]')
+  const cancel = page.locator('#confirmation .plain')
+  async function checkDialog(second) {
+    await page.waitForSelector('#confirmation[open] [value=confirm]:text("' + (second ? 'Confirmar desativação' : 'Continuar') + '")')
+    assert.ok(await cancel.evaluate(el => el === document.activeElement))
+    const a = await confirm.boundingBox()
+    const b = await cancel.boundingBox()
+    assert.ok(second ? a.x + a.width <= b.x : b.x + b.width <= a.x)
+    await checkWidth(page)
+  }
+  await page.waitForSelector('#toggle-interval:enabled')
+  const button = await toggle.boundingBox()
+  const input = await page.locator('#interval').boundingBox()
+  const unit = await page.locator('#interval-unit').boundingBox()
+  assert.ok(button.y + button.height <= input.y)
+  assert.ok(button.x >= input.x - 1 && button.x + button.width <= unit.x + unit.width + 1)
+  await checkSwitch(true)
+  await slide(true)
+  assert.ok(await page.isHidden('#confirmation'))
+  await slide(false)
+  await checkDialog(false)
+  await cancel.click()
+  await checkSwitch(true)
+  await toggle.press('Space')
+  await confirm.click()
+  await checkDialog(true)
+  await cancel.click()
+  await toggle.click()
+  await confirm.click()
+  await checkDialog(true)
+  await page.keyboard.press('Escape')
+  assert.deepEqual(writes, [])
+  await page.fill('#hourly', '15')
+  await page.fill('#interval', '36')
+  await toggle.click()
+  await confirm.click()
+  await checkDialog(true)
+  await confirm.click()
+  const warning = await page.waitForSelector('#send-settings > .row + #interval-warning')
+  const banner = page.locator('#settings-interval-warning')
+  assert.ok(await banner.isVisible())
+  assert.equal(await banner.textContent(), await warning.textContent())
+  assert.ok((await banner.boundingBox()).y < (await page.locator('#account').boundingBox()).y)
+  assert.match(await warning.textContent(), /^⚠️\s.+\s⚠️$/)
+  assert.ok(await warning.evaluate(el => {
+    const style = getComputedStyle(el)
+    return style.fontWeight === '700' && style.color === getComputedStyle(document.querySelector('#account-hold')).color &&
+      el.getBoundingClientRect().bottom <= document.querySelector('#limits-form').getBoundingClientRect().top
+  }))
+  assert.deepEqual(writes, [{ intervalEnabled: false }])
+  assert.equal(await page.inputValue('#hourly'), '15')
+  assert.ok(await page.isDisabled('#interval'))
+  assert.ok(await page.isDisabled('#interval-unit'))
+  await checkWidth(page)
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await banner.waitFor()
+  await page.click('#settings-back')
+  assert.ok(await banner.isHidden())
+  await page.click('#settings')
+  await banner.waitFor()
+  assert.equal(await page.inputValue('#hourly'), '20')
+  await checkSwitch(false)
+  await slide(true)
+  await page.waitForSelector('#interval:enabled')
+  await checkSwitch(true)
+  assert.equal(await page.inputValue('#interval'), '73')
+  assert.ok(await page.isHidden('#interval-warning'))
+  assert.ok(await banner.isHidden())
+  assert.deepEqual(writes, [{ intervalEnabled: false }, { intervalEnabled: true }])
+})

@@ -336,7 +336,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       hourly: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos por hora. Predefinição 20.' },
       daily: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos em 24 horas. Predefinição 50.' }
     }
-    const controlStatus = responses(object({ ...limits,
+    const controlStatus = responses(object({ ...limits, intervalEnabled: flag,
       hourlyUsed: { ...count, description: 'Destinos submetidos na última hora.' },
       dailyUsed: { ...count, description: 'Destinos submetidos nas últimas 24 horas.' },
       pending: { ...count, description: 'Destinos não pausados já elegíveis na fila.' },
@@ -349,6 +349,10 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       async () => queue.controls.status(wa.account().owner))
     protectedApp.put<{ Body: Limits }>(controls, { schema: { summary: 'Alterar limites da conta', headers: sessionHeaders,
       body: optional(limits, ['sendWindow']), response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
+    protectedApp.put<{ Body: { intervalEnabled: boolean } }>(controls + '/interval', { schema: {
+      summary: 'Ativar ou desativar o intervalo sem alterar o valor configurado',
+      headers: sessionHeaders, body: object({ intervalEnabled: flag }), response: controlStatus
+    } }, async req => write(() => queue.setIntervalEnabled(req.body.intervalEnabled)))
     protectedApp.put<{ Body: { restricted: boolean } }>(controls + '/hold', { schema: {
       summary: 'Suspender envios e interromper pendentes ou verificar a conta para retomar',
       headers: sessionHeaders, body: object({ restricted: flag }), response: controlStatus
