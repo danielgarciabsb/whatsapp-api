@@ -8,6 +8,12 @@ const hour = 3600000
 const day = 24 * hour
 const duplicate = () => new ApiError(409, 'Envio repetido. Confira o histórico antes de voltar a enviar.')
 export const restricted = () => new ApiError(409, 'Envios suspensos. Verifique a conta em Configurações.')
+export class OutsideWindow extends ApiError {
+  constructor(until: number, now = Date.now()) {
+    super(429, 'Fora do horário de envio.', Math.max(1, Math.ceil((until - now) / 1000)))
+    this.local = true
+  }
+}
 export type Limits = { intervalMs: number, hourly: number, daily: number, sendWindow?: SendWindow }
 export type Consent = { recipient: string, allowed: boolean }
 export type ControlAction = 'pause' | 'resume' | 'cancel'
@@ -124,7 +130,7 @@ export class SendControls {
 
   // A tentativa N mais recente liberta uma vaga quando sai da janela móvel.
   // O índice evita carregar todo o dia de atividade em cada passagem da fila.
-  availability(owner: string, limits = this.limits(owner)) {
+  availability(owner: string, limits = this.limits(owner), now = Date.now()) {
     const query = this.db.prepare('SELECT started FROM send_usage WHERE owner=? ORDER BY started DESC LIMIT 1 OFFSET ?')
     const after = (n: number, duration: number) => {
       const row = query.get(owner, n - 1)
@@ -134,17 +140,20 @@ export class SendControls {
       this.latest?.owner === owner ? this.latest.time + limits.intervalMs : 0)
     const hourly = after(limits.hourly, hour)
     const daily = after(limits.daily, day)
-    return { at: Math.max(interval, hourly, daily), hourly, daily }
+    const at = SendControls.nextAllowed(Math.max(now, interval, hourly, daily),
+      limits.sendWindow ?? this.config.sendWindow)
+    return { at, hourly, daily }
   }
 
   // Previsão isolada. As vagas simuladas nunca alteram os contadores reais.
   projection(owner: string, now: number) {
-    const { intervalMs, hourly, daily } = this.limits(owner)
+    const { intervalMs, hourly, daily, sendWindow = this.config.sendWindow } = this.limits(owner)
     const starts = this.db.prepare('SELECT started FROM send_usage WHERE owner=? AND started>? ORDER BY started')
       .all(owner, now - day).map(row => Number(row.started))
     return (earliest: number) => {
       const after = (n: number, duration: number) => starts.length < n ? 0 : starts[starts.length - n] + duration
-      const next = Math.max(earliest, after(1, intervalMs), after(hourly, hour), after(daily, day))
+      const next = SendControls.nextAllowed(
+        Math.max(earliest, after(1, intervalMs), after(hourly, hour), after(daily, day)), sendWindow)
       starts.push(next)
       return next
     }
@@ -163,7 +172,7 @@ export class SendControls {
     const ahead = this.db.prepare(`SELECT count(*) AS n FROM tasks WHERE owner=? AND phase<>'submitting'
       AND paused_at IS NULL AND (scheduled IS NULL OR scheduled<=?)`).get(owner, now)!
     return { ...limits, ...this.usage(owner, now), pending: Number(ahead.n),
-      waitMs: Math.max(0, this.availability(owner, limits).at - now),
+      waitMs: Math.max(0, this.availability(owner, limits, now).at - now),
       restricted: !!hold, until: hold?.until_ms ? new Date(Number(hold.until_ms)).toISOString() : null,
       requireConsent: this.config.requireConsent }
   }
@@ -203,9 +212,12 @@ export class SendControls {
   record(owner: string, to: string, direct: boolean, fingerprint: string | null) {
     if (this.hold(owner)) throw restricted()
     const now = Date.now()
+    const limits = this.limits(owner)
+    const until = SendControls.nextAllowed(now, limits.sendWindow ?? this.config.sendWindow)
+    if (until > now) throw new OutsideWindow(until, now)
     this.checkConsent(owner, [to], direct)
     const { hourlyUsed, dailyUsed } = this.usage(owner, now)
-    this.checkQuota(this.limits(owner), hourlyUsed + 1, dailyUsed + 1)
+    this.checkQuota(limits, hourlyUsed + 1, dailyUsed + 1)
     const recipient = this.recipientHash(to)
     if (this.config.duplicateWindow && this.db.prepare(`SELECT 1 FROM send_usage WHERE owner=? AND
         recipient_hash=? AND fingerprint=? AND started>?`).get(owner, recipient, fingerprint, now - this.config.duplicateWindow)) throw duplicate()

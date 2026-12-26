@@ -8,7 +8,7 @@ import { Blocks, blockedError, type Recipient } from './blocks.ts'
 import { MessageLibrary, type MessageSource } from './library.ts'
 import { fallback } from './i18n.ts'
 import { defaultZone, resolveMessage, type Personalization } from './placeholders.ts'
-import { SendControls, restricted, type ControlAction, type Limits } from './send-controls.ts'
+import { SendControls, OutsideWindow, restricted, type ControlAction, type Limits } from './send-controls.ts'
 import type { SendImage } from './images.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
@@ -473,7 +473,7 @@ export class SendQueue {
       const fingerprint = digest([message, imageHash])
       const limits = this.controls.admit(owner, recipients, direct, schedule ?? now, fingerprint)
       const { intervalMs } = limits
-      const available = Math.max(this.controls.availability(owner, limits).at, now + this.gateway.delay)
+      const available = Math.max(this.controls.availability(owner, limits, now).at, now + this.gateway.delay)
       const size = db.prepare('SELECT count(*) AS n FROM tasks WHERE owner=?').get(owner)!
       const retryAfter = (start: number) => Math.max(1, Math.ceil((start - now) / 1000))
       const excess = Number(size.n) + total - config.capacity
@@ -665,7 +665,7 @@ export class SendQueue {
       this.interruptUnsent(account.owner, restricted().message)
       return
     }
-    const delay = Math.max(this.gateway.delay, this.controls.availability(account.owner).at - now)
+    const delay = Math.max(this.gateway.delay, this.controls.availability(account.owner, undefined, now).at - now)
     if (delay) return this.schedule(Math.min(expiry, due, delay))
     const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message, coalesce(d.image_type,s.image_type) AS imageType,
         coalesce(d.personalization,s.personalization) AS personalization FROM tasks t
@@ -756,13 +756,20 @@ export class SendQueue {
     } catch (error) {
       if (this.stopped || this.storageFault || this.resetPending) return
       if (isStorageError(error) && (task.sync || !isBusy(error))) throw error
-      if (task.phase !== 'submitting' && !task.sync && Date.now() < task.expires && (this.draining || signal.aborted || this.gateway.delay || this.gateway.full || isBusy(error))) {
+      if (error instanceof OutsideWindow && task.phase !== 'submitting') {
+        if (task.sync) outcome = { status: 'failed', error }
+        else {
+          await retryBusy(() => {
+            if (!this.stopped) this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=?").run(task.id, task.recipient)
+          })
+          return
+        }
+      } else if (task.phase !== 'submitting' && !task.sync && Date.now() < task.expires && (this.draining || signal.aborted || this.gateway.delay || this.gateway.full || isBusy(error))) {
         await retryBusy(() => {
           if (!this.stopped) this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=?").run(task.id, task.recipient)
         })
         return
-      }
-      if (task.phase === 'submitting') {
+      } else if (task.phase === 'submitting') {
         const code = error instanceof ApiError && error.statusCode === 504 ? 504 : 502
         outcome = { status: 'interrupted', error: new ApiError(code, uncertain) }
       } else if (signal.aborted || Date.now() >= task.expires) {
