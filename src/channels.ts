@@ -450,7 +450,7 @@ export class Channels {
     return { recipients: list, version, origins, sources, skipped: skipped.size }
   }
 
-  submitBatch(body: Selection & SendBody & { version: string }, key?: string, scheduledAt?: number) {
+  submitBatch(body: Selection & SendBody & { version: string }, key?: string, scheduledAt?: number | number[]) {
     const { recipients, channelIds, version } = body
     return this.queue.admit({
       key, content: ['batch', recipients, channelIds, version, messageKey(body), scheduledAt], body, scheduledAt,
@@ -462,7 +462,7 @@ export class Channels {
     })
   }
 
-  submit(id: string, body: SendBody & { version?: string, expectedRecipients?: string[] }, key?: string, scheduledAt?: number) {
+  submit(id: string, body: SendBody & { version?: string, expectedRecipients?: string[] }, key?: string, scheduledAt?: number | number[]) {
     const { version, expectedRecipients } = body
     const message = messageKey(body)
     const content: unknown[] = version === undefined ? ['channel', id, message, scheduledAt] : ['channel', id, message, version, scheduledAt]

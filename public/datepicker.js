@@ -1,6 +1,7 @@
 // Seletor de data e hora em estilo Material Design (M3).
 // Expõe um elemento <schedule-picker> com as propriedades:
-//   value — string "YYYY-MM-DDTHH:mm" (hora local) ou "" para envio imediato
+//   values — ocorrências confirmadas, por ordem cronológica
+//   value — primeira ocorrência ou "" para envio imediato
 //   min   — string no mesmo formato; os dias anteriores ficam desativados
 // Integra-se com o painel: `$('#schedule').value` e `$('#schedule').min` continuam a funcionar.
 ;(() => {
@@ -31,10 +32,10 @@
   class SchedulePicker extends HTMLElement {
     constructor() {
       super()
-      this._value = ''
+      this._values = []
       this._min = ''
       this._view = todayDate()
-      this._sel = null
+      this._dates = new Set()
       this._pendingTime = { hh: 9, mm: 0 }
       this._open = false
     }
@@ -47,17 +48,22 @@
       if (value) this._close()
     }
 
-    get value() { return this._value }
-    set value(v) {
-      this._value = v ? String(v) : ''
-      if (this._value) {
-        const d = wallDate(panelTime.timestamp(this._value))
-        if (!Number.isNaN(d.getTime())) {
-          this._sel = { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), hh: d.getUTCHours(), mm: d.getUTCMinutes() }
-          this._pendingTime = { hh: d.getUTCHours(), mm: d.getUTCMinutes() }
-        } else this._sel = null
-      } else this._sel = null
+    get value() { return this._values[0] ?? '' }
+    set value(v) { this.values = v ? [String(v)] : [] }
+    get values() { return [...this._values] }
+    set values(values) {
+      this._omitted = []
+      this._values = [...values]
       if (this._field) this._refresh()
+    }
+
+    get draft() {
+      return { values: this.values.map(value => new Date(panelTime.timestamp(value)).toISOString()),
+        zone: panelTime.zone(), omitted: this._omitted ?? [] }
+    }
+    set draft({ values, zone, omitted }) {
+      this.values = values
+      if (zone === panelTime.zone()) this._omitted = omitted
     }
 
     get min() { return this._min }
@@ -93,6 +99,8 @@
         ['.sp-preset[data-preset="1"]', 'tomorrow'],
         ['.sp-preset[data-preset="7"]', 'in1Week'],
         ['.sp-hour-label', 'hour'],
+        ['.sp-add', 'addTime'],
+        ['.sp-hint', 'multiDateHint'],
         ['.sp-minute-label', 'minute'],
         ['.sp-error', 'chooseAFutureDateAndTime'],
         ['.sp-clear-all', 'clear'],
@@ -164,6 +172,7 @@
           </button>
         </div>
         <div class="sp-popover" role="dialog" hidden>
+          <p class="sp-hint"></p>
           <div class="sp-period">
             <select class="sp-month"></select>
             <div class="sp-steps">
@@ -191,7 +200,10 @@
             <span class="sp-colon">:</span>
             <div class="sp-time-col"><span class="sp-minute-label"></span><select class="sp-minute">${minutes}</select></div>
           </div>
-          <p class="sp-error" role="alert" hidden></p>
+          <div class="sp-times"></div>
+          <button type="button" class="sp-add"></button>
+          <div class="sp-preview"></div>
+          <p class="sp-error"  role="alert" hidden></p>
           <div class="sp-actions">
             <button type="button" class="sp-clear-all"></button>
             <button type="button" class="plain sp-cancel"></button>
@@ -201,6 +213,12 @@
     }
 
     _wire() {
+      this.querySelector('.sp-add').onclick = () => {
+        this._times.add(this._time())
+        this._timeEdited = true
+        this._refresh()
+        this._hour.focus()
+      }
       this._trigger.addEventListener('click', () => this._toggle())
       this._clear.addEventListener('click', () => this._clearAll())
       for (const button of this.querySelectorAll('.sp-nav')) {
@@ -228,9 +246,9 @@
         button.onclick = () => {
           const date = wallDate(Date.now() + Number(button.dataset.delay) * 60000)
           this._timeEdited = true
-          this._pendingTime = { hh: date.getUTCHours(), mm: date.getUTCMinutes() }
+          this._setTime(toLocal(date).slice(11))
           this._view = calendarDate(date.getUTCFullYear(), date.getUTCMonth(), 1)
-          this._pickDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+          this._pickDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), true)
         }
       }
       this.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => this._preset(+b.dataset.preset)))
@@ -254,54 +272,110 @@
       this._onResize = () => this._position()
     }
 
-    _selectionVisible() {
-      return this._sel?.y === this._view.getUTCFullYear() && this._sel.m === this._view.getUTCMonth()
+    _time() {
+      return pad(this._pendingTime.hh) + ':' + pad(this._pendingTime.mm)
     }
 
-    _selectionDate() {
-      if (!this._selectionVisible()) return null
-      const { y, m, d, hh, mm } = this._sel
-      return calendarDate(y, m, d, hh, mm)
+    _setTime(time) {
+      const [hh, mm] = time.split(':').map(Number)
+      this._pendingTime = { hh, mm }
+      this._hour.value = String(hh)
+      this._minute.value = String(mm)
     }
 
-    _selectionError(c = this._selectionDate()) {
-      if (!c) return ''
-      const { d, hh, mm } = this._sel
-      const instant = panelTime.timestamp(toLocal(c))
-      if (!Number.isFinite(instant) || c.getUTCDate() !== d || c.getUTCHours() !== hh || c.getUTCMinutes() !== mm) return tr('invalidScheduledDate')
-      const min = this._min ? new Date(this._min + 'Z') : null
-      return instant <= Date.now() || (min && c < min) ? tr('chooseAFutureDateAndTime') : ''
+    _combinations() {
+      const times = [...new Set([...this._times, this._time()])].sort()
+      return [...this._dates].sort().flatMap(day => times.map(time => day + 'T' + time))
     }
 
     _commit() {
-      if (!this._selectionVisible() || this._selectionError()) { this._refresh(); return false }
-      this._value = toLocal(calendarDate(this._sel.y, this._sel.m, this._sel.d, this._sel.hh, this._sel.mm))
       this._refresh()
+      if (this._confirm.disabled) return false
+      const all = this._combinations()
+      this.values = all.filter(value => !this._excluded.has(value))
+      this._omitted = all.filter(value => this._excluded.has(value))
       this.dispatchEvent(new Event('input', { bubbles: true }))
       return true
     }
 
     _restoreDraft() {
-      if (this._value) {
-        const d = wallDate(panelTime.timestamp(this._value))
-        if (!Number.isNaN(d.getTime())) {
-          this._sel = { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), hh: d.getUTCHours(), mm: d.getUTCMinutes() }
-          this._pendingTime = { hh: d.getUTCHours(), mm: d.getUTCMinutes() }
-        } else {
-          this._sel = null
-          this._pendingTime = defaultTime(todayDate())
-        }
+      const local = this.values.map(value => panelTime.localInput(panelTime.timestamp(value)))
+      const combinations = local.concat(this._omitted ?? [])
+      this._dates = new Set(combinations.map(value => value.slice(0, 10)))
+      this._times = new Set(combinations.map(value => value.slice(11)))
+      this._timeEdited = !!local.length
+      if (local.length) {
+        const time = local.at(-1).slice(11)
+        this._times.delete(time)
+        this._setTime(time)
       } else {
-        this._sel = null
         this._pendingTime = defaultTime(todayDate())
+        this._setTime(this._time())
       }
-      if (this._hour) this._hour.value = String(this._pendingTime.hh)
-      if (this._minute) this._minute.value = String(this._pendingTime.mm)
+      const selected = new Set(local)
+      this._excluded = new Set(this._combinations().filter(value => !selected.has(value)))
+    }
+
+    _renderSelection() {
+      const times = new Set([...this._times, this._time()])
+      const add = this.querySelector('.sp-add')
+      add.hidden = this.single
+      add.disabled = this._times.has(this._time())
+      this.querySelector('.sp-hint').hidden = this.single
+      const chips = this.querySelector('.sp-times')
+      chips.replaceChildren()
+      const button = (label, action, removed = false) => {
+        const el = document.createElement('button')
+        el.type = 'button'
+        el.textContent = label + (removed ? ' +' : ' ×')
+        el.setAttribute('aria-label', (removed ? tr('addTime') + ' ' : tr('remove')) + label)
+        el.classList.toggle('excluded', removed)
+        el.onclick = () => { action(); this._refresh() }
+        return el
+      }
+      if (times.size > 1 || add.disabled) for (const time of times) {
+        const chip = button(time, () => {
+          this._times.delete(time)
+          if (time === this._time() && this._times.size) {
+            const next = [...this._times].pop()
+            this._times.delete(next)
+            this._setTime(next)
+          }
+        })
+        chips.append(chip)
+      }
+      const preview = this.querySelector('.sp-preview')
+      const all = this._combinations()
+      const dates = all.filter(value => !this._excluded.has(value))
+      preview.replaceChildren()
+      let error = ''
+      const format = new Intl.DateTimeFormat(i18n.locale, { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' })
+      for (const value of all) {
+        const removed = this._excluded.has(value)
+        const instant = panelTime.timestamp(value)
+        const invalid = !Number.isFinite(instant) || instant <= Date.now() || value < this._min
+        if (!removed && invalid) error = Number.isFinite(instant) ? tr('chooseAFutureDateAndTime') : tr('invalidScheduledDate')
+        if (all.length > 1 || removed) {
+          const row = button(format.format(new Date(value + 'Z')), () => {
+            if (removed) this._excluded.delete(value)
+            else this._excluded.add(value)
+          }, removed)
+          row.classList.toggle('invalid', invalid && !removed)
+          preview.append(row)
+        }
+      }
+      if (dates.length && !error) {
+        this._expiryTimer = setTimeout(() => this._refresh(), Math.min(panelTime.timestamp(dates[0]) - Date.now(), 2147483647))
+      }
+      this._error.textContent = error
+      this._error.hidden = !error
+      this._confirm.textContent = dates.length > 1 ? tr('scheduleMany', { count: dates.length }) : tr('schedule')
+      this._confirm.disabled = !dates.length || !!error || (all.length === 1 && !this._days.querySelector('.selected'))
     }
 
     _refresh() {
-      if (this._value) {
-        this._valueEl.textContent = fmt(this._value)
+      if (this.value) {
+        this._valueEl.textContent = this._values.length > 1 ? tr('scheduleMany', { count: this._values.length }) : fmt(this.value)
         this._valueEl.removeAttribute('data-empty')
         this._clear.hidden = false
       } else {
@@ -311,14 +385,7 @@
       }
       clearTimeout(this._expiryTimer)
       if (!this._pop.hidden) {
-        const date = this._selectionDate()
-        const error = this._selectionError(date)
-        if (date && !error) {
-          this._expiryTimer = setTimeout(() => this._refresh(), Math.min(panelTime.timestamp(toLocal(date)) - Date.now(), 2147483647))
-        }
-        this._error.textContent = error
-        this._error.hidden = !error
-        this._confirm.disabled = !this._selectionVisible() || !!error
+        this._renderSelection()
         this._position()
       }
       this._trigger.setAttribute('aria-expanded', String(this._open))
@@ -327,18 +394,10 @@
     _toggle() { this._open ? this._close() : this._openPick() }
 
     _openPick() {
-      this._timeEdited = !!this._sel
+      this._restoreDraft()
       this._buildYears()
-      if (this._sel && this._inRange(this._sel.y)) {
-        this._view = calendarDate(this._sel.y, this._sel.m, 1)
-      } else {
-        const today = todayDate()
-        this._view = calendarDate(today.getUTCFullYear(), today.getUTCMonth(), 1)
-        this._sel = null
-        this._pendingTime = defaultTime(today)
-      }
-      this._hour.value = String(this._pendingTime.hh)
-      this._minute.value = String(this._pendingTime.mm)
+      const first = this.value ? wallDate(panelTime.timestamp(this.value)) : todayDate()
+      this._view = calendarDate(first.getUTCFullYear(), first.getUTCMonth(), 1)
       this._buildDays()
       this._open = true
       this._pop.hidden = false
@@ -357,7 +416,6 @@
       if (!this._open) return
       this._open = false
       this._pop.hidden = true
-      this._restoreDraft()
       this._refresh()
       document.removeEventListener('pointerdown', this._onDocDown)
       document.removeEventListener('keydown', this._onDocKey)
@@ -369,10 +427,8 @@
     }
 
     _clearAll() {
-      this._value = ''
-      this._sel = null
+      this.value = ''
       if (this._open) this._close()
-      else this._restoreDraft()
       this._refresh()
       this.dispatchEvent(new Event('input', { bubbles: true }))
     }
@@ -380,13 +436,8 @@
     _preset(days) {
       const d = todayDate()
       d.setUTCDate(d.getUTCDate() + days)
-      const t = this._timeEdited ? this._pendingTime : defaultTime(d)
-      this._pendingTime = t
-      this._hour.value = String(t.hh)
-      this._minute.value = String(t.mm)
-      this._sel = { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), hh: t.hh, mm: t.mm }
       this._view = calendarDate(d.getUTCFullYear(), d.getUTCMonth(), 1)
-      this._buildDays()
+      this._pickDay(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), true)
     }
 
     _buildYears() {
@@ -445,7 +496,7 @@
       const date = calendarDate(y, m, d)
       btn.disabled = !!(minDay && date < minDay)
       if (sameDay(date, today)) btn.classList.add('today')
-      if (this._sel && this._sel.y === y && this._sel.m === m && this._sel.d === d) btn.classList.add('selected')
+      if (this._dates.has(toLocal(date).slice(0, 10))) btn.classList.add('selected')
       btn.setAttribute('aria-label', date.toLocaleDateString(i18n.locale, { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }))
       btn.setAttribute('aria-pressed', btn.classList.contains('selected') ? 'true' : 'false')
       if (!btn.disabled) btn.addEventListener('click', () => this._pickDay(y, m, d))
@@ -458,24 +509,24 @@
         || this._days.querySelector('.sp-day:not(:disabled)')
     }
 
-    _pickDay(y, m, d) {
-      const t = this._sel || this._timeEdited ? this._pendingTime : defaultTime(calendarDate(y, m, d))
-      this._pendingTime = t
-      this._hour.value = String(t.hh)
-      this._minute.value = String(t.mm)
-      this._sel = { y, m, d, hh: t.hh, mm: t.mm }
+    _pickDay(y, m, d, preset = false) {
+      const date = calendarDate(y, m, d)
+      const day = toLocal(date).slice(0, 10)
+      if (this.single || (preset && this._values.length === 1 && this._dates.size === 1)) this._dates.clear()
+      if (!this._dates.size && !this._timeEdited) {
+        this._pendingTime = defaultTime(date)
+        this._setTime(this._time())
+      }
+      if (this._dates.has(day) && !preset) this._dates.delete(day)
+      else this._dates.add(day)
       this._buildDays()
-      this._focusable()?.focus()
+      this._focusDate(date)
     }
 
     _timeChanged() {
       this._timeEdited = true
       this._pendingTime = { hh: +this._hour.value, mm: +this._minute.value }
-      if (this._sel) {
-        this._sel.hh = this._pendingTime.hh
-        this._sel.mm = this._pendingTime.mm
-        this._refresh()
-      }
+      this._refresh()
     }
 
     _gridKey(e) {

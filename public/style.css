@@ -1515,3 +1515,16 @@ html { scroll-padding-bottom: var(--selection-offset, 0px) }
   .window-details:has(.window-times + .window-times) { grid-template-columns: minmax(560px, 62%) fit-content(15%) minmax(0, 1fr) }
   .window-intervals:has(.window-times + .window-times) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
+
+schedule-picker .sp-hint { color: var(--muted); font-size: 14px; margin: 0 0 6px }
+schedule-picker .sp-times { display: flex; flex-wrap: wrap; gap: 6px }
+schedule-picker :is(.sp-times, .sp-preview) button, schedule-picker .sp-add {
+  min-height: var(--control); padding: 6px 10px; font-size: 14px; border-radius: 10px;
+  color: var(--action); background: var(--subtle); white-space: normal; overflow-wrap: anywhere;
+}
+schedule-picker .sp-add { width: 100%; margin-top: 6px }
+schedule-picker .sp-times:not(:empty) { margin-top: 8px }
+schedule-picker .sp-preview:not(:empty) { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px }
+schedule-picker .sp-preview button { width: 100%; margin-top: 4px; font-variant-numeric: tabular-nums }
+schedule-picker .sp-preview .excluded { text-decoration: line-through; color: var(--muted) }
+schedule-picker .sp-preview .invalid { color: var(--danger) }

@@ -5236,6 +5236,37 @@
                     "status"
                   ],
                   "properties": {
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "sendId",
+                          "status",
+                          "total",
+                          "scheduledAt"
+                        ],
+                        "properties": {
+                          "sendId": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending"
+                            ]
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "scheduledAt": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    },
                     "sendId": {
                       "type": "string"
                     },
@@ -6118,6 +6149,15 @@
                       "scheduledAt": {
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
                       }
                     }
                   },
@@ -6205,6 +6245,15 @@
                       "scheduledAt": {
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
                       }
                     }
                   },
@@ -6296,6 +6345,15 @@
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
+                      },
                       "message": {
                         "type": "string",
                         "maxLength": 0
@@ -6358,6 +6416,37 @@
                     "scheduledAt": {
                       "type": "string",
                       "nullable": true
+                    },
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "sendId",
+                          "status",
+                          "total",
+                          "scheduledAt"
+                        ],
+                        "properties": {
+                          "sendId": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending"
+                            ]
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "scheduledAt": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -7101,6 +7190,15 @@
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
+                      },
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
@@ -7202,6 +7300,15 @@
                       "scheduledAt": {
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
                       },
                       "image": {
                         "type": "string",
@@ -7307,6 +7414,15 @@
                       "scheduledAt": {
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
                       },
                       "image": {
                         "type": "string",
@@ -7424,6 +7540,37 @@
                     "scheduledAt": {
                       "type": "string",
                       "nullable": true
+                    },
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "sendId",
+                          "status",
+                          "total",
+                          "scheduledAt"
+                        ],
+                        "properties": {
+                          "sendId": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending"
+                            ]
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "scheduledAt": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -8192,9 +8339,21 @@
                     },
                     "description": "Versão por ID de canal. Se indicado, todos os canais selecionados devem ter a versão esperada."
                   },
+                  "direct": {
+                    "type": "boolean"
+                  },
                   "scheduledAt": {
                     "type": "string",
                     "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                  },
+                  "scheduledAts": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                    },
+                    "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
                   }
                 }
               }
@@ -10918,6 +11077,15 @@
                       "scheduledAt": {
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
                       }
                     }
                   },
@@ -11014,6 +11182,15 @@
                       "scheduledAt": {
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                      },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
                       }
                     }
                   },
@@ -11113,6 +11290,15 @@
                         "type": "string",
                         "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
                       },
+                      "scheduledAts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "description": "Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido."
+                        },
+                        "description": "Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica."
+                      },
                       "message": {
                         "type": "string",
                         "maxLength": 0
@@ -11183,6 +11369,37 @@
                     "scheduledAt": {
                       "type": "string",
                       "nullable": true
+                    },
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "sendId",
+                          "status",
+                          "total",
+                          "scheduledAt"
+                        ],
+                        "properties": {
+                          "sendId": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending"
+                            ]
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "scheduledAt": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
                     }
                   }
                 }

@@ -44,6 +44,8 @@ Pode enviar texto e imagens a uma pessoa, a um grupo ou a uma [lista de destinat
 - Em **Pessoas**, pesquise por nome ou número e selecione **Enviar mensagem** junto ao contacto. Para um número que não esteja na lista, selecione **Nova mensagem**. Introduza `+` ou `00`, o indicativo do país e o número (8 a 15 dígitos com o indicativo). Sem prefixo, o painel também considera a região do navegador. Se houver duas interpretações, escolha o destinatário na lista ou indique o número completo com `+`.
 - Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
 
+Para agendar a mesma mensagem em vários dias, selecione as datas no calendário, mesmo em meses diferentes. Escolha a primeira hora, prima **Adicionar horário** e escolha a seguinte. Com três dias e dois horários, reveja as seis combinações. Use **×** junto a uma hora para a retirar de todos os dias ou junto a uma ocorrência para excluir só esse envio. Confirme no calendário e depois no editor. Em **Agendamentos**, pode editar ou cancelar cada envio separadamente.
+
 O painel toca um aviso curto ao guardar um modelo, placeholder, canal ou favorito, ao aplicar um modelo, idioma ou tema e ao confirmar a submissão de uma mensagem. Nos envios para vários destinos, o aviso só toca uma vez e após a conclusão sem falhas. O agendamento, a navegação, as atualizações automáticas, os erros e os cancelamentos são silenciosos.
 
 A lista mostra os contactos sincronizados pelo WhatsApp com nome e número disponíveis. Pode ser parcial. O painel atualiza a lista automaticamente enquanto o separador **Pessoas** estiver ativo. Use **Atualizar contactos** para consultar a cópia local de imediato.

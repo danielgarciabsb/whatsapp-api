@@ -23,12 +23,18 @@ type Task = {
 }
 type Result = { id: string, name?: string }
 type Receipt = { sendId: string, status: 'pending', total: number, scheduledAt?: string }
+type AdmissionReceipt = Receipt & { receipts?: Receipt[] }
 type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, error?: ApiError }
 type Admission = {
   key?: string, replayOnly?: boolean, content: unknown[], body: SendBody, direct?: boolean, deadline?: number,
-  scheduledAt?: number,
+  scheduledAt?: number | number[],
   expand: () => { recipients: string[], channel?: string, sources?: string[], origins?: Map<string, string[]> }
 }
+// A chave continua válida enquanto qualquer ocorrência estiver pendente.
+const receiptActive = `(EXISTS (SELECT 1 FROM tasks WHERE tasks.id=receipts.id) OR submission_pending(id)
+  OR EXISTS (SELECT 1 FROM json_each(CASE WHEN code=202 THEN response END, '$.receipts') AS item
+    WHERE json_extract(item.value,'$.sendId') IN (SELECT id FROM tasks)
+       OR submission_pending(json_extract(item.value,'$.sendId'))))`
 const taskKey = (id: string, recipient: string) => JSON.stringify([id, recipient])
 const uncertain = 'Resultado incerto. Verifique a conversa antes de repetir.'
 const interrupted = 'Envio interrompido antes da submissão.'
@@ -228,14 +234,14 @@ export class SendQueue {
   receipt(rawKey: string) {
     const { owner } = this.wa.account()
     const row = this.db.prepare(`SELECT id,code,response,submission FROM receipts WHERE owner=? AND key=?
-      AND (expires>? OR EXISTS (SELECT 1 FROM tasks WHERE tasks.id=receipts.id) OR submission_pending(id))`)
+      AND (expires>? OR ${receiptActive})`)
       .get(owner, digest(rawKey), Date.now())
     if (!row) throw new ApiError(404, 'Recibo inexistente ou expirado.')
     this.receiptRecoveries++
     const status = !row.code ? 'pending' : row.code === 202 ? 'accepted'
       : row.submission === 'not_submitted' ? 'not_submitted' : 'unknown'
-    const messageId = row.code === 202 ? JSON.parse(String(row.response)).id ?? null : null
-    return { sendId: row.id, status, messageId, code: row.code }
+    const result = row.code === 202 ? JSON.parse(String(row.response)) : null
+    return { sendId: row.id, status, messageId: result?.id ?? null, receipts: result?.receipts, code: row.code }
   }
 
   ready() {
@@ -623,7 +629,7 @@ export class SendQueue {
   }
 
   // Manter a ordem de entrada e agrupar destinos consecutivos com os mesmos canais.
-  private timeline(owner: string, now: number, draft?: { total: number, direct: boolean, scheduled?: number, origins?: string[][] }) {
+  private timeline(owner: string, now: number, draft?: { total: number, direct: boolean, scheduled?: number | number[], origins?: string[][] }) {
     const rows = this.db.prepare(`SELECT id,direct,scheduled,paused_at,phase,origins FROM tasks
       WHERE owner=? ORDER BY rowid`).all(owner)
     const jobs = new Map<string, { id: string, direct: boolean, scheduled: number, paused: boolean,
@@ -644,8 +650,13 @@ export class SendQueue {
     }
     for (const row of rows) add(String(row.id), !!row.direct, Number(row.scheduled), row.paused_at != null,
       String(row.phase), String(row.origins))
-    if (draft) for (let i = 0; i < draft.total; i++) {
-      add('', draft.direct, draft.scheduled ?? 0, false, 'queued', JSON.stringify(draft.origins?.[i] ?? []))
+    if (draft) {
+      const times = Array.isArray(draft.scheduled) ? draft.scheduled : [draft.scheduled ?? 0]
+      for (const [index, time] of times.entries()) {
+        for (let i = 0; i < draft.total; i++) {
+          add(String(index), draft.direct, time, false, 'queued', JSON.stringify(draft.origins?.[i] ?? []))
+        }
+      }
     }
     const opening = this.controls.schedule(owner)
     const reserve = this.controls.projection(owner, now)
@@ -684,11 +695,17 @@ export class SendQueue {
     return [...jobs.values()]
   }
 
-  estimate(total: number, direct: boolean, scheduled?: number, origins?: string[][]) {
+  estimate(total: number, direct: boolean, scheduled?: number | number[], origins?: string[][]) {
     const { owner } = this.wa.account()
-    const job = this.timeline(owner, Date.now(), { total, direct, scheduled, origins }).at(-1)!
-    if (job.incompatible) throw incompatible()
-    return { nextAt: new Date(job.next).toISOString(), estimatedAt: new Date(job.end).toISOString() }
+    const count = Array.isArray(scheduled) ? scheduled.length : 1
+    if (Array.isArray(scheduled)) {
+      if (scheduled[0] <= Date.now()) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
+      if (count * total > this.config.capacity || count > this.config.accountSends) throw busy()
+    }
+    const jobs = this.timeline(owner, Date.now(), { total, direct, scheduled, origins }).slice(-count)
+    if (jobs.some(job => job.incompatible)) throw incompatible()
+    return { nextAt: new Date(Math.min(...jobs.map(job => job.next))).toISOString(),
+      estimatedAt: new Date(Math.max(...jobs.map(job => job.end))).toISOString() }
   }
 
   queues() {
@@ -722,8 +739,8 @@ export class SendQueue {
   }
 
   admit(input: Admission & { deadline: number }): Promise<Result>
-  admit(input: Admission): Receipt
-  admit(input: Admission): Receipt | Promise<Result> {
+  admit(input: Admission): AdmissionReceipt
+  admit(input: Admission): AdmissionReceipt | Promise<Result> {
     const { owner, sessionId } = this.wa.account()
     const { body, direct = false, deadline, scheduledAt } = input
     const { locale = fallback, resolvePlaceholders = body.templateId !== undefined, timeZone = defaultZone } = body
@@ -737,12 +754,12 @@ export class SendQueue {
     if (key && imageHash) content.push({ image: imageHash })
     const config = this.config
     const now = Date.now()
-    const schedule = scheduledAt && scheduledAt > now ? scheduledAt : undefined
+    const times = Array.isArray(scheduledAt) ? scheduledAt : [scheduledAt]
     const db = this.db
     if (this.draining || this.stopped || this.storageFault || this.resetPending) throw unavailable()
     this.gateway.select(owner)
-    const admission = transaction<{ id: string, recipient?: string, response?: Receipt | Result, replay?: boolean }>(db, () => {
-      db.prepare('DELETE FROM receipts WHERE expires<=? AND id NOT IN (SELECT id FROM tasks) AND NOT submission_pending(id)').run(now)
+    const admission = transaction<{ id: string, recipient?: string, response?: AdmissionReceipt | Result, occurrences?: Receipt[], replay?: boolean }>(db, () => {
+      db.prepare(`DELETE FROM receipts WHERE expires<=? AND NOT ${receiptActive}`).run(now)
       if (key) {
         const old = db.prepare('SELECT * FROM receipts WHERE owner=? AND key=?').get(owner, key)
         if (old) {
@@ -757,7 +774,7 @@ export class SendQueue {
         }
       }
       if (input.replayOnly) throw new ApiError(409, 'Recibo indisponível. Confirme a conversa.')
-      if (scheduledAt !== undefined && !schedule) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
+      if (times.some(time => time !== undefined && time <= now)) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
       const message = this.library.text(body)
       const { recipients, channel, sources, origins } = input.expand()
       this.blocks.check(owner, recipients, channel ? [channel] : sources)
@@ -768,24 +785,27 @@ export class SendQueue {
         throw error
       }
       const originKeys = recipients.map(to => JSON.stringify(channel ? [channel] : origins?.get(to) ?? []))
-      if (channel || sources?.length) {
-        const opening = this.controls.schedule(owner)
-        for (const key of new Set(originKeys)) {
-          if (!Number.isFinite(opening(schedule ?? now, key))) throw incompatible()
-        }
-      }
       const personalization = this.personalize(message, body, recipients)
       db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)
       const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
-      if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
+      if (Number(quota.n) + times.length > config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first ?? now) + 60000 - now) / 1000)))
       const fingerprint = digest([message, imageHash])
       const allowDuplicate = body.allowDuplicate === true
-      const limits = this.controls.admit(owner, recipients, schedule ?? now, fingerprint, allowDuplicate)
+      if (channel || sources?.length) {
+        const opening = this.controls.schedule(owner)
+        for (const key of new Set(originKeys)) {
+          for (const time of times) {
+            if (!Number.isFinite(opening(time ?? now, key))) throw incompatible()
+          }
+        }
+      }
+      const check = (time?: number) => this.controls.admit(owner, recipients, time ?? now, fingerprint, allowDuplicate)
+      const limits = check(times[0])
       const intervalMs = SendControls.effectiveInterval(limits)
       const available = Math.max(this.controls.availability(owner, limits, now).at, now + this.gateway.delay)
       const size = db.prepare('SELECT count(*) AS n FROM tasks WHERE owner=?').get(owner)!
       const retryAfter = (start: number) => Math.max(1, Math.ceil((start - now) / 1000))
-      const excess = Number(size.n) + total - config.capacity
+      const excess = Number(size.n) + total * times.length - config.capacity
       if (excess > 0) throw busy(retryAfter(available + (excess - 1) * intervalMs))
       if (deadline) {
         if (this.gateway.delay) throw new ApiError(503, 'Circuito suspenso.', retryAfter(available))
@@ -794,39 +814,45 @@ export class SendQueue {
           ? this.timeline(owner, now, { total: 1, direct: true }).at(-1)!.next : available
         if (start >= deadline) throw busy(retryAfter(start))
       }
-      const id = randomUUID()
-      const date = new Date(now).toISOString()
-      const scheduledDate = schedule ? new Date(schedule).toISOString() : null
-      db.prepare('INSERT INTO admissions VALUES (?,?)').run(owner, now)
-      this.insertImages(id, images)
-      if (direct) {
-        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at,personalization,image_count)
-          VALUES (?,?,?,?,'pending',?,?,?,?)`).run(id, owner, recipients[0], message, date, scheduledDate, personalization, images.length)
-      } else {
-        if (!channel) db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
-          VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
-        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,personalization,image_count,channel_name)
-          SELECT ?,id,'pending',?,?,?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, personalization, images.length, channel ?? id)
-        const add = db.prepare("INSERT INTO channel_send_results(send_id,recipient,status) VALUES (?,?,'pending')")
-        for (const to of recipients) add.run(id, to)
-        if (sources?.length) {
-          const saveSource = db.prepare('INSERT INTO send_sources(id,channel,name) SELECT ?,id,name FROM channels WHERE id=? AND owner=?')
-          for (const source of new Set(sources)) saveSource.run(id, source, owner)
+      const occurrences = times.map((schedule, index): Receipt => {
+        // A verificação de repetição também vê as ocorrências anteriores da transação.
+        if (index) check(schedule)
+        const id = randomUUID()
+        const date = new Date(now).toISOString()
+        const scheduledDate = schedule ? new Date(schedule).toISOString() : null
+        db.prepare('INSERT INTO admissions VALUES (?,?)').run(owner, now)
+        this.insertImages(id, images)
+        if (direct) {
+          db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at,personalization,image_count)
+            VALUES (?,?,?,?,'pending',?,?,?,?)`).run(id, owner, recipients[0], message, date, scheduledDate, personalization, images.length)
+        } else {
+          if (!channel) db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
+            VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
+          db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,personalization,image_count,channel_name)
+            SELECT ?,id,'pending',?,?,?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, personalization, images.length, channel ?? id)
+          const add = db.prepare("INSERT INTO channel_send_results(send_id,recipient,status) VALUES (?,?,'pending')")
+          for (const to of recipients) add.run(id, to)
+          if (sources?.length) {
+            const saveSource = db.prepare('INSERT INTO send_sources(id,channel,name) SELECT ?,id,name FROM channels WHERE id=? AND owner=?')
+            for (const source of new Set(sources)) saveSource.run(id, source, owner)
+          }
         }
-      }
-      // Zero significa que a espera assíncrona não expira. O prazo de execução
-      // só começa quando o destino é retirado da fila para verificação.
-      const expires = deadline ?? 0
-      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id,fingerprint,origins,allow_duplicate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-      for (const [index, to] of recipients.entries()) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId, fingerprint, originKeys[index], Number(allowDuplicate))
-      const response: Receipt | undefined = deadline ? undefined
-        : { sendId: id, status: 'pending', total, ...(schedule ? { scheduledAt: new Date(schedule).toISOString() } : {}) }
+        // Zero significa que a espera assíncrona não expira. O prazo de execução
+        // só começa quando o destino é retirado da fila para verificação.
+        const expires = deadline ?? 0
+        const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id,fingerprint,origins,allow_duplicate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        for (const [index, to] of recipients.entries()) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId, fingerprint, originKeys[index], Number(allowDuplicate))
+        return { sendId: id, status: 'pending', total, ...(scheduledDate ? { scheduledAt: scheduledDate } : {}) }
+      })
+      const id = occurrences[0].sendId
+      const response = deadline ? undefined : Array.isArray(scheduledAt)
+        ? { ...occurrences[0], receipts: occurrences } : occurrences[0]
       if (key) db.prepare('INSERT INTO receipts(owner,key,hash,id,expires,response,code) VALUES (?,?,?,?,?,?,?)').run(owner, key, digest(content), id,
         now + config.retention, response ? JSON.stringify(response) : null, response ? 202 : null)
-      return { id, recipient: recipients[0], response }
+      return { id, recipient: recipients[0], response, occurrences }
     })
-    if (images.length && !admission.replay && this.images) {
-      try { this.images.put(owner, admission.id, images) } catch {}
+    if (images.length && this.images) for (const occurrence of admission.occurrences ?? []) {
+      try { this.images.put(owner, occurrence.sendId, images) } catch {}
     }
     this.wake()
     if (admission.response) {

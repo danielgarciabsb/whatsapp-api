@@ -130,6 +130,20 @@ function filterTargets<T>(items: T[], query: string | undefined, fields: (item: 
   })
 }
 const scheduledAt = { type: 'string', description: 'Data e hora no futuro (ISO 8601), por exemplo 2030-01-02T09:00:00Z. Omita o campo para envio imediato. Texto vazio é inválido.' }
+type Schedule = { scheduledAt?: string, scheduledAts?: string[] }
+const scheduling = {
+  scheduledAt,
+  scheduledAts: { type: 'array', minItems: 1, items: scheduledAt,
+    description: 'Instantes futuros distintos. Não combinar com scheduledAt. Admissão atómica, com recibos por ordem cronológica.' }
+}
+function parseSchedule({ scheduledAt, scheduledAts }: Schedule) {
+  if (!scheduledAts) return parseScheduledAt(scheduledAt)
+  const times = scheduledAts.map(value => parseScheduledAt(value)!).sort((a, b) => a - b)
+  if (scheduledAt !== undefined || new Set(times).size !== times.length) {
+    throw new ApiError(400, 'Data de agendamento inválida.')
+  }
+  return times
+}
 const scheduleFormat = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i
 function parseScheduledAt(value?: string) {
   if (value === undefined) return undefined
@@ -466,6 +480,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const channel = { sendWindow: channelWindow, id: string, name: string, total, version: string, revision, createdAt: string, updatedAt: string }
     const detail = responses(object({ ...channel, recipients }))
     const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total, scheduledAt: nullable }
+    const receipts = { type: 'array', items: object(receipt) }
+    const admission = optional({ ...receipt, receipts }, ['scheduledAt', 'receipts'])
     const { library } = queue
     const hasImage = { ...boolean, description: 'Indica se há imagens, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia.' }
     const imageCount = { type: 'integer', minimum: 0, maximum: maxImages, description: 'Número de imagens do envio, mesmo após a eliminação dos bytes.' }
@@ -586,7 +602,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       }
     }
     type Direct = { Body: SendBody & { to: string } }
-    type Scheduled = SendBody & { scheduledAt?: string }
+    type Scheduled = SendBody & Schedule
     const editPath = '/api/history/:sendId/schedule'
     const editParams = object({ sendId: string })
     protectedApp.get<{ Params: { sendId: string } }>(editPath, {
@@ -604,8 +620,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.get('/api/messages/receipt', {
       schema: { summary: 'Recuperar o recibo da conta sem voltar a enviar',
         headers: { ...sendHeaders, required: ['Idempotency-Key'] },
-        response: { ...responses(object({ sendId: string, messageId: nullable, code: { type: 'integer', nullable: true },
-          status: { ...string, enum: ['pending', 'accepted', 'not_submitted', 'unknown'] } })),
+        response: { ...responses(optional({ receipts, sendId: string, messageId: nullable, code: { type: 'integer', nullable: true },
+          status: { ...string, enum: ['pending', 'accepted', 'not_submitted', 'unknown'] } }, ['receipts'])),
           404: { ...failure, description: 'Recibo ausente ou expirado. Não garante que o envio não ocorreu.' } }
       }
     }, async req => queue.receipt(keyOf(req)!))
@@ -626,11 +642,11 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     })
     protectedApp.post<{ Body: Scheduled & { to: string } }>('/api/messages/async', {
       ...sendOptions,
-      schema: { headers: sendHeaders, body: messageBody({ to: destination }, { ...options, scheduledAt }),
-        summary: 'Enviar em segundo plano ou agendar para pessoa ou grupo', response: accepted(optional(receipt, ['scheduledAt'])) }
+      schema: { headers: sendHeaders, body: messageBody({ to: destination }, { ...options, ...scheduling }),
+        summary: 'Enviar em segundo plano ou agendar para pessoa ou grupo', response: accepted(admission) }
     }, async (req, reply) => {
       const { to } = req.body
-      const scheduledAtMs = parseScheduledAt(req.body.scheduledAt)
+      const scheduledAtMs = parseSchedule(req.body)
       return reply.code(202).send(await write(() => queue.admit({
         key: keyOf(req), content: ['async', to, messageKey(req.body), scheduledAtMs], direct: true, body: req.body, scheduledAt: scheduledAtMs,
         expand: () => ({ recipients: [to] })
@@ -666,9 +682,9 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.post<{ Body: Selection & Scheduled & { version: string } }>(batch, {
       ...sendOptions,
       schema: { headers: sendHeaders, summary: 'Enviar à seleção revista',
-        body: messageBody({ ...selection, version: string }, { scheduledAt, ...options }),
-        response: accepted(optional(receipt, ['scheduledAt'])) }
-    }, async (req, reply) => reply.code(202).send(await write(() => channels.submitBatch(req.body, keyOf(req), parseScheduledAt(req.body.scheduledAt)))))
+        body: messageBody({ ...selection, version: string }, { ...scheduling, ...options }),
+        response: accepted(admission) }
+    }, async (req, reply) => reply.code(202).send(await write(() => channels.submitBatch(req.body, keyOf(req), parseSchedule(req.body)))))
     protectedApp.get<{ Params: { sendId: string } }>(batch + '/:sendId', {
       schema: { summary: 'Consultar resultados da seleção múltipla', params: object({ sendId: string }),
         response: responses(object({ ...report, results })) }
@@ -683,13 +699,14 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
           status: string, paused: flag, createdAt: string, scheduledAt: nullable, total: count,
           pending: count, sent: count, failed: count, interrupted: count }) } }))
     } }, async () => queue.queues())
-    protectedApp.post<{ Body: SelectionPreview & { scheduledAt?: string } }>('/api/queues/estimate', {
+    protectedApp.post<{ Body: SelectionPreview & Schedule & { direct?: boolean } }>('/api/queues/estimate', {
       schema: { summary: 'Prever um envio com as janelas de todos os canais selecionados',
-        body: optional({ ...selection, channelVersions, scheduledAt }, ['channelVersions', 'scheduledAt']),
+        body: optional({ ...selection, channelVersions, direct: boolean, ...scheduling }, ['channelVersions', 'scheduledAt', 'scheduledAts', 'direct']),
         response: { ...responses(object(timing)), 409: sendFailure } }
     }, async req => {
       const { recipients, origins } = channels.preview(req.body)
-      return queue.estimate(recipients.length, false, parseScheduledAt(req.body.scheduledAt),
+      if (req.body.direct && (recipients.length !== 1 || req.body.channelIds.length)) throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+      return queue.estimate(recipients.length, !!req.body.direct, parseSchedule(req.body),
         recipients.map(to => origins.get(to) ?? []))
     })
     protectedApp.get<{ Querystring: { total: string, direct?: string, scheduledAt?: string } }>('/api/queues/estimate', {
@@ -788,9 +805,9 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       ...sendOptions,
       schema: { tags, headers: sendHeaders, summary: 'Enviar de forma assíncrona ao canal', params,
         body: messageBody({}, { ...options, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' },
-          expectedRecipients: { ...recipients, description: 'Destinos efetivos revistos, pela ordem do canal. Se mudarem, devolve 409.' }, scheduledAt }),
-        response: accepted(optional(receipt, ['scheduledAt'])) }
-    }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body, keyOf(req), parseScheduledAt(req.body.scheduledAt)))))
+          expectedRecipients: { ...recipients, description: 'Destinos efetivos revistos, pela ordem do canal. Se mudarem, devolve 409.' }, ...scheduling }),
+        response: accepted(admission) }
+    }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body, keyOf(req), parseSchedule(req.body)))))
     protectedApp.get<Route>(item + '/sends', {
       schema: { tags, summary: 'Listar envios do canal', params, response: responses({ type: 'array', items: object(report) }) }
     }, async req => channels.history(req.params.id))

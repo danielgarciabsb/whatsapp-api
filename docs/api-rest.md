@@ -313,8 +313,20 @@ As rotas `POST /api/messages/async`, `POST /api/channels/{id}/send` e `POST /api
 
 ```bash
 wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
-  -d '{"to":"351912345678","message":"Lembrete","scheduledAt":"2026-12-25T09:00:00Z"}'
+  -d '{"to":"351912345678","message":"Lembrete","scheduledAt":"2030-12-25T09:00:00Z"}'
 ```
+
+Para repetir a mesma mensagem em datas específicas, envie `scheduledAts` nas mesmas três rotas. Indique cada instante uma vez. Uma lista vazia, um instante passado ou inválido, duas horas equivalentes mesmo com desvios diferentes ou a presença simultânea de `scheduledAt` e `scheduledAts` devolvem 400.
+
+```bash
+wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $chave" \
+  -d '{"to":"351912345678","message":"Lembrete","scheduledAts":["2030-12-28T09:00:00Z","2030-12-28T18:00:00Z"]}'
+```
+
+A resposta 202 inclui `receipts` por ordem cronológica. Cada elemento contém um `sendId` próprio, `status`, `total` de destinatários e `scheduledAt` em UTC. Os campos de topo identificam a primeira ocorrência. Guarde a chave do conjunto. Se perder a resposta, consulte `GET /api/messages/receipt` ou repita o pedido com a mesma chave e conteúdo. Alterar a ordem da lista mantém o recibo. Alterar os instantes com essa chave devolve 409.
+
+Cada ocorrência conta para o limite de envios por minuto da conta e ocupa uma vaga por destinatário na fila. Se uma falhar na admissão, a transação inteira é revertida. Em caso de aviso de repetição, confirme antes de repetir o pedido com `allowDuplicate: true`. As janelas e quotas aplicam-se à execução de cada envio. Consulte `GET /api/history?status=scheduled&order=scheduled` e use o ID da ocorrência a editar ou cancelar.
 
 Para editar antes de começar o processamento, consulte `GET /api/history/{sendId}/schedule`. A resposta contém `revision`, `recipients`, `message`, `images` e `scheduledAt`. As imagens vêm da fila em data URLs, mesmo quando já saíram da cache de reenvio.
 
@@ -451,7 +463,7 @@ O campo opcional `sendWindow` em `POST /api/channels` e `PUT /api/channels/{id}`
 
 Ao guardar novos membros num canal, o sistema inclui-os nos agendamentos futuros que usam esse canal, mesmo em pausa ou numa seleção múltipla. Cada destinatário aparece uma única vez por envio. A hora, a mensagem e os anexos mantêm-se. Remover um membro do canal não o retira dos agendamentos já criados. O servidor atualiza os canais de origem de cada destinatário e consulta as janelas atuais antes de cada submissão. Se um novo destino for incompatível com o texto, os horários ou os limites, a alteração do canal e dos agendamentos é revertida. Volte a abrir um agendamento em edição se a lista de destinos mudar. Cada destino, mesmo se também escolhido diretamente, tem de respeitar a janela da conta e as de todos os seus canais selecionados. A migração SQLite reconstrói as origens dos lotes antigos pendentes a partir dos membros disponíveis na atualização.
 
-Para prever o início e a conclusão, envie a seleção original de `/api/messages/batch/preview` para `POST /api/queues/estimate`, com `scheduledAt` opcional. Para um canal, envie `{"recipients":[],"channelIds":["UUID"]}`. A resposta inclui `nextAt` e `estimatedAt`. O GET com `total` continua a estimar apenas com a janela global para os novos destinos.
+Para prever o início e a conclusão, envie a seleção original de `/api/messages/batch/preview` para `POST /api/queues/estimate`, com `scheduledAt` ou `scheduledAts` opcional. Para um envio direto, indique `direct: true`, um único destinatário em `recipients` e `channelIds: []`. Para um canal, envie `{"recipients":[],"channelIds":["UUID"]}`. A resposta inclui `nextAt` e `estimatedAt`, a primeira e a última submissão previstas para todo o conjunto. O GET com `total` continua a estimar apenas com a janela global para os novos destinos.
 
 Sem abertura comum nos próximos 400 dias a partir da data prevista, a estimativa e a admissão devolvem HTTP 409. Se os horários mudarem depois da admissão, `GET /api/queues` assinala `state: "incompatible"` e `estimatedAt: null`. A fila mantém esses destinos em espera sem gastar quota e pode processar os restantes.
 

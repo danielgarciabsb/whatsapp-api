@@ -3695,7 +3695,7 @@ test('editor • recupera emojis recentes válidos de uma lista local danificada
   assert.deepEqual(sent, [])
 })
 
-test('agendamentos • não confirma um dia oculto após mudar de mês ou ano', async t => {
+test('agendamentos • exige seleção visível ou prévia das combinações ao mudar de mês ou ano', async t => {
   const { page, sent } = await setup(t)
   await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
   await compose(page)
@@ -3708,16 +3708,17 @@ test('agendamentos • não confirma um dia oculto após mudar de mês ou ano', 
   assert.ok(await page.isDisabled('.sp-confirm'))
   await page.click('.sp-day[data-d="13"]')
   await page.selectOption('.sp-year', '2031')
-  assert.ok(await page.isDisabled('.sp-confirm'))
+  assert.equal(await page.locator('.sp-preview button').count(), 2)
   await page.click('.sp-day[data-d="14"]')
   await page.click('.sp-confirm')
-  const value = () => page.locator('#schedule').evaluate(field => field.value)
-  assert.equal(await value(), '2031-09-14T17:23')
+  const values = () => page.locator('#schedule').evaluate(field => field.values)
+  const expected = ['2030-08-12T17:23', '2030-09-13T17:23', '2031-09-14T17:23']
+  assert.deepEqual(await values(), expected)
   await page.click('.sp-trigger')
   await page.keyboard.press('PageDown')
-  assert.ok(await page.isDisabled('.sp-confirm'))
+  assert.equal(await page.locator('.sp-preview button').count(), 3)
   await page.keyboard.press('Escape')
-  assert.equal(await value(), '2031-09-14T17:23')
+  assert.deepEqual(await values(), expected)
   assert.deepEqual(sent, [])
 })
 
@@ -5571,7 +5572,8 @@ for (const mobile of [false, true]) test('intervalo • dupla confirmação e pe
   await page.click('#settings')
   const toggle = page.locator('#toggle-interval')
   async function slide(right) {
-    await toggle.scrollIntoViewIfNeeded()
+    // O rodapé fixo pode cobrir um interruptor que já está dentro da janela.
+    await toggle.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const { x, y } = await toggle.locator('.switch-track').boundingBox()
     const from = Math.round(x) + (right ? 12 : 30)
     const to = from + (right ? 18 : -18)
@@ -5744,3 +5746,64 @@ for (const mobile of [false, true]) {
     assert.ok(await page.evaluate(() => !JSON.stringify([localStorage, sessionStorage]).includes('data:image/')))
   })
 }
+
+test('agendamento múltiplo • combina meses, exclui uma ocorrência e retoma no telemóvel', async t => {
+  const { page, sent } = await setup(t, true)
+  await page.clock.setFixedTime(new Date('2030-03-01T12:00:00Z'))
+  await compose(page)
+  await page.click('.sp-trigger')
+  await page.click('.sp-day[data-d="29"]')
+  await page.click('.sp-day[data-d="30"]')
+  await page.click('.sp-next')
+  await page.click('.sp-day[data-d="1"]')
+  await page.click('.sp-add')
+  await page.selectOption('.sp-hour', '18')
+  assert.equal(await page.locator('.sp-preview button').count(), 6)
+  await page.locator('.sp-times button').last().click()
+  assert.equal(await page.locator('.sp-preview button').count(), 3)
+  await page.click('.sp-add')
+  await page.selectOption('.sp-hour', '18')
+  await page.locator('.sp-preview button').nth(1).click()
+  await page.click('.sp-confirm')
+  assert.equal(await page.textContent('#send'), 'Agendar 5 envios')
+  await saveFullpageDraft(page)
+  await page.click('#draft-resume')
+  await page.click('.sp-trigger')
+  assert.equal(await page.locator('.sp-preview .excluded').count(), 1)
+  await page.click('.sp-confirm')
+  const request = page.waitForRequest('**/api/messages/async')
+  await page.click('#send')
+  assert.deepEqual((await request).postDataJSON().scheduledAts, [
+    '2030-03-29T09:00:00.000Z', '2030-03-30T09:00:00.000Z', '2030-03-30T18:00:00.000Z',
+    '2030-04-01T08:00:00.000Z', '2030-04-01T17:00:00.000Z'
+  ])
+  await page.waitForSelector('#receipt:text("5 envios agendados")')
+  assert.deepEqual(sent, [])
+})
+
+test('agendamento múltiplo • recupera a resposta perdida sem duplicar o conjunto', async t => {
+  const { page, sent } = await setup(t)
+  await compose(page)
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-preset[data-preset="7"]')
+  await page.click('.sp-confirm')
+  const keys = []
+  await page.route('**/api/messages/async', async route => {
+    keys.push(route.request().headers()['idempotency-key'])
+    if (keys.length > 1) return route.continue()
+    const result = await route.fetch()
+    assert.equal(result.status(), 202)
+    await route.abort()
+  })
+  await page.click('#send')
+  await page.waitForSelector('#send-error')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("2 envios agendados")')
+  assert.ok(keys[0])
+  assert.deepEqual(keys, [keys[0], keys[0]])
+  await page.click('#go-schedules')
+  await page.waitForSelector('#schedule-items > li')
+  assert.equal(await page.locator('#schedule-items > li').count(), 2)
+  assert.deepEqual(sent, [])
+})

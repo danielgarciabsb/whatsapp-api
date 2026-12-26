@@ -2624,3 +2624,82 @@ test('horários múltiplos • valida ambos os formatos, sobreposições e domin
   const b = interval('11:00', '12:00')
   assert.deepEqual((await put({ ...window, intervals: [b, a] })).json().sendWindow.intervals, [a, b])
 })
+
+test('agendamento múltiplo • rejeita instantes repetidos e reverte o conjunto no segundo envio', async t => {
+  const { app, socket, get, path } = await setup(t, { duplicateWindow: 120000 })
+  socket.open()
+  await enableDuplicateAlert(app)
+  const first = '2035-01-02T09:00:00Z'
+  const times = [first, '2035-01-02T09:01:00Z']
+  const post = data => app.inject({ method: 'POST', url: '/api/messages/async', headers,
+    payload: { message, to: phone, ...data } })
+  for (const scheduledAts of [[], [first, '2035-01-02T10:00:00+01:00'], [first, 'bad'], [first, '2000-01-01T00:00Z']]) {
+    assert.equal((await post({ scheduledAts, allowDuplicate: true })).statusCode, 400)
+  }
+  assert.equal((await post({ scheduledAts: times, scheduledAt: first })).statusCode, 400)
+  assert.equal((await post({ scheduledAts: times, image: (await sampleImage('webp')).url })).statusCode, 409)
+  assert.deepEqual((await get('/api/history')).json().items, [])
+  const db = new DatabaseSync(path)
+  t.after(() => db.close())
+  for (const table of ['tasks', 'admissions', 'send_images']) assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get().n, 0)
+  assert.equal((await post({ scheduledAts: times, allowDuplicate: true })).json().receipts.length, 2)
+})
+
+test('agendamento múltiplo • canais, seleção, imagem, estimativa e recibo após cancelamento e reinício', async t => {
+  const { app, wa, socket, sent, get, path } = await setup(t, { retention: 1 })
+  socket.open()
+  const scheduledAts = ['2035-06-02T18:00:00+01:00', '2035-06-01T09:00:00+01:00']
+  const expected = scheduledAts.map(value => new Date(value).toISOString()).sort()
+  const post = (url, payload) => app.inject({ method: 'POST', url: '/api/' + url, headers, payload })
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
+  const selection = { recipients: [phone], channelIds: [id] }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const estimate = (await post('queues/estimate', { ...selection, scheduledAts })).json()
+  assert.deepEqual(estimate, { nextAt: expected[0], estimatedAt: expected[1] })
+  const content = { scheduledAts, message: 'Olá {nome}', resolvePlaceholders: true, timeZone: 'Europe/Lisbon', image: (await sampleImage('webp')).url }
+  for (const [url, payload] of [['channels/' + id + '/send', content], ['messages/batch', { ...content, ...selection, version }]]) {
+    const response = await post(url, payload)
+    assert.equal(response.statusCode, 202, response.body)
+    const { receipts } = response.json()
+    assert.deepEqual(receipts.map(r => r.scheduledAt), expected)
+    assert.deepEqual(receipts.map(r => r.total), [2, 2])
+    for (const r of receipts) assert.equal((await get('/api/history/' + r.sendId + '/schedule')).json().images.length, 1)
+  }
+  const key = { ...headers, 'idempotency-key': 'multiple' }
+  const request = { method: 'POST', url: '/api/messages/async', headers: key, payload: { ...content, to: phone } }
+  const result = (await app.inject(request)).json()
+  assert.equal(new Set((await get('/api/history?status=scheduled')).json().items.map(r => r.sendId)).size, 6)
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/history/' + result.sendId + '?cancel=1', headers })).statusCode, 200)
+  await app.close()
+  const restored = await buildApp(wa, token, path, testSettings())
+  try {
+    assert.deepEqual((await restored.inject({ url: '/api/messages/receipt', headers: key })).json().receipts, result.receipts)
+    assert.deepEqual((await restored.inject({ ...request, payload: { ...request.payload, scheduledAts: expected } })).json(), result)
+    assert.equal((await restored.inject({ ...request, payload: { ...request.payload, message: 'Outro' } })).statusCode, 409)
+    const history = (await restored.inject({ url: '/api/history?status=scheduled&order=scheduled', headers })).json()
+    assert.deepEqual(history.items.map(r => r.scheduledAt), [expected[0], expected[0], expected[1], expected[1], expected[1]])
+    assert.deepEqual(sent, [])
+  } finally { await restored.close() }
+})
+
+test('agendamento múltiplo • respeita a janela e a capacidade, editar só muda um envio', async t => {
+  const { app, socket, get } = await setup(t, { capacity: 2 })
+  socket.open()
+  const sendWindow = { enabled: true, days: [1,2,3,4,5,6,7], allDay: false, start: '09:00', end: '18:00', timeZone: 'Europe/Lisbon' }
+  const { id } = (await call(app, 'POST', '', { name: 'Janela', recipients: [phone], sendWindow })).json()
+  const scheduledAts = ['2035-06-01T04:00:00.000Z', '2035-06-01T19:00:00.000Z']
+  const result = await app.inject({ method: 'POST', url: '/api/queues/estimate', headers,
+    payload: { recipients: [], channelIds: [id], scheduledAts } })
+  assert.deepEqual(result.json(), { nextAt: '2035-06-01T08:00:00.000Z', estimatedAt: '2035-06-02T08:00:00.000Z' })
+  const post = dates => call(app, 'POST', '/' + id + '/send', { message, scheduledAts: dates })
+  assert.equal((await post([...scheduledAts, '2035-06-03T08:00Z'])).statusCode, 429)
+  assert.deepEqual((await get('/api/history')).json().items, [])
+  const { receipts } = (await post(scheduledAts)).json()
+  const [first, second] = receipts.map(r => '/api/history/' + r.sendId + '/schedule')
+  const before = (await get(second)).json()
+  const { revision } = (await get(first)).json()
+  const edit = await app.inject({ method: 'PUT', url: first, headers, payload: { revision, scheduledAt: '2035-06-03T11:00Z', message: 'Alterado' } })
+  assert.equal(edit.statusCode, 200, edit.body)
+  assert.deepEqual((await get(second)).json(), before)
+  assert.equal((await get(first)).json().message, 'Alterado')
+})

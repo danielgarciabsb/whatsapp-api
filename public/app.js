@@ -158,7 +158,8 @@ async function recoverAttempt() {
     if (current !== session || !samePendingKey(key)) return
     checkingReceipt = result.status === 'pending'
     if (result.status === 'accepted') {
-      text = result.messageId ? tr('alreadySent') + result.messageId
+      text = result.receipts?.length > 1 ? tr('scheduledMany', { count: result.receipts.length })
+        : result.messageId ? tr('alreadySent') + result.messageId
         : tr('alreadyAccepted') + result.sendId + tr('checkHistory')
     } else if (result.status === 'pending') {
       text = tr('thePreviousSendIsStillInProgress')
@@ -193,10 +194,11 @@ async function request(path, method = 'GET', payload, lookupKey) {
     const sameRequest = submission?.content === content && submission.images.length === images.length &&
       images.every((url, index) => url === submission.images[index])
     const previous = readPendingKey()
-    if (previous && previous === submission?.key && sameRequest && submission.unknown) {
+    const retry = previous && previous === submission?.key && sameRequest
+    if (retry && submission.unknown) {
       // A releitura do mesmo erro síncrono nunca pode criar outra tarefa, mesmo se o recibo expirou.
       headers['Idempotency-Replay-Only'] = '1'
-    } else if (previous) {
+    } else if (previous && !(retry && payload.scheduledAts)) {
       const result = await recoverAttempt()
       signal.throwIfAborted()
       if (readPendingKey()) {
@@ -1791,7 +1793,7 @@ function captureDraft() {
     session: sessionId,
     message,
     images: attachedImages,
-    schedule: schedule ? new Date(panelTime.timestamp(schedule)).toISOString() : '',
+    schedule: $('#schedule').draft,
     preview: $('#preview-to').hidden ? '' : $('#preview-to').value,
     group: groupId ? { id: groupId } : null,
     person: selectedPhone ? (contacts.find(item => item.phone === selectedPhone) ?? { phone: selectedPhone, name: '' }) : null,
@@ -1866,7 +1868,7 @@ async function resumeDraft() {
   if (!$('#composer').open) return
   setImages(draft.images)
   $('#message').value = draft.message
-  $('#schedule').value = draft.schedule
+  $('#schedule').draft = draft.schedule
   fullpageDraft = null
   if (changed) {
     showError($('#send-error'), new Error(tr('theRecipientsChangedCloseAndReviewTheLabel')))
@@ -1939,6 +1941,7 @@ function openComposer(group, person, channel, batch, template = null, prefill = 
   renderEmojiTabs()
   renderEmojiList('')
   resetMessagePreview()
+  $('#schedule').single = !!scheduleDraft
   $('#schedule').value = scheduleDraft?.scheduledAt ?? ''
   $('#composer').removeAttribute('data-completed')
   $('#receipt-actions').hidden = true
@@ -2925,14 +2928,20 @@ function updateEstimate(targets, direct, timeLeft) {
   if (templateDraft || scheduleDraft || !limits) return clear()
   if (limits.restricted) return clear(tr('restrictedSend'))
   if (!recipients.length) return clear()
-  const selection = targetChannel ? { recipients: [], channelIds: [targetChannel.id],
+  let selection = targetChannel ? { recipients: [], channelIds: [targetChannel.id],
     channelVersions: { [targetChannel.id]: targetChannel.version } }
     : batchDraft?.channelIds.length ? { recipients: batchDraft.recipients, channelIds: batchDraft.channelIds,
       channelVersions: batchDraft.channelVersions } : null
   if ((!selection && !timeLeft && !limits.waitMs && !limits.pending && recipients.length === 1) || timeLeft < 0) return clear()
   const query = new URLSearchParams({ total: String(recipients.length), direct: String(!targets) })
-  if (timeLeft > 0) query.set('scheduledAt', new Date(panelTime.timestamp($('#schedule').value)).toISOString())
-  if (selection && timeLeft > 0) selection.scheduledAt = query.get('scheduledAt')
+  if (timeLeft > 0) {
+    const times = $('#schedule').draft.values
+    if (times.length > 1) {
+      selection ??= { recipients, channelIds: [], direct: !targets }
+      selection.scheduledAts = times
+    } else if (selection) selection.scheduledAt = times[0]
+    else query.set('scheduledAt', times[0])
+  }
   const key = query + ':' + JSON.stringify(selection) + ':' + controlsRead + ':' + i18n.locale
   if (estimateKey !== key) {
     estimateKey = key
@@ -2962,7 +2971,8 @@ function updateComposer(skipPreview = false) {
   const checkingGroups = needsGroups && directory.groups.pending
   const allowed = !needsGroups || (!directory.groups.error && (!groupId || canSendToGroup(groupId)) &&
     !targets?.some(id => id.endsWith('@g.us') && !canSendToGroup(id)))
-  const schedule = $('#schedule').value
+  const schedules = $('#schedule').values
+  const schedule = schedules[0]
   $('#schedule-help').textContent = (schedule ? tr('scheduled') + ' · ' : '') + panelTime.label()
   const timeLeft = schedule ? panelTime.timestamp(schedule) - Date.now() : 0
   const scheduleInvalid = (!!schedule || !!scheduleDraft) && !(timeLeft > 0)
@@ -3045,7 +3055,9 @@ function updateComposer(skipPreview = false) {
   $('#go-schedules').disabled = $('#new-message-after').disabled = !online
   $('#send').disabled = field.readOnly || $('#schedule').open || (templateDraft ? !visibleValue.test($('#template-name').value) : !hasRecipient) || !!reason
     || previewMissing || !!imageReader || !(hasText || imageOnly) || (length > messageLimit && !hasPlaceholders(field.value))
-  $('#send').textContent = templateDraft || scheduleDraft ? (sending ? tr('saving') : tr('save')) : sending ? tr('sending') : schedule ? tr('schedule') : tr('send')
+  $('#send').textContent = templateDraft || scheduleDraft ? (sending ? tr('saving') : tr('save')) : sending ? tr('sending')
+    : schedules.length > 1 ? tr('scheduleMany', { count: schedules.length })
+    : schedule ? tr('schedule') : tr('send')
   for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = field.readOnly
   $('#attach-image').disabled = $('#image-input').disabled || attachedImages.length >= imageLimit
   if (!skipPreview) renderMessagePreview()
@@ -3547,7 +3559,9 @@ async function sendMessage(event) {
   $('#receipt').textContent = ''
   $('#send-error').hidden = true
   updateComposer()
-  const scheduledAt = $('#schedule').value ? new Date(panelTime.timestamp($('#schedule').value)).toISOString() : undefined
+  const times = $('#schedule').draft.values
+  const scheduledAt = times[0]
+  const timing = times.length > 1 ? { scheduledAts: times } : { scheduledAt }
   if (!scheduledAt) prepareActionSound()
   const confirmSubmission = () => {
     controlsRead = 0
@@ -3569,7 +3583,7 @@ async function sendMessage(event) {
     $('#send-error').hidden = true
     resetMessagePreview()
     if (online && !$('#schedules').hidden) void loadSchedules()
-    showReceipt(tr('messageScheduledFor') + new Date(scheduledAt).toLocaleString(i18n.locale, { timeZone: panelTime.zone() }) + ' · ID ' + sendId)
+    showReceipt(times.length > 1 ? tr('scheduledMany', { count: times.length }) : tr('messageScheduledFor') + new Date(scheduledAt).toLocaleString(i18n.locale, { timeZone: panelTime.zone() }) + ' · ID ' + sendId)
     const completed = $('#receipt-actions')
     if (completed) {
       $('#composer').setAttribute('data-completed', '')
@@ -3611,7 +3625,7 @@ async function sendMessage(event) {
       const draft = batchDraft
       const { recipients, channelIds, version } = draft
       const response = await request('/api/messages/batch', 'POST', {
-        recipients, channelIds, version, scheduledAt, ...bodyOptions
+        recipients, channelIds, version, ...timing, ...bodyOptions
       })
       const result = await response.json()
       if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
@@ -3625,7 +3639,7 @@ async function sendMessage(event) {
     if (targetChannel) {
       const channel = targetChannel
       const result = await channelRequest('/' + channel.id + '/send', 'POST', {
-        version: channel.version, scheduledAt, ...bodyOptions,
+        version: channel.version, ...timing, ...bodyOptions,
         ...(channel.skipped ? { expectedRecipients: channel.recipients } : {})
       })
       if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
@@ -3635,7 +3649,7 @@ async function sendMessage(event) {
     const to = groupId ?? selectedPhone ?? typedRecipient()
     const wait = sendControls && controlsRead + sendControls.waitMs - Date.now()
     if (scheduledAt || wait > 15000 || (sendControls?.pending && effectiveInterval() >= 15000)) {
-      const response = await request('/api/messages/async', 'POST', { to, scheduledAt, ...bodyOptions })
+      const response = await request('/api/messages/async', 'POST', { to, ...timing, ...bodyOptions })
       const result = await response.json().catch(() => null)
       if (current !== session) return
       if (response.status !== 202 || !result?.sendId) throw new Error(tr('sendUnconfirmed'))
