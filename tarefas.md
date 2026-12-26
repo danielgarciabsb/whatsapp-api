@@ -12,6 +12,7 @@ Atualizado em: 2026-12-26
 | T6 | Alta | Concluída | Traduzir a interface e rótulos acessíveis do seletor de data e hora |
 | T7 | Alta | Concluída | Devolver à fila envios assíncronos em espera sem os manter em curso nem consumir o prazo |
 | T8 | Alta | Concluída | Distinguir erros internos de falhas externas do WhatsApp e registar erros inesperados |
+| T9 | Alta | Concluída | Isolar o envio de falhas ou indisponibilidade do armazenamento do separador |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
 
@@ -132,3 +133,20 @@ Atualizado em: 2026-12-26
 - **Âmbito revisto:** fila e recuperação (`src/queue.ts`), admissão/controlos e janela de envio (`src/send-controls.ts`, `src/config.ts`), circuito, fronteiras de erro e classificação de falhas (`src/resilience.ts`, `src/api.ts`), canais/histórico/favoritos (`src/channels.ts`), contactos, bloqueios, biblioteca, placeholders, imagens, armazenamento e métricas; documentação/OpenAPI e traduções; seletor de data e hora e fluxos de painel cobertos por `test/panel.mjs`.
 - **Validação global após T8:** `npm run build`; `npm test` (90/90); `npm run test:load` (41/41); `npm run test:panel` (178/178), todos aprovados.
 - **Conclusão:** T8 corrigiu a distinção entre erros internos e externos e a observabilidade de erros inesperados. Não foram identificados novos defeitos ou melhorias relevantes com evidência suficiente para justificar alteração sem risco ou complexidade desnecessários. A auditoria foi limitada a testes simulados (sem conta WhatsApp real nem inspeção visual manual em dispositivos físicos).
+
+## T9 — Isolar o envio de falhas ou indisponibilidade do armazenamento do separador
+
+- **Descrição:** Com o armazenamento de sessão (`sessionStorage`) bloqueado, cheio ou indisponível durante o envio, o painel expõe uma exceção crua do navegador ao utilizador ou falha a confirmação de uma mensagem já submetida.
+- **Causa:** `public/app.js` acede diretamente a `sessionStorage` em `clearAttempt`, `recoverAttempt`, `request` e `changeSession`. A leitura/escrita durante o envio lança `DOMException` antes do `fetch`, mostrando texto nativo não traduzido em vez da mensagem já existente `enableTabStorageToProtectOutgoingMessages`; uma falha ao remover a chave em `clearAttempt` após uma resposta de sucesso transforma um envio concluído em erro visível com recibo perdido.
+- **Prioridade:** Alta.
+- **Impacto:** Utilizadores em contextos com armazenamento restrito (modo privado, políticas de privacidade, quotas) recebem erros incompreensíveis; após submissão Confirmada, uma falha de limpeza pode ocultar o recibo e induzir nova tentativa duplicada.
+- **Solução:** Centralizar a leitura/escrita/remoção da chave pendente em helpers com tratamento de erro; bloquear o envio antes do `fetch` com erro localizado e seguro (`503` local, mensagem de tentativa segura) quando não for possível ler ou guardar a chave; ignorar falhas na limpeza e comparação da chave para preservar o recibo e o estado da interface quando o envio já ocorreu. Adicionar testes de painel para armazenamento bloqueado e para falha de escrita/limpeza.
+- **Critérios de aceite:**
+  - Com `sessionStorage` bloqueado ou cheio, o envio não chega ao servidor, mostra a mensagem localizada `enableTabStorageToProtectOutgoingMessages` e indica que a mensagem não foi enviada.
+  - Uma falha ao guardar a chave impede a submissão sem deixar estado inconsistente; repetir quando o armazenamento recupera funciona.
+  - Uma falha ao remover a chave após submissão confirmada não oculta o recibo nem apresenta erro falso; o envio é único.
+  - `recoverAttempt` e `changeSession` não lançam exceções cruas com armazenamento indisponível e o fluxo normal de idempotência mantém-se.
+  - Testes unitários, de painel e de carga existentes continuam a passar, acrescidos os novos testes de regressão.
+- **Testes:** `npm run build`; `node --test --test-name-pattern="armazenamento bloqueado|armazenamento indisponível durante o envio" test/panel.mjs` (2/2); `npm test` (90/90); `npm run test:panel` (180/180); `npm run test:load` (41/41) — todos aprovados.
+- **Commit:** `Isola o envio de falhas do armazenamento do separador` (branch `melhoria-continua`).
+- **Impedimentos:** Nenhum.

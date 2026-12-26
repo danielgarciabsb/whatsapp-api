@@ -116,9 +116,30 @@ function pendingSlot() {
   return 'whatsapp.pending.' + sessionId
 }
 
+function storageUnavailable() {
+  // Equivalente local a 503: nada foi submetido e a tentativa pode ser repetida.
+  return Object.assign(new Error(tr('enableTabStorageToProtectOutgoingMessages')), { status: 503, safe: true })
+}
+
+function readPendingKey() {
+  try { return sessionStorage.getItem(pendingSlot()) } catch { throw storageUnavailable() }
+}
+
+function writePendingKey(key) {
+  try { sessionStorage.setItem(pendingSlot(), key) } catch { throw storageUnavailable() }
+}
+
+function clearPendingKey() {
+  try { sessionStorage.removeItem(pendingSlot()) } catch {}
+}
+
+function samePendingKey(key) {
+  try { return readPendingKey() === key } catch { return false }
+}
+
 function clearAttempt() {
   checkingReceipt = false
-  sessionStorage.removeItem(pendingSlot())
+  clearPendingKey()
   $('#recovery').hidden = true
   $('#recovery').textContent = ''
 }
@@ -126,15 +147,15 @@ function clearAttempt() {
 async function recoverAttempt() {
   const current = session
   let key
-  try { key = sessionStorage.getItem(pendingSlot()) } catch {
-    showError($('#recovery'), new Error(tr('enableTabStorageToProtectOutgoingMessages')))
+  try { key = readPendingKey() } catch (error) {
+    showError($('#recovery'), error)
     return
   }
   if (!key) return
   let text = tr('uncertainResultCheckTheConversationAndHistory')
   try {
     const result = await (await request('/api/messages/receipt', 'GET', undefined, key)).json()
-    if (current !== session || key !== sessionStorage.getItem(pendingSlot())) return
+    if (current !== session || !samePendingKey(key)) return
     checkingReceipt = result.status === 'pending'
     if (result.status === 'accepted') {
       text = result.messageId ? tr('alreadySent') + result.messageId
@@ -146,7 +167,7 @@ async function recoverAttempt() {
       text = tr('thePreviousMessageWasNeverSubmitted')
     }
   } catch {
-    if (current !== session || key !== sessionStorage.getItem(pendingSlot())) return
+    if (current !== session || !samePendingKey(key)) return
   }
   $('#recovery').textContent = text
   $('#recovery').hidden = false
@@ -170,14 +191,14 @@ async function request(path, method = 'GET', payload, lookupKey) {
     const { image, ...fields } = payload
     const content = JSON.stringify([sessionId, path, fields])
     const sameRequest = submission?.content === content && submission.image === image
-    const previous = sessionStorage.getItem(pendingSlot())
+    const previous = readPendingKey()
     if (previous && previous === submission?.key && sameRequest && submission.unknown) {
       // A releitura do mesmo erro síncrono nunca pode criar outra tarefa, mesmo se o recibo expirou.
       headers['Idempotency-Replay-Only'] = '1'
     } else if (previous) {
       const result = await recoverAttempt()
       signal.throwIfAborted()
-      if (sessionStorage.getItem(pendingSlot())) {
+      if (readPendingKey()) {
         const confirmed = await askConfirmation(tr('startAnotherSend'),
           result + tr('anotherAttemptMayDuplicateTheMessage'), tr('startNewSend'), true)
         signal.throwIfAborted()
@@ -189,7 +210,7 @@ async function request(path, method = 'GET', payload, lookupKey) {
       const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
       submission = { content, image, key }
     }
-    sessionStorage.setItem(pendingSlot(), submission.key)
+    writePendingKey(submission.key)
     headers['Idempotency-Key'] = submission.key
   }
   const response = await fetch(path, {
@@ -3218,7 +3239,7 @@ function changeSession(id) {
   if ($('#composer').open || $('#editor').open || selection.size) $('#session-notice').hidden = false
   session.abort()
   resetLibrarySession()
-  try { if (sessionId) sessionStorage.removeItem(pendingSlot()) } catch {}
+  if (sessionId) clearPendingKey()
   session = new AbortController()
   sessionId = id
   resetSendControls()

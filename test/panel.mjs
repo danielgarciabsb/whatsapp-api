@@ -940,6 +940,65 @@ test('recibo ausente • exige confirmação para uma tentativa nova e limpa a c
   assert.equal(await page.evaluate(() => sessionStorage.getItem('whatsapp.pending.session-A')), null)
 })
 
+test('armazenamento bloqueado • impede o envio com aviso localizado e sem submeter', async t => {
+  const { page, sent } = await setup(t, false, {}, 'en')
+  let requests = 0
+  page.on('request', req => {
+    if (req.method() === 'POST' && req.url().endsWith('/api/messages/send')) requests++
+  })
+  await page.evaluate(() => {
+    const prototype = Storage.prototype
+    for (const name of ['getItem', 'setItem', 'removeItem']) {
+      const original = prototype[name]
+      prototype[name] = function (key, value) {
+        if (this === sessionStorage) throw new DOMException('Storage blocked.', 'SecurityError')
+        return original.call(this, key, value)
+      }
+    }
+  })
+  await compose(page, 'Privado')
+  await page.click('#send')
+  await page.waitForSelector('#send-error:text("Enable tab storage to protect outgoing messages.")')
+  assert.match(await page.textContent('#send-error'), /The message was not sent\. You can try again\./)
+  assert.equal(requests, 0)
+  assert.deepEqual(sent, [])
+  assert.ok(await page.isEnabled('#send'))
+})
+
+test('armazenamento indisponível durante o envio • não perde o recibo após a submissão', async t => {
+  const { page, sent } = await setup(t)
+  let requests = 0
+  page.on('request', req => {
+    if (req.method() === 'POST' && req.url().endsWith('/api/messages/send')) requests++
+  })
+  await page.evaluate(() => {
+    const prototype = Storage.prototype
+    window.originalSetItem = prototype.setItem
+    prototype.setItem = function (key, value) {
+      if (this === sessionStorage) throw new DOMException('Storage full.', 'QuotaExceededError')
+      return window.originalSetItem.call(this, key, value)
+    }
+  })
+  await compose(page, 'Privado')
+  await page.click('#send')
+  await page.waitForSelector('#send-error:text("Ative o armazenamento do separador")')
+  assert.equal(requests, 0)
+  assert.deepEqual(sent, [])
+  await page.evaluate(() => {
+    const prototype = Storage.prototype
+    prototype.setItem = window.originalSetItem
+    const originalRemoveItem = prototype.removeItem
+    prototype.removeItem = function (key) {
+      if (this === sessionStorage) throw new DOMException('Storage blocked.', 'SecurityError')
+      return originalRemoveItem.call(this, key)
+    }
+  })
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-1")')
+  assert.equal(requests, 1)
+  assert.equal(sent.length, 1)
+})
+
 test('canal • o painel recusa guardar e excluir com revisão desatualizada', async t => {
   const { page, token } = await setup(t)
   const headers = { Authorization: 'Bearer ' + token }
