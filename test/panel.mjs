@@ -4693,6 +4693,13 @@ test('Canal • janela personalizada e reposição da janela global no telemóve
   await page.uncheck('#channel-window-enabled')
   await page.click('#save-channel')
   await page.waitForSelector('#channels small:text("Janela global")')
+  const boxes = await page.evaluate(() => [...document.querySelectorAll('#channels li > div:first-child > small')]
+    .map(node => node.getBoundingClientRect()).map(({ top, bottom, height }) => ({ top, bottom, height })))
+  assert.equal(boxes.length, 2)
+  assert.ok(boxes[1].top >= boxes[0].bottom - 1,
+    'o total de destinatários fica abaixo da janela de envio, em linhas separadas')
+  const targetsBox = await page.locator('#channels li > div:first-child .history-targets').boundingBox()
+  assert.ok(targetsBox && targetsBox.y >= boxes[1].bottom - 1)
 })
 
 test('Canal • aviso de incompatibilidade no editor e na fila de agendamentos', async t => {
