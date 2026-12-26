@@ -5,7 +5,7 @@ Atualizado em: 2026-12-26
 | ID | Prioridade | Estado | Descrição curta |
 | --- | --- | --- | --- |
 | T1 | Crítica | Concluída | Aplicar a janela de envio configurada na fila, admissão e disponibilidade |
-| T2 | Alta | Pendente | Expor a janela de envio na interface de configurações e respetivas traduções |
+| T2 | Alta | Concluída | Expor a janela de envio na interface de configurações e respetivas traduções |
 | T3 | Alta | Pendente | Harmonizar predefinições e documentação de limites, ambiente e Compose |
 | T4 | Média | Pendente | Revalidar documentação e OpenAPI das funcionalidades recentes (bloqueios, imagens, janela) |
 
@@ -34,9 +34,9 @@ Atualizado em: 2026-12-26
 - **Impacto:** Utilizadores não conseguem consultar nem alterar a janela pela interface; estado atual fica invisível.
 - **Solução:** Adicionar controlos acessíveis, validação alinhada com a API, traduções e testes de painel.
 - **Critérios de aceite:** Configuração é apresentada, editável, validada e persistida; traduções completas; testes de painel cobrem alteração e erro.
-- **Testes:** `npm run build` e `node --test test/panel.mjs`.
-- **Commit:** Pendente.
-- **Impedimentos:** Depende de T1 para comportamento fiável.
+- **Testes:** `npm run build`, `npm test` (87/87) e `npm run test:panel` (177/177) — todos aprovados.
+- **Commit:** `Expõe a janela de envio nas configurações` (branch `melhoria-continua`).
+- **Impedimentos:** Nenhum.
 
 ## T3 — Harmonizar predefinições e documentação de limites, ambiente e Compose
 

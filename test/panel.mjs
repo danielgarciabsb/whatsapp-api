@@ -4109,6 +4109,111 @@ test('controlos • limites, consentimento, estimativa, pausa e cancelamento no 
   await checkWidth(page)
 })
 
+test('controlos • janela de envio valida, guarda, traduz e se adapta ao ecrã', async t => {
+  const sendWindow = { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00', allDay: false, timeZone: 'Europe/Lisbon' }
+  const { page } = await setup(t, true, { sendWindow })
+  const puts = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && request.url().endsWith('/api/send-controls')) puts.push(request.postDataJSON())
+  })
+  const weekday = locale => page.evaluate(code => new Intl.DateTimeFormat(code, { weekday: 'short', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(2024, 0, 1))), locale)
+  await page.click('#settings')
+  await page.waitForSelector('#limits-form button:enabled')
+  assert.equal(await page.isChecked('#window-enabled'), true)
+  assert.equal(await page.inputValue('#window-start'), '09:00')
+  assert.equal(await page.inputValue('#window-end'), '18:00')
+  assert.equal(await page.inputValue('#window-timezone'), 'Europe/Lisbon')
+  assert.equal(await page.isChecked('#window-day-5'), true)
+  assert.equal(await page.isChecked('#window-day-6'), false)
+  assert.equal(await page.textContent('[data-weekday="1"]'), await weekday('pt-PT'))
+  await checkWidth(page)
+  await page.fill('#interval', '30')
+  await page.fill('#hourly', '100')
+  await page.fill('#daily', '1000')
+
+  await page.uncheck('#window-enabled')
+  for (const selector of ['#window-day-1', '#window-allday', '#window-start', '#window-end', '#window-timezone']) {
+    assert.equal(await page.isDisabled(selector), true, selector)
+  }
+  await checkWidth(page)
+  await page.check('#window-enabled')
+  for (let day = 1; day <= 5; day++) await page.uncheck('#window-day-' + day)
+  await page.click('#limits-form button[type=submit]')
+  await page.waitForSelector('#limits-error:not([hidden])')
+  assert.equal(await page.textContent('#limits-error'), 'Selecione pelo menos um dia.')
+  assert.equal(await page.getAttribute('#window-days', 'aria-invalid'), 'true')
+  assert.equal(puts.length, 0)
+
+  for (const day of [1, 3, 6]) await page.check('#window-day-' + day)
+  await page.fill('#window-start', '08:30')
+  await page.fill('#window-end', '20:15')
+  await page.fill('#window-timezone', ' America/Sao_Paulo ')
+  assert.ok(await page.isHidden('#limits-error'))
+  let saved = page.waitForResponse(response => response.url().endsWith('/api/send-controls') &&
+    response.request().method() === 'PUT')
+  await page.click('#limits-form button[type=submit]')
+  assert.equal((await saved).status(), 200)
+  assert.deepEqual(puts.at(-1).sendWindow,
+    { enabled: true, days: [1, 3, 6], start: '08:30', end: '20:15', allDay: false, timeZone: 'America/Sao_Paulo' })
+  await page.waitForSelector('#limits-form button:enabled')
+
+  await page.check('#window-allday')
+  assert.equal(await page.isDisabled('#window-start'), true)
+  assert.equal(await page.isDisabled('#window-end'), true)
+  saved = page.waitForResponse(response => response.url().endsWith('/api/send-controls') &&
+    response.request().method() === 'PUT')
+  await page.click('#limits-form button[type=submit]')
+  assert.equal((await saved).status(), 200)
+  assert.deepEqual(puts.at(-1).sendWindow,
+    { enabled: true, days: [1, 3, 6], start: '08:30', end: '20:15', allDay: true, timeZone: 'America/Sao_Paulo' })
+  await page.waitForSelector('#limits-form button:enabled')
+
+  await page.uncheck('#window-enabled')
+  saved = page.waitForResponse(response => response.url().endsWith('/api/send-controls') &&
+    response.request().method() === 'PUT')
+  await page.click('#limits-form button[type=submit]')
+  assert.equal((await saved).status(), 200)
+  assert.deepEqual(puts.at(-1).sendWindow,
+    { enabled: false, days: [1, 3, 6], start: '08:30', end: '20:15', allDay: true, timeZone: 'America/Sao_Paulo' })
+  await page.waitForSelector('#limits-form button:enabled')
+  await page.check('#window-enabled')
+  await page.uncheck('#window-allday')
+
+  await page.fill('#window-end', '08:30')
+  await page.click('#limits-form button[type=submit]')
+  await page.waitForSelector('#limits-error:not([hidden])')
+  assert.equal(await page.textContent('#limits-error'), 'Horário de envio inválido.')
+  assert.equal(puts.length, 3)
+  assert.equal(await page.getAttribute('#window-start', 'aria-invalid'), 'true')
+  assert.equal(await page.getAttribute('#window-end', 'aria-invalid'), 'true')
+
+  await page.fill('#window-end', '20:15')
+  await page.fill('#window-timezone', 'Mars/Olympus')
+  await page.click('#limits-form button[type=submit]')
+  await page.waitForSelector('#limits-error:text("Horário de envio inválido.")')
+  assert.equal(puts.length, 3)
+  assert.equal(await page.getAttribute('#window-timezone', 'aria-invalid'), 'true')
+  await page.fill('#window-timezone', 'Europe/Lisbon')
+
+  await page.selectOption('#language', 'en')
+  assert.equal(await page.textContent('#send-window > legend'), 'Sending window')
+  assert.equal(await page.textContent('[data-weekday="1"]'), await weekday('en'))
+  await checkWidth(page)
+  await page.route('**/api/send-controls', route => route.request().method() === 'PUT'
+    ? route.fulfill({ status: 400, contentType: 'application/json',
+      body: JSON.stringify({ error: 'Horário de envio inválido.' }) })
+    : route.continue())
+  await page.click('#limits-form button[type=submit]')
+  await page.waitForSelector('#limits-error:text("Invalid sending window.")')
+  await page.unroute('**/api/send-controls')
+
+  await page.selectOption('#language', 'ar')
+  assert.equal(await page.getAttribute('html', 'dir'), 'rtl')
+  assert.equal(await page.textContent('[data-weekday="1"]'), await weekday('ar'))
+  await checkWidth(page)
+})
+
 test('filas • primeira aba, progresso, previsão e controlo de um envio real na fila simulada', async t => {
   const { page, sent } = await setup(t, false, { interval: 60000, hourly: 1, daily: 2 }, 'pt-PT', 'queues')
   await page.waitForSelector('#queues-empty')
