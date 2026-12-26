@@ -310,17 +310,32 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const flag = { type: 'boolean' }
     const progress = { canControl: flag, paused: flag }
     const clock = { ...string, pattern: clockPattern.source }
-    const sendWindow = object({
-      enabled: flag, days: { type: 'array', uniqueItems: true, minItems: 1, maxItems: 7,
-        items: { ...count, minimum: 1, maximum: 7 }, description: '1 = segunda-feira, 7 = domingo. Dia de abertura.' },
-      start: { ...clock, description: 'Hora local incluída.' },
-      end: { ...clock, description: 'Hora excluída. Se anterior ao início, termina no dia seguinte.' },
-      allDay: flag, timeZone: { ...string, minLength: 1, maxLength: 100, description: 'Fuso IANA, por exemplo Europe/Lisbon.' }
-    })
-    const limits = { sendWindow, intervalMs: { ...count, minimum: 1000, maximum: 3600000 },
-      hourly: { ...count, minimum: 1, maximum: 100000 }, daily: { ...count, minimum: 1, maximum: 100000 } }
-    const controlStatus = responses(object({ ...limits, hourlyUsed: count, dailyUsed: count, pending: count,
-      waitMs: count, restricted: flag, until: nullable, requireConsent: flag }))
+    const sendWindow = {
+      ...object({
+        enabled: { ...flag, description: 'Quando false, a janela não restringe envios.' },
+        days: { type: 'array', uniqueItems: true, minItems: 1, maxItems: 7,
+          items: { ...count, minimum: 1, maximum: 7 }, description: '1 = segunda-feira, 7 = domingo. Dia de abertura.' },
+        start: { ...clock, description: 'Hora local incluída.' },
+        end: { ...clock, description: 'Hora excluída. Se anterior ao início, termina no dia seguinte.' },
+        allDay: { ...flag, description: 'Quando true, ignora start e end no dia de abertura.' },
+        timeZone: { ...string, minLength: 1, maxLength: 100, description: 'Fuso IANA, por exemplo Europe/Lisbon.' }
+      }),
+      description: 'Janela semanal. Fora dela, envios síncronos devolvem 429 com Retry-After e envios assíncronos aguardam a próxima abertura sem consumir quota. A predefinição é segunda a sexta, 09:00–18:00 em Europe/Lisbon.'
+    }
+    const limits = {
+      sendWindow,
+      intervalMs: { ...count, minimum: 1000, maximum: 3600000, description: 'Intervalo mínimo entre submissões, em milissegundos. Predefinição 120000.' },
+      hourly: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos por hora. Predefinição 20.' },
+      daily: { ...count, minimum: 1, maximum: 100000, description: 'Quota de destinos em 24 horas. Predefinição 50.' }
+    }
+    const controlStatus = responses(object({ ...limits,
+      hourlyUsed: { ...count, description: 'Destinos submetidos na última hora.' },
+      dailyUsed: { ...count, description: 'Destinos submetidos nas últimas 24 horas.' },
+      pending: { ...count, description: 'Destinos não pausados já elegíveis na fila.' },
+      waitMs: { ...count, description: 'Espera estimada até à próxima submissão possível, incluindo intervalo, quotas e janela de envio.' },
+      restricted: { ...flag, description: 'Conta suspensa para envios.' },
+      until: { ...nullable, description: 'Fim do bloqueio indicado pelo WhatsApp, quando conhecido.' },
+      requireConsent: { ...flag, description: 'Se true, canais e seleções exigem autorização registada para todos os destinos.' } }))
     const controls = '/api/send-controls'
     protectedApp.get(controls, { schema: { summary: 'Limites, consumo e suspensão da conta', response: controlStatus } },
       async () => queue.controls.status(wa.account().owner))
