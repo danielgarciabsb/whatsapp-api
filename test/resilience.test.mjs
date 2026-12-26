@@ -9,7 +9,8 @@ test('circuito • erro local numa sondagem não o deixa suspenso para sempre', 
   const controller = new AbortController()
   t.after(() => controller.abort())
   const account = { owner: 'A', signal: controller.signal }
-  await assert.rejects(gateway.call(account, 'send', async () => { throw new Error('offline') }), /offline/)
+  await assert.rejects(gateway.call(account, 'send', async () => { throw new Error('offline') }),
+    error => error instanceof ApiError && error.statusCode === 502 && error.message === 'Falha ao comunicar com o WhatsApp. Confirme o resultado antes de repetir.')
   assert.equal(gateway.circuits.send.state, 'open')
   await sleep(20)
   assert.equal(gateway.circuits.send.state, 'half_open')
@@ -19,4 +20,22 @@ test('circuito • erro local numa sondagem não o deixa suspenso para sempre', 
   assert.equal(gateway.circuits.send.probing, false)
   assert.equal(await gateway.call(account, 'send', async () => 'ok'), 'ok')
   assert.equal(gateway.circuits.send.state, 'closed')
+})
+
+test('circuito • normaliza erros externos crus por tipo e preserva ApiError e armazenamento', async t => {
+  const config = { ...settings(), threshold: 1, cooldown: 15, timeout: 100, retries: 0 }
+  const gateway = new Gateway(config, () => {})
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  const account = { owner: 'A', signal: controller.signal }
+  await assert.rejects(gateway.call(account, 'read', async () => { throw new Error('raw-secret') }),
+    error => error instanceof ApiError && error.statusCode === 502 && error.message === 'Falha ao consultar o WhatsApp.' && !error.message.includes('raw-secret'))
+  await assert.rejects(gateway.call(account, 'send', async () => { throw new Error('raw-secret') }),
+    error => error instanceof ApiError && error.statusCode === 502 && error.message === 'Falha ao comunicar com o WhatsApp. Confirme o resultado antes de repetir.' && !error.message.includes('raw-secret'))
+  await sleep(20)
+  const explicit = new ApiError(403, 'Sem permissão.')
+  await assert.rejects(gateway.call(account, 'read', async () => { throw explicit }), error => error === explicit)
+  await sleep(20)
+  const storage = Object.assign(new Error('storage-secret'), { code: 'ERR_SQLITE_ERROR' })
+  await assert.rejects(gateway.call(account, 'send', async () => { throw storage }), error => error === storage)
 })

@@ -88,6 +88,13 @@ export class Gateway {
     return this.blocked.read >= this.config.readConcurrency || this.blocked.send >= this.config.concurrency
   }
 
+  private external(kind: 'read' | 'send', error: unknown) {
+    if (error instanceof ApiError || isStorageError(error)) return error
+    return new ApiError(502, kind === 'read'
+      ? 'Falha ao consultar o WhatsApp.'
+      : 'Falha ao comunicar com o WhatsApp. Confirme o resultado antes de repetir.')
+  }
+
   // O prazo limita a espera local. Só o socket pode libertar a operação externa.
   private async observe<T>(kind: 'read' | 'send', work: () => Promise<T>, ms: number,
     signal: AbortSignal, connection: AbortSignal) {
@@ -184,20 +191,20 @@ export class Gateway {
         const expired = signal.aborted && signal.reason instanceof ApiError && signal.reason.statusCode === 504
         if (epoch !== circuit.epoch || (signal.aborted && !expired) || isStorageError(error)) {
           if (epoch === circuit.epoch) circuit.probing = false
-          throw error
+          throw this.external(kind, error)
         }
         if (!transient) {
           if (probe) circuit.reset()
           else circuit.failures = 0
-          throw error
+          throw this.external(kind, error)
         }
         const open = ++circuit.failures >= config.threshold || probe
         if (open || wait) {
           circuit.reset(Date.now() + Math.max(wait, open ? config.cooldown : 0))
           if (wait && kind === 'read') throw new ApiError(503, 'Serviço em pausa.', Math.ceil(circuit.delay / 1000))
-          throw error
+          throw this.external(kind, error)
         }
-        if (kind === 'send' || expired || this.full || attempt >= config.retries) throw error
+        if (kind === 'send' || expired || this.full || attempt >= config.retries) throw this.external(kind, error)
         const delay = Math.min(config.backoff * 2 ** attempt * (1 + Math.random() / 4), 2147483647)
         if (Date.now() + delay >= deadline) throw timeoutError()
         await sleep(delay, undefined, { signal }).catch(() => { throw unavailable() })

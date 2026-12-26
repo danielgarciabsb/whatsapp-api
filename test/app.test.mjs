@@ -125,7 +125,21 @@ test('valida número, confirma registo e devolve apenas o ID submetido', async t
   socket.sendMessage = async () => { throw new Error('confidential') }
   const failure = await send({ to: phone, message })
   assert.equal(failure.statusCode, 502)
+  assert.equal(failure.json().errorKey, 'uncertainResultCheckTheConversationBeforeRetrying')
   assert.doesNotMatch(failure.body, /confidential/)
+})
+
+test('erro interno inesperado devolve 500 localizado e regista-o sem expor detalhes', async t => {
+  const { wa, get } = await setup(t)
+  const logged = []
+  t.mock.method(console, 'error', (...args) => logged.push(args))
+  wa.qrcode = () => { throw new Error('internal-secret') }
+  const result = await get('/api/qrcode')
+  assert.equal(result.statusCode, 500)
+  assert.deepEqual(result.json(), { error: 'Não foi possível concluir o pedido.', errorKey: 'couldNotCompleteTheRequest' })
+  assert.doesNotMatch(result.body, /internal-secret/)
+  assert.equal(logged.length, 1)
+  assert.match(String(logged[0][1]), /internal-secret/)
 })
 
 test('filtra dados do grupo e revalida pertença, suspensão e administração antes do envio', async t => {

@@ -11,6 +11,7 @@ Atualizado em: 2026-12-26
 | T5 | Crítica | Concluída | Libertar a sondagem do circuito após erro local e evitar bloqueio permanente de envios |
 | T6 | Alta | Concluída | Traduzir a interface e rótulos acessíveis do seletor de data e hora |
 | T7 | Alta | Concluída | Devolver à fila envios assíncronos em espera sem os manter em curso nem consumir o prazo |
+| T8 | Alta | Concluída | Distinguir erros internos de falhas externas do WhatsApp e registar erros inesperados |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
 
@@ -110,8 +111,24 @@ Atualizado em: 2026-12-26
 - **Commit:** `Devolve envios em espera à fila sem manter estado em curso` (branch `melhoria-continua`).
 - **Impedimentos:** Nenhum.
 
-## Auditoria contínua — estado final
+## T8 — Distinguir erros internos de falhas externas do WhatsApp
 
-- **Âmbito revisto:** fila e recuperação (`src/queue.ts`), admissão/controlos e janela de envio (`src/send-controls.ts`, `src/config.ts`), circuito e classificação de erros (`src/resilience.ts`), API e autenticação (`src/api.ts`), canais/histórico/favoritos (`src/channels.ts`), contactos, bloqueios, biblioteca, placeholders, imagens, armazenamento e métricas; documentação/OpenAPI e traduções; seletor de data e hora e fluxos de painel cobertos por `test/panel.mjs`.
-- **Validação global após T7:** `npm run build`; `npm test` (88/88); `npm run test:load` (41/41); `npm run test:panel` (178/178), todos aprovados.
-- **Conclusão:** não foram identificados novos defeitos ou melhorias relevantes com evidência suficiente para justificar alteração sem risco ou complexidade desnecessários. A auditoria foi limitada a testes simulados (sem conta WhatsApp real nem inspeção visual manual em dispositivos físicos).
+- **Descrição:** Erros internos inesperados (exceções não tratadas, sem serem `ApiError` ou erros de armazenamento) devolviam `502` com a mensagem de falha ao comunicar com o WhatsApp e não eram registados. Em paralelo, erros externos crus do WhatsApp/Baileys só eram convertidos no handler da API.
+- **Causa:** O ramo `default` de `setErrorHandler` em `src/api.ts` respondia `502` com `failedToCommunicateWithWhatsappCheckThe` para qualquer erro restante, sem log distinto; `Gateway.call` em `src/resilience.ts` relançava erros crus de origem externa. Com `LOG_HTTP` oculto, erros internos ficavam sem rasto e o cliente era induzido a pensar que houve submissão ao WhatsApp.
+- **Prioridade:** Alta.
+- **Impacto:** Diagnóstico de falhas internas dificultado e semântica HTTP incorreta para erros 500; o cliente podia receber orientação de submissão incerta sem qualquer chamada ao WhatsApp.
+- **Solução:** Normalizar em `Gateway.call` erros externos crus para `ApiError(502)` com mensagem adequada ao tipo (`read`: consulta falhou; `send`: comunicação falhou, confirme o resultado), preservando `ApiError` e erros de armazenamento; no handler da API, registar erros inesperados (`request.log.error` e `console.error` quando o logging HTTP está oculto) e responder `500` com `couldNotCompleteTheRequest`, sem expor detalhes. Atualizar docs de erros e registos; adicionar testes de regressão.
+- **Critérios de aceite:**
+  - Exceção interna inesperada devolve `500` com `errorKey: "couldNotCompleteTheRequest"` e texto localizado, sem o conteúdo do erro, e é registada.
+  - Erros externos crus continuam a devolver `502` com a mensagem/`errorKey` adequados ao tipo de operação e sem vazar detalhes.
+  - `ApiError` explícitos e erros de armazenamento mantêm o tratamento anterior.
+  - Documentação de estados HTTP e registos coerente; testes unitários, de API, de carga e de painel passam.
+- **Testes:** `npm run build`, `node --test test/resilience.test.mjs` (2/2), `node --test --test-name-pattern="valida número|erro interno inesperado" test/app.test.mjs` (2/2), `npm test` (90/90), `npm run test:load` (41/41; a primeira execução completa teve uma falha transitória de timing no teste existente `prazos antes da submissão`, que passou isolado e na repetição completa) e `npm run test:panel` (178/178) — todos aprovados.
+- **Commit:** `Distingue erros internos de falhas externas do WhatsApp` (branch `melhoria-continua`).
+- **Impedimentos:** Nenhum.
+
+## Auditoria contínua — estado após T8
+
+- **Âmbito revisto:** fila e recuperação (`src/queue.ts`), admissão/controlos e janela de envio (`src/send-controls.ts`, `src/config.ts`), circuito, fronteiras de erro e classificação de falhas (`src/resilience.ts`, `src/api.ts`), canais/histórico/favoritos (`src/channels.ts`), contactos, bloqueios, biblioteca, placeholders, imagens, armazenamento e métricas; documentação/OpenAPI e traduções; seletor de data e hora e fluxos de painel cobertos por `test/panel.mjs`.
+- **Validação global após T8:** `npm run build`; `npm test` (90/90); `npm run test:load` (41/41); `npm run test:panel` (178/178), todos aprovados.
+- **Conclusão:** T8 corrigiu a distinção entre erros internos e externos e a observabilidade de erros inesperados. Não foram identificados novos defeitos ou melhorias relevantes com evidência suficiente para justificar alteração sem risco ou complexidade desnecessários. A auditoria foi limitada a testes simulados (sem conta WhatsApp real nem inspeção visual manual em dispositivos físicos).
