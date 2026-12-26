@@ -6,7 +6,7 @@ Atualizado em: 2026-12-26
 | --- | --- | --- | --- |
 | T1 | Crítica | Concluída | Aplicar a janela de envio configurada na fila, admissão e disponibilidade |
 | T2 | Alta | Concluída | Expor a janela de envio na interface de configurações e respetivas traduções |
-| T3 | Alta | Pendente | Harmonizar predefinições e documentação de limites, ambiente e Compose |
+| T3 | Alta | Concluída | Harmonizar predefinições e documentação de limites, ambiente e Compose |
 | T4 | Média | Pendente | Revalidar documentação e OpenAPI das funcionalidades recentes (bloqueios, imagens, janela) |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
@@ -46,8 +46,8 @@ Atualizado em: 2026-12-26
 - **Impacto:** Instalações novas divergem do documentado; operadores não descobrem a janela de envio.
 - **Solução:** Alinhar `.env.example`, `compose.yaml`, README e docs com `src/config.ts`; documentar códigos e formato da janela.
 - **Critérios de aceite:** Predefinições documentadas coincidem com `settings()`; variáveis da janela estão documentadas e configuráveis no Compose; sem segredos.
-- **Testes:** Revisão e `npm run build`.
-- **Commit:** Pendente.
+- **Testes:** `npm test` (87/87), incluindo compilação, e validação YAML de `compose.yaml` e `k8s/statefulset.yaml`.
+- **Commit:** `Alinha predefinições e documentação dos limites de envio` (branch `melhoria-continua`).
 - **Impedimentos:** Nenhum.
 
 ## T4 — Revalidar documentação e OpenAPI das funcionalidades recentes
