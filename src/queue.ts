@@ -135,7 +135,7 @@ export class SendQueue {
         UPDATE direct_sends SET status='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
           WHERE finished_at IS NULL AND id NOT IN (SELECT id FROM tasks);`)
       this.cancelWhere("sync=1 OR phase='submitting' OR (paused_at IS NULL AND expires>0 AND expires<=?)", Date.now())
-      db.exec("UPDATE tasks SET phase='queued',expires=0")
+      this.resetTasks()
     })
     wa.session.on('restricted', this.restrict)
     wa.session.on('online', this.wake)
@@ -587,6 +587,22 @@ export class SendQueue {
     })
   }
 
+  // Repõe tarefas sem verificação ativa na fila e alinha o estado dos envios
+  // cujo registo ficou "em curso" apesar de já não existir trabalho ativo.
+  private resetTasks() {
+    this.db.exec("UPDATE tasks SET phase='queued',expires=0")
+    const release = (table: 'direct_sends' | 'channel_sends', deliveredCheck = '') => {
+      this.db.exec(`UPDATE ${table} SET status='pending'
+        WHERE finished_at IS NULL AND status='running'
+          AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id=${table}.id AND tasks.phase='queued')
+          AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id=${table}.id AND tasks.phase IN ('checking','submitting'))
+          ${deliveredCheck}`)
+    }
+    release('direct_sends')
+    release('channel_sends', `AND NOT EXISTS (SELECT 1 FROM channel_send_results
+      WHERE send_id=channel_sends.id AND status<>'pending')`)
+  }
+
   private cancelWhere(condition: string, ...args: (string | number)[]) {
     for (const task of this.db.prepare('SELECT * FROM tasks WHERE ' + condition).all(...args) as Task[]) {
       const error = new ApiError(504, task.phase === 'submitting' ? uncertain : interrupted)
@@ -656,7 +672,7 @@ export class SendQueue {
       if (this.active.size) return
       transaction(db, () => {
         this.cancelWhere(this.resetPending ? '1' : "sync=1 OR phase='submitting'")
-        db.exec("UPDATE tasks SET phase='queued',expires=0")
+        this.resetTasks()
       })
       this.resetPending = this.storageFault = false
     }
