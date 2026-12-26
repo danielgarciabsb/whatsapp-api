@@ -20,6 +20,7 @@ export const catalog = (locale: string) => Object.hasOwn(catalogs, locale) ? cat
 // Existing API consumers and stored history retain the original Portuguese error.
 const errors = new Map(Object.entries(catalogs[fallback].ui).map(([key, text]) => [text, key]))
 export function failureDetails(error: string) {
+  if (/^O (destinatário|grupo|canal) [\s\S]+ foi bloqueado\.$/.test(error)) return { error, errorKey: 'recipientBlocked' }
   const match = /^Máximo de (\d+) destinos por envio\.$/.exec(error)
   if (match) return { error, errorKey: 'batchLimit', params: { count: Number(match[1]) } }
   for (const key of ['unknownPlaceholders', 'phoneGroups', 'placeholderInUse']) {

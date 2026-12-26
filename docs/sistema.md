@@ -2,7 +2,7 @@
 
 [Início](../README.md) · [API REST](api-rest.md) · [Instalação local](#instalação-local) · [Docker Compose](#docker-compose) · [Kubernetes](#kubernetes) · [Diagnóstico](#diagnóstico)
 
-O serviço associa uma conta WhatsApp a uma instância e permite enviar mensagens de texto pelo painel ou pela API. A integração usa Baileys e é independente da API oficial do WhatsApp. Use uma conta de teste e destinatários que autorizaram o contacto. O funcionamento pode mudar e a conta pode ser bloqueada.
+O serviço associa uma conta WhatsApp a uma instância e permite enviar texto e imagens pelo painel ou pela API. A integração usa Baileys e é independente da API oficial do WhatsApp. Use uma conta de teste e destinatários que autorizaram o contacto. O funcionamento pode mudar e a conta pode ser bloqueada.
 
 ## Instalação local
 
@@ -42,13 +42,29 @@ A lista mostra os contactos sincronizados pelo WhatsApp com nome e número dispo
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
+Use **📷 Anexar imagem** junto aos emojis, arraste uma imagem para o editor ou cole-a. Na pré-visualização, pode substituir ou remover a imagem. Cada mensagem aceita uma imagem JPEG, PNG ou WebP até **5 MiB e 25 megapíxeis**. Pode enviá-la sem legenda ou usar texto, formatação, emojis, mensagens predefinidas e placeholders. Os modelos guardam apenas o texto.
+
+As imagens estão disponíveis para pessoas, grupos, canais, seleções múltiplas e agendamentos. O servidor guarda uma cópia por envio no SQLite até à conclusão ou ao cancelamento. O histórico identifica a imagem e conserva a legenda dos envios terminados.
+
 O texto preenchido pode ter até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
 Se a resposta se perder, volte a abrir o formulário ou recarregue a página no mesmo separador e autentique-se. O painel consulta o recibo sem repetir o envio. Guarda em `sessionStorage` apenas a chave da tentativa pendente por sessão WhatsApp. O token e a mensagem ficam fora desse armazenamento. Confirme a conversa antes de autorizar um novo envio. Ao fechar o separador, pode perder a chave.
 
 Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
 
-O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e indica o motivo. Se o painel indicar que a mensagem não foi enviada, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
+O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e a imagem e indica o motivo. Se o painel indicar que a mensagem não foi enviada, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
+
+### Bloqueados
+
+1. Em **Pessoas**, **Grupos** ou **Canais**, escolha **Bloquear** junto ao destinatário e confirme. No telemóvel, toque no símbolo de proibição. Pode combinar a pesquisa com **Todos**, **Bloqueados** ou **Não bloqueados**.
+2. Em **Bloqueados**, consulte o total e a data de cada bloqueio. Pesquise pelo nome, número ou ID e filtre por tipo. Para adicionar um número fora dos contactos, escolha **Selecionar múltiplos para bloqueio**, escreva o número com indicativo internacional e confirme o destino.
+3. Para remover o bloqueio, escolha **Desbloquear** e confirme. Os envios que falharam ficam no histórico. Para enviar novamente, inicie um novo envio.
+
+Para alterar vários destinatários, marque as caixas na lista **Bloqueados** para desbloquear ou abra **Selecionar múltiplos para bloqueio**. Os favoritos aparecem primeiro, seguidos de **Pessoas**, **Grupos** e **Canais**. Cada destinatário aparece uma única vez, com o ícone do seu tipo. **Selecionar todos** aplica-se aos resultados visíveis. A seleção mantém-se ao pesquisar e filtrar. Use **Limpar seleção** para recomeçar ou carregue no botão com a contagem e confirme a lista completa.
+
+O símbolo de proibição e a etiqueta **Bloqueado** indicam quem fica de fora de **Selecionar todos** e de **Nova mensagem**. Um membro bloqueado impede o envio de todo o canal ou seleção. Bloquear só o canal permite contactar os membros individualmente. Nos envios afetados já em fila, todos os destinos ainda por submeter falham de imediato. Os resultados anteriores mantêm-se.
+
+Os [bloqueios da aplicação](api-rest.md#bloqueios-de-destinatários) ficam em `data/channels.sqlite` por conta até ao desbloqueio manual ou à exclusão do canal. Desconectar e limpar o histórico preservam a lista. A lista nativa do WhatsApp continua independente.
 
 ### Mensagens predefinidas e placeholders
 
@@ -73,7 +89,7 @@ O nome exige texto Unicode visível sem NUL. A criação e a edição admitem at
 1. Abra **Canais** e escolha **Criar canal**. Dê um nome à lista e escolha pelo menos um destinatário.
 2. Pesquise por nome ou número. Os grupos aparecem primeiro, identificados pela etiqueta verde **Grupo**. As pessoas aparecem depois. Cada categoria está ordenada alfabeticamente. Para um número manual, introduza o indicativo e escolha **Adicionar**.
 3. Reveja a contagem em **Selecionados**. Desmarque um item para o remover. Escolha **Guardar**. A lista fica disponível para a conta atual.
-4. Use **Copiar ID** para integrar o canal pela API. **Editar** permite substituir o nome e os destinatários para envios futuros.
+4. Para canais com mais de três destinatários, selecione **Destinatários** para ver a lista completa. **Editar** permite substituir o nome e os destinatários para envios futuros.
 5. Escolha **Enviar mensagem**. Confirme o canal e a quantidade de destinatários antes de enviar. O detalhe atualiza o progresso a cada dois segundos. Fechar a janela permite continuar a usar o painel enquanto o servidor processa o envio.
 6. Abra **Histórico** para consultar as prévias das mensagens. Selecione uma entrada para ler o texto completo, o estado de cada destinatário e o identificador ou erro. Os envios antigos sem texto guardado apresentam uma indicação de indisponibilidade.
 
@@ -130,7 +146,9 @@ flowchart TD
 | [Contactos](../src/contacts.ts) | Associa identificadores a números e mantém a cópia local de contactos por conta. |
 | [Canais](../src/channels.ts) | Gere listas, seleções e histórico da conta. |
 | [Biblioteca](../src/library.ts) | Guarda modelos e valores personalizados por conta e verifica revisões e dependências. |
+| [Imagens](../src/images.ts) | Valida o Base64, o formato, as dimensões e a descodificação dos píxeis com Sharp. |
 | [Placeholders](../src/placeholders.ts) | Identifica campos, valida o texto e preenche mensagens na pré-visualização e no envio. |
+| [Controlos de envio](../src/send-controls.ts) | Guarda limites, autorizações, suspensões e consumo por conta. |
 | [Fila](../src/queue.ts) | Admite cada envio numa transação, guarda as tentativas e retoma os destinos elegíveis. |
 | [Resiliência](../src/resilience.ts) | Consolida consultas, limita a duração e suspende chamadas após falhas. |
 | [Interface](../public/app.js) | Controla acesso, navegação, pesquisa, modais e atualização de estado e progresso. |
@@ -148,7 +166,7 @@ O envio direto devolve o identificador de submissão. Para um canal, o servidor 
 | Ficheiro | Conteúdo | Ao desconectar |
 | --- | --- | --- |
 | `data/session.sqlite` | Credenciais, chaves, identificador da associação em `panel_session` e contactos em `panel_contacts` | A sessão anterior e os contactos são removidos. O serviço prepara uma nova sessão. |
-| `data/channels.sqlite` | Modelos em `message_templates`, valores em `custom_placeholders`, envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results`, fila em `tasks`, origens em `send_sources`, quotas em `admissions` e idempotência em `receipts` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
+| `data/channels.sqlite` | Modelos em `message_templates`, valores em `custom_placeholders`, envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results`, fila em `tasks`, imagens temporárias em `send_images`, origens em `send_sources`, quotas em `admissions` e idempotência em `receipts` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
 
 Antes de recuperar a fila ou iniciar o WhatsApp, o processo abre uma transação exclusiva em `data/channels.sqlite.instance.sqlite`. A segunda instância recusa o arranque. O SQLite liberta o bloqueio quando o processo termina, incluindo após uma falha abrupta. Nunca apague o ficheiro enquanto o serviço estiver ativo.
 
@@ -156,9 +174,11 @@ O serviço cria e atualiza as tabelas no arranque. A fila guarda o identificador
 
 Na sincronização de contactos, o serviço remove os sufixos de dispositivo, como `:0`, dos identificadores de telefone e dos identificadores locais (LID). Uma alteração comunicada pelo Baileys substitui a associação anterior e reúne duplicados. As respostas tardias da pesquisa de números só preenchem associações ainda em falta. Ao listar contactos, procura novamente os números em falta e guarda os que o Baileys conseguir resolver.
 
+Ao planear o espaço no volume, conte com até 5 MiB por envio com imagem em fila, incluindo agendamentos. A imagem é partilhada pelos destinatários e eliminada da tabela quando a última tarefa sai da fila. A eliminação lógica no SQLite pode deixar dados em páginas livres, no WAL ou em cópias de segurança.
+
 Os canais, modelos e placeholders são associados ao identificador normalizado da conta. A migração SQLite é automática e mantém os dados anteriores. O texto submetido por destinatário só fica disponível para novos envios. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
 
-- Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual. As fases `queued` e `checking` antecedem a chamada de envio. O serviço grava `submitting` antes de a iniciar. No arranque, interrompe submissões incertas, envios síncronos incompletos, trabalhos expirados e históricos antigos sem fase registada.
+- Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro do prazo de validade. Aos 30 minutos de base somam-se o tempo previsto de espera na fila e as pausas manuais. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual. As fases `queued` e `checking` antecedem a chamada de envio. O serviço grava `submitting` antes de a iniciar. No arranque, interrompe submissões incertas, envios síncronos incompletos, trabalhos expirados e históricos antigos sem fase registada.
 - **Para fazer uma cópia**, pare a instância e copie o diretório de dados completo do ambiente em uso, incluindo os ficheiros auxiliares SQLite existentes. Proteja a cópia como protegeria as credenciais e as mensagens.
 - **Para restaurar**, considere que uma cópia antiga pode conter pendentes já enviados depois da cópia. Pare a instância de destino, preserve uma cópia dos dados atuais e aguarde até expirar a validade desses trabalhos. Reponha o conjunto de ficheiros no volume correto, com permissões para o utilizador do serviço. Inicie uma única instância. Verifique a ligação, a conta associada e o histórico antes de enviar. Uma sessão revogada exige nova associação.
 - **Para remover um envio**, escolha Excluir no histórico enquanto a respetiva conta estiver ligada. A exclusão não modifica cópias de segurança existentes.
@@ -173,7 +193,8 @@ Os canais, modelos e placeholders são associados ao identificador normalizado d
 | `HTTP_PER_MINUTE`, `GROUPS_PER_MINUTE` | 120 pedidos gerais e 15 consultas de grupos por IP. |
 | `ADMIN_PER_MINUTE`, `LOGOUT_PER_MINUTE` | 30 alterações administrativas e 5 desconexões por IP. |
 | `SEND_IP_PER_MINUTE`, `SEND_ACCOUNT_PER_MINUTE` | 10 pedidos por IP e 30 admissões por conta entre todas as rotas de envio. |
-| `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 1000 ms entre submissões. |
+| `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 5000 ms entre submissões. |
+| `SEND_HOURLY_LIMIT`, `SEND_DAILY_LIMIT` | 60 tentativas por hora e 200 por 24 horas, por conta. |
 | `READ_CONCURRENCY` | Consultas externas simultâneas, por omissão o valor de `SEND_CONCURRENCY`. |
 | `BLOCKED_TIMEOUT_MS` | 60000 ms com todas as vagas de consulta ou de submissão bloqueadas após os respetivos prazos. |
 | `BATCH_LIMIT`, `QUEUE_CAPACITY` | 1000 destinos únicos por lote e 1000 pendentes por conta. |
@@ -181,6 +202,10 @@ Os canais, modelos e placeholders são associados ao identificador normalizado d
 | `SYNC_TIMEOUT_MS`, `EXTERNAL_TIMEOUT_MS` | 20000 ms de prazo síncrono e 20000 ms por operação externa. |
 | `CIRCUIT_FAILURES`, `CIRCUIT_COOLDOWN_MS` | 5 falhas transitórias consecutivas e 30000 ms de pausa. |
 | `READ_RETRIES`, `RETRY_BASE_MS` | Até 3 repetições e espera inicial de 1000 ms. |
+
+Os limites guardados no painel prevalecem sobre as variáveis de ambiente da conta. O ficheiro `channels.sqlite` guarda cada autorização com o destino e a data da última alteração. Guarda também a hora de cada tentativa, um hash do destino e um hash do conteúdo original. O registo de utilização é independente do histórico. Os registos com mais de 24 horas são eliminados na tentativa seguinte da conta. As contagens começam com a instalação desta versão e abrangem apenas as submissões feitas pela instância.
+
+Antes do primeiro envio de cada ligação, a aplicação consulta `fetchAccountReachoutTimelock`. Um aviso ativo em `reachoutTimeLock`, uma rejeição de envio com código 463 ou 429 ou o fecho da ligação com código 403 ou 429 suspendem a conta por precaução. O código 463 também pode indicar a falta de um token de privacidade. Estes sinais não identificam por si só a causa de um bloqueio. Um erro 429 do próprio servidor HTTP não suspende a conta. Sem confirmação de que o bloqueio terminou, a retoma manual falha. A suspensão persiste após reiniciar.
 
 A conta tem circuitos independentes para consultas e submissões. A fila aguarda enquanto algum deles estiver em pausa. Após a espera, cada circuito permite uma operação de teste do mesmo tipo. Consultar contactos não recupera o circuito de envio. O estado agregado dá prioridade a uma pausa, seguida de um teste de recuperação. Uma nova falha transitória prolonga a pausa. As consultas seguras usam esperas de 1, 2 e 4 segundos com variação aleatória dentro do prazo disponível. Uma indicação de espera externa suspende as chamadas. Erros de validação e permissão terminam a tentativa. O servidor inicia os destinos de cada lote pela ordem original. Cada par de envio e destinatário ocupa uma vaga. Após expirar o prazo, a vaga continua ocupada até o Baileys terminar ou a ligação ser invalidada. Uma resposta tardia não altera o resultado guardado.
 

@@ -29,7 +29,7 @@ async function until(check) {
 async function setup(t, overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'queue-'))
   const path = join(dir, 'load.sqlite')
-  const config = { ...settings(), interval: 0, backoff: 1, ...overrides }
+  const config = { ...settings(), duplicateWindow: 0, requireConsent: false, hourly: 100000, daily: 100000, interval: 0, backoff: 1, ...overrides }
   const sent = []
   const wa = {
     session: new EventEmitter(), owner: 'A', connection: new AbortController(), online: true,
@@ -68,7 +68,7 @@ async function setup(t, overrides = {}) {
 }
 
 test('100 admissões simultâneas e rajada de 1000 com SQLite em disco', async t => {
-  const { wa, post, queue, request } = await setup(t, { accountSends: 2000, ipSends: 2000 })
+  const { wa, post, queue, request } = await setup(t, { accountSends: 2000, ipSends: 2000, capacity: 500 })
   wa.prepare = () => new Promise(() => {})
   const burst = n => many(n, async i => {
     const start = performance.now()
@@ -268,8 +268,14 @@ test('prazos antes da submissão • nenhum envio tardio, recibo síncrono está
   assert.equal(result.statusCode, 504)
   assert.equal((await post(syncPath, payload, 'deadline')).body, result.body)
   const { sendId } = (await post(asyncPath, payload)).json()
-  await until(async () => (await request(asyncPath + '/' + sendId)).json().status === 'interrupted')
+  // A espera por uma vaga não consome o prazo da verificação assíncrona.
+  await sleep(85)
+  assert.equal((await request(asyncPath + '/' + sendId)).json().status, 'pending')
+  const second = Promise.withResolvers()
+  wa.prepare = () => second.promise
   gate.resolve(() => wa.submit(phone))
+  await until(async () => (await request(asyncPath + '/' + sendId)).json().status === 'interrupted')
+  second.resolve(() => wa.submit(phone))
   await sleep(20)
   assert.deepEqual(sent, [])
 })
@@ -826,4 +832,78 @@ test('fila vazia aceita 1000 destinos e recusa 1001 por omissão', async t => {
   const response = await post('/api/messages/batch', { ...selection, version, message: 'teste' }, 'full-batch')
   assert.equal(response.statusCode, 202)
   assert.equal(response.json().total, 1000)
+})
+
+test('filas • 719 destinos autorizados em quatro janelas diárias, com reinício e sem repetições', async t => {
+  const start = Date.UTC(2026, 0, 1, 10)
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  const { wa, request, post, sent, path, restart } = await setup(t, {
+    interval: 60000, hourly: 60, daily: 200, requireConsent: true, duplicateWindow: 600000
+  })
+  const recipients = Array.from({ length: 719 }, (_, i) => String(351910000000 + i))
+  const db = new DatabaseSync(path)
+  try {
+    const allow = db.prepare('INSERT INTO consents VALUES (?, ?, 1, ?)')
+    db.exec('BEGIN')
+    for (const to of recipients) allow.run(wa.owner, to, new Date().toISOString())
+    db.exec('COMMIT')
+  } finally { db.close() }
+  const estimate = (await request('/api/queues/estimate?total=719')).json()
+  const finish = start + (3 * 1440 + 118) * 60000
+  assert.equal(Date.parse(estimate.estimatedAt), finish)
+  const { id } = (await post('/api/channels', { name: 'Fila', recipients })).json()
+  const accepted = await post('/api/channels/' + id + '/send', { message: 'Teste' }, 'persistente')
+  assert.equal(accepted.statusCode, 202)
+  const status = async () => (await request('/api/queues')).json().items
+  const advance = async date => {
+    t.mock.timers.setTime(date)
+    wa.session.emit('online')
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  for (let i = 0; i < 719; i++) {
+    const due = start + (Math.floor(i / 200) * 1440 + i % 200) * 60000
+    if (i) {
+      await advance(due - 1)
+      assert.equal(sent.length, i)
+    }
+    await advance(due)
+    assert.equal(sent.length, i + 1)
+    if (i === 61 || i === 199) {
+      const [job] = await status()
+      assert.equal(job.sent, i + 1)
+      assert.equal(job.pending, 718 - i)
+      assert.equal(job.total, 719)
+      assert.equal(job.estimatedAt, estimate.estimatedAt)
+      if (i === 199) {
+        assert.equal(job.state, 'daily')
+        assert.equal(Date.parse(job.nextAt), start + 86400000)
+        await restart()
+        assert.deepEqual((await status())[0], job)
+      }
+    }
+  }
+  assert.deepEqual(sent, recipients)
+  assert.deepEqual(await status(), [])
+  const report = await request('/api/channels/' + id + '/sends/' + accepted.json().sendId)
+  assert.equal(report.json().status, 'completed')
+})
+
+test('filas • aguarda a quota horária mesmo com intervalo menor e recalcula após pausa', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 1, 1) })
+  const { post, request, sent, wa } = await setup(t, { hourly: 1, daily: 2, interval: 1000 })
+  const { id } = (await post('/api/channels', { name: 'Hora', recipients: [phone, '351900000000'] })).json()
+  const job = (await post('/api/channels/' + id + '/send', { message: 'A' })).json()
+  await sleep(10)
+  const queues = async () => (await request('/api/queues')).json().items
+  assert.equal((await queues())[0].state, 'hourly')
+  const action = value => request('/api/history/' + job.sendId + '/control', 'PUT', { action: value })
+  assert.equal((await action('pause')).statusCode, 200)
+  assert.equal((await queues())[0].estimatedAt, null)
+  t.mock.timers.setTime(Date.now() + 3600000)
+  wa.session.emit('online')
+  await sleep(10)
+  assert.equal(sent.length, 1)
+  await action('resume')
+  await until(() => sent.length === 2)
+  assert.deepEqual(await queues(), [])
 })

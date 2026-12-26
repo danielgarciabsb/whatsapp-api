@@ -36,6 +36,9 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | --- | --- | --- | --- |
 | GET | `/api/status` | 200 | Estado da ligação, associação e disponibilidade do QR |
 | GET | `/api/qrcode` | 200 | Imagem PNG em data URL ou valor nulo |
+| GET | `/api/blocks` | 200 | Listar os bloqueios da conta |
+| PUT | `/api/blocks` | 200 | Bloquear ou desbloquear um destinatário |
+| PUT | `/api/blocks/batch` | 200 | Bloquear ou desbloquear vários destinatários de uma vez |
 | GET | `/api/favorites` | 200 | Lista de pares `type` e `id` da conta ligada |
 | PUT | `/api/favorites` | 200 | Definir o estado de favorito e devolver o estado gravado |
 | GET | `/api/contacts` | 200 | Contactos sincronizados com nome e número |
@@ -88,6 +91,38 @@ wa_api "$base/api/favorites"
 
 Envie `favorite: false` para remover. Repetir o pedido mantém o mesmo estado. Ambos os pedidos aceitam o cabeçalho `X-WhatsApp-Session` para rejeitar uma sessão desatualizada com HTTP 409. Marcar um grupo como favorito mantém as permissões de envio existentes.
 
+## Bloqueios de destinatários
+
+Os bloqueios são locais à aplicação e pertencem à conta WhatsApp ligada. Mantêm-se após reiniciar, desconectar ou limpar o histórico. A lista nativa do WhatsApp, os favoritos e as autorizações de contacto são independentes. Ambos os pedidos exigem autenticação e aceitam `X-WhatsApp-Session`.
+
+```bash
+wa_api "$base/api/blocks" -X PUT -H 'Content-Type: application/json' \
+  -d '{"type":"person","id":"351912345678","blocked":true}'
+wa_api "$base/api/blocks"
+```
+
+Use `person` com 8 a 15 algarismos internacionais sem `+`, mesmo fora dos contactos, `group` com o ID terminado em `@g.us` ou `channel` com o UUID de um canal da conta. O PUT devolve os três campos enviados. Repetir o bloqueio preserva a data original. Use `"blocked":false` para desbloquear. Excluir um canal remove o respetivo bloqueio.
+
+Para alterar vários destinatários numa única transação, envie `PUT /api/blocks/batch` com uma lista de pares distintos e o estado pretendido para todos. O pedido aceita até 1 MiB e devolve, por exemplo, `{"blocked":true,"total":2}`. Se um destino for inválido, a operação não altera nenhum bloqueio.
+
+```json
+{"blocked":true,"recipients":[{"type":"person","id":"351912345678"},{"type":"group","id":"120363012345678901@g.us"}]}
+```
+
+O GET devolve uma lista por ordem decrescente de data. O nome disponível na altura do bloqueio pode ser `null`. Nesse caso, use o identificador.
+
+```json
+[{"type":"person","id":"351912345678","name":"João Silva","blockedAt":"2026-12-25T10:00:00.000Z"}]
+```
+
+O servidor recusa a prévia ou o envio completo quando o destino, um canal escolhido ou um dos membros está bloqueado. A regra inclui seleções múltiplas, imagens, modelos e agendamentos. Bloquear um canal mantém os membros disponíveis individualmente. Uma recusa por bloqueio devolve HTTP 409 e não consome quota de submissão.
+
+```json
+{"error":"O destinatário João Silva (+351912345678) foi bloqueado.","errorKey":"recipientBlocked","submission":"not_submitted"}
+```
+
+Ao bloquear, os destinos ainda por submeter dos envios afetados passam imediatamente a `failed`, mesmo em pausa ou agendados. Consulte o histórico por destino. As submissões já entregues ao WhatsApp não podem ser retiradas. O desbloqueio permite novos envios sujeitos às verificações habituais. Não recupera falhas nem altera recibos anteriores.
+
 ## Mensagens predefinidas e placeholders
 
 A biblioteca é local e persiste após desconectar. Cada conta tem os seus próprios modelos e valores. Os pedidos seguintes criam um campo, guardam um modelo e simulam o preenchimento com um contacto de exemplo.
@@ -133,7 +168,7 @@ As respostas de erro mantêm `error` em português e podem incluir `errorKey` e 
 
 Para pré-visualizar um canal ou seleção, passe em `recipients` a lista de destinos distintos devolvida pelo canal ou por `/api/messages/batch/preview`. Indique em `to` o destino cujo texto pretende ler. A prévia verifica os campos de telefone e o comprimento mínimo da mensagem para toda a lista e para `to`. Por exemplo, se houver um grupo e a mensagem incluir `{numero}`, recebe HTTP 400 mesmo ao consultar um contacto. A prévia usa a hora atual e os nomes disponíveis. A verificação definitiva ocorre ao enviar.
 
-Na prévia e em todos os envios, escolha apenas uma fonte, `message` ou `templateId`. Para usar um modelo, envie o seu `id` em `templateId`. Inclua `templateRevision` com a revisão consultada para receber 409 se o modelo tiver mudado. Para editar apenas esta mensagem, envie o texto alterado em `message`. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `true` com `templateId` e `false` com `message`) e `timeZone` (fuso IANA, por omissão `Europe/Lisbon`). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
+Na prévia e nos envios com texto, escolha apenas uma fonte, `message` ou `templateId`. Para usar um modelo, envie o seu `id` em `templateId`. Inclua `templateRevision` com a revisão consultada para receber 409 se o modelo tiver mudado. Para editar apenas esta mensagem, envie o texto alterado em `message`. `POST /api/messages/send`, `POST /api/messages/async`, `POST /api/messages/batch` e `POST /api/channels/{id}/send` aceitam `resolvePlaceholders` (booleano, por omissão `true` com `templateId` e `false` com `message`) e `timeZone` (fuso IANA, por omissão `Europe/Lisbon`). Sem ativar o preenchimento, todas as chavetas são literais. Exemplo de corpo para uma mensagem individual personalizada.
 
 ```json
 {"to":"351912345678","message":"Olá, {primeironome}! — {empresa}","resolvePlaceholders":true,"timeZone":"Europe/Lisbon"}
@@ -149,7 +184,69 @@ Na prévia e em todos os envios, escolha apenas uma fonte, `message` ou `templat
 
 Com preenchimento ativo, escreva `{{nome}}` para enviar `{nome}`. O servidor recusa antes da admissão campos desconhecidos, fusos inválidos, grupos incompatíveis e texto que já exceda o limite. O erro HTTP 400 identifica os campos ou grupos incompatíveis. A fila guarda o texto original, o idioma, o fuso e os valores personalizados utilizados. Alterações posteriores só afetam novos envios. A data, a hora e a saudação correspondem à submissão de cada destino, mesmo após agendamento ou reinício. Se o nome verificado ou a hora fizerem o texto exceder 4096 pontos de código, esse destino falha e os outros prosseguem.
 
+## Imagens e legendas
+
+Os quatro pedidos POST de envio aceitam uma imagem em `image` em conjunto com os campos habituais de destino e agendamento.
+
+| Rota | Destino |
+| --- | --- |
+| `/api/messages/send` | Pessoa ou grupo em `to`, com resposta síncrona |
+| `/api/messages/async` | Pessoa ou grupo em `to` |
+| `/api/channels/{id}/send` | Canal, com `version` opcional |
+| `/api/messages/batch` | `recipients`, `channelIds` e `version` da seleção revista |
+
+Use Base64 padrão com padding e sem quebras de linha. Inclua o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. O limite é de **5 MiB (5 242 880 bytes)** antes da codificação e **25 milhões de píxeis**. O servidor verifica o conteúdo e as dimensões com Sharp. Formato incorreto, imagem corrompida ou dimensões excessivas devolvem 400. Tamanho excessivo devolve 413.
+
+Para enviar apenas a imagem, omita `message` e `templateId`. Também pode indicar `message` como cadeia vazia com `image`. Para incluir uma legenda na mesma mensagem, use `message` ou `templateId` com as regras de formatação e preenchimento acima. A prévia de texto e os modelos não aceitam imagens.
+
+Este exemplo usa Node.js 22, o ficheiro local `foto.jpg` e um número autorizado. Substitua o número antes de executar.
+
+```bash
+node --env-file=.env --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+const image = 'data:image/jpeg;base64,' + await readFile('foto.jpg', 'base64')
+const key = crypto.randomUUID()
+console.log('Idempotency-Key', key)
+const base = 'http://127.0.0.1:' + (process.env.PORT || 3000)
+const response = await fetch(base + '/api/messages/async', {
+  method: 'POST',
+  headers: {
+    'Authorization': 'Bearer ' + process.env.API_TOKEN,
+    'Content-Type': 'application/json',
+    'Idempotency-Key': key
+  },
+  body: JSON.stringify({ to: '351912345678', image, message: 'Olá, *{primeironome}*! 👋', resolvePlaceholders: true })
+})
+console.log(response.status, await response.json())
+JS
+```
+
+O servidor guarda uma cópia da imagem por envio no SQLite para retomar tarefas após reinícios. Elimina os bytes da fila quando termina o último destino ou quando cancela o agendamento. O histórico e os relatórios devolvem `hasImage`, a legenda original em `message` e a legenda submetida por destino em `submittedMessage`. Sem legenda, os textos são cadeias vazias após a submissão. Os bytes da imagem ficam fora das respostas.
+
+## Controlos de envio
+
+Todas as rotas abaixo usam o token e a conta ligada. Recomenda-se o cabeçalho `X-WhatsApp-Session` para evitar alterações noutra sessão.
+
+| Rota | Utilização |
+| --- | --- |
+| `GET /api/send-controls` | Consulte `intervalMs`, `hourly`, `daily`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted`, `until` e `requireConsent`. |
+| `PUT /api/send-controls` | Guarde os três valores, por exemplo `{"intervalMs":5000,"hourly":60,"daily":200}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. |
+| `PUT /api/send-controls/hold` | `{"restricted":true}` suspende a conta e interrompe todos os destinos ainda por submeter, incluindo os agendados e pausados. `{"restricted":false}` verifica a conta antes de permitir novos envios. |
+| `GET /api/consents` | Lista de registos com `recipient`, `allowed` e `updatedAt`. |
+| `PUT /api/consents` | Registe uma autorização recebida com `{"recipient":"351912345678","allowed":true}`. Use `false` para revogar. Aceita também IDs de grupo. |
+| `PUT /api/history/{sendId}/control` | Envie `{"action":"pause"}`, `{"action":"resume"}` ou `{"action":"cancel"}`. A resposta indica quantos destinos mudaram em `changed`. |
+
+A conta começa com os valores de ambiente. Os valores guardados pela API ou pelo painel persistem. Cada destinatário ou grupo consome uma tentativa quando a aplicação inicia a submissão, mesmo que a resposta se perca. As janelas móveis cobrem a última hora e as últimas 24 horas. A admissão reserva capacidade para os pendentes, incluindo agendamentos nas janelas relevantes. Um lote que não cabe inteiro é recusado com 429. O serviço volta a verificar as quotas e as autorizações antes de cada submissão.
+
+Envios para canais e seleções exigem registo de autorização de todos os destinos. Uma revogação impede também envios diretos. O registo não solicita consentimento ao contacto. Obtenha a autorização antes de o criar. Limpar o histórico não remove estas decisões nem repõe as quotas.
+
+Os relatórios indicam `canControl` e `paused` sem alterar os valores de `status`. A pausa de um envio assíncrono preserva os destinos pendentes. O cancelamento marca esses destinos como `interrupted`. Nenhuma destas ações retira uma mensagem já submetida. A suspensão da conta exige retoma manual mesmo depois da data `until`. Uma retoma da conta nunca recria trabalhos interrompidos.
+
+O indicador `waitMs` estima a espera pelo intervalo mínimo e `pending` conta destinos não pausados já elegíveis. O editor usa ambos, a hora agendada e o tamanho do lote para estimar a conclusão. Os tempos de rede e a chegada de outros trabalhos podem alterar a previsão. O prazo do envio síncrono mantém-se em 20 segundos.
+
 ## Envio assíncrono e idempotência
+
+Para o mesmo destino, o serviço recusa durante dez minutos uma repetição com outra chave, mesmo entre rotas diferentes. Compara o texto original antes da personalização e os bytes da imagem. Considera também tarefas pendentes próximas da hora pedida. Uma repetição válida com a mesma chave continua a devolver o recibo original.
 
 Use o mesmo corpo de `/api/messages/send` para uma pessoa ou grupo. Gere uma chave por operação e guarde-a até confirmar o resultado.
 
@@ -161,7 +258,7 @@ wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
 
 Uma resposta 202 como `{"sendId":"…","status":"pending","total":1}` confirma a admissão persistente. Consulte `GET /api/messages/async/{sendId}` enquanto o estado for `pending` ou `running`. A resposta contém `sendId`, `recipient`, `status`, `messageId`, `error`, `createdAt` e `finishedAt`. Em `sent`, guarde o identificador do WhatsApp. Em `failed` ou `interrupted`, consulte o erro e confirme a conversa.
 
-O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. A ordem das listas, a versão indicada do canal ou da seleção, o preenchimento e, quando ativo, o idioma e o fuso fazem parte do conteúdo. Omitir `locale` equivale a indicar `pt-PT`. Em envios literais o idioma é ignorado. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
+O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. A imagem, a legenda, a ordem das listas, a versão indicada do canal ou da seleção, o preenchimento e, quando ativo, o idioma e o fuso fazem parte do conteúdo. Omitir `locale` equivale a indicar `pt-PT`. Em envios literais o idioma é ignorado. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
 
 Se perder a resposta, consulte o recibo sem criar outra tarefa. Use o mesmo cabeçalho com a chave original e, se disponível, o `X-WhatsApp-Session` da conta que iniciou o pedido.
 
@@ -178,7 +275,7 @@ wa_api "$base/api/messages/receipt" -H "Idempotency-Key: $chave"
 
 O corpo inclui `sendId`, `messageId` (ID do WhatsApp para sucesso síncrono, nulo nos restantes casos) e `code` (código HTTP original ou nulo enquanto pendente). Uma chave ausente ou inválida devolve 400. Um recibo inexistente, de outra conta ou expirado devolve 404. Nesse caso, confirme a conversa e o histórico. Para reler o resultado original de `POST /api/messages/send`, pode incluir `Idempotency-Replay-Only: 1` com a mesma chave e corpo. Sem recibo correspondente, a API recusa o pedido com 409.
 
-O envio síncrono devolve 202 com `{"id":"…"}` e tem um prazo total de 20 segundos. Se expirar antes da submissão, é cancelado. Uma perda de resposta após a submissão pode deixar o resultado incerto. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro dos 30 minutos de validade. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
+O envio síncrono devolve 202 com `{"id":"…"}` e tem um prazo total de 20 segundos. Se expirar antes da submissão, é cancelado. Uma perda de resposta após a submissão pode deixar o resultado incerto. Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro do prazo de validade. Aos 30 minutos de base somam-se o tempo previsto de espera na fila e as pausas manuais. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual.
 
 ## Agendamento
 
@@ -232,14 +329,14 @@ A sincronização de contactos pode ser parcial. É possível enviar para um nú
 
 ### Submeter uma mensagem
 
-Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os campos definidos, com os tipos indicados. O corpo inteiro tem limite de 32 KiB.
+Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os campos definidos, com os tipos indicados. O limite do corpo é de 32 KiB, excluindo o valor de `image` nas quatro rotas de envio.
 
 | Campo | Validação |
 | --- | --- |
 | `to` | String de 8 a 15 dígitos com indicativo internacional, sem zero inicial, espaços ou sinal de mais. Para grupos, copie o `id` completo terminado em `@g.us`. |
 | `message` | Até 4096 pontos de código Unicode após preenchimento, com conteúdo visível. Aceita acentos, emojis e quebras de linha. Rejeita NUL, UTF-8 inválido, substitutos UTF-16 isolados e texto composto apenas por caracteres invisíveis. |
 
-**Substitua todos os destinatários dos exemplos por números e grupos autorizados antes de enviar.** A aplicação verifica o registo do número ou as permissões atuais do grupo antes de submeter o texto. Se a consulta do WhatsApp devolver apenas identificadores de outros destinatários, a verificação do número falha e a mensagem não é submetida.
+**Substitua todos os destinatários dos exemplos por números e grupos autorizados antes de enviar.** A aplicação verifica o registo do número ou as permissões atuais do grupo antes de submeter a mensagem. Se a consulta do WhatsApp devolver apenas identificadores de outros destinatários, a verificação do número falha e a mensagem não é submetida.
 
 ```bash
 wa_api "$base/api/messages/send" -H 'Content-Type: application/json' \
@@ -256,9 +353,11 @@ A resposta HTTP 202 contém, por exemplo, `{"id":"MSG-001"}`. O identificador co
 
 ## Seleção múltipla
 
+Antes do envio, confira as [autorizações dos destinatários](#controlos-de-envio). A prévia não exige autorização.
+
 1. Envie a seleção para `POST /api/messages/batch/preview`. Inclua os dois arrays. Um deles pode estar vazio. Use números e IDs de grupo em `recipients` e IDs de canais da conta ligada em `channelIds`.
 2. Confira `recipients` na resposta. Contém a união dos destinos diretos e dos canais, sem repetições. A prévia não envia mensagens.
-3. Envie a **seleção original** para `POST /api/messages/batch`, acrescentando `version` da prévia e `message`. Se a lista final mudar, o servidor devolve 409. Reveja a nova lista antes de reenviar.
+3. Envie a **seleção original** para `POST /api/messages/batch`, acrescentando `version` da prévia e o conteúdo da mensagem (texto, modelo ou imagem com legenda opcional). Se a lista final mudar, o servidor devolve 409. Reveja a nova lista antes de reenviar.
 4. A resposta 202 inclui `sendId`, `total` e `status`. Consulte `GET /api/messages/batch/{sendId}` para acompanhar os mesmos estados e resultados individuais dos envios de canal.
 
 Se já consultou os canais, pode incluir na prévia o objeto `channelVersions`, com o ID de cada canal selecionado como chave e a sua `version` como valor. Se faltar uma versão ou os destinatários tiverem mudado, a prévia devolve 409. Volte a consultar os canais e reveja a seleção. No envio, utilize apenas `recipients`, `channelIds`, a `version` devolvida pela prévia e os campos da mensagem.
@@ -319,6 +418,8 @@ wa_api -X PUT "$base/api/channels/$canal" -H 'Content-Type: application/json' \
 
 ### Enviar e acompanhar
 
+Registe previamente as [autorizações dos destinatários](#controlos-de-envio) do canal.
+
 A listagem, o detalhe e as respostas de criação e edição incluem `version`. Guarde a versão dos destinatários que reviu. A ordem faz parte da versão. Alterar apenas o nome mantém a versão. O campo é opcional no envio de canal e obrigatório na seleção múltipla. O painel envia sempre a versão e o identificador da sessão.
 
 Substitua os dois valores pelos que guardou ao rever o canal. Se a lista mudar antes da admissão, o servidor devolve HTTP 409 sem agendar o envio. Reveja os destinos antes de tentar novamente.
@@ -329,7 +430,7 @@ wa_api "$base/api/channels/$canal/send" -H 'Content-Type: application/json' \
   -d '{"message":"Reunião às 10h.","version":"SUBSTITUA_PELA_VERSAO"}'
 ```
 
-A resposta HTTP 202 indica que o servidor guardou o texto e uma cópia da lista. O campo `name` nos relatórios e no histórico conserva o nome do canal nesse instante. Para envios antigos sem esse dado, apresenta o nome atual.
+A resposta HTTP 202 indica que o servidor guardou o conteúdo da mensagem e uma cópia da lista. O campo `name` nos relatórios e no histórico conserva o nome do canal nesse instante. Para envios antigos sem esse dado, apresenta o nome atual.
 
 ```json
 {"sendId":"3e795c66-dfb3-47b6-9a7a-fbbed457260b","status":"pending","total":2}
@@ -352,6 +453,7 @@ Exemplo com uma falha parcial. A lista de histórico devolve um array destes obj
   "status":"completed_with_errors",
   "total":2,
   "message":"Reunião às 10h.",
+  "hasImage":false,
   "createdAt":"2026-01-15T09:05:00.000Z",
   "finishedAt":"2026-01-15T09:05:03.000Z",
   "results":[
@@ -432,9 +534,9 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 401 | Verifique o token e o prefixo `Bearer`. |
 | 403 | Confirme participação no grupo e autorização de envio. |
 | 404 | Verifique a rota, o número, o canal e a associação entre envio, canal e conta. |
-| 409 | Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
-| 413 / 415 | Reduza o corpo para 32 KiB ou corrija o tipo de conteúdo. |
-| 429 | Verifique o tamanho do lote. Para falta de capacidade, `Retry-After` estima a espera em segundos com base na quota, na fila e no intervalo entre submissões. |
+| 409 | Verifique suspensões, autorizações e repetições. Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
+| 413 / 415 | Respeite os 32 KiB de JSON além do valor de `image`, os 5 MiB da imagem e o tipo de conteúdo. |
+| 429 | Verifique as quotas horária e diária e o tamanho do lote. Para falta de capacidade, `Retry-After` estima a espera em segundos com base na quota, na fila e no intervalo entre submissões. |
 | 502 | Confirme a submissão antes de repetir um pedido que possa ter chegado ao WhatsApp. |
 | 503 | Verifique a ligação, o circuito e a escrita no SQLite. Respeite `Retry-After` quando presente. |
 | 504 | Prazo esgotado. Verifique se houve submissão antes de iniciar outro envio. |

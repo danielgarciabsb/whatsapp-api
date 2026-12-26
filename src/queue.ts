@@ -4,20 +4,24 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { retryBusy, isBusy, transaction } from './storage.ts'
 import type { Settings } from './config.ts'
 import { ApiError, Gateway, isStorageError, timeoutError, unavailable, type Account } from './resilience.ts'
+import { Blocks, blockedError, type Recipient } from './blocks.ts'
 import { MessageLibrary, type MessageSource } from './library.ts'
 import { fallback } from './i18n.ts'
 import { defaultZone, resolveMessage, type Personalization } from './placeholders.ts'
+import { SendControls, restricted, type ControlAction, type Limits } from './send-controls.ts'
+import type { SendImage } from './images.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
+export type SendBody = MessageSource & Personalization & { image?: SendImage }
 type Task = {
   id: string, owner: string, recipient: string, direct: number, sync: number,
-  expires: number, scheduled: number | null, phase: string, message: string, personalization: string | null
+  expires: number, scheduled: number | null, phase: string, message: string, fingerprint: string | null, imageType: string | null, personalization: string | null
 }
 type Result = { id: string, name?: string }
 type Receipt = { sendId: string, status: 'pending', total: number, scheduledAt?: string }
 type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, error?: ApiError }
 type Admission = {
-  key?: string, replayOnly?: boolean, content: unknown[], body: MessageSource & Personalization, direct?: boolean, deadline?: number,
+  key?: string, replayOnly?: boolean, content: unknown[], body: SendBody, direct?: boolean, deadline?: number,
   scheduledAt?: number,
   expand: () => { recipients: string[], channel?: string, sources?: string[] }
 }
@@ -48,12 +52,16 @@ export class SendQueue {
   private draining = false
   private submissions = new Map<string, { id: string, promise: Promise<Result> }>()
   private preferDirect = true
-  private nextSend = 0
+  readonly blocks: Blocks
+  readonly controls: SendControls
+  private holds = new Map<string, number>()
   private resetPending = false
   private storageFault = false
 
   constructor(private db: DatabaseSync, private wa: WhatsApp, private config: Settings) {
     this.library = new MessageLibrary(db, wa)
+    this.blocks = new Blocks(db)
+    this.controls = new SendControls(db, config)
     this.gateway = new Gateway(config, this.capacityChanged)
     db.function('submission_pending', id => Number(this.submitting(String(id))))
     db.exec(`
@@ -63,6 +71,10 @@ export class SendQueue {
         expires INTEGER NOT NULL, scheduled INTEGER, phase TEXT NOT NULL DEFAULT 'queued',
         PRIMARY KEY(id,recipient)
       );
+      CREATE TABLE IF NOT EXISTS send_images (id TEXT PRIMARY KEY, data BLOB NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS release_image AFTER DELETE ON tasks
+        WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id=OLD.id)
+        BEGIN DELETE FROM send_images WHERE id=OLD.id; END;
       CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner,created);
       CREATE TABLE IF NOT EXISTS send_sources (
         id TEXT REFERENCES channel_sends ON DELETE CASCADE, channel TEXT,
@@ -79,12 +91,16 @@ export class SendQueue {
     `)
     transaction(db, () => {
       for (const [table, column] of [
+        ['tasks', 'fingerprint'], ['direct_sends', 'image_type'], ['channel_sends', 'image_type'],
         ['direct_sends', 'personalization'], ['channel_sends', 'personalization'],
         ['direct_sends', 'submitted_message'], ['channel_send_results', 'submitted_message']
       ]) {
         if (!db.prepare(`PRAGMA table_info(${table})`).all().some(item => item.name === column)) {
           db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`)
         }
+      }
+      if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'paused_at')) {
+        db.exec('ALTER TABLE tasks ADD COLUMN paused_at INTEGER')
       }
       if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'session_id')) {
         db.exec('ALTER TABLE tasks ADD COLUMN session_id TEXT')
@@ -118,9 +134,10 @@ export class SendQueue {
           WHERE finished_at IS NULL AND id NOT IN (SELECT id FROM tasks);
         UPDATE direct_sends SET status='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
           WHERE finished_at IS NULL AND id NOT IN (SELECT id FROM tasks);`)
-      this.cancelWhere("sync=1 OR phase='submitting' OR expires<=?", Date.now())
-      db.exec("UPDATE tasks SET phase='queued'")
+      this.cancelWhere("sync=1 OR phase='submitting' OR (paused_at IS NULL AND expires>0 AND expires<=?)", Date.now())
+      db.exec("UPDATE tasks SET phase='queued',expires=0")
     })
+    wa.session.on('restricted', this.restrict)
     wa.session.on('online', this.wake)
     wa.session.on('offline', this.wake)
     wa.session.on('reset', this.reset)
@@ -190,13 +207,15 @@ export class SendQueue {
     const now = Date.now()
     const row = this.db.prepare(`SELECT count(*) AS pending,
       count(*) FILTER (WHERE scheduled IS NOT NULL AND scheduled>?) AS scheduled,
+      count(*) FILTER (WHERE paused_at IS NOT NULL) AS paused,
       min(coalesce(scheduled, created)) FILTER (WHERE scheduled IS NULL OR scheduled<=?) AS oldest
       FROM tasks`).get(now, now)!
     const active = this.occupied
     const pendingReads = this.gateway.pendingReads
     const blocked = this.gateway.blocked.read + this.gateway.blocked.send
-    const paused = this.draining || this.stopped || this.storageFault || this.recovering || this.gateway.stalled ||
-      this.wa.getStatus().status !== 'connected' || !!this.gateway.delay ||
+    const state = this.wa.getStatus()
+    const paused = (!!row.paused && row.paused === row.pending) || (state.status === 'connected' && !!this.controls.hold(this.wa.account().owner)) || this.draining || this.stopped || this.storageFault || this.recovering || this.gateway.stalled ||
+      state.status !== 'connected' || !!this.gateway.delay ||
       (active > this.active.size && active >= this.config.concurrency)
     return {
       pending: Number(row.pending), scheduled: Number(row.scheduled), capacity: this.config.capacity, active, pendingReads, blocked,
@@ -212,31 +231,189 @@ export class SendQueue {
     return this.db.prepare('DELETE FROM tasks WHERE id=?').run(id).changes > 0
   }
 
-  // Os agendamentos ocupam capacidade desde a admissão. Só disputam uma vaga
-  // quando chegam à hora marcada, inclusive durante a espera do novo envio.
-  private nextDirectSlot(owner: string, available: number, checking: number) {
-    const { interval } = this.config
-    if (!interval) return available
-    const waiting = this.db.prepare(`SELECT direct, scheduled FROM tasks
-      WHERE owner=? AND phase='queued' ORDER BY scheduled`).all(owner)
-    let slot = available + checking * interval
-    let preferDirect = this.preferDirect
-    let singles = 0, batches = 0, index = 0
-    // Reproduzir a alternância da fila até chegar ao novo direto, que é o último.
-    for (;;) {
-      while (index < waiting.length && Number(waiting[index].scheduled) <= slot) {
-        if (waiting[index++].direct) singles++
-        else batches++
+  updateLimits(limits: Limits) {
+    const { owner } = this.wa.account()
+    this.controls.save(owner, limits)
+    this.wake()
+    return this.controls.status(owner)
+  }
+
+  // Não alterar uma submissão que já foi entregue ao socket.
+  private interruptUnsent(owner: string, reason: string, id?: string) {
+    const tasks = transaction(this.db, () => {
+      const tasks = this.db.prepare(`SELECT * FROM tasks WHERE owner=? AND phase<>'submitting'
+        AND (? IS NULL OR (id=? AND sync=0))`).all(owner, id ?? null, id ?? null) as Task[]
+      for (const task of tasks) this.finish(task, { status: 'interrupted', error: new ApiError(409, reason) })
+      return tasks
+    })
+    for (const task of tasks) {
+      this.active.get(taskKey(task.id, task.recipient))?.abort()
+      this.counts.interrupted++
+      if (task.sync) {
+        const error = new ApiError(409, reason)
+        error.submission = 'not_submitted'
+        this.notify(task.id, { status: 'interrupted', error })
       }
-      if (!preferDirect && batches) {
-        batches--
-        preferDirect = true
-      } else if (singles) {
-        singles--
-        preferDirect = false
-      } else return slot
-      slot += interval
     }
+    return tasks.length
+  }
+
+  setBlocks(recipients: (Recipient & { name?: string })[], blocked: boolean) {
+    const { owner } = this.wa.account()
+    const failed = transaction(this.db, () => {
+      const failed: { task: Task, outcome: Outcome }[] = []
+      // A origem e os destinos são os do envio admitido, mesmo após editar o canal.
+      const pending = "SELECT * FROM tasks WHERE owner=:owner AND phase<>'submitting' AND id IN "
+      const byChannel = this.db.prepare(pending + `(SELECT id FROM channel_sends WHERE channel_id=:id
+        UNION ALL SELECT id FROM send_sources WHERE channel=:id)`)
+      const byMember = this.db.prepare(pending + `(SELECT id FROM tasks
+        WHERE owner=:owner AND recipient=:id AND phase<>'submitting')`)
+      for (const recipient of recipients) {
+        if (!blocked) {
+          this.blocks.remove(owner, recipient)
+          continue
+        }
+        const entry = this.blocks.add(owner, recipient, recipient.name)
+        const affected = recipient.type === 'channel' ? byChannel : byMember
+        const tasks = affected.all({ ':owner': owner, ':id': recipient.id }) as Task[]
+        for (const task of tasks) {
+          const outcome: Outcome = { status: 'failed', error: blockedError(entry) }
+          this.finish(task, outcome)
+          failed.push({ task, outcome })
+        }
+      }
+      return failed
+    })
+    for (const { task, outcome } of failed) {
+      this.active.get(taskKey(task.id, task.recipient))?.abort()
+      this.counts.failed++
+      if (task.sync) this.notify(task.id, outcome)
+    }
+    this.wake()
+  }
+
+  control(id: string, action: ControlAction) {
+    const { owner } = this.wa.account()
+    const now = Date.now()
+    const where = "WHERE id=? AND owner=? AND sync=0 AND phase<>'submitting'"
+    const changed = action === 'cancel'
+      ? this.interruptUnsent(owner, 'Envio cancelado antes da submissão.', id)
+      : action === 'pause'
+        ? this.db.prepare('UPDATE tasks SET paused_at=? ' + where + ' AND paused_at IS NULL').run(now, id, owner).changes
+        : this.db.prepare(`UPDATE tasks SET paused_at=NULL ${where} AND paused_at IS NOT NULL`).run(id, owner).changes
+    if (!changed) throw new ApiError(409, 'Não há destinos disponíveis para esta operação.')
+    if (action === 'pause') {
+      for (const row of this.db.prepare("SELECT recipient FROM tasks WHERE id=? AND owner=? AND phase='checking'").all(id, owner)) {
+        this.active.get(taskKey(id, String(row.recipient)))?.abort()
+      }
+    }
+    this.wake()
+    return { changed: Number(changed) }
+  }
+
+  private restrictionVersion = 0
+
+  async setHold(enabled: boolean) {
+    const { owner, signal, sessionId } = this.wa.account()
+    const version = this.restrictionVersion
+    if (!enabled) {
+      this.controls.checkRelease(owner)
+      await this.wa.checkRestriction()
+    }
+    return retryBusy(() => {
+      if (signal.aborted || sessionId !== this.wa.account().sessionId) throw new ApiError(409, 'A sessão mudou.')
+      if (enabled) this.restrict(owner)
+      else {
+        if (version !== this.restrictionVersion || this.holds.has(owner)) throw restricted()
+        this.controls.release(owner)
+      }
+      return this.controls.status(owner)
+    })
+  }
+
+  private restrict = (owner: string, until = 0) => {
+    this.restrictionVersion++
+    this.holds.set(owner, Math.max(this.holds.get(owner) ?? 0, until))
+    try { this.applyRestrictions() } catch { this.fault() }
+    this.wake()
+  }
+
+  private applyRestrictions() {
+    for (const [owner, until] of this.holds) {
+      this.controls.block(owner, until)
+      this.interruptUnsent(owner, restricted().message)
+      this.holds.delete(owner)
+    }
+  }
+
+  // Uma linha por envio, sem carregar a lista de telefones ou as legendas individuais.
+  private timeline(owner: string, now: number, draft?: { total: number, direct: boolean, scheduled?: number }) {
+    const rows = this.db.prepare(`SELECT id, direct, scheduled, count(*) AS pending,
+        count(*) FILTER (WHERE phase='submitting') AS submitting,
+        count(*) FILTER (WHERE phase='checking') AS checking,
+        count(paused_at) AS paused
+      FROM tasks WHERE owner=? GROUP BY id ORDER BY min(rowid)`).all(owner)
+    const jobs = rows.map(row => ({
+      id: String(row.id), direct: !!row.direct, scheduled: Number(row.scheduled), paused: !!row.paused,
+      checking: !!row.checking, submitting: !!row.submitting, pending: Number(row.pending),
+      remaining: Number(row.pending) - Number(row.submitting), next: 0, end: 0
+    }))
+    if (draft) jobs.push({ id: '', direct: draft.direct, scheduled: draft.scheduled ?? 0, paused: false,
+      checking: false, submitting: false, pending: draft.total, remaining: draft.total, next: 0, end: 0 })
+    const waiting = jobs.filter(job => !job.paused && job.remaining)
+    const reserve = this.controls.projection(owner, now)
+    let preferDirect = this.preferDirect
+    let time = now + this.gateway.delay
+    while (waiting.length) {
+      // São elegíveis os agendamentos que já chegaram à hora da próxima vaga.
+      const earliest = waiting.reduce((min, job) => Math.min(min, job.scheduled), Infinity)
+      time = reserve(Math.max(time, earliest))
+      const job = waiting.find(item => item.checking) ??
+        waiting.find(item => item.direct === preferDirect && item.scheduled <= time) ??
+        waiting.find(item => item.scheduled <= time)!
+      if (!job.checking) preferDirect = !job.direct
+      job.checking = false
+      job.next ||= time
+      job.end = time
+      if (!--job.remaining) waiting.splice(waiting.indexOf(job), 1)
+    }
+    return jobs
+  }
+
+  estimate(total: number, direct: boolean, scheduled?: number) {
+    const { owner } = this.wa.account()
+    const job = this.timeline(owner, Date.now(), { total, direct, scheduled }).at(-1)!
+    return { nextAt: new Date(job.next).toISOString(), estimatedAt: new Date(job.end).toISOString() }
+  }
+
+  queues() {
+    const { owner } = this.wa.account()
+    const now = Date.now()
+    const limits = this.controls.status(owner)
+    const slot = this.controls.availability(owner, limits)
+    const delayed = this.recovering || this.gateway.stalled || this.storageFault || this.gateway.delay > 0
+    const details = this.db.prepare(`SELECT d.recipient AS target,d.name,d.created_at AS createdAt,
+        d.scheduled_at AS scheduledAt,d.status,1 AS total,0 AS sent,0 AS failed,0 AS interrupted,
+        CASE WHEN d.recipient LIKE '%@g.us' THEN 'group' ELSE 'person' END AS mode
+      FROM direct_sends d WHERE d.id=:id AND d.owner=:owner
+      UNION ALL
+      SELECT s.channel_id,coalesce(s.channel_name,c.name),s.created_at,s.scheduled_at,s.status,s.total,
+        count(*) FILTER (WHERE r.status='sent'),count(*) FILTER (WHERE r.status='failed'),
+        count(*) FILTER (WHERE r.status='interrupted'),CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END
+      FROM channel_sends s JOIN channels c ON c.id=s.channel_id
+      JOIN channel_send_results r ON r.send_id=s.id WHERE s.id=:id AND c.owner=:owner GROUP BY s.id`)
+    const items = this.timeline(owner, now).map(job => {
+      const row = details.get({ ':owner': owner, ':id': job.id })!
+      const state = job.paused ? 'paused' : job.submitting ? 'submitting'
+        : job.scheduled > now ? 'scheduled' : delayed ? 'blocked'
+        : slot.daily > now && slot.daily >= slot.hourly ? 'daily'
+        : slot.hourly > now ? 'hourly' : job.next > now ? 'waiting' : 'processing'
+      return { ...row, state, sendId: job.id, pending: job.pending, paused: job.paused,
+        nextAt: job.next && !delayed ? new Date(job.next).toISOString() : null,
+        estimatedAt: job.end && !delayed ? new Date(job.end).toISOString() : null }
+    })
+    return { items, hourly: limits.hourly, daily: limits.daily, hourlyUsed: limits.hourlyUsed,
+      dailyUsed: limits.dailyUsed, intervalMs: limits.intervalMs }
   }
 
   admit(input: Admission & { deadline: number }): Promise<Result>
@@ -247,8 +424,11 @@ export class SendQueue {
     const { locale = fallback, resolvePlaceholders = body.templateId !== undefined, timeZone = defaultZone } = body
     // Omitir o idioma predefinido conserva os recibos de integrações anteriores.
     const options = { resolvePlaceholders, timeZone, locale: locale === fallback ? undefined : locale }
-    const content = resolvePlaceholders ? [...input.content, options] : input.content
     const key = input.key && digest(input.key)
+    const content = [...input.content]
+    if (resolvePlaceholders) content.push(options)
+    const imageHash = body.image && createHash('sha256').update(body.image.data).digest('hex')
+    if (key && imageHash) content.push({ image: imageHash })
     const config = this.config
     const now = Date.now()
     const schedule = scheduledAt && scheduledAt > now ? scheduledAt : undefined
@@ -278,41 +458,47 @@ export class SendQueue {
         this.library.checkPlaceholderRevisions(message, body.placeholderRevisions)
       }
       const { recipients, channel, sources } = input.expand()
+      this.blocks.check(owner, recipients, channel ? [channel] : sources)
       const total = recipients.length
       if (total > config.batchSize) {
         const error = new ApiError(400, `Máximo de ${config.batchSize} destinos por envio.`)
         error.total = total
         throw error
       }
-      const personalization = resolvePlaceholders
+      const personalization = resolvePlaceholders && message
         ? JSON.stringify(this.library.snapshot(message, timeZone, recipients, locale)) : null
       db.prepare('DELETE FROM admissions WHERE created<=?').run(now - 60000)
       const quota = db.prepare('SELECT count(*) AS n,min(created) AS first FROM admissions WHERE owner=?').get(owner)!
       if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
-      const available = Math.max(this.nextSend, now + this.gateway.delay)
-      const size = db.prepare(`SELECT count(*) AS n,
-        count(*) FILTER (WHERE phase='checking') AS checking FROM tasks WHERE owner=?`).get(owner)!
+      const fingerprint = digest([message, imageHash])
+      const limits = this.controls.admit(owner, recipients, direct, schedule ?? now, fingerprint)
+      const { intervalMs } = limits
+      const available = Math.max(this.controls.availability(owner, limits).at, now + this.gateway.delay)
+      const size = db.prepare('SELECT count(*) AS n FROM tasks WHERE owner=?').get(owner)!
       const retryAfter = (start: number) => Math.max(1, Math.ceil((start - now) / 1000))
       const excess = Number(size.n) + total - config.capacity
-      if (excess > 0) throw busy(retryAfter(available + (excess - 1) * config.interval))
+      if (excess > 0) throw busy(retryAfter(available + (excess - 1) * intervalMs))
       if (deadline) {
         if (this.gateway.delay) throw new ApiError(503, 'Circuito suspenso.', retryAfter(available))
         if (this.gateway.stalled || this.recovering) throw busy(retryAfter(available))
-        const start = this.nextDirectSlot(owner, available, Number(size.checking))
+        const start = Number(size.n) && (intervalMs || Number(size.n) >= Math.min(limits.hourly, limits.daily))
+          ? this.timeline(owner, now, { total: 1, direct: true }).at(-1)!.next : available
         if (start >= deadline) throw busy(retryAfter(start))
       }
       const id = randomUUID()
       const date = new Date(now).toISOString()
       const scheduledDate = schedule ? new Date(schedule).toISOString() : null
       db.prepare('INSERT INTO admissions VALUES (?,?)').run(owner, now)
+      const imageType = body.image?.mimetype ?? null
+      if (body.image) db.prepare('INSERT INTO send_images(id,data) VALUES (?,?)').run(id, body.image.data)
       if (direct) {
-        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at,personalization)
-          VALUES (?,?,?,?,'pending',?,?,?)`).run(id, owner, recipients[0], message, date, scheduledDate, personalization)
+        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at,personalization,image_type)
+          VALUES (?,?,?,?,'pending',?,?,?,?)`).run(id, owner, recipients[0], message, date, scheduledDate, personalization, imageType)
       } else {
         if (!channel) db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
           VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
-        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,personalization,channel_name)
-          SELECT ?,id,'pending',?,?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, personalization, channel ?? id)
+        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,personalization,image_type,channel_name)
+          SELECT ?,id,'pending',?,?,?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, personalization, imageType, channel ?? id)
         const add = db.prepare("INSERT INTO channel_send_results(send_id,recipient,status) VALUES (?,?,'pending')")
         for (const to of recipients) add.run(id, to)
         if (sources?.length) {
@@ -320,9 +506,11 @@ export class SendQueue {
           for (const source of new Set(sources)) saveSource.run(id, source, owner)
         }
       }
-      const expires = schedule ? schedule + config.ttl : (deadline ?? now + config.ttl)
-      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id) VALUES (?,?,?,?,?,?,?,?,?)')
-      for (const to of recipients) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId)
+      // Zero significa que a espera assíncrona não expira. O prazo de execução
+      // só começa quando o destino é retirado da fila para verificação.
+      const expires = deadline ?? 0
+      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id,fingerprint) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      for (const to of recipients) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId, fingerprint)
       const response: Receipt | undefined = deadline ? undefined
         : { sendId: id, status: 'pending', total, ...(schedule ? { scheduledAt: new Date(schedule).toISOString() } : {}) }
       if (key) db.prepare('INSERT INTO receipts(owner,key,hash,id,expires,response,code) VALUES (?,?,?,?,?,?,?)').run(owner, key, digest(content), id,
@@ -418,7 +606,7 @@ export class SendQueue {
 
   private schedule(ms: number) {
     clearTimeout(this.timer)
-    if (!this.stopped) this.timer = setTimeout(this.wake, Math.min(ms, 2147483647))
+    if (!this.stopped && Number.isFinite(ms)) this.timer = setTimeout(this.wake, Math.min(ms, 2147483647))
   }
 
   private busyAttempts = 0
@@ -442,6 +630,7 @@ export class SendQueue {
     clearTimeout(this.timer)
     const db = this.db
     if (this.draining) return
+    this.applyRestrictions()
     const status = this.wa.getStatus()
     const account = status.status === 'connected' && status.paired ? this.wa.account() : undefined
     if (this.resetPending || this.storageFault) {
@@ -462,25 +651,30 @@ export class SendQueue {
       }
     }
     const now = Date.now()
-    if (db.prepare("SELECT 1 FROM tasks WHERE phase='queued' AND expires<=?").get(now)) {
-      transaction(db, () => this.cancelWhere("phase='queued' AND expires<=?", now))
+    if (db.prepare("SELECT 1 FROM tasks WHERE phase='queued' AND sync=1 AND expires<=?").get(now)) {
+      transaction(db, () => this.cancelWhere("phase='queued' AND sync=1 AND expires<=?", now))
     }
-    const next = db.prepare(`SELECT min(expires) AS expiry,
+    const next = db.prepare(`SELECT min(nullif(expires,0)) AS expiry,count(*) AS waiting,
         min(CASE WHEN scheduled IS NOT NULL AND scheduled>? THEN scheduled END) AS due
-      FROM tasks WHERE phase='queued'`).get(now)!
-    if (next.expiry == null) return
-    const expiry = Math.max(1, Number(next.expiry) - now)
+      FROM tasks WHERE phase='queued' AND paused_at IS NULL`).get(now)!
+    if (!next.waiting) return
+    const expiry = next.expiry == null ? Infinity : Math.max(1, Number(next.expiry) - now)
     const due = next.due == null ? Infinity : Math.max(1, Number(next.due) - now)
     if (!account || this.recovering || this.gateway.full || this.occupied >= this.config.concurrency) return this.schedule(Math.min(expiry, due))
-    const delay = Math.max(this.gateway.delay, this.nextSend - now)
+    if (this.controls.hold(account.owner)) {
+      this.interruptUnsent(account.owner, restricted().message)
+      return
+    }
+    const delay = Math.max(this.gateway.delay, this.controls.availability(account.owner).at - now)
     if (delay) return this.schedule(Math.min(expiry, due, delay))
-    const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message,
+    const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message, coalesce(d.image_type,s.image_type) AS imageType,
         coalesce(d.personalization,s.personalization) AS personalization FROM tasks t
       LEFT JOIN direct_sends d ON d.id=t.id LEFT JOIN channel_sends s ON s.id=t.id
-      WHERE t.phase='queued' AND t.owner=? AND (t.scheduled IS NULL OR t.scheduled<=?) AND NOT EXISTS
+      WHERE t.phase='queued' AND t.paused_at IS NULL AND t.owner=? AND (t.scheduled IS NULL OR t.scheduled<=?) AND NOT EXISTS
         (SELECT 1 FROM tasks a WHERE a.id=t.id AND a.phase<>'queued')
       ORDER BY (t.direct=?) DESC,t.rowid LIMIT 1`).get(account.owner, now, +this.preferDirect) as Task | undefined
     if (!task) return this.schedule(Math.min(expiry, due))
+    if (!task.sync) task.expires = Date.now() + this.config.ttl
     this.preferDirect = !task.direct
     transaction(db, () => {
       db.prepare("UPDATE tasks SET phase='checking' WHERE id=? AND recipient=?").run(task.id, task.recipient)
@@ -502,21 +696,39 @@ export class SendQueue {
     const { signal, owner } = account
     let outcome: Outcome
     try {
+      this.blocks.checkTask(task)
       const submit = await this.gateway.call(account, 'read',
         () => this.wa.prepare(task.recipient, task.message, account), task.expires, session)
-      while (this.nextSend > Date.now()) {
-        await sleep(Math.min(this.nextSend, task.expires) - Date.now(), undefined, { signal })
+      for (;;) {
+        const next = this.controls.availability(owner).at
+        if (next <= Date.now()) break
+        // Uma outra validação concorrente pode ter usado a última vaga.
+        // Devolver o destino à fila evita manter uma consulta ativa até amanhã.
+        if (!task.sync) {
+          this.db.prepare("UPDATE tasks SET phase='queued' WHERE id=? AND recipient=? AND phase='checking'")
+            .run(task.id, task.recipient)
+          return
+        }
+        await sleep(Math.min(next, task.expires) - Date.now(), undefined, { signal })
         if (Date.now() >= task.expires) throw timeoutError()
       }
       const result = await this.gateway.call(account, 'send', () => {
         if (this.draining || this.stopped || signal.aborted || this.wa.account().owner !== owner) throw unavailable()
+        let image: SendImage | undefined
+        if (task.imageType) {
+          const row = this.db.prepare('SELECT data FROM send_images WHERE id=?').get(task.id)
+          if (!(row?.data instanceof Uint8Array)) throw new ApiError(503, 'Armazenamento indisponível.')
+          image = { data: Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength), mimetype: task.imageType }
+        }
         const text = transaction(this.db, () => {
+          this.blocks.checkTask(task)
           const message = task.personalization
             ? resolveMessage(task.message, JSON.parse(task.personalization), task.recipient, submit.recipientName)
             : task.message
-          const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking'")
+          const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking' AND paused_at IS NULL")
             .run(task.id, task.recipient)
           if (!change.changes || Date.now() >= task.expires) throw timeoutError()
+          this.controls.record(owner, task.recipient, !!task.direct, task.fingerprint)
           if (task.direct) this.db.prepare('UPDATE direct_sends SET submitted_message=? WHERE id=?').run(message, task.id)
           else this.db.prepare('UPDATE channel_send_results SET submitted_message=? WHERE send_id=? AND recipient=?')
             .run(message, task.id, task.recipient)
@@ -525,8 +737,8 @@ export class SendQueue {
         task.phase = 'submitting'
         const waiter = this.waiting.get(task.id)
         if (waiter) waiter.submitted = true
-        this.nextSend = Date.now() + this.config.interval
-        const pending = submit(text)
+        const pending = submit(text, image)
+        this.controls.submitted(owner)
         this.submissions.set(key, { id: task.id, promise: pending })
         // O timeout da API não cancela uma operação já entregue ao Baileys.
         const release = () => {
@@ -585,6 +797,7 @@ export class SendQueue {
     this.stopped = true
     clearTimeout(this.recoveryTimer)
     clearTimeout(this.timer)
+    this.wa.session.off('restricted', this.restrict)
     this.wa.session.off('online', this.wake)
     this.wa.session.off('offline', this.wake)
     this.wa.session.off('reset', this.reset)

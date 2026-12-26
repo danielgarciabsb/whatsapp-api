@@ -99,6 +99,8 @@ let submission
 let checkingReceipt = false
 let acceptedPending = null
 let messagePreview = null
+let attachedImage = null
+let imageReader = null
 function scopeOf(path, method) {
   if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
   if (path === '/api/groups' || path === '/api/logout') return path
@@ -164,9 +166,12 @@ async function request(path, method = 'GET', payload, lookupKey) {
   if (payload) headers['Content-Type'] = 'application/json'
   if (scope === 'send') {
     if (!sessionId || draftSession !== sessionId) throw new Error(tr('checkTheSessionBeforeSending'))
-    const content = JSON.stringify([sessionId, path, payload])
+    // Comparar a imagem à parte evita serializar uma segunda cópia do Base64.
+    const { image, ...fields } = payload
+    const content = JSON.stringify([sessionId, path, fields])
+    const sameRequest = submission?.content === content && submission.image === image
     const previous = sessionStorage.getItem(pendingSlot())
-    if (previous && previous === submission?.key && submission.content === content && submission.unknown) {
+    if (previous && previous === submission?.key && sameRequest && submission.unknown) {
       // A releitura do mesmo erro síncrono nunca pode criar outra tarefa, mesmo se o recibo expirou.
       headers['Idempotency-Replay-Only'] = '1'
     } else if (previous) {
@@ -180,9 +185,9 @@ async function request(path, method = 'GET', payload, lookupKey) {
       }
       submission = null
     }
-    if (submission?.content !== content) {
+    if (!submission || !sameRequest) {
       const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
-      submission = { content, key }
+      submission = { content, image, key }
     }
     sessionStorage.setItem(pendingSlot(), submission.key)
     headers['Idempotency-Key'] = submission.key
@@ -217,6 +222,7 @@ async function request(path, method = 'GET', payload, lookupKey) {
     }
     error.status = response.status
     error.errorKey = body.errorKey
+    if (body.errorKey === 'recipientBlocked' && online) void loadBlocks()
     if (body.errorKey === 'batchLimit' && body.total !== undefined) {
       error.total = body.total
       error.message = tr('batchLimitWithTotal', { max: Number(body.params?.count) || 1000, total: body.total })
@@ -408,6 +414,8 @@ async function render() {
   $('#settings-description').hidden = !settings
   $('#language-settings').hidden = !settings
   $('#history-settings').hidden = !settings
+  $('#send-settings').hidden = !settings
+  if (settings && sendControls) renderSendControls()
   $('#diagnostics').hidden = !settings
   if (!settings) $('#diagnostics').open = false
   $('#account').hidden = !settings
@@ -579,7 +587,9 @@ function initPanel() {
   i18n.bind($('#panel'))
   applyPhoneLocale()
   initChannels()
+  initBlocks()
   initHistory()
+  initSendControls()
   $('#diagnostics').ontoggle = loadDiagnostics
   $('#activity-retry').onclick = () => {
     if (online) return loadActivity()
@@ -608,10 +618,20 @@ function initPanel() {
     selectionObserver.observe($('#favorite-error'))
   }
   syncStickyOffset()
+  $('#queues-refresh').onclick = () => loadQueues(true)
+  $('#queues-history').onclick = () => {
+    $('#history-tab').click()
+    $('#history-tab').focus()
+  }
   initTabs($('#panel .tabs'), tab => {
+    if (tab.id === 'queues-tab') void loadQueues(true)
     if (online && tab.id === 'people-tab' && (directory.contacts.error || Date.now() >= directory.contacts.next)) void loadContacts()
     if (online && tab.id === 'groups-tab' && directory.groups.error) void loadGroups()
     if (tab.id === 'channels-tab' && online) void loadChannels()
+    if (tab.id === 'blocks-tab' && online) {
+      renderBlocks()
+      void loadBlocks()
+    }
     if (tab.id === 'schedules-tab') void loadSchedules()
     else stopScheduleCountdown()
     if (tab.id === 'history-tab') void loadHistory()
@@ -636,6 +656,8 @@ function initPanel() {
       $('#schedule').close()
       clearTimeout(scheduleExpiryTimer)
       acceptedPending = null
+      if (!sending) submission = null
+      setImage(null)
     }
     updateDraftRecovery()
     $('#composer .send-success')?.remove()
@@ -673,7 +695,7 @@ function initPanel() {
     messageEdit = { text: target.value, start: target.selectionStart, end: target.selectionEnd }
   }
   $('#message-form').oninput = event => {
-    if (event.target === $('#preview-to') || event.target === $('#emoji-search')) return
+    if (event.target === $('#preview-to') || event.target === $('#emoji-search') || event.target === $('#image-input')) return
     $('#send-error').hidden = true
     if (event.target === $('#target-search') && $('#recovery').hidden) $('#receipt').textContent = ''
     if (event.target === $('#message')) {
@@ -752,7 +774,7 @@ function syncSelectAll(mode) {
   const input = $(selectAllControls[mode])
   if (!input) return
   const items = visibleSelectionItems[mode]
-  const candidates = items.filter(item => !item.disabled || selection.has(item.id))
+  const candidates = items.filter(item => !blocks.has(item.id) && (!item.disabled || selection.has(item.id)))
   const selected = candidates.filter(item => selection.has(item.id)).length
   input.disabled = !candidates.length
   input.checked = candidates.length > 0 && selected === candidates.length
@@ -766,7 +788,7 @@ function setVisibleSelectionItems(mode, items) {
 
 function syncSelectionControls() {
   for (const box of document.querySelectorAll('.select-target')) {
-    box.checked = selection.has(box.value)
+    box.checked = !blocks.has(box.value) && selection.has(box.value)
     box.disabled = box.dataset.disabled === 'true' && !box.checked
   }
   for (const mode of Object.keys(selectAllControls)) syncSelectAll(mode)
@@ -827,7 +849,7 @@ function favoritesFirst(items, type) {
   return { ordered: preferred.concat(others), count: preferred.length }
 }
 
-function refreshFavorites(type) {
+function refreshDirectories(type) {
   if ((!type || type === 'person') && contacts.length) renderContacts()
   if ((!type || type === 'group') && groups.length) renderGroups()
   if ((!type || type === 'channel') && channels.length) renderChannels()
@@ -843,7 +865,7 @@ async function loadFavorites() {
     if (current !== favorites) return
     for (const { type, id } of data) favorites.add(favoriteKey(type, id))
     favoritesReady = true
-    if (favorites.size) refreshFavorites()
+    if (favorites.size) refreshDirectories()
     else {
       document.querySelectorAll('.favorite').forEach(syncFavorite)
       refreshTargetOptions()
@@ -867,7 +889,7 @@ async function toggleFavorite(type, id) {
   if (favorite) favorites.add(key)
   else favorites.delete(key)
   $('#favorite-error').hidden = true
-  refreshFavorites(type)
+  refreshDirectories(type)
   const updated = document.querySelector('.favorite[data-key="' + CSS.escape(key) + '"]')
   if (focused && updated) updated.focus()
   let restoreAfterError = false
@@ -881,7 +903,7 @@ async function toggleFavorite(type, id) {
     restoreAfterError = active?.matches?.('.favorite') && active.dataset.key === key
     if (favorite) favorites.delete(key)
     else favorites.add(key)
-    refreshFavorites(type)
+    refreshDirectories(type)
     showError($('#favorite-error'), error)
   } finally {
     if (current === favorites) {
@@ -895,19 +917,295 @@ async function toggleFavorite(type, id) {
   }
 }
 
+// Telefones, IDs de grupo e UUIDs de canal têm formatos distintos.
+let blocks = new Map()
+let blocksReady = false
+let blocksVersion = 0
+let blocksRead = 0
+
+const blockSelections = { 'block-options': new Map(), blocks: new Map() }
+let savingBlocks = false
+
+function syncBlockSelection(key) {
+  const selected = blockSelections[key]
+  const boxes = $('#' + key).querySelectorAll('input')
+  const all = $('#' + key + '-all')
+  let checked = 0
+  for (const box of boxes) {
+    box.checked = selected.has(box.value)
+    if (box.checked) checked++
+  }
+  all.disabled = !boxes.length
+  all.checked = !!boxes.length && checked === boxes.length
+  all.indeterminate = !!checked && checked < boxes.length
+  $('#' + key + '-bar').hidden = !boxes.length && !selected.size
+  const apply = $('#' + key + '-apply')
+  apply.hidden = $('#' + key + '-clear').hidden = !selected.size
+  apply.textContent = tr(key === 'blocks' ? 'unblock' : 'block') + ' (' + i18n.number(selected.size) + ')'
+}
+
+function initBlocks() {
+  for (const [key, selected] of Object.entries(blockSelections)) {
+    $('#' + key + '-all').onchange = event => {
+      for (const box of $('#' + key).querySelectorAll('input')) {
+        if (event.target.checked) selected.set(box.value, box.recipient)
+        else selected.delete(box.value)
+      }
+      syncBlockSelection(key)
+    }
+    $('#' + key + '-clear').onclick = () => {
+      selected.clear()
+      syncBlockSelection(key)
+    }
+    $('#' + key + '-apply').onclick = () => changeBlocks([...selected.values()], key === 'block-options')
+  }
+  $('#person-block-filter').onchange = renderContacts
+  $('#group-block-filter').onchange = renderGroups
+  $('#channel-block-filter').onchange = renderChannels
+  $('#block-search').oninput = $('#block-type').onchange = renderBlocks
+  $('#block-target').oninput = renderBlockOptions
+  $('#new-block').onclick = () => {
+    toggleBlockPicker($('#block-picker').hidden)
+    if (!$('#block-picker').hidden) {
+      $('#block-target').focus()
+      if (!channelsLoaded) void loadChannels()
+    }
+  }
+}
+
+function toggleBlockPicker(open) {
+  blockSelections['block-options'].clear()
+  $('#block-picker').hidden = !open
+  $('#new-block').setAttribute('aria-expanded', String(open))
+  $('#new-block').firstElementChild.hidden = open
+  $('#new-block').lastElementChild.hidden = !open
+  $('#block-target').value = ''
+  renderBlockOptions()
+}
+
+function matchesBlockFilter(mode, id) {
+  const filter = $('#' + mode + '-block-filter').value
+  return !filter || blocks.has(id) === (filter === 'blocked')
+}
+
+function blockBadge() {
+  const badge = element('span', tr('blockedLabel'), 'block-badge')
+  badge.prepend(iconFor('blocked-icon'))
+  return badge
+}
+
+function blockLabel({ type, id, name }) {
+  if (type !== 'person') return name || id
+  return name ? name + ' (+' + id + ')' : '+' + id
+}
+
+function blockReason(entry) {
+  return tr({ person: 'recipientBlocked', group: 'groupBlocked', channel: 'channelBlocked' }[entry.type],
+    { name: blockLabel(entry) })
+}
+
+function blockButton(type, id, name) {
+  const blocked = blocks.has(id)
+  const action = tr(blocked ? 'unblock' : 'block')
+  const button = element('button', '', 'plain block-action')
+  button.type = 'button'
+  button.title = action
+  button.disabled = !blocksReady
+  button.setAttribute('aria-label', action + ' · ' + (name || id))
+  button.append(iconFor(blocked ? 'unlock' : 'blocked-icon'), element('span', action))
+  button.onclick = () => changeBlocks([{ type, id, name }], !blocked)
+  return button
+}
+
+async function changeBlocks(entries, blocked) {
+  if (!entries.length || savingBlocks || !blocksReady) return
+  const current = session
+  const batch = entries.length > 1
+  const details = batch ? element('ul', '', 'block-review') : null
+  if (details) {
+    for (const entry of entries) {
+      const address = entry.type !== 'person' && entry.name ? ' · ' + entry.id : ''
+      details.append(element('li', historyModes()[entry.type] + ' · ' + blockLabel(entry) + address))
+    }
+  }
+  const action = tr(blocked ? 'block' : 'unblock')
+  const name = batch ? i18n.plural('recipient', entries.length) : blockLabel(entries[0])
+  const confirmed = await askConfirmation(action,
+    tr(blocked ? 'confirmBlock' : 'confirmUnblock', { name }), action, true, details)
+  if (!confirmed || !online || current !== session || savingBlocks) return
+  const recipients = entries.map(({ type, id }) => ({ type, id }))
+  savingBlocks = true
+  $('#block-list').inert = true
+  try {
+    if (batch) await request('/api/blocks/batch', 'PUT', { recipients, blocked })
+    else await request('/api/blocks', 'PUT', { ...recipients[0], blocked })
+    if (current !== session || !online) return
+    const blockedAt = new Date().toISOString()
+    for (const entry of entries) {
+      if (blocked) blocks.set(entry.id, { ...entry, blockedAt })
+      else blocks.delete(entry.id)
+    }
+    if (blocked && selection.size === 1 && entries.some(item => selection.has(item.id))) clearSelection()
+    if (blocked && !$('#block-picker').hidden) {
+      const picked = blockSelections['block-options']
+      for (const { id } of entries) picked.delete(id)
+      if (!picked.size) toggleBlockPicker(false)
+    }
+    $('#block-search').value = $('#block-type').value = ''
+    refreshBlocks()
+    notifyActionSuccess()
+    void loadActivity()
+  } catch (error) {
+    if (current === session && online) showNotice(error)
+  } finally {
+    if (current === session) {
+      savingBlocks = false
+      $('#block-list').inert = false
+      if (online) void loadBlocks()
+    }
+  }
+}
+
+function blockRow(type, id, name, date) {
+  const row = element('li', '', 'row')
+  const info = element('div', '')
+  const key = date ? 'blocks' : 'block-options'
+  const selected = blockSelections[key]
+  const area = element('label', '', 'select-area')
+  const box = document.createElement('input')
+  box.type = 'checkbox'
+  box.value = id
+  box.recipient = { type, id, name }
+  box.setAttribute('aria-label', tr('select') + blockLabel(box.recipient))
+  box.onchange = () => {
+    if (box.checked) selected.set(id, box.recipient)
+    else selected.delete(id)
+    syncBlockSelection(key)
+  }
+  area.append(box)
+  info.append(area)
+  const address = type === 'person' ? '+' + id : id
+  if (!date) {
+    const icon = iconFor(symbols[type])
+    icon.classList.add('block-type-icon')
+    icon.setAttribute('aria-hidden', 'true')
+    info.append(icon)
+    box.setAttribute('aria-label', tr('select') + historyModes()[type] + ' · ' + blockLabel(box.recipient))
+  }
+  info.append(element('strong', name || address))
+  if (name) info.append(element('code', address))
+  if (date) info.append(element('small', historyModes()[type] + ' · ' + queueTime(date)))
+  row.append(info, blockButton(type, id, name))
+  return row
+}
+
+function renderBlockOptions() {
+  const list = $('#block-options')
+  list.replaceChildren()
+  if ($('#block-picker').hidden) return
+  const query = $('#block-target').value
+  const matches = targetMatcher(query)
+  const options = new Map()
+  for (const id of phoneInput(query).choices) options.set(id, { mode: 'person', id })
+  for (const item of availableTargets()) {
+    if (matches(item.name, item.id) || options.has(item.id)) options.set(item.id, item)
+  }
+  const candidates = [...options.values()].filter(item => !blocks.has(item.id))
+  const { ordered, count } = favoritesFirst(candidates)
+  const categories = { favorites: [], channels: [], groups: [], people: [] }
+  const category = { person: 'people', group: 'groups', channel: 'channels' }
+  for (const [index, item] of ordered.entries()) {
+    categories[index < count ? 'favorites' : category[item.mode]].push(item)
+  }
+  for (const [key, items] of Object.entries(categories)) {
+    if (!items.length) continue
+    const section = element('section', '')
+    const title = element('h3', tr(key))
+    title.id = 'block-heading-' + key
+    section.setAttribute('aria-labelledby', title.id)
+    if (key === 'favorites') title.prepend(iconFor('star'))
+    const rows = element('ul', '')
+    for (const { mode, id, name } of items) rows.append(blockRow(mode, id, name))
+    section.append(title, rows)
+    list.append(section)
+  }
+  syncBlockSelection('block-options')
+  $('#block-options-empty').hidden = !!list.childElementCount
+}
+
+function renderBlocks() {
+  $('#new-block').disabled = !blocksReady
+  $('#block-count').textContent = blocksReady ? '(' + i18n.number(blocks.size) + ')' : ''
+  const filter = $('#block-type').value
+  const matches = targetMatcher($('#block-search').value)
+  const list = $('#blocks')
+  list.replaceChildren()
+  if (blocks.size) {
+    const names = historyNames()
+    for (const channel of channels) names.set(channel.id, channel.name)
+    for (const entry of blocks.values()) {
+      const { id, type, blockedAt } = entry
+      const name = names.get(id) || entry.name
+      if ((!filter || type === filter) && matches(name || '', id)) list.append(blockRow(type, id, name, blockedAt))
+    }
+  }
+  syncBlockSelection('blocks')
+  $('#block-empty').hidden = !!list.childElementCount || !blocksReady
+  renderBlockOptions()
+}
+
+function refreshBlocks() {
+  for (const id of blockSelections.blocks.keys()) if (!blocks.has(id)) blockSelections.blocks.delete(id)
+  for (const id of blockSelections['block-options'].keys()) if (blocks.has(id)) blockSelections['block-options'].delete(id)
+  // Uma alteração externa nunca deve transformar o envio num envio parcial.
+  if (selection.size) {
+    if ([...selection.keys()].some(id => blocks.has(id))) batchExpanded = true
+    renderSelection(false)
+  }
+  if ($('#edit-error .retry-blocks')) $('#edit-error').hidden = true
+  renderBlocks()
+  refreshDirectories()
+  renderChoices()
+  if ($('#composer').open) updateComposer(true)
+}
+
+async function loadBlocks() {
+  const version = ++blocksVersion
+  blocksRead = Date.now()
+  const errorBox = $('#block-error')
+  try {
+    const data = await (await request('/api/blocks')).json()
+    if (version !== blocksVersion) return
+    errorBox.hidden = true
+    const changed = !blocksReady || blocks.size !== data.length ||
+      data.some(entry => blocks.get(entry.id)?.blockedAt !== entry.blockedAt)
+    blocks = new Map(data.map(entry => [entry.id, entry]))
+    blocksReady = true
+    if (changed) refreshBlocks()
+    else if (!$('#block-list').hidden) renderBlocks()
+  } catch (error) {
+    if (version !== blocksVersion) return
+    showError(errorBox, error)
+    const retry = element('button', tr('refresh'), 'plain')
+    retry.onclick = loadBlocks
+    errorBox.append(' ', retry)
+  }
+}
+
 function addSelection(info, mode, target) {
   const { name } = target
   const id = mode === 'person' ? target.phone : target.id
-  const disabled = mode === 'group' && !target.canSend
+  const disabled = !blocksReady || blocks.has(id) || (mode === 'group' && !target.canSend)
+  if (blocks.has(id)) info.append(blockBadge())
   const item = { id, mode, name, disabled, channel: mode === 'channel' ? target : undefined }
   const box = document.createElement('input')
   box.className = 'select-target'
   box.type = 'checkbox'
   box.value = id
-  box.checked = selection.has(id)
+  box.checked = !blocks.has(id) && selection.has(id)
   box.disabled = disabled && !box.checked
   box.dataset.disabled = String(disabled)
-  box.setAttribute('aria-label', tr('select') + name + ' · ' + id)
+  box.setAttribute('aria-label', tr('select') + name + (mode === 'channel' ? '' : ' · ' + id))
   box.onchange = () => {
     if (box.checked) selection.set(id, item)
     else selection.delete(id)
@@ -958,12 +1256,13 @@ function renderSelection(changed = true) {
   for (const [index, [id, item]] of [...selection].entries()) {
     const chip = element('button', historyModes()[item.mode] + ' · ' + item.name + ' ×', 'plain')
     const remove = tr('removeSelection', { name: item.name })
-    if (item.warning) {
+    const warning = blocks.has(id) ? blockReason(blocks.get(id)) : item.warning && tr(item.warning)
+    if (warning) {
       chip.classList.add('selection-warning')
       chip.prepend('⚠ ')
-      chip.title = tr(item.warning)
+      chip.title = warning
     }
-    chip.setAttribute('aria-label', item.warning ? tr(item.warning) + ' ' + remove : remove)
+    chip.setAttribute('aria-label', warning ? warning + ' ' + remove : remove)
     chip.onclick = () => {
       selection.delete(id)
       for (const box of document.querySelectorAll('.select-target:checked')) {
@@ -1006,6 +1305,8 @@ async function reviewSelection() {
   const page = generation
   const isCurrent = () => current === session && page === generation && version === selectionVersion &&
     online && !document.querySelector('dialog[open]')
+  const blocked = [...selection.keys()].find(id => blocks.has(id))
+  if (blocked) return showNotice(new Error(blockReason(blocks.get(blocked))))
   const payload = batchPayload(selection)
   $('#batch-review').disabled = true
   try {
@@ -1015,6 +1316,7 @@ async function reviewSelection() {
       total: preview.recipients.length, selectionVersion: version })
   } catch (error) {
     if (!isCurrent()) return
+    if (error.errorKey === 'recipientBlocked') return showNotice(error)
     if (payload.channelIds.length && [404, 409].includes(error.status)) {
       batchExpanded = true
       syncBatchList()
@@ -1134,6 +1436,9 @@ function renderTargetOptions(previous) {
   if (numbers.length) targetOptions = numbers.concat(targetOptions.filter(item => item.mode !== 'person' || !choices.includes(item.id)))
   targetActive = -1
   options.replaceChildren()
+  for (const item of targetOptions) {
+    if (!blocksReady || blocks.has(item.id)) item.disabled = true
+  }
   const { ordered, count } = favoritesFirst(targetOptions)
   targetOptions = ordered
   const heading = element('div', '⭐ ' + tr('favorites'), 'target-group')
@@ -1162,6 +1467,7 @@ function renderTargetOptions(previous) {
     if (preferredItem) {
       option.setAttribute('aria-label', targetModeLabels()[item.mode] + ' · ' + item.name + ' ' + item.detail)
     }
+    if (blocks.has(item.id)) name.append(blockBadge())
     option.append(name)
     if (item.detail) {
       const detail = element('span', '', 'target-detail')
@@ -1188,7 +1494,7 @@ function renderTargetOptions(previous) {
   input.setAttribute('aria-expanded', 'true')
   const selectable = previous && !(previous.typed && choices.length > 1)
     ? targetOptions.findIndex(item => !item.disabled && item.mode === previous.mode && item.id === previous.id)
-    : targetOptions.findIndex(item => phone === null ? !item.disabled : phone && item.typed)
+    : targetOptions.findIndex(item => !item.disabled && (phone === null || (phone && item.typed)))
   if (selectable >= 0) setTargetActive(selectable)
   else input.removeAttribute('aria-activedescendant')
 }
@@ -1396,15 +1702,16 @@ function closeComposer({ preserveDraft = false } = {}) {
 }
 
 function captureDraft() {
-  if (messageUnlockTimer || $('#composer').hasAttribute('data-completed') || ($('#receipt').textContent && !$('#message').value)) return
+  if (messageUnlockTimer || $('#composer').hasAttribute('data-completed') || ($('#receipt').textContent && !$('#message').value && !attachedImage)) return
   const message = $('#message').value
   const search = $('#target-search').value
   const schedule = $('#schedule').value
-  if (!message.trim() && !search.trim() && !schedule && !pickedTargets.size && !batchDraft && !groupId && !selectedPhone && !targetChannel && !templateDraft) return
+  if (!attachedImage && !message.trim() && !search.trim() && !schedule && !pickedTargets.size && !batchDraft && !groupId && !selectedPhone && !targetChannel && !templateDraft) return
   if (sessionId && draftSession !== sessionId) return
   fullpageDraft = {
     session: sessionId,
     message,
+    image: attachedImage,
     schedule,
     preview: $('#preview-to').hidden ? '' : $('#preview-to').value,
     group: groupId ? { id: groupId } : null,
@@ -1478,6 +1785,7 @@ async function resumeDraft() {
   if (changed || draft.picked.length) openComposer()
   else openComposer(group, person, channel, draft.batch, draft.template)
   if (!$('#composer').open) return
+  setImage(draft.image)
   $('#message').value = draft.message
   $('#schedule').value = draft.schedule
   fullpageDraft = null
@@ -1532,6 +1840,7 @@ function openComposer(group, person, channel, batch, template = null) {
   }
   $('#message-form').reset()
   templateDraft = template
+  setImage(null)
   $('#template-field').hidden = !template
   $('#template-name').value = template?.name ?? ''
   $('#message').value = template?.message ?? ''
@@ -1555,6 +1864,7 @@ function openComposer(group, person, channel, batch, template = null) {
   setComposerFullpage(location.pathname === '/compose')
   updateComposer()
   $('#composer').showModal()
+  if (!template && (!consentsLoaded || Date.now() - controlsRead > 10000)) void loadSendControls()
   updateDraftRecovery()
   if (!template) void recoverAttempt()
   $(template ? '#template-name' : recipient ? '#message' : '#target-search').focus()
@@ -1577,6 +1887,307 @@ function previewIsCurrent(message, preview = messagePreview) {
 
 function resetMessagePreview() {
   messagePreview = null
+}
+
+let sendControls, controlsRead = 0, controlsVersion = 0, controlsBusy = false
+let consents = new Map(), consentsLoaded = false
+
+function resetSendControls() {
+  controlsVersion++
+  controlsRead = 0
+  sendControls = null
+  consents.clear()
+  consentsLoaded = false
+  controlsBusy = false
+  for (const input of $('#limits-form').querySelectorAll('input')) input.defaultValue = ''
+  $('#limits-saved').hidden = true
+  $('#limits-form').reset()
+  $('#consent-form').reset()
+  $('#controls-error').hidden = true
+  renderSendControls()
+}
+
+function renderSendControls() {
+  const limits = sendControls
+  const warning = limits?.restricted ? tr('restrictedSend') +
+    (limits.until ? ' · ' + new Date(limits.until).toLocaleString(i18n.locale) : '') : ''
+  for (const id of ['#account-warning', '#send-warning']) {
+    $(id).hidden = !warning
+    $(id).textContent = warning
+  }
+  const hold = $('#account-hold')
+  hold.textContent = tr(limits?.restricted ? 'checkResume' : 'suspendSends')
+  $('#send-usage').textContent = limits
+    ? tr('sendUsage', { hour: limits.hourlyUsed, day: limits.dailyUsed })
+    : tr('waitForWhatsappToConnectBeforeSending')
+  const rows = $('#consent-list')
+  rows.replaceChildren()
+  if (!$('#send-settings').hidden && limits) {
+    for (const [id, allowed] of consents) {
+      const row = element('div', '', 'row')
+      const action = element('button', tr(allowed ? 'revokeContact' : 'allowContact'), 'plain')
+      action.type = 'button'
+      action.onclick = () => changeConsent(id, !allowed)
+      row.append(element('bdi', id), element('small', tr(allowed ? 'allowedContact' : 'revokedContact')), action)
+      rows.append(row)
+    }
+    filterConsents()
+  }
+  for (const button of $('#send-settings').querySelectorAll('button')) button.disabled = !limits || controlsBusy
+  if (limits?.until && Date.parse(limits.until) > Date.now()) hold.disabled = true
+  if ($('#composer').open) updateComposer(true)
+}
+
+function applyLimits(data) {
+  for (const key of ['interval', 'hourly', 'daily']) {
+    const field = $('#' + key)
+    const value = key === 'interval' ? data.intervalMs / 1000 : data[key]
+    if (field.value === field.defaultValue || !sendControls) field.value = value
+    field.defaultValue = value
+  }
+  controlsRead = Date.now()
+  sendControls = data
+}
+
+async function loadSendControls() {
+  if (controlsBusy || !sessionId) return
+  const version = ++controlsVersion
+  try {
+    const data = await (await request('/api/send-controls')).json()
+    if (version !== controlsVersion) return
+    applyLimits(data)
+    if (!$('#send-settings').hidden || $('#composer').open) {
+      const records = await (await request('/api/consents')).json()
+      if (version !== controlsVersion) return
+      consents = new Map(records.map(row => [row.recipient, row.allowed]))
+      consentsLoaded = true
+    }
+    renderSendControls()
+  } catch (error) {
+    if (version === controlsVersion) showError($('#controls-error'), error)
+  }
+}
+
+async function updateControls(path, body) {
+  if (controlsBusy || !sendControls) return
+  const current = session
+  controlsVersion++
+  controlsBusy = true
+  $('#controls-error').hidden = true
+  renderSendControls()
+  try {
+    const data = await (await request('/api/' + path, 'PUT', body)).json()
+    if (session !== current) return
+    if (path === 'consents') {
+      consents.set(data.recipient, data.allowed)
+      $('#consent-id').value = ''
+    } else {
+      applyLimits(data)
+      if (path === 'send-controls') $('#limits-saved').hidden = false
+    }
+  } catch (error) {
+    if (session === current) showError($('#controls-error'), error)
+  } finally {
+    if (session === current) {
+      controlsBusy = false
+      renderSendControls()
+    }
+  }
+}
+
+function changeConsent(recipient, allowed) {
+  return updateControls('consents', { recipient, allowed })
+}
+
+function filterConsents() {
+  const q = $('#consent-id').value.trim().replace(/[+\s()]/g, '')
+  for (const row of $('#consent-list').children) row.hidden = !row.firstChild.textContent.includes(q)
+}
+
+function initSendControls() {
+  $('#limits-form').oninput = () => { $('#limits-saved').hidden = true }
+  $('#limits-form').onsubmit = event => {
+    event.preventDefault()
+    void updateControls('send-controls', { intervalMs: Math.round($('#interval').valueAsNumber * 1000),
+      hourly: $('#hourly').valueAsNumber, daily: $('#daily').valueAsNumber })
+  }
+  $('#consent-form').onsubmit = event => {
+    event.preventDefault()
+    const value = $('#consent-id').value.trim()
+    const id = value.endsWith('@g.us') ? value : value.replace(/[()\s-]/g, '').replace(/^(?:\+|00)/, '')
+    void changeConsent(id, event.submitter?.value === 'allow')
+  }
+  $('#consent-id').oninput = filterConsents
+  $('#account-hold').onclick = async () => {
+    const current = session
+    const restricted = !sendControls.restricted
+    if (restricted && !await askConfirmation(tr('suspendSends'), tr('cancelUnsent'), tr('suspendSends'))) return
+    if (current === session) void updateControls('send-controls/hold', { restricted })
+  }
+}
+
+let queuesVersion = 0
+let queuesData
+let estimateKey = ''
+
+function resetQueues() {
+  queuesVersion++
+  queuesData = null
+  estimateKey = ''
+  $('#queue-items').replaceChildren()
+  $('#queues-summary').hidden = $('#queues-empty').hidden = true
+  $('#queues-status').hidden = false
+  $('#queues-status').textContent = tr('waitForWhatsappToConnectBeforeSending')
+  $('#queues-refresh').disabled = true
+}
+
+function queueTime(iso) {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString(i18n.locale, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function queueDuration(iso) {
+  let minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60000)
+  if (!(minutes > 0)) return ''
+  const hours = Math.floor(minutes / 60)
+  minutes %= 60
+  const format = (n, unit) => new Intl.NumberFormat(i18n.locale, { style: 'unit', unit, unitDisplay: 'short' }).format(n)
+  return [hours && format(hours, 'hour'), minutes && format(minutes, 'minute')].filter(Boolean).join(' ')
+}
+
+const queueLabels = {
+  hourly: 'hourlyWait', daily: 'dailyWait', waiting: 'queued', submitting: 'sending',
+  paused: 'paused', scheduled: 'scheduled', processing: 'processing', blocked: 'servicePaused'
+}
+
+function queueCard(job, names) {
+  const card = element('article', '', 'card queue-item')
+  card.dataset.sendId = job.sendId
+  const label = sendLabel(job, names)
+  const title = element('h3', '')
+  title.append(sendRecipient(job, names))
+  const state = element('span', tr(queueLabels[job.state]), 'badge')
+  state.dataset.state = job.state
+  const header = element('div', '', 'row')
+  header.append(title, state)
+
+  const done = job.total - job.pending
+  const failures = job.failed + job.interrupted
+  const counts = element('div', '', 'queue-counts')
+  const count = tr('queueSent', job)
+  const percent = new Intl.NumberFormat(i18n.locale, { style: 'percent', maximumFractionDigits: 1 }).format(done / job.total)
+  counts.append(element('strong', count))
+  if (failures) counts.append(element('span', tr('queueFailed', { count: failures }), 'history-error'))
+  counts.append(element('strong', percent, 'queue-percent'))
+  const progress = element('progress', '')
+  progress.max = job.total
+  progress.value = done
+  progress.setAttribute('aria-label', label + ' · ' + tr('queueProcessed'))
+  progress.setAttribute('aria-valuetext', tr('activityProgress', { done, total: job.total }) + ' · ' + percent)
+  const facts = element('dl', '')
+  for (const [key, iso] of [['queueCreated', job.createdAt], ['queueNext', job.nextAt], ['queueEnd', job.estimatedAt]]) {
+    const field = element('div', '')
+    const value = element('dd', '')
+    const time = element('time', queueTime(iso))
+    if (iso) time.dateTime = iso
+    value.append(time)
+    if (key === 'queueEnd' && iso) {
+      const remaining = queueDuration(iso)
+      if (remaining) value.append(element('small', tr('queueRemaining', { time: remaining })))
+    }
+    field.append(element('dt', tr(key)), value)
+    facts.append(field)
+  }
+  const footer = element('div', '', 'row')
+  const pending = element('span', tr('queuePending', { count: job.pending }))
+  const details = element('button', tr('viewDetails'), 'plain')
+  details.type = 'button'
+  details.append(iconFor('chevron-right'))
+  details.setAttribute('aria-haspopup', 'dialog')
+  details.setAttribute('aria-label', tr('viewDetails') + ' · ' + label + ' · ' + queueTime(job.createdAt))
+  details.onclick = () => showReports(['person', 'group'].includes(job.mode)
+    ? { name: label, direct: job }
+    : { id: job.target, name: job.name, batch: job.mode === 'batch' }, job.sendId)
+  footer.append(pending, details)
+  card.append(header, counts, progress, facts, footer)
+  return card
+}
+
+function renderQueues(data) {
+  const list = $('#queue-items')
+  const focused = document.activeElement?.closest('#queue-items article')?.dataset.sendId
+  const names = historyNames()
+  const items = data.items.map(job => queueCard(job, names))
+  $('#queues-empty').hidden = !!items.length
+  $('#queues-summary').hidden = false
+  for (const key of ['hourly', 'daily']) {
+    $('#queues-' + key).textContent = i18n.number(data[key + 'Used']) + ' / ' + i18n.number(data[key])
+  }
+  $('#queues-interval').textContent = new Intl.NumberFormat(i18n.locale, {
+    style: 'unit', unit: 'second', unitDisplay: 'short'
+  }).format(data.intervalMs / 1000)
+  list.replaceChildren(...items)
+  if (focused && !$('#queues').hidden) {
+    const card = items.find(row => row.dataset.sendId === focused)
+    ;(card?.querySelector('button') ?? $('#queues-refresh')).focus({ preventScroll: true })
+  }
+}
+
+async function loadQueues(manual = false) {
+  if (!online || $('#queues').hidden || $('#dashboard').hidden) return
+  const version = ++queuesVersion
+  const status = $('#queues-status')
+  if (manual || !queuesData) {
+    status.hidden = false
+    status.textContent = tr('loading')
+    $('#queues-refresh').disabled = true
+  }
+  try {
+    const data = await (await request('/api/queues')).json()
+    if (version !== queuesVersion) return
+    status.hidden = true
+    if (manual || JSON.stringify(data) !== JSON.stringify(queuesData)) renderQueues(data)
+    queuesData = data
+  } catch (error) {
+    if (version === queuesVersion) showError(status, error)
+  } finally {
+    if (version === queuesVersion) $('#queues-refresh').disabled = false
+  }
+}
+
+function updateEstimate(targets, direct, timeLeft) {
+  const estimate = $('#send-estimate')
+  const limits = sendControls
+  const recipients = targets ?? (direct ? [direct] : [])
+  function clear(reason = '') {
+    estimateKey = ''
+    estimate.hidden = true
+    return reason
+  }
+  if (templateDraft || !limits) return clear()
+  if (limits.restricted) return clear(tr('restrictedSend'))
+  if (!recipients.length) return clear()
+  const missing = recipients.filter(id => consents.get(id) === false ||
+    (targets && limits.requireConsent && !consents.has(id)))
+  if (consentsLoaded && missing.length) {
+    return clear(tr('missingConsent') + ' ' + missing.slice(0, 3).join(', ') + (missing.length > 3 ? '…' : ''))
+  }
+  if ((!timeLeft && !limits.waitMs && !limits.pending && recipients.length === 1) || timeLeft < 0) return clear()
+  const query = new URLSearchParams({ total: String(recipients.length), direct: String(!targets) })
+  if (timeLeft > 0) query.set('scheduledAt', new Date($('#schedule').value).toISOString())
+  const key = query + ':' + controlsRead + ':' + i18n.locale
+  if (estimateKey !== key) {
+    estimateKey = key
+    estimate.hidden = true
+    void request('/api/queues/estimate?' + query).then(response => response.json()).then(data => {
+      if (estimateKey !== key) return
+      estimate.textContent = tr('estimatedFinish', { time: queueTime(data.estimatedAt) })
+      estimate.hidden = false
+    }).catch(error => {
+      if (estimateKey === key) showError(estimate, error)
+    })
+  }
+  return ''
 }
 
 function updateComposer(skipPreview = false) {
@@ -1604,8 +2215,14 @@ function updateComposer(skipPreview = false) {
   const previewMissing = hasRecipient && !templateDraft && hasPlaceholders(field.value) &&
     !previewIsCurrent(field.value)
   const pendingSearch = pickedTargets.size && $('#target-search').value.trim()
+  const blocked = [typed, selectedPhone, groupId, targetChannel?.id, ...(batchDraft?.channelIds ?? []),
+    ...pickedTargets.keys(), ...(targets ?? [])].find(id => blocks.has(id))
+  const controlsReason = updateEstimate(targets, groupId || selectedPhone || typed, timeLeft)
   const reason = !online || draftSession !== sessionId ? tr('waitForWhatsappToConnectBeforeSending')
     : templateDraft ? ''
+    : !blocksReady ? tr('checkingRecipients')
+    : blocked ? blockReason(blocks.get(blocked))
+    : controlsReason ? controlsReason
     : remaining('send') ? tr('waitForTheSendingIntervalToEnd')
     : choices.length > 1 ? tr('ambiguousNumber')
     : typed === '' ? tr('enterAValidNumberOrChooseA')
@@ -1625,7 +2242,9 @@ function updateComposer(skipPreview = false) {
     retry.onclick = action
     unavailable.append(' ', retry)
   }
-  if (online && checkingChannel && targetChannel.error && !targetChannel.stale) {
+  if (online && !blocksReady) {
+    offerRefresh(loadBlocks)
+  } else if (online && checkingChannel && targetChannel.error && !targetChannel.stale) {
     const channel = targetChannel
     showError(unavailable, channel.error)
     offerRefresh(() => {
@@ -1646,13 +2265,15 @@ function updateComposer(skipPreview = false) {
   $('#composer-expand').disabled = $('#compose-back').disabled = sending
   $('#template-name').readOnly = sending
   $('#choose-template').disabled = $('#insert-placeholder').disabled = field.readOnly
-  const hasContent = visibleValue.test(field.value)
-  $('#save-template').disabled = field.readOnly || !hasContent
+  $('#replace-image').disabled = $('#remove-image').disabled = $('#image-input').disabled = field.readOnly
+  field.placeholder = tr(attachedImage ? 'optionalCaption' : 'writeYourMessage')
+  const hasText = visibleValue.test(field.value)
+  const imageOnly = attachedImage && !field.value.trim()
+  $('#save-template').disabled = field.readOnly || !hasText
   $('#schedule').disabled = sending
   $('#go-schedules').disabled = $('#new-message-after').disabled = !online
   $('#send').disabled = field.readOnly || $('#schedule').open || (templateDraft ? !visibleValue.test($('#template-name').value) : !hasRecipient) || !!reason
-    || previewMissing
-    || !hasContent || (length > messageLimit && !hasPlaceholders(field.value))
+    || previewMissing || !!imageReader || !(hasText || imageOnly) || (length > messageLimit && !hasPlaceholders(field.value))
   $('#send').textContent = templateDraft ? (sending ? tr('saving') : tr('save')) : sending ? tr('sending') : schedule ? tr('schedule') : tr('send')
   for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = field.readOnly
   if (!skipPreview) renderMessagePreview()
@@ -1888,7 +2509,95 @@ function closeEmojiPicker() {
   $('#emoji-toggle').setAttribute('aria-expanded', 'false')
 }
 
+function setImage(url) {
+  imageReader?.abort()
+  imageReader = null
+  attachedImage = url
+  const preview = $('#image-preview img')
+  if (url) preview.src = url
+  else preview.removeAttribute('src')
+  $('#image-preview').hidden = $('#caption-label').hidden = !url
+  $('#text-label').hidden = !!url
+  $('#attach-image').hidden = !!templateDraft || !!url
+  $('#message').required = !url
+  $('#image-input').value = ''
+  $('#image-error').hidden = true
+  $('.editor').classList.remove('dragging')
+}
+
+function readImage(files) {
+  if (templateDraft || $('#message').readOnly || !$('#composer').open) return
+  const file = files[0]
+  imageReader?.abort()
+  imageReader = null
+  $('#image-error').hidden = $('#send-error').hidden = true
+  function fail(key = 'invalidImage') {
+    imageReader = null
+    showError($('#image-error'), new Error(tr(key)))
+    updateComposer(true)
+  }
+  if (files.length !== 1 || !/^image\/(jpeg|png|webp)$/.test(file.type)) return fail()
+  if (file.size > 5 * 1024 * 1024) return fail('imageTooLarge')
+  const reader = new FileReader()
+  imageReader = reader
+  updateComposer(true)
+  reader.onerror = () => { if (imageReader === reader) fail() }
+  reader.onload = async () => {
+    const preview = new Image()
+    preview.src = reader.result
+    try {
+      await preview.decode()
+    } catch {
+      if (imageReader === reader) fail()
+      return
+    }
+    // A leitura pode terminar depois de outra escolha ou de uma mudança de sessão.
+    if (imageReader !== reader || !$('#composer').open) return
+    if (preview.naturalWidth * preview.naturalHeight > 25000000) return fail()
+    setImage(reader.result)
+    updateComposer(true)
+    $('#message').focus()
+  }
+  reader.readAsDataURL(file)
+}
+
 function initEditor() {
+  const input = $('#image-input')
+  $('#attach-image').onclick = $('#replace-image').onclick = () => {
+    closeEmojiPicker()
+    input.click()
+  }
+  input.onchange = () => {
+    if (input.files.length) readImage(input.files)
+    input.value = ''
+  }
+  $('#remove-image').onclick = () => {
+    setImage(null)
+    $('#send-error').hidden = true
+    updateComposer(true)
+    $('#message').focus()
+  }
+  const editor = $('.editor')
+  editor.onpaste = event => {
+    if (!event.clipboardData.files.length) return
+    event.preventDefault()
+    readImage(event.clipboardData.files)
+  }
+  editor.ondragover = event => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    if (!templateDraft && !$('#message').readOnly) editor.classList.add('dragging')
+  }
+  editor.ondragleave = event => {
+    if (!editor.contains(event.relatedTarget)) editor.classList.remove('dragging')
+  }
+  editor.ondrop = event => {
+    editor.classList.remove('dragging')
+    if (!event.dataTransfer.files.length) return
+    event.preventDefault()
+    readImage(event.dataTransfer.files)
+  }
+
   for (const button of document.querySelectorAll('.editor-tools [data-format]')) {
     button.onclick = () => applyFormat(button.dataset.format)
   }
@@ -2000,13 +2709,14 @@ async function sendMessage(event) {
   if ($('#send').disabled || !$('#composer').open) return
   if (templateDraft) return saveTemplate()
   const messageValue = $('#message').value
+  const message = messageValue.trim() ? messageValue : undefined
   const revisions = previewIsCurrent(messageValue) ? messagePreview.revisions : undefined
   if (!templateDraft && hasPlaceholders(messageValue) && !revisions) {
     showError($('#send-error'), new Error(tr('waitForPreviewBeforeSending')))
     if (typeof renderMessagePreview === 'function') renderMessagePreview()
     return
   }
-  const options = { locale: i18n.locale, resolvePlaceholders: true, timeZone: browserZone(),
+  const options = { message, image: attachedImage ?? undefined, locale: i18n.locale, resolvePlaceholders: true, timeZone: browserZone(),
     ...(revisions ? { placeholderRevisions: revisions } : {}) }
   const current = session
   sending = true
@@ -2017,6 +2727,8 @@ async function sendMessage(event) {
   const scheduledAt = $('#schedule').value ? new Date($('#schedule').value).toISOString() : undefined
   if (!scheduledAt) prepareActionSound()
   const confirmSubmission = () => {
+    controlsRead = 0
+    setImage(null)
     clearAttempt()
     submission = null
     if (online && !$('#history').hidden) void loadHistory(historyOffset)
@@ -2041,14 +2753,17 @@ async function sendMessage(event) {
       completed.hidden = false
     }
   }
-  const accepted = (channel, sendId) => {
+  const accepted = (channel, sendId, total = 1) => {
     confirmSubmission()
     if (scheduledAt) return scheduled(sendId)
     resetMessagePreview()
     $('#message').value = ''
     if (online && $('#composer').open) {
       closeComposer()
-      void showReports(channel, sendId, { notifyOnSuccess: true })
+      if (total > 1 && (total - 1) * (sendControls?.intervalMs ?? 0) >= 60000 && !$('#dashboard').hidden) {
+        $('#queues-tab').click()
+        $('#queues-tab').focus()
+      } else void showReports(channel, sendId, { notifyOnSuccess: true })
       return
     }
     // A admissão é definitiva. Só a consulta do relatório depende da reconexão.
@@ -2063,7 +2778,7 @@ async function sendMessage(event) {
       const draft = batchDraft
       const { recipients, channelIds, version } = draft
       const response = await request('/api/messages/batch', 'POST', {
-        recipients, channelIds, version, message: messageValue, scheduledAt, ...options
+        recipients, channelIds, version, scheduledAt, ...options
       })
       const result = await response.json()
       if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
@@ -2071,28 +2786,27 @@ async function sendMessage(event) {
       if (draft.selectionVersion === selectionVersion) clearSelection()
       resetTargetPicker()
       batchDraft = null
-      accepted({ batch: true, name: tr('multipleSelection') }, result.sendId)
+      accepted({ batch: true, name: tr('multipleSelection') }, result.sendId, result.total)
       return
     }
     if (targetChannel) {
       const channel = targetChannel
-      const result = await channelRequest('/' + channel.id + '/send', 'POST', { message: messageValue, version: channel.version, scheduledAt, ...options })
+      const result = await channelRequest('/' + channel.id + '/send', 'POST', { version: channel.version, scheduledAt, ...options })
       if (!result?.sendId) throw new Error(tr('sendUnconfirmed'))
-      if (current === session && targetChannel === channel) accepted(channel, result.sendId)
+      if (current === session && targetChannel === channel) accepted(channel, result.sendId, result.total)
       return
     }
     const to = groupId ?? selectedPhone ?? typedRecipient()
-    const message = $('#message').value
-    if (scheduledAt) {
-      const response = await request('/api/messages/async', 'POST', { to, message, scheduledAt, ...options })
+    const wait = sendControls && controlsRead + sendControls.waitMs - Date.now()
+    if (scheduledAt || wait > 15000 || (sendControls?.pending && sendControls.intervalMs >= 15000)) {
+      const response = await request('/api/messages/async', 'POST', { to, scheduledAt, ...options })
       const result = await response.json().catch(() => null)
       if (current !== session) return
       if (response.status !== 202 || !result?.sendId) throw new Error(tr('sendUnconfirmed'))
-      confirmSubmission()
-      scheduled(result.sendId)
+      accepted({ name: to, direct: { target: to, mode: groupId ? 'group' : 'person' } }, result.sendId)
       return
     }
-    const response = await request('/api/messages/send', 'POST', { to, message, ...options })
+    const response = await request('/api/messages/send', 'POST', { to, ...options })
     const result = await response.json().catch(() => null)
     if (current !== session) return
     if (response.status !== 202 || !result?.id) throw new Error(tr('sendUnconfirmed'))
@@ -2102,6 +2816,7 @@ async function sendMessage(event) {
     showSendSuccess($('#composer'))
   } catch (error) {
     if (current !== session) return
+    if (['restrictedSend', 'missingConsent', 'sendQuota'].includes(error.errorKey)) void loadSendControls()
     if (targetChannel && (error.errorKey === 'theRecipientsChangedCloseAndReviewThe' || error.status === 404)) {
       targetChannel.stale = true
       if (online) void loadChannels()
@@ -2129,6 +2844,7 @@ async function sendMessage(event) {
     if (current === session) {
       sending = false
       updateComposer()
+      void loadQueues()
       void loadActivity()
       if ($('#composer').open) $('#message').focus()
     }
@@ -2274,6 +2990,8 @@ async function poll(current) {
     if (state.status === 'connected' && !sessionId) throw new Error(tr('sessionUnavailable'))
     renderConnection(state)
     if (location.pathname === '/docs') return
+    if (state.status !== 'connected') resetSendControls()
+    else if (Date.now() - controlsRead > 10000 || (!$('#send-settings').hidden && !consentsLoaded)) void loadSendControls()
     if (!$('#account').hidden) {
       if ($('#diagnostics').open) void loadDiagnostics()
       if (state.status !== 'connected') setHistoryAvailability('offline')
@@ -2296,6 +3014,7 @@ async function poll(current) {
       return
     }
     if (state.status === 'connected') {
+      if (online && Date.now() - blocksRead > 15000) void loadBlocks()
       const wasOffline = !online
       let acceptedHandled = false
       if (!online) {
@@ -2309,6 +3028,7 @@ async function poll(current) {
           closeComposer()
           void showReports(channel, sendId, { notifyOnSuccess: true })
         }
+        void loadBlocks()
         void loadFavorites()
         if (libraryTitle() || isTemplatePage()) void loadLibrary()
         $('#batch-review').disabled = false
@@ -2338,6 +3058,7 @@ async function poll(current) {
         if (Date.now() >= directory.groups.next && (!$('#group-list').hidden || picking)) void loadGroups()
       }
       if (!sending && !acceptedHandled && (wasOffline || checkingReceipt)) void recoverAttempt()
+      void loadQueues()
       await loadActivity()
     } else {
       if (online) clearRecipients(true)
@@ -2379,6 +3100,7 @@ function changeSession(id) {
   try { if (sessionId) sessionStorage.removeItem(pendingSlot()) } catch {}
   session = new AbortController()
   sessionId = id
+  resetSendControls()
   checkingReceipt = false
   $('#recovery').hidden = true
   $('#recovery').textContent = ''
@@ -2395,6 +3117,7 @@ function changeSession(id) {
   closeComposer()
   $('#confirmation').close('cancel')
   $('#message-form').reset()
+  setImage(null)
   resetTargetPicker()
   $('#save-channel').disabled = false
   for (const selector of ['#recipient strong', '#recipient code', '#receipt', '#send-error',
@@ -2404,11 +3127,23 @@ function changeSession(id) {
 
 function clearRecipients(temporary = false) {
   resetActivity()
+  resetQueues()
   ++queueVersion
   setHistoryAvailability('offline')
   $('#clear-history-result').close()
   online = false
   updateDraftRecovery()
+  ++blocksVersion
+  savingBlocks = false
+  $('#block-list').inert = false
+  blockSelections.blocks.clear()
+  blocks = new Map()
+  blocksReady = false
+  $('#block-error').hidden = true
+  $('#block-search').value = $('#block-type').value = ''
+  for (const mode of Object.keys(selectAllControls)) $('#' + mode + '-block-filter').value = ''
+  toggleBlockPicker(false)
+  renderBlocks()
   favorites = new Set()
   favoritesReady = false
   savingFavorites.clear()
@@ -2488,7 +3223,8 @@ const loadGroups = () => loadDirectory('groups')
 function renderContacts() {
   renderChoices()
   const matchesQuery = targetMatcher($('#contact-filter').value)
-  const { ordered: matches } = favoritesFirst(contacts.filter(person => matchesQuery(person.name, person.phone)), 'person')
+  const { ordered: matches } = favoritesFirst(contacts.filter(person =>
+    matchesBlockFilter('person', person.phone) && matchesQuery(person.name, person.phone)), 'person')
   $('#contact-count').textContent = online ? '(' + i18n.number(matches.length) + ')' : ''
   $('#contact-empty').hidden = matches.length > 0
   $('#contact-empty').textContent = !online ? tr('linkWhatsappToSeeContacts')
@@ -2504,11 +3240,14 @@ function renderContacts() {
     const send = row.querySelector('.primary')
     send.setAttribute('aria-label', tr('sendMessageTo') + person.name)
     send.title = send.getAttribute('aria-label')
+    send.disabled = items.at(-1).disabled
+    send.before(blockButton('person', person.phone, person.name))
     send.onclick = () => openComposer(null, person)
     list.append(row)
   }
   $('#contacts').replaceChildren(list)
   setVisibleSelectionItems('person', items)
+  if (!$('#block-list').hidden) renderBlocks()
   refreshTargetOptions()
 }
 
@@ -2516,7 +3255,8 @@ function renderGroups() {
   renderChoices()
   if ($('#composer').open) updateComposer()
   const query = normalizeTargetSearch($('#filter').value)
-  const { ordered: matches } = favoritesFirst(groups.filter(group => normalizeTargetSearch(group.name).includes(query)), 'group')
+  const { ordered: matches } = favoritesFirst(groups.filter(group =>
+    matchesBlockFilter('group', group.id) && normalizeTargetSearch(group.name).includes(query)), 'group')
   $('#count').textContent = online ? '(' + i18n.number(matches.length) + ')' : ''
   $('#empty').hidden = matches.length > 0
   $('#empty').textContent = online ? tr('noGroupsFound') : tr('linkWhatsappToSeeGroups')
@@ -2529,7 +3269,8 @@ function renderGroups() {
     row.querySelector('code').textContent = group.id
     const send = row.querySelector('.primary')
     if (!group.canSend) send.textContent = tr('noPermission')
-    send.disabled = !online || !group.canSend
+    send.disabled = !online || items.at(-1).disabled
+    send.before(blockButton('group', group.id, group.name))
     send.onclick = () => openComposer(group)
     const button = row.querySelector('.plain')
     button.onclick = async () => {
@@ -2545,6 +3286,7 @@ function renderGroups() {
     $('#groups').append(row)
   }
   setVisibleSelectionItems('group', items)
+  if (!$('#block-list').hidden) renderBlocks()
   refreshTargetOptions()
 }
 
@@ -2721,16 +3463,18 @@ function element(tag, text, className = '') {
 
 function renderChannels() {
   const query = normalizeTargetSearch($('#channel-filter').value)
-  const { ordered: matches } = favoritesFirst(channels.filter(channel => normalizeTargetSearch(channel.name).includes(query) || channel.id.includes(query)), 'channel')
+  const { ordered: matches } = favoritesFirst(channels.filter(channel =>
+    matchesBlockFilter('channel', channel.id) && (normalizeTargetSearch(channel.name).includes(query) || channel.id.includes(query))), 'channel')
   $('#channel-info').hidden = !!matches.length
   $('#channel-info').textContent = !online ? tr('linkWhatsappToSeeChannels')
     : channels.length ? tr('noChannelsFound') : tr('createAChannelToBringPeopleAnd')
   $('#channels').replaceChildren()
   const items = []
+  const names = historyNames()
   for (const channel of matches) {
     const row = element('li', '', 'row')
     const info = element('div', '')
-    info.append(element('strong', channel.name), element('code', channel.id), element('small', i18n.plural('recipient', channel.total)))
+    info.append(element('strong', channel.name))
     items.push(addSelection(info, 'channel', channel))
     const actions = element('div', '', 'group-actions')
     function action(label, run, style = 'plain') {
@@ -2749,28 +3493,40 @@ function renderChannels() {
         }
       }
       actions.append(button)
+      return button
     }
-    action(tr('copyId'), async button => {
-      try {
-        await navigator.clipboard.writeText(channel.id)
-        button.textContent = tr('copied')
-      } catch {
-        button.textContent = tr('copyManually')
-      }
-      setTimeout(() => { button.textContent = tr('copyId') }, 2000)
-    })
-    action(tr('edit'), async () => {
+    async function withChannelDetail(show) {
       const page = generation
       const loadId = ++editorLoadId
       const active = () => loadId === editorLoadId && page === generation && row.isConnected &&
         !$('#channel-list').hidden && !document.querySelector('dialog[open]')
       try {
         const data = await channelRequest('/' + channel.id)
-        if (active()) editChannel(data)
+        if (active()) show(data)
       } catch (error) {
         if (active()) throw error
       }
-    })
+    }
+    if (channel.preview) {
+      info.append(element('small', i18n.plural('recipient', channel.total)), channelTargets(channel.preview, names))
+    } else {
+      const button = recipientsButton(channel, async () => {
+        if (button.hasAttribute('aria-busy')) return
+        button.setAttribute('aria-busy', 'true')
+        try {
+          await withChannelDetail(detail => {
+            showRecipients(detail.name + ' · ' + i18n.plural('recipient', detail.total),
+              channelTargets(detail.recipients, historyNames()))
+          })
+        } catch (error) {
+          showNotice(error)
+        } finally {
+          button.removeAttribute('aria-busy')
+        }
+      })
+      info.append(button)
+    }
+    action(tr('edit'), () => withChannelDetail(editChannel))
     action(tr('history'), () => showReports(channel))
     action(tr('delete'), async () => {
       const confirmed = await askConfirmation(tr('deleteChannel'),
@@ -2780,15 +3536,19 @@ function renderChannels() {
       await channelRequest('/' + channel.id + '?revision=' + encodeURIComponent(channel.revision), 'DELETE')
       if (current !== favorites) return
       favorites.delete(favoriteKey('channel', channel.id))
+      blockSelections['block-options'].delete(channel.id)
+      if (blocks.delete(channel.id)) refreshBlocks()
       void loadActivity()
       if (selection.delete(channel.id)) renderSelection()
       if (online) await loadChannels()
     })
-    action(tr('sendMessage'), () => openComposer(null, null, channel), 'primary')
+    actions.append(blockButton('channel', channel.id, channel.name))
+    action(tr('sendMessage'), () => openComposer(null, null, channel), 'primary').disabled = items.at(-1).disabled
     row.append(info, actions)
     $('#channels').append(row)
   }
   setVisibleSelectionItems('channel', items)
+  if (!$('#block-list').hidden) renderBlocks()
   refreshTargetOptions()
 }
 
@@ -2889,10 +3649,23 @@ function editChannel(channel) {
 }
 
 function addPhone() {
+  if (!blocksReady) {
+    const error = $('#edit-error')
+    showError(error, new Error(tr('checkingRecipients')))
+    const retry = element('button', tr('refresh'), 'plain retry-blocks')
+    retry.type = 'button'
+    retry.onclick = loadBlocks
+    error.append(' ', retry)
+    return false
+  }
   const { phone, choices } = phoneInput($('#manual').value)
   if (!phone) {
     showError($('#edit-error'), new Error(tr(choices.length > 1 ? 'ambiguousNumber' : 'invalidInternationalNumber')))
     $('#manual').focus()
+    return false
+  }
+  if (blocks.has(phone)) {
+    showError($('#edit-error'), new Error(blockReason(blocks.get(phone))))
     return false
   }
   chosen.add(phone)
@@ -2937,7 +3710,8 @@ function renderChoices() {
     const checkbox = document.createElement('input')
     checkbox.type = 'checkbox'
     checkbox.checked = selected
-    checkbox.disabled = !selected && blocked.has(to)
+    if (blocks.has(to)) label.append(blockBadge())
+    checkbox.disabled = !selected && (!blocksReady || blocks.has(to) || blocked.has(to))
     checkbox.onchange = () => {
       if (checkbox.checked) chosen.add(to)
       else chosen.delete(to)
@@ -2977,6 +3751,7 @@ const historyFilters = () => ({
 })
 
 function statusLabel(send) {
+  if (send.paused) return tr('paused')
   if (pendingSchedule(send)) return tr('scheduled')
   if (send.status === 'completed_with_errors' && send.total === 1) return tr('failed')
   return tr(statusKeys[send.status])
@@ -3219,13 +3994,13 @@ async function clearHistory() {
   }
 }
 
-function recipientsButton(send) {
+function recipientsButton(send, open = () => showHistoryRecipients(send)) {
   const button = element('button', tr('recipientsPrefix') + i18n.number(send.total) + ')', 'history-recipients-button')
   button.setAttribute('aria-haspopup', 'dialog')
   button.setAttribute('aria-controls', 'history-recipients')
   button.dataset.historyAction = 'recipients'
   button.append(iconFor('chevron-right'))
-  button.onclick = () => showHistoryRecipients(send)
+  button.onclick = open
   return button
 }
 
@@ -3233,7 +4008,7 @@ function scheduledConfirmationDetails(send) {
   const box = element('div', '', 'confirmation-scheduled')
   box.append(element('small', tr('scheduledPrefix') + new Date(send.scheduledAt).toLocaleString(i18n.locale)))
   box.append(send.total > 3 ? recipientsButton(send) : historyTargets(send, historyNames(), { includeChannel: true, showMessageIds: false }))
-  box.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
+  box.append(reportMessage(send))
   return box
 }
 
@@ -3303,6 +4078,19 @@ function historyLabel(tag, mode, text, className = '') {
   return label
 }
 
+function channelTargets(recipients, names) {
+  const targets = element('div', '', 'history-targets')
+  for (const recipient of recipients) targets.append(destinationTag({ recipient }, names))
+  return targets
+}
+
+function destinationTag(result, names, status = '') {
+  const mode = result.recipient.endsWith('@g.us') ? 'group' : 'person'
+  const prefix = mode === 'group' ? tr('groupPrefix') : ''
+  const failed = ['failed', 'interrupted'].includes(result.status)
+  return historyLabel('span', mode, prefix + destinationLabel(result, names) + status, failed ? 'history-error' : '')
+}
+
 function historyTargets(send, names, { includeChannel = false, showMessageIds = true } = {}) {
   const targets = element('div', '', 'history-targets')
   const sources = includeChannel && send.mode === 'channel' ? [{ id: send.target, name: send.name }] : send.sources
@@ -3310,12 +4098,9 @@ function historyTargets(send, names, { includeChannel = false, showMessageIds = 
     targets.append(historyLabel('span', 'channel', tr('channelPrefix') + (source.name || source.id), 'history-source'))
   }
   for (const result of send.destinations ?? send.results) {
-    const mode = result.recipient.endsWith('@g.us') ? 'group' : 'person'
-    const prefix = mode === 'group' ? tr('groupPrefix') : ''
     const status = pendingSchedule(send) || (result.status === 'sent' && ['sent', 'completed'].includes(send.status))
       ? '' : ' · ' + tr(statusKeys[result.status])
-    const failed = ['failed', 'interrupted'].includes(result.status)
-    const target = historyLabel('span', mode, prefix + destinationLabel(result, names) + status, failed ? 'history-error' : '')
+    const target = destinationTag(result, names, status)
     if (showMessageIds && result.messageId) target.append(messageIdLine(result.messageId))
     if (result.error) target.append(element('small', i18n.error(result), 'history-error'))
     targets.append(target)
@@ -3324,10 +4109,15 @@ function historyTargets(send, names, { includeChannel = false, showMessageIds = 
 }
 
 function showHistoryRecipients(send) {
+  const info = i18n.plural('destination', send.total) + ' · ' + new Date(send.createdAt).toLocaleString(i18n.locale)
+  showRecipients(info, historyTargets(send, historyNames(), { includeChannel: true }), send.sendId)
+}
+
+function showRecipients(info, targets, sendId = '') {
   const dialog = $('#history-recipients')
-  dialog.dataset.sendId = send.sendId
-  $('#history-recipients-info').textContent = i18n.plural('destination', send.total) + ' · ' + new Date(send.createdAt).toLocaleString(i18n.locale)
-  $('#history-recipients-list').replaceChildren(historyTargets(send, historyNames(), { includeChannel: true }))
+  dialog.dataset.sendId = sendId
+  $('#history-recipients-info').textContent = info
+  $('#history-recipients-list').replaceChildren(targets)
   if (!dialog.open) {
     dialog.showModal()
     $('#history-recipients-list').scrollTop = 0
@@ -3399,6 +4189,11 @@ function extraInfo(label, content) {
   return details
 }
 
+function reportMessage(send, text = send.submittedMessage ?? send.message) {
+  const content = send.hasImage ? '📷 ' + tr('image') + (text ? ' · ' + text : '') : text ?? tr('textUnavailableForThisOlderMessage')
+  return element('span', content, 'report-message')
+}
+
 function sendContent(send, names, { history = false } = {}) {
   const info = element('div', '', 'send-content')
   if (history && send.scheduledAt) {
@@ -3409,7 +4204,7 @@ function sendContent(send, names, { history = false } = {}) {
   }
   const multiple = send.mode === 'channel' || send.mode === 'batch'
   const personalized = multiple && send.destinations.some(result => result.submittedMessage && result.submittedMessage !== send.message)
-  info.append(element('span', send.submittedMessage ?? send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message'))
+  info.append(reportMessage(send))
   if (send.error) info.append(element('small', i18n.error(send), 'history-error'))
   if (multiple) {
     if (personalized) info.append(element('small', tr('originalText')))
@@ -3558,6 +4353,8 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   clearTimeout(reportTimer)
   const dialog = $('#reports')
   dialog.querySelector('.send-success')?.remove()
+  const actions = $('#report-controls')
+  actions.hidden = true
   const remove = $('#delete-report')
   remove.hidden = true
   remove.onclick = null
@@ -3578,9 +4375,6 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   delete progress.dataset.status
   progress.textContent = tr('loading')
   const current = () => dialog.open && version === reportVersion
-  function messageText(send) {
-    return element('span', send.message ?? tr('textUnavailableForThisOlderMessage'), 'report-message')
-  }
   async function loadReport() {
     if (channel.direct) {
       const send = channel.direct
@@ -3591,22 +4385,50 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
     if (channel.batch) return (await request('/api/messages/batch/' + sendId)).json()
     return channelRequest('/' + channel.id + '/sends' + (sendId ? '/' + sendId : ''))
   }
+  let changing = false
+  async function control(action) {
+    if (!current() || changing) return
+    if (action === 'cancel' && !await askConfirmation(tr('cancelSend'), tr('cancelUnsent'), tr('cancelSend'), true)) return
+    if (!current() || changing) return
+    changing = true
+    clearTimeout(reportTimer)
+    actions.hidden = true
+    try {
+      await request('/api/history/' + sendId + '/control', 'PUT', { action })
+      if (!current()) return
+      if (!$('#history').hidden) void loadHistory()
+      void loadActivity()
+      void loadSendControls()
+      void loadQueues()
+      await showReports(channel, sendId, { notifyOnSuccess })
+    } catch (error) {
+      if (!current()) return
+      changing = false
+      showError(progress, error)
+      reportTimer = setTimeout(refresh, 3000)
+    }
+  }
   async function refresh() {
     try {
       const data = await loadReport()
+      if (changing) return
       if (!current()) return
       list.replaceChildren()
       if (!sendId) {
         progress.textContent = data.length ? tr('sendHistory') : tr('noMessages')
         for (const send of data) {
           const button = element('button', (send.name ?? channel.name) + ' · ' + new Date(send.createdAt).toLocaleString(i18n.locale) + ' · ' + historyStatus(send) + ' · ' + i18n.number(send.total), 'plain')
-          button.append(messageText(send))
+          button.append(reportMessage(send, send.message))
           button.onclick = () => showReports(channel, send.sendId)
           list.append(button)
         }
         return
       }
       if (!channel.direct) title.textContent = data.name ?? channel.name
+      actions.hidden = !data.canControl || pendingSchedule(data) && !data.paused
+      $('#pause-send').textContent = tr(data.paused ? 'resumeSend' : 'pauseSend')
+      $('#pause-send').onclick = () => control(data.paused ? 'resume' : 'pause')
+      $('#cancel-send').onclick = () => control('cancel')
       remove.hidden = !data.finishedAt && !pendingSchedule(data)
       remove.textContent = pendingSchedule(data) ? tr('cancelScheduledMessageLabel') : tr('deleteSendHistory')
       remove.onclick = async () => {
@@ -3633,7 +4455,7 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
       if (data.results.some(result => result.submittedMessage && result.submittedMessage !== data.message)) {
         list.append(element('small', tr('originalText'), 'report-label'))
       }
-      list.append(messageText(data))
+      list.append(reportMessage(data, data.message))
       const names = historyNames()
       for (const result of data.results) {
         const row = element('div', '', 'report-result')
@@ -3680,7 +4502,9 @@ document.addEventListener('localechange', () => {
   void localizeEmojis()
   $('#schedule').localize()
   if (lastState) renderConnection(lastState)
+  if (sendControls) renderSendControls()
   if (lastActivity) renderActivity(lastActivity)
+  if (queuesData) renderQueues(queuesData)
   if (lastQueue !== undefined) renderQueue(lastQueue)
   for (const option of $('#history-status').options) {
     if (option.value) option.textContent = historyFilters()[option.value]
@@ -3706,6 +4530,7 @@ document.addEventListener('localechange', () => {
     renderContacts()
     renderGroups()
     renderChannels()
+    renderBlocks()
     if (!$('#history').hidden) void loadHistory(historyOffset)
     if (!$('#schedules').hidden) void loadSchedules()
   }
