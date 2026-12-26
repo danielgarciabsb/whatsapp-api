@@ -48,9 +48,11 @@ A lista mostra os contactos sincronizados pelo WhatsApp com nome e número dispo
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
-Use **📷 Anexar imagem** junto aos emojis, arraste uma imagem para o editor ou cole-a. Na pré-visualização, pode substituir ou remover a imagem. Cada mensagem aceita uma imagem JPEG, PNG ou WebP até **5 MiB e 25 megapíxeis**. Pode enviá-la sem legenda ou usar texto, formatação, emojis, mensagens predefinidas e placeholders. Os modelos guardam apenas o texto.
+Use **📷 Anexar imagem** junto aos emojis, arraste ficheiros para o editor ou cole-os. Pode acrescentar imagens até um total de **10 por mensagem**. A pré-visualização mostra a ordem e a quantidade. Use os botões sob cada miniatura para substituir ou remover essa imagem. Cada ficheiro JPEG, PNG ou WebP pode ter até **5 MiB e 25 megapíxeis**. Se algum ficheiro for inválido ou a seleção exceder o limite, os anexos anteriores ficam intactos.
 
-As imagens estão disponíveis para pessoas, grupos, canais, seleções múltiplas e agendamentos. O servidor guarda uma cópia por envio no SQLite até à conclusão ou ao cancelamento. O histórico identifica a imagem e conserva a legenda dos envios terminados.
+A partir de duas imagens, o WhatsApp recebe um álbum pela ordem de seleção. A legenda opcional fica na primeira imagem e aceita texto, formatação, emojis, mensagens predefinidas e placeholders. Os modelos guardam apenas o texto.
+
+Pode enviar ou agendar álbuns para pessoas, grupos, canais e seleções múltiplas. Cada álbum conta como um envio por destinatário. O histórico mostra a quantidade de imagens e a legenda. O servidor guarda cada imagem uma vez por envio no SQLite até à conclusão ou ao cancelamento. Se o envio parar a meio, confirme as imagens recebidas na conversa antes de repetir.
 
 O texto preenchido admite até 4096 pontos de código Unicode. Pode incluir acentos, emojis e quebras de linha. O texto precisa de conteúdo visível. O painel e a API rejeitam caracteres nulos e sequências Unicode inválidas.
 
@@ -58,7 +60,7 @@ Se a resposta se perder, volte a abrir o formulário ou recarregue a página no 
 
 Durante uma reconexão, o envio fica bloqueado. Se a associação mudar, o painel limpa os rascunhos e as seleções e ignora respostas da sessão anterior. Se alguém alterar os destinatários de um canal enquanto escreve, feche a janela e reveja a lista antes de enviar, mesmo que a contagem se mantenha.
 
-O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e a imagem e indica o motivo. Se o painel indicar que a mensagem não foi enviada, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
+O painel apresenta **Mensagem enviada** e o ID devolvido pelo WhatsApp. A janela fica aberta e o campo de texto fica pronto para escrever a mensagem seguinte. A entrega e a leitura continuam por confirmar. Em caso de erro, a janela mantém o texto e os anexos e indica o motivo. Se o painel indicar que a mensagem não foi enviada, escolha **Enviar** para tentar novamente. Se o resultado for incerto, consulte o histórico e confirme a conversa antes de iniciar outro envio.
 
 ### Idioma da aplicação e das mensagens
 
@@ -175,7 +177,7 @@ whatsapp_api "$base/api/messages/send" \
   -d '{"to":"120363012345678901@g.us","message":"Bom dia, pessoal!"}'
 ```
 
-Para enviar uma [imagem com legenda opcional](docs/api-rest.md#imagens-e-legendas), inclua `image` em Base64 com o prefixo do formato. O campo `message` aceita até 4096 pontos de código Unicode após preenchimento e deve conter texto visível. O identificador devolvido confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar. Se houver erro ou timeout, verifique a conversa antes de repetir para evitar duplicados.
+Para enviar [imagens com legenda opcional](docs/api-rest.md#imagens-e-legendas), use `image` para uma imagem ou `images` para uma lista de 1 a 10 imagens em Base64 com o prefixo do formato. Os campos são mutuamente exclusivos. O texto ou legenda aceita até 4096 pontos de código Unicode após preenchimento. O identificador devolvido confirma a submissão. A entrega e a leitura pelo destinatário continuam por confirmar. Se houver erro ou timeout, verifique a conversa antes de repetir para evitar duplicados.
 
 Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X POST "$base/api/logout"`.
 
@@ -246,7 +248,7 @@ A fila comum alterna envios diretos e lotes. A capacidade técnica inicial é de
 
 | HTTP | Significado |
 | --- | --- |
-| 400, 413, 415 | Dados inválidos, mais de 32 KiB de JSON além do valor de `image`, imagem acima de 5 MiB ou conteúdo incompatível |
+| 400, 413, 415 | Dados inválidos, mais de 32 KiB de JSON além dos valores de `image` ou `images`, imagem acima de 5 MiB ou conteúdo incompatível |
 | 401 | Token ausente ou inválido |
 | 403 | Grupo inacessível ou sem permissão de envio |
 | 404 | Número sem registo, canal, envio ou rota inexistente |

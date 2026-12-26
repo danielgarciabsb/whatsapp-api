@@ -5,7 +5,7 @@ import { automaticFor, automaticReferences, resolveMessage, visibleText } from '
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import type { SendBody } from './queue.ts'
 import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery } from './channels.ts'
-import { decodeImage, maxImageUrlLength } from './images.ts'
+import { decodeImage, maxImages, maxImageUrlLength } from './images.ts'
 import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -83,8 +83,11 @@ const destination = {
 }
 const message = { type: 'string', pattern: visibleText, examples: ['Olá!'],
   description: 'Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.' }
+const image = { ...string, description: 'Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413.' }
 const options = {
-  image: { ...string, description: 'Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413.' },
+  image,
+  images: { type: 'array', minItems: 1, maxItems: maxImages, items: image,
+    description: 'Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional.' },
   locale: { type: 'string', enum: locales, description: 'Idioma de preenchimento. Por omissão, pt-PT.' },
   resolvePlaceholders: { ...boolean, description: 'Preencher {nome} e outros placeholders. Por omissão, true com templateId e false com message.' },
   placeholderRevisions: { type: 'object', additionalProperties: { type: 'string' },
@@ -94,7 +97,8 @@ const options = {
 function messageBody(required: Record<string, unknown>, extras: Record<string, unknown>) {
   const keys = Object.keys(extras)
   return {
-    description: ('image' in extras ? 'Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId.'
+    ...('image' in extras ? { not: { type: 'object', required: ['image', 'images'] } } : {}),
+    description: ('image' in extras ? 'Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images.'
       : 'Escolha message ou templateId.') + ' Para conferir a revisão do modelo, inclua templateRevision.',
     oneOf: [
       { title: 'Texto livre', ...optional({ ...required, message, ...extras }, keys) },
@@ -104,9 +108,9 @@ function messageBody(required: Record<string, unknown>, extras: Record<string, u
         templateRevision: { ...string, format: 'uuid', description: 'revision do modelo revisto. Se mudou, a API devolve 409.' },
         ...extras
       }, [...keys, 'templateRevision']) },
-      ...('image' in extras ? [{ title: 'Imagem sem legenda', ...optional({
+      ...('image' in extras ? [{ title: 'Imagens sem legenda', anyOf: [{ type: 'object', required: ['image'] }, { type: 'object', required: ['images'] }], ...optional({
         ...required, ...extras, message: { ...string, maxLength: 0 }
-      }, [...keys.filter(key => key !== 'image'), 'message']) }] : [])
+      }, [...keys, 'message']) }] : [])
     ]
   }
 }
@@ -159,8 +163,11 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const bytes = body.length
     if (bytes <= bodyLimit) return parseJson(request, body.toString(), done)
     parseJson(request, body.toString(), (error, value) => {
-      // Só o campo image pode aumentar o limite normal de 32 KiB.
-      const imageBytes = typeof value?.image === 'string' ? value.image.length : 0
+      // Só os valores Base64 ficam fora do limite normal de 32 KiB.
+      let imageBytes = typeof value?.image === 'string' ? value.image.length : 0
+      if (Array.isArray(value?.images)) {
+        for (const url of value.images) if (typeof url === 'string') imageBytes += url.length
+      }
       if (!error && bytes - imageBytes > bodyLimit) {
         return done(new ApiError(413, 'Pedido inválido. Verifique o formato e os limites em /docs.'))
       }
@@ -463,7 +470,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     const detail = responses(object({ ...channel, recipients }))
     const receipt = { sendId: string, status: { type: 'string', enum: ['pending'] }, total, scheduledAt: nullable }
     const { library } = queue
-    const hasImage = { ...boolean, description: 'Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia.' }
+    const hasImage = { ...boolean, description: 'Indica se há imagens, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia.' }
+    const imageCount = { type: 'integer', minimum: 0, maximum: maxImages, description: 'Número de imagens do envio, mesmo após a eliminação dos bytes.' }
     const submittedMessage = { ...nullable, description: 'Texto entregue ao cliente WhatsApp, ou null antes da submissão ou em registos antigos.' }
     const automaticItem = object({ name: string, description: string, example: string,
       aliases: { type: 'array', items: string, description: 'Nomes reservados deste campo nos restantes idiomas.' } })
@@ -559,20 +567,25 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     })
 
     // O esquema valida o JSON. O handler recebe os bytes verificados e uma
-    // legenda vazia quando o pedido inclui apenas a imagem.
+    // legenda vazia quando o pedido inclui apenas imagens.
     const sendOptions = {
-      bodyLimit: bodyLimit + maxImageUrlLength,
+      bodyLimit: bodyLimit + maxImages * maxImageUrlLength,
       preHandler: async (req: FastifyRequest, reply: FastifyReply) => {
-        const body = req.body as { image?: string, message?: string, templateId?: string }
-        if (body.image === undefined) return
+        const { image, images, ...body } = req.body as { image?: string, images?: string[], message?: string, templateId?: string }
+        const urls = image === undefined ? images : [image]
+        if (!urls) return
         const { sessionId } = wa.account()
-        const image = await decodeImage(body.image)
-        if (sessionId !== wa.account().sessionId) {
-          reply.header('X-Session-Changed', '1')
-          throw new ApiError(409, 'A sessão mudou. Reveja os destinatários.')
+        // Descodificar uma de cada vez para limitar a memória ocupada pelos píxeis.
+        const decoded = []
+        for (const url of urls) {
+          decoded.push(await decodeImage(url))
+          if (sessionId !== wa.account().sessionId) {
+            reply.header('X-Session-Changed', '1')
+            throw new ApiError(409, 'A sessão mudou. Reveja os destinatários.')
+          }
         }
         if (body.templateId === undefined) body.message ??= ''
-        req.body = { ...body, image }
+        req.body = { ...body, images: decoded }
       }
     }
     type Direct = { Body: SendBody & { to: string } }
@@ -589,8 +602,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       ...sendOptions,
       schema: { body: messageBody({ to: destination }, options), headers: { ...sendHeaders, properties: { ...sendHeaders.properties,
           'Idempotency-Replay-Only': { ...string, enum: ['1'], description: 'Devolve apenas um resultado existente. Impede nova admissão.' }
-        } }, summary: 'Submeter texto ou imagem e aguardar o ID do WhatsApp',
-        description: 'Prazo total de 20 segundos por omissão. Um resultado incerto exige verificação manual.', response: accepted(object({ id: string })) }
+        } }, summary: 'Submeter texto, imagem ou álbum e aguardar o ID do WhatsApp',
+        description: 'Prazo total de 20 segundos por omissão. Para álbuns, devolve o ID do álbum após submeter todas as imagens. Um resultado incerto exige verificação manual.', response: accepted(object({ id: string })) }
     }, async (req, reply) => {
       const { to } = req.body
       const result = await write(() => queue.admit({
@@ -614,12 +627,12 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     })
     protectedApp.get<{ Params: { sendId: string } }>('/api/messages/async/:sendId', {
       schema: { summary: 'Consultar um envio direto', params: object({ sendId: string }),
-        response: responses(object({ ...progress, sendId: string, recipient: string, messageId: nullable, error: nullable, message: string, hasImage, submittedMessage,
+        response: responses(object({ ...progress, sendId: string, recipient: string, messageId: nullable, error: nullable, message: string, hasImage, imageCount, submittedMessage,
           scheduledAt: nullable, createdAt: string, finishedAt: nullable,
           status: { ...string, enum: ['pending','running','sent','failed','interrupted'] } })) }
     }, async req => channels.directHistory(req.params.sendId))
     const report = {
-      ...receipt, ...progress, name: string, hasImage, message: { ...nullable, description: 'Texto do envio ou null para envios antigos.' },
+      ...receipt, ...progress, name: string, hasImage, imageCount, message: { ...nullable, description: 'Texto do envio ou null para envios antigos.' },
       createdAt: string, finishedAt: nullable,
       status: { type: 'string', enum: ['pending', 'running', 'completed', 'completed_with_errors', 'interrupted'] }
     }

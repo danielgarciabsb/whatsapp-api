@@ -4946,14 +4946,21 @@
     },
     "/api/messages/send": {
       "post": {
-        "summary": "Submeter texto ou imagem e aguardar o ID do WhatsApp",
-        "description": "Prazo total de 20 segundos por omissão. Um resultado incerto exige verificação manual.",
+        "summary": "Submeter texto, imagem ou álbum e aguardar o ID do WhatsApp",
+        "description": "Prazo total de 20 segundos por omissão. Para álbuns, devolve o ID do álbum após submeter todas as imagens. Um resultado incerto exige verificação manual.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "not": {
+                  "type": "object",
+                  "required": [
+                    "image",
+                    "images"
+                  ]
+                },
+                "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision.",
                 "oneOf": [
                   {
                     "title": "Texto livre",
@@ -4983,6 +4990,16 @@
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
                       },
                       "locale": {
                         "type": "string",
@@ -5053,6 +5070,16 @@
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
                       },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
+                      },
                       "locale": {
                         "type": "string",
                         "enum": [
@@ -5092,12 +5119,25 @@
                     }
                   },
                   {
-                    "title": "Imagem sem legenda",
+                    "title": "Imagens sem legenda",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "image"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "images"
+                        ]
+                      }
+                    ],
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
-                      "to",
-                      "image"
+                      "to"
                     ],
                     "properties": {
                       "to": {
@@ -5111,6 +5151,16 @@
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
                       },
                       "locale": {
                         "type": "string",
@@ -5158,7 +5208,7 @@
               }
             }
           },
-          "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
+          "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -5568,7 +5618,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "not": {
+                  "type": "object",
+                  "required": [
+                    "image",
+                    "images"
+                  ]
+                },
+                "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision.",
                 "oneOf": [
                   {
                     "title": "Texto livre",
@@ -5598,6 +5655,16 @@
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
                       },
                       "locale": {
                         "type": "string",
@@ -5672,6 +5739,16 @@
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
                       },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
+                      },
                       "locale": {
                         "type": "string",
                         "enum": [
@@ -5715,12 +5792,25 @@
                     }
                   },
                   {
-                    "title": "Imagem sem legenda",
+                    "title": "Imagens sem legenda",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "image"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "images"
+                        ]
+                      }
+                    ],
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
-                      "to",
-                      "image"
+                      "to"
                     ],
                     "properties": {
                       "to": {
@@ -5734,6 +5824,16 @@
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
                       },
                       "locale": {
                         "type": "string",
@@ -5785,7 +5885,7 @@
               }
             }
           },
-          "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
+          "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -6229,6 +6329,7 @@
                     "error",
                     "message",
                     "hasImage",
+                    "imageCount",
                     "submittedMessage",
                     "scheduledAt",
                     "createdAt",
@@ -6261,7 +6362,13 @@
                     },
                     "hasImage": {
                       "type": "boolean",
-                      "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                      "description": "Indica se há imagens, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                    },
+                    "imageCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10,
+                      "description": "Número de imagens do envio, mesmo após a eliminação dos bytes."
                     },
                     "submittedMessage": {
                       "type": "string",
@@ -6516,7 +6623,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "not": {
+                  "type": "object",
+                  "required": [
+                    "image",
+                    "images"
+                  ]
+                },
+                "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision.",
                 "oneOf": [
                   {
                     "title": "Texto livre",
@@ -6565,6 +6679,16 @@
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
                       },
                       "locale": {
                         "type": "string",
@@ -6654,6 +6778,16 @@
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
                       },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
+                      },
                       "locale": {
                         "type": "string",
                         "enum": [
@@ -6693,14 +6827,27 @@
                     }
                   },
                   {
-                    "title": "Imagem sem legenda",
+                    "title": "Imagens sem legenda",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "image"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "images"
+                        ]
+                      }
+                    ],
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
                       "recipients",
                       "channelIds",
-                      "version",
-                      "image"
+                      "version"
                     ],
                     "properties": {
                       "recipients": {
@@ -6731,6 +6878,16 @@
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
                       },
                       "locale": {
                         "type": "string",
@@ -6778,7 +6935,7 @@
               }
             }
           },
-          "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
+          "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -7222,6 +7379,7 @@
                     "paused",
                     "name",
                     "hasImage",
+                    "imageCount",
                     "message",
                     "createdAt",
                     "finishedAt",
@@ -7259,7 +7417,13 @@
                     },
                     "hasImage": {
                       "type": "boolean",
-                      "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                      "description": "Indica se há imagens, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                    },
+                    "imageCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10,
+                      "description": "Número de imagens do envio, mesmo após a eliminação dos bytes."
                     },
                     "message": {
                       "type": "string",
@@ -8096,6 +8260,7 @@
                           "paused",
                           "name",
                           "hasImage",
+                          "imageCount",
                           "message",
                           "createdAt",
                           "finishedAt",
@@ -8143,7 +8308,13 @@
                           },
                           "hasImage": {
                             "type": "boolean",
-                            "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                            "description": "Indica se há imagens, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                          },
+                          "imageCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10,
+                            "description": "Número de imagens do envio, mesmo após a eliminação dos bytes."
                           },
                           "message": {
                             "type": "string",
@@ -10056,7 +10227,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision.",
+                "not": {
+                  "type": "object",
+                  "required": [
+                    "image",
+                    "images"
+                  ]
+                },
+                "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision.",
                 "oneOf": [
                   {
                     "title": "Texto livre",
@@ -10077,6 +10255,16 @@
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
                       },
                       "locale": {
                         "type": "string",
@@ -10146,6 +10334,16 @@
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
                       },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
+                      },
                       "locale": {
                         "type": "string",
                         "enum": [
@@ -10193,16 +10391,38 @@
                     }
                   },
                   {
-                    "title": "Imagem sem legenda",
+                    "title": "Imagens sem legenda",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "image"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "images"
+                        ]
+                      }
+                    ],
                     "type": "object",
                     "additionalProperties": false,
-                    "required": [
-                      "image"
-                    ],
+                    "required": [],
                     "properties": {
                       "image": {
                         "type": "string",
                         "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string",
+                          "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                        },
+                        "description": "Imagens na ordem de envio. Com duas ou mais, o WhatsApp recebe um álbum e a primeira imagem recebe a legenda opcional."
                       },
                       "locale": {
                         "type": "string",
@@ -10258,7 +10478,7 @@
               }
             }
           },
-          "description": "Envie image, message ou templateId. Uma imagem pode ter uma legenda em message ou templateId. Para conferir a revisão do modelo, inclua templateRevision."
+          "description": "Use message ou templateId para texto ou legenda. Para anexar imagens, escolha apenas um dos campos image ou images. Para conferir a revisão do modelo, inclua templateRevision."
         },
         "parameters": [
           {
@@ -10715,6 +10935,7 @@
                       "paused",
                       "name",
                       "hasImage",
+                      "imageCount",
                       "message",
                       "createdAt",
                       "finishedAt"
@@ -10751,7 +10972,13 @@
                       },
                       "hasImage": {
                         "type": "boolean",
-                        "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                        "description": "Indica se há imagens, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                      },
+                      "imageCount": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10,
+                        "description": "Número de imagens do envio, mesmo após a eliminação dos bytes."
                       },
                       "message": {
                         "type": "string",
@@ -10862,6 +11089,7 @@
                     "paused",
                     "name",
                     "hasImage",
+                    "imageCount",
                     "message",
                     "createdAt",
                     "finishedAt",
@@ -10899,7 +11127,13 @@
                     },
                     "hasImage": {
                       "type": "boolean",
-                      "description": "Indica uma imagem, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                      "description": "Indica se há imagens, mesmo após a eliminação dos bytes. Sem legenda, message é uma cadeia vazia."
+                    },
+                    "imageCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10,
+                      "description": "Número de imagens do envio, mesmo após a eliminação dos bytes."
                     },
                     "message": {
                       "type": "string",

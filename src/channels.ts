@@ -228,7 +228,7 @@ export class Channels {
   }
 
   directHistory(id: string) {
-    const row = this.db.prepare(`SELECT id AS sendId,recipient,status,message_id AS messageId,error,message,image_type IS NOT NULL AS hasImage,submitted_message AS submittedMessage,
+    const row = this.db.prepare(`SELECT id AS sendId,recipient,status,message_id AS messageId,error,message,image_count > 0 AS hasImage, image_count AS imageCount,submitted_message AS submittedMessage,
       scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt FROM direct_sends WHERE owner=? AND id=?`)
       .get(this.wa.account().owner, id)
     if (!row) throw new ApiError(404, 'Envio inexistente.')
@@ -269,10 +269,10 @@ export class Channels {
     const rows = this.db.prepare(`
       SELECT * FROM (
         SELECT id AS sendId, CASE WHEN recipient LIKE '%@g.us' THEN 'group' ELSE 'person' END AS mode,
-          recipient AS target, name, message, image_type IS NOT NULL AS hasImage, submitted_message AS submittedMessage, status, 1 AS total, created_at AS createdAt,
+          recipient AS target, name, message, image_count > 0 AS hasImage, image_count AS imageCount, submitted_message AS submittedMessage, status, 1 AS total, created_at AS createdAt,
           scheduled_at AS scheduledAt, finished_at AS finishedAt, message_id AS messageId, error FROM direct_sends WHERE owner=:owner
         UNION ALL
-        SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, s.image_type IS NOT NULL, NULL, s.status, s.total, s.created_at,
+        SELECT s.id, CASE WHEN c.is_batch THEN 'batch' ELSE 'channel' END, c.id, coalesce(s.channel_name,c.name), s.message, s.image_count > 0, s.image_count, NULL, s.status, s.total, s.created_at,
           s.scheduled_at, s.finished_at, NULL, NULL FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE c.owner=:owner
       ) h
       WHERE (:mode IS NULL OR mode=:mode)
@@ -366,7 +366,7 @@ export class Channels {
   }
 
   private report(id: string, sendId?: string) {
-    const query = `SELECT id AS sendId,status,total,message,image_type IS NOT NULL AS hasImage,scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt,
+    const query = `SELECT id AS sendId,status,total,message,image_count > 0 AS hasImage, image_count AS imageCount,scheduled_at AS scheduledAt,created_at AS createdAt,finished_at AS finishedAt,
       coalesce(channel_name,(SELECT name FROM channels WHERE id=channel_sends.channel_id)) AS name
       FROM channel_sends WHERE channel_id=?`
     if (!sendId) return this.db.prepare(query + ' ORDER BY rowid DESC').all(id)

@@ -99,7 +99,8 @@ let submission
 let checkingReceipt = false
 let acceptedPending = null
 let messagePreview = null
-let attachedImage = null
+const imageLimit = 10
+let attachedImages = []
 let imageReader = null
 function scopeOf(path, method) {
   if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
@@ -187,10 +188,11 @@ async function request(path, method = 'GET', payload, lookupKey) {
   if (payload) headers['Content-Type'] = 'application/json'
   if (scope === 'send') {
     if (!sessionId || draftSession !== sessionId) throw new Error(tr('checkTheSessionBeforeSending'))
-    // Comparar a imagem à parte evita serializar uma segunda cópia do Base64.
-    const { image, ...fields } = payload
+    // Comparar por ordem sem serializar uma segunda cópia do Base64.
+    const { image, images = image ? [image] : [], ...fields } = payload
     const content = JSON.stringify([sessionId, path, fields])
-    const sameRequest = submission?.content === content && submission.image === image
+    const sameRequest = submission?.content === content && submission.images.length === images.length &&
+      images.every((url, index) => url === submission.images[index])
     const previous = readPendingKey()
     if (previous && previous === submission?.key && sameRequest && submission.unknown) {
       // A releitura do mesmo erro síncrono nunca pode criar outra tarefa, mesmo se o recibo expirou.
@@ -208,7 +210,7 @@ async function request(path, method = 'GET', payload, lookupKey) {
     }
     if (!submission || !sameRequest) {
       const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
-      submission = { content, image, key }
+      submission = { content, images, key }
     }
     writePendingKey(submission.key)
     headers['Idempotency-Key'] = submission.key
@@ -717,7 +719,7 @@ function initPanel() {
       clearTimeout(scheduleExpiryTimer)
       acceptedPending = null
       if (!sending) submission = null
-      setImage(null)
+      setImages([])
     }
     updateDraftRecovery()
     $('#composer .send-success')?.remove()
@@ -1762,16 +1764,16 @@ function closeComposer({ preserveDraft = false } = {}) {
 }
 
 function captureDraft() {
-  if (messageUnlockTimer || $('#composer').hasAttribute('data-completed') || ($('#receipt').textContent && !$('#message').value && !attachedImage)) return
+  if (messageUnlockTimer || $('#composer').hasAttribute('data-completed') || ($('#receipt').textContent && !$('#message').value && !attachedImages.length)) return
   const message = $('#message').value
   const search = $('#target-search').value
   const schedule = $('#schedule').value
-  if (!attachedImage && !message.trim() && !search.trim() && !schedule && !pickedTargets.size && !batchDraft && !groupId && !selectedPhone && !targetChannel && !templateDraft) return
+  if (!attachedImages.length && !message.trim() && !search.trim() && !schedule && !pickedTargets.size && !batchDraft && !groupId && !selectedPhone && !targetChannel && !templateDraft) return
   if (sessionId && draftSession !== sessionId) return
   fullpageDraft = {
     session: sessionId,
     message,
-    image: attachedImage,
+    images: attachedImages,
     schedule,
     preview: $('#preview-to').hidden ? '' : $('#preview-to').value,
     group: groupId ? { id: groupId } : null,
@@ -1845,7 +1847,7 @@ async function resumeDraft() {
   if (changed || draft.picked.length) openComposer()
   else openComposer(group, person, channel, draft.batch, draft.template)
   if (!$('#composer').open) return
-  setImage(draft.image)
+  setImages(draft.images)
   $('#message').value = draft.message
   $('#schedule').value = draft.schedule
   fullpageDraft = null
@@ -1900,7 +1902,7 @@ function openComposer(group, person, channel, batch, template = null) {
   }
   $('#message-form').reset()
   templateDraft = template
-  setImage(null)
+  setImages([])
   $('#template-field').hidden = !template
   $('#template-name').value = template?.name ?? ''
   $('#message').value = template?.message ?? ''
@@ -3023,10 +3025,11 @@ function updateComposer(skipPreview = false) {
   $('#composer-expand').disabled = $('#compose-back').disabled = sending
   $('#template-name').readOnly = sending
   $('#choose-template').disabled = $('#insert-placeholder').disabled = field.readOnly
-  $('#replace-image').disabled = $('#remove-image').disabled = $('#image-input').disabled = field.readOnly
-  field.placeholder = tr(attachedImage ? 'optionalCaption' : 'writeYourMessage')
+  $('#image-input').disabled = field.readOnly || !!imageReader
+  for (const button of document.querySelectorAll('#image-list button')) button.disabled = $('#image-input').disabled
+  field.placeholder = tr(attachedImages.length ? 'optionalCaption' : 'writeYourMessage')
   const hasText = visibleValue.test(field.value)
-  const imageOnly = attachedImage && !field.value.trim()
+  const imageOnly = attachedImages.length && !field.value.trim()
   $('#save-template').disabled = field.readOnly || !hasText
   $('#schedule').disabled = sending
   $('#go-schedules').disabled = $('#new-message-after').disabled = !online
@@ -3034,6 +3037,7 @@ function updateComposer(skipPreview = false) {
     || previewMissing || !!imageReader || !(hasText || imageOnly) || (length > messageLimit && !hasPlaceholders(field.value))
   $('#send').textContent = templateDraft ? (sending ? tr('saving') : tr('save')) : sending ? tr('sending') : schedule ? tr('schedule') : tr('send')
   for (const button of document.querySelectorAll('.editor-tools button')) button.disabled = field.readOnly
+  $('#attach-image').disabled = $('#image-input').disabled || attachedImages.length >= imageLimit
   if (!skipPreview) renderMessagePreview()
 }
 
@@ -3267,79 +3271,128 @@ function closeEmojiPicker() {
   $('#emoji-toggle').setAttribute('aria-expanded', 'false')
 }
 
-function setImage(url) {
+function imageLabel(count) {
+  return count > 1 ? tr('imageCount', { count }) : tr('image')
+}
+
+function renderImages() {
+  const count = attachedImages.length
+  $('#image-count').textContent = i18n.number(count) + ' / ' + i18n.number(imageLimit)
+  $('#album-caption').hidden = count < 2
+  $('#image-list').replaceChildren(...attachedImages.map((url, index) => {
+    const item = element('div', '', 'image-item')
+    const number = i18n.number(index + 1)
+    const preview = new Image()
+    preview.src = url
+    preview.alt = tr('image') + ' ' + number
+    item.append(preview, element('span', number))
+    function action(name, icon, handle) {
+      const button = element('button', '', 'plain ' + name + '-image')
+      button.type = 'button'
+      button.title = tr(name + 'Image') + ' ' + number
+      button.setAttribute('aria-label', button.title)
+      button.append(iconFor(icon))
+      button.onclick = handle
+      item.append(button)
+    }
+    action('replace', 'refresh', () => chooseImages(index))
+    action('remove', 'trash', () => {
+      setImages(attachedImages.filter((_, position) => position !== index))
+      $('#send-error').hidden = true
+      updateComposer(true)
+      $('#message').focus()
+    })
+    return item
+  }))
+}
+
+function setImages(urls) {
   imageReader?.abort()
   imageReader = null
-  attachedImage = url
-  const preview = $('#image-preview img')
-  if (url) preview.src = url
-  else preview.removeAttribute('src')
-  $('#image-preview').hidden = $('#caption-label').hidden = !url
-  $('#text-label').hidden = !!url
-  $('#attach-image').hidden = !!templateDraft || !!url
-  $('#message').required = !url
+  attachedImages = urls
+  renderImages()
+  $('#image-preview').hidden = $('#caption-label').hidden = !urls.length
+  $('#text-label').hidden = !!urls.length
+  $('#attach-image').hidden = !!templateDraft
+  $('#message').required = !urls.length
   $('#image-input').value = ''
   $('#image-error').hidden = true
   $('.editor').classList.remove('dragging')
 }
 
-function readImage(files) {
+async function readImages(files, replace) {
   if (templateDraft || $('#message').readOnly || !$('#composer').open) return
-  const file = files[0]
   imageReader?.abort()
-  imageReader = null
+  const reader = new FileReader()
+  imageReader = reader
   $('#image-error').hidden = $('#send-error').hidden = true
+  updateComposer(true)
   function fail(key = 'invalidImage') {
+    if (imageReader !== reader) return
     imageReader = null
     showError($('#image-error'), new Error(tr(key)))
     updateComposer(true)
   }
-  if (files.length !== 1 || !/^image\/(jpeg|png|webp)$/.test(file.type)) return fail()
-  if (file.size > 5 * 1024 * 1024) return fail('imageTooLarge')
-  const reader = new FileReader()
-  imageReader = reader
-  updateComposer(true)
-  reader.onerror = () => { if (imageReader === reader) fail() }
-  reader.onload = async () => {
-    const preview = new Image()
-    preview.src = reader.result
+  if (replace === undefined && attachedImages.length + files.length > imageLimit) return fail('imageLimit')
+  if (replace !== undefined && (files.length !== 1 || !attachedImages[replace])) return fail()
+  const next = [...attachedImages]
+  for (const file of files) {
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return fail()
+    if (file.size > 5 * 1024 * 1024) return fail('imageTooLarge')
     try {
+      const url = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = reader.onabort = reject
+        reader.readAsDataURL(file)
+      })
+      // O navegador pode apresentar uma imagem mesmo com o tipo MIME errado.
+      const start = url.indexOf(',') + 1
+      const header = atob(url.slice(start, start + 16))
+      const valid = file.type === 'image/jpeg' ? header.startsWith('\xff\xd8')
+        : file.type === 'image/png' ? header.startsWith('\x89PNG\r\n\x1a\n')
+        : header.startsWith('RIFF') && header.slice(8) === 'WEBP'
+      if (!valid) return fail()
+      const preview = new Image()
+      preview.src = url
       await preview.decode()
+      if (imageReader !== reader || !$('#composer').open) return
+      if (preview.naturalWidth * preview.naturalHeight > 25000000) return fail()
+      if (replace === undefined) next.push(url)
+      else next[replace] = url
     } catch {
-      if (imageReader === reader) fail()
-      return
+      return fail()
     }
-    // A leitura pode terminar depois de outra escolha ou de uma mudança de sessão.
-    if (imageReader !== reader || !$('#composer').open) return
-    if (preview.naturalWidth * preview.naturalHeight > 25000000) return fail()
-    setImage(reader.result)
-    updateComposer(true)
-    $('#message').focus()
   }
-  reader.readAsDataURL(file)
+  setImages(next)
+  updateComposer(true)
+  $('#message').focus()
+}
+
+function chooseImages(replace) {
+  closeEmojiPicker()
+  const input = $('#image-input')
+  input.multiple = replace === undefined
+  input.dataset.replace = replace ?? ''
+  input.click()
 }
 
 function initEditor() {
   const input = $('#image-input')
-  $('#attach-image').onclick = $('#replace-image').onclick = () => {
-    closeEmojiPicker()
-    input.click()
+  $('#attach-image').onclick = () => chooseImages()
+  input.oncancel = event => {
+    event.stopPropagation()
+    input.multiple = true
   }
   input.onchange = () => {
-    if (input.files.length) readImage(input.files)
+    if (input.files.length) readImages([...input.files], input.multiple ? undefined : Number(input.dataset.replace))
     input.value = ''
-  }
-  $('#remove-image').onclick = () => {
-    setImage(null)
-    $('#send-error').hidden = true
-    updateComposer(true)
-    $('#message').focus()
+    input.multiple = true
   }
   const editor = $('.editor')
   editor.onpaste = event => {
     if (!event.clipboardData.files.length) return
     event.preventDefault()
-    readImage(event.clipboardData.files)
+    readImages([...event.clipboardData.files])
   }
   editor.ondragover = event => {
     if (!event.dataTransfer.types.includes('Files')) return
@@ -3353,7 +3406,7 @@ function initEditor() {
     editor.classList.remove('dragging')
     if (!event.dataTransfer.files.length) return
     event.preventDefault()
-    readImage(event.dataTransfer.files)
+    readImages([...event.dataTransfer.files])
   }
 
   for (const button of document.querySelectorAll('.editor-tools [data-format]')) {
@@ -3474,7 +3527,8 @@ async function sendMessage(event) {
     if (typeof renderMessagePreview === 'function') renderMessagePreview()
     return
   }
-  const options = { message, image: attachedImage ?? undefined, locale: i18n.locale, resolvePlaceholders: true, timeZone: browserZone(),
+  const media = attachedImages.length > 1 ? { images: attachedImages } : { image: attachedImages[0] }
+  const options = { message, ...media, locale: i18n.locale, resolvePlaceholders: true, timeZone: browserZone(),
     ...(revisions ? { placeholderRevisions: revisions } : {}) }
   const current = session
   sending = true
@@ -3486,7 +3540,7 @@ async function sendMessage(event) {
   if (!scheduledAt) prepareActionSound()
   const confirmSubmission = () => {
     controlsRead = 0
-    setImage(null)
+    setImages([])
     clearAttempt()
     submission = null
     if (online && !$('#history').hidden) void loadHistory(historyOffset)
@@ -3875,7 +3929,7 @@ function changeSession(id) {
   closeComposer()
   $('#confirmation').close('cancel')
   $('#message-form').reset()
-  setImage(null)
+  setImages([])
   resetTargetPicker()
   $('#save-channel').disabled = false
   for (const selector of ['#recipient strong', '#recipient code', '#receipt', '#send-error',
@@ -5012,7 +5066,7 @@ function extraInfo(label, content) {
 }
 
 function reportMessage(send, text = send.submittedMessage ?? send.message) {
-  const content = send.hasImage ? '📷 ' + tr('image') + (text ? ' · ' + text : '') : text ?? tr('textUnavailableForThisOlderMessage')
+  const content = send.hasImage ? '📷 ' + imageLabel(send.imageCount) + (text ? ' · ' + text : '') : text ?? tr('textUnavailableForThisOlderMessage')
   return element('span', content, 'report-message')
 }
 
@@ -5365,6 +5419,7 @@ document.addEventListener('localechange', () => {
     if (!$('#schedules').hidden) void loadSchedules()
   }
   if ($('#composer').open) {
+    renderImages()
     if (batchDraft && pickedTargets.size > 1) {
       $('#target-summary').textContent = i18n.plural('destination', batchDraft.targets.length)
     } else if (batchDraft) {

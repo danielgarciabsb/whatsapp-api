@@ -247,13 +247,13 @@
         <button type="button" class="plain" id="emoji-toggle" aria-label="Inserir emoji" aria-haspopup="true" aria-expanded="false" title="Emoji"><span aria-hidden="true">😀</span></button>
         <button type="button" class="plain" id="attach-image" aria-label="Anexar imagem" title="Anexar imagem"><span aria-hidden="true">📷</span><span>Anexar imagem</span></button>
       </div>
-      <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+      <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <div id="image-preview" hidden>
-        <img alt="Imagem">
-        <div>
-          <button type="button" class="plain" id="replace-image">Substituir imagem</button>
-          <button type="button" class="plain" id="remove-image">Remover imagem</button>
+        <div class="image-summary">
+          <strong id="image-count" dir="ltr" aria-live="polite"></strong>
+          <small id="album-caption">Legenda na primeira imagem</small>
         </div>
+        <div id="image-list"></div>
       </div>
       <small id="image-error" role="alert" hidden></small>
       <textarea id="message" rows="5" placeholder="Escreva a sua mensagem…" required aria-describedby="counter"></textarea>

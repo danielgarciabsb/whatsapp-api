@@ -12,12 +12,12 @@ import { SendControls, OutsideWindow, restricted, type ControlAction, type Limit
 import type { SendImage } from './images.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
-export type SendBody = MessageSource & Personalization & { image?: SendImage }
+export type SendBody = MessageSource & Personalization & { images?: SendImage[] }
 const incompatible = () => new ApiError(409, 'Sem horário comum. Reveja as janelas de envio da conta e dos canais.')
 type Task = {
   origins: string,
   id: string, owner: string, recipient: string, direct: number, sync: number,
-  expires: number, scheduled: number | null, phase: string, message: string, fingerprint: string | null, imageType: string | null, personalization: string | null
+  expires: number, scheduled: number | null, phase: string, message: string, fingerprint: string | null, imageCount: number, personalization: string | null
 }
 type Result = { id: string, name?: string }
 type Receipt = { sendId: string, status: 'pending', total: number, scheduledAt?: string }
@@ -73,10 +73,6 @@ export class SendQueue {
         expires INTEGER NOT NULL, scheduled INTEGER, phase TEXT NOT NULL DEFAULT 'queued',
         PRIMARY KEY(id,recipient)
       );
-      CREATE TABLE IF NOT EXISTS send_images (id TEXT PRIMARY KEY, data BLOB NOT NULL);
-      CREATE TRIGGER IF NOT EXISTS release_image AFTER DELETE ON tasks
-        WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id=OLD.id)
-        BEGIN DELETE FROM send_images WHERE id=OLD.id; END;
       CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner,created);
       CREATE INDEX IF NOT EXISTS tasks_active ON tasks(id) WHERE phase<>'queued';
       CREATE TABLE IF NOT EXISTS send_sources (
@@ -94,7 +90,7 @@ export class SendQueue {
     `)
     transaction(db, () => {
       for (const [table, column] of [
-        ['tasks', 'fingerprint'], ['direct_sends', 'image_type'], ['channel_sends', 'image_type'],
+        ['tasks', 'fingerprint'],
         ['direct_sends', 'personalization'], ['channel_sends', 'personalization'],
         ['direct_sends', 'submitted_message'], ['channel_send_results', 'submitted_message']
       ]) {
@@ -102,6 +98,30 @@ export class SendQueue {
           db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`)
         }
       }
+      for (const table of ['direct_sends', 'channel_sends']) {
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all()
+        if (!columns.some(column => column.name === 'image_count')) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0`)
+          if (columns.some(column => column.name === 'image_type')) {
+            db.exec(`UPDATE ${table} SET image_count=1 WHERE image_type IS NOT NULL`)
+          }
+        }
+      }
+      // Os agendamentos antigos guardavam o tipo da única imagem no histórico.
+      const columns = db.prepare('PRAGMA table_info(send_images)').all()
+      const legacy = columns.length > 0 && !columns.some(column => column.name === 'position')
+      if (legacy) db.exec('DROP TRIGGER IF EXISTS release_image; ALTER TABLE send_images RENAME TO old_images')
+      db.exec(`CREATE TABLE IF NOT EXISTS send_images (
+        id TEXT NOT NULL, position INTEGER NOT NULL, mimetype TEXT NOT NULL, data BLOB NOT NULL,
+        PRIMARY KEY(id,position)
+      );
+      CREATE TRIGGER IF NOT EXISTS release_image AFTER DELETE ON tasks
+        WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id=OLD.id)
+        BEGIN DELETE FROM send_images WHERE id=OLD.id; END;`)
+      if (legacy) db.exec(`INSERT INTO send_images(id,position,mimetype,data)
+        SELECT i.id,0,coalesce(d.image_type,s.image_type),i.data FROM old_images i
+        LEFT JOIN direct_sends d ON d.id=i.id LEFT JOIN channel_sends s ON s.id=i.id;
+        DROP TABLE old_images`)
       if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'paused_at')) {
         db.exec('ALTER TABLE tasks ADD COLUMN paused_at INTEGER')
       }
@@ -477,7 +497,10 @@ export class SendQueue {
     const key = input.key && digest(input.key)
     const content = [...input.content]
     if (resolvePlaceholders) content.push(options)
-    const imageHash = body.image && createHash('sha256').update(body.image.data).digest('hex')
+    const images = body.images ?? []
+    const hashes = images.map(image => createHash('sha256').update(image.data).digest('hex'))
+    // Preservar recibos e proteção contra duplicados de texto e imagem única.
+    const imageHash = hashes.length > 1 ? hashes : hashes[0]
     if (key && imageHash) content.push({ image: imageHash })
     const config = this.config
     const now = Date.now()
@@ -546,16 +569,18 @@ export class SendQueue {
       const date = new Date(now).toISOString()
       const scheduledDate = schedule ? new Date(schedule).toISOString() : null
       db.prepare('INSERT INTO admissions VALUES (?,?)').run(owner, now)
-      const imageType = body.image?.mimetype ?? null
-      if (body.image) db.prepare('INSERT INTO send_images(id,data) VALUES (?,?)').run(id, body.image.data)
+      if (images.length) {
+        const insert = db.prepare('INSERT INTO send_images(id,position,mimetype,data) VALUES (?,?,?,?)')
+        for (const [position, image] of images.entries()) insert.run(id, position, image.mimetype, image.data)
+      }
       if (direct) {
-        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at,personalization,image_type)
-          VALUES (?,?,?,?,'pending',?,?,?,?)`).run(id, owner, recipients[0], message, date, scheduledDate, personalization, imageType)
+        db.prepare(`INSERT INTO direct_sends(id,owner,recipient,message,status,created_at,scheduled_at,personalization,image_count)
+          VALUES (?,?,?,?,'pending',?,?,?,?)`).run(id, owner, recipients[0], message, date, scheduledDate, personalization, images.length)
       } else {
         if (!channel) db.prepare(`INSERT INTO channels(id,owner,name,created_at,updated_at,is_batch)
           VALUES (?,?,'Seleção múltipla',?,?,1)`).run(id, owner, date, date)
-        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,personalization,image_type,channel_name)
-          SELECT ?,id,'pending',?,?,?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, personalization, imageType, channel ?? id)
+        db.prepare(`INSERT INTO channel_sends(id,channel_id,status,total,created_at,scheduled_at,message,personalization,image_count,channel_name)
+          SELECT ?,id,'pending',?,?,?,?,?,?,name FROM channels WHERE id=?`).run(id, total, date, scheduledDate, message, personalization, images.length, channel ?? id)
         const add = db.prepare("INSERT INTO channel_send_results(send_id,recipient,status) VALUES (?,?,'pending')")
         for (const to of recipients) add.run(id, to)
         if (sources?.length) {
@@ -775,7 +800,7 @@ export class SendQueue {
       nextOpening = Math.min(nextOpening, at)
     }
     if (rowId == null) return this.schedule(Math.min(expiry, due, nextOpening - now))
-    const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message, coalesce(d.image_type,s.image_type) AS imageType,
+    const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message, coalesce(d.image_count,s.image_count) AS imageCount,
         coalesce(d.personalization,s.personalization) AS personalization FROM tasks t
       LEFT JOIN direct_sends d ON d.id=t.id LEFT JOIN channel_sends s ON s.id=t.id
       WHERE t.rowid=?`).get(rowId) as Task
@@ -816,13 +841,20 @@ export class SendQueue {
         await sleep(Math.min(next, task.expires) - Date.now(), undefined, { signal })
         if (Date.now() >= task.expires) throw timeoutError()
       }
+      // O prazo abrange o álbum inteiro, incluindo a leitura dos anexos.
+      const sendDeadline = Math.min(task.expires, Date.now() + this.config.timeout)
       const result = await this.gateway.call(account, 'send', () => {
         if (this.draining || this.stopped || signal.aborted || this.wa.account().owner !== owner) throw unavailable()
-        let image: SendImage | undefined
-        if (task.imageType) {
-          const row = this.db.prepare('SELECT data FROM send_images WHERE id=?').get(task.id)
-          if (!(row?.data instanceof Uint8Array)) throw new ApiError(503, 'Armazenamento indisponível.')
-          image = { data: Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength), mimetype: task.imageType }
+        const images: SendImage[] = []
+        if (task.imageCount) {
+          const rows = this.db.prepare('SELECT position,mimetype,data FROM send_images WHERE id=? ORDER BY position').all(task.id)
+          if (rows.length !== task.imageCount) throw new ApiError(503, 'Armazenamento indisponível.')
+          for (const { position, data, mimetype } of rows) {
+            if (position !== images.length || !(data instanceof Uint8Array) || typeof mimetype !== 'string') {
+              throw new ApiError(503, 'Armazenamento indisponível.')
+            }
+            images.push({ data: Buffer.from(data.buffer, data.byteOffset, data.byteLength), mimetype })
+          }
         }
         const text = transaction(this.db, () => {
           this.blocks.checkTask(task)
@@ -831,7 +863,7 @@ export class SendQueue {
             : task.message
           const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking' AND paused_at IS NULL")
             .run(task.id, task.recipient)
-          if (!change.changes || Date.now() >= task.expires) throw timeoutError()
+          if (!change.changes || Date.now() >= sendDeadline) throw timeoutError()
           this.controls.record(owner, task.recipient, !!task.direct, task.fingerprint, task.origins)
           if (task.direct) this.db.prepare('UPDATE direct_sends SET submitted_message=? WHERE id=?').run(message, task.id)
           else this.db.prepare('UPDATE channel_send_results SET submitted_message=? WHERE send_id=? AND recipient=?')
@@ -841,7 +873,7 @@ export class SendQueue {
         task.phase = 'submitting'
         const waiter = this.waiting.get(task.id)
         if (waiter) waiter.submitted = true
-        const pending = submit(text, image)
+        const pending = submit(text, images, sendDeadline)
         this.controls.submitted(owner)
         this.submissions.set(key, { id: task.id, promise: pending })
         // O timeout da API não cancela uma operação já entregue ao Baileys.
@@ -854,7 +886,7 @@ export class SendQueue {
         else session.addEventListener('abort', release, { once: true })
         void pending.then(release, release)
         return pending
-      }, task.expires, session)
+      }, sendDeadline, session)
       this.recoveryAttempt = 0
       outcome = { status: 'sent', result }
     } catch (error) {
