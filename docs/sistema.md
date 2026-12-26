@@ -193,8 +193,11 @@ Os canais, modelos e placeholders são associados ao identificador normalizado d
 | `HTTP_PER_MINUTE`, `GROUPS_PER_MINUTE` | 120 pedidos gerais e 15 consultas de grupos por IP. |
 | `ADMIN_PER_MINUTE`, `LOGOUT_PER_MINUTE` | 30 alterações administrativas e 5 desconexões por IP. |
 | `SEND_IP_PER_MINUTE`, `SEND_ACCOUNT_PER_MINUTE` | 10 pedidos por IP e 30 admissões por conta entre todas as rotas de envio. |
-| `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 5000 ms entre submissões. |
-| `SEND_HOURLY_LIMIT`, `SEND_DAILY_LIMIT` | 60 tentativas por hora e 200 por 24 horas, por conta. |
+| `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 120000 ms entre submissões. |
+| `SEND_HOURLY_LIMIT`, `SEND_DAILY_LIMIT` | 20 tentativas por hora e 50 por 24 horas, por conta. |
+| `SEND_WINDOW_ENABLED`, `SEND_WINDOW_DAYS` | Janela ativa por omissão, de segunda a sexta (`1,2,3,4,5`; `1` é segunda-feira e `7` é domingo). |
+| `SEND_WINDOW_START`, `SEND_WINDOW_END`, `SEND_WINDOW_ALL_DAY` | Das `09:00` às `18:00`, hora local; o início é incluído e o fim é excluído. Se o fim for anterior ao início, termina no dia seguinte. Com `SEND_WINDOW_ALL_DAY=true`, o dia de abertura fica inteiro e as horas são ignoradas. |
+| `SEND_WINDOW_TIME_ZONE` | Fuso horário IANA da janela, por omissão `Europe/Lisbon`. |
 | `READ_CONCURRENCY` | Consultas externas simultâneas, por omissão o valor de `SEND_CONCURRENCY`. |
 | `BLOCKED_TIMEOUT_MS` | 60000 ms com todas as vagas de consulta ou de submissão bloqueadas após os respetivos prazos. |
 | `BATCH_LIMIT`, `QUEUE_CAPACITY` | 1000 destinos únicos por lote e 1000 pendentes por conta. |

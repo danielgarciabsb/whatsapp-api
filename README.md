@@ -218,7 +218,7 @@ A instância mantém um bloqueio exclusivo em `data/channels.sqlite.instance.sql
 
 ### Controlar os envios
 
-Em **Configurações → Limites de envio**, defina o intervalo mínimo entre submissões e as quotas por destinatário. A configuração inicial é de 5 segundos, 60 tentativas por hora e 200 em 24 horas. Um grupo conta como um destino. O editor apresenta a previsão de conclusão quando existe espera. O tempo real depende da ligação e da fila.
+Em **Configurações → Limites de envio**, defina o intervalo mínimo entre submissões, as quotas por destinatário e a janela semanal de envio (dias, horas e fuso horário). A configuração inicial é de 120 segundos, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Fora da janela, os envios ficam em espera até à próxima abertura; `Retry-After` indica a espera. Um grupo conta como um destino. O editor apresenta a previsão de conclusão quando existe espera. O tempo real depende da ligação e da fila.
 
 - Em **Autorizações de contacto**, registe uma autorização recebida pelo número internacional ou ID do grupo. Canais e seleções exigem autorização de todos os destinos, mesmo quando só há um. Os envios diretos continuam disponíveis sem registo prévio. Revogar bloqueia qualquer envio futuro para esse destino, inclusive um agendamento já na fila.
 - No relatório de um envio assíncrono, escolha **Pausar**, **Retomar** ou **Cancelar envio**. As mensagens já submetidas podem chegar. Um envio repetido para o mesmo destino em menos de dez minutos é recusado, mesmo com outra chave.
