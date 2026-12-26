@@ -12,8 +12,8 @@ test('limites iniciais e migração de contas com limites personalizados', t => 
   db.exec(`CREATE TABLE send_limits(owner TEXT PRIMARY KEY,interval_ms INTEGER,hourly INTEGER,daily INTEGER);
     INSERT INTO send_limits VALUES ('A',73000,10,35)`)
   const controls = new SendControls(db, settings())
-  assert.deepEqual(controls.limits('B'), { intervalMs: 120000, hourly: 20, daily: 50, sendWindow: weekdays })
-  assert.deepEqual(controls.limits('A'), { intervalMs: 73000, hourly: 10, daily: 35, sendWindow: weekdays })
+  assert.deepEqual(controls.limits('B'), { intervalEnabled: true, intervalMs: 120000, hourly: 20, daily: 50, sendWindow: weekdays })
+  assert.deepEqual(controls.limits('A'), { intervalEnabled: true, intervalMs: 73000, hourly: 10, daily: 35, sendWindow: weekdays })
 })
 
 function check(from, to, options = {}) {
@@ -66,6 +66,18 @@ test('horário • disponibilidade, previsão e registo respeitam a janela', t =
   assert.equal(reserve(first), first)
   assert.equal(reserve(first), Date.parse('2026-03-27T17:30Z'))
   assert.equal(reserve(first), Date.parse('2026-03-30T08:00Z'))
+
+  controls.setIntervalEnabled('A', false)
+  assert.equal(controls.limits('B').intervalEnabled, true)
+  const immediate = controls.projection('A', first)
+  assert.equal(immediate(first), first)
+  assert.equal(immediate(first), first)
+  assert.equal(immediate(first), first + 3600000)
+  assert.equal(immediate(first), Date.parse('2026-03-30T08:00Z'))
+  controls.setIntervalEnabled('A', true)
+  const restored = controls.projection('A', first)
+  assert.equal(restored(first), first)
+  assert.equal(restored(first), first + 3600000)
 })
 
 test('horário • registo fora da janela é rejeitado sem consumir quota', t => {

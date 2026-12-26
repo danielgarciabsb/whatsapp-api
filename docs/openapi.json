@@ -227,6 +227,7 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "intervalEnabled",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -372,6 +373,9 @@
                       "minimum": 1,
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
+                    },
+                    "intervalEnabled": {
+                      "type": "boolean"
                     },
                     "hourlyUsed": {
                       "type": "integer",
@@ -628,6 +632,7 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "intervalEnabled",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -773,6 +778,280 @@
                       "minimum": 1,
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
+                    },
+                    "intervalEnabled": {
+                      "type": "boolean"
+                    },
+                    "hourlyUsed": {
+                      "type": "integer",
+                      "description": "Destinos submetidos na última hora."
+                    },
+                    "dailyUsed": {
+                      "type": "integer",
+                      "description": "Destinos submetidos nas últimas 24 horas."
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "description": "Destinos não pausados já elegíveis na fila."
+                    },
+                    "waitMs": {
+                      "type": "integer",
+                      "description": "Espera estimada até à próxima submissão possível, incluindo intervalo, quotas e janela de envio."
+                    },
+                    "restricted": {
+                      "type": "boolean",
+                      "description": "Conta suspensa para envios."
+                    },
+                    "until": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Fim do bloqueio indicado pelo WhatsApp, quando conhecido."
+                    },
+                    "requireConsent": {
+                      "type": "boolean",
+                      "description": "Se true, canais e seleções exigem autorização registada para todos os destinos."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/send-controls/interval": {
+      "put": {
+        "summary": "Ativar ou desativar o intervalo sem alterar o valor configurado",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "intervalEnabled"
+                ],
+                "properties": {
+                  "intervalEnabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sendWindow",
+                    "intervalMs",
+                    "hourly",
+                    "daily",
+                    "intervalEnabled",
+                    "hourlyUsed",
+                    "dailyUsed",
+                    "pending",
+                    "waitMs",
+                    "restricted",
+                    "until",
+                    "requireConsent"
+                  ],
+                  "properties": {
+                    "sendWindow": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "enabled",
+                            "days",
+                            "allDay",
+                            "timeZone",
+                            "start",
+                            "end"
+                          ],
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean",
+                              "description": "Quando false, a janela não restringe envios."
+                            },
+                            "days": {
+                              "type": "array",
+                              "uniqueItems": true,
+                              "minItems": 1,
+                              "maxItems": 7,
+                              "items": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 7
+                              },
+                              "description": "1 = segunda-feira, 7 = domingo. Dia de abertura."
+                            },
+                            "allDay": {
+                              "type": "boolean",
+                              "description": "Quando true, permite todo o dia selecionado."
+                            },
+                            "timeZone": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100,
+                              "description": "Fuso IANA, por exemplo Europe/Lisbon."
+                            },
+                            "start": {
+                              "type": "string",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "description": "Hora local incluída."
+                            },
+                            "end": {
+                              "type": "string",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "description": "Hora excluída. Se anterior ao início, termina no dia seguinte."
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "enabled",
+                            "days",
+                            "allDay",
+                            "timeZone",
+                            "intervals"
+                          ],
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean",
+                              "description": "Quando false, a janela não restringe envios."
+                            },
+                            "days": {
+                              "type": "array",
+                              "uniqueItems": true,
+                              "minItems": 1,
+                              "maxItems": 7,
+                              "items": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 7
+                              },
+                              "description": "1 = segunda-feira, 7 = domingo. Dia de abertura."
+                            },
+                            "allDay": {
+                              "type": "boolean",
+                              "description": "Quando true, permite todo o dia selecionado."
+                            },
+                            "timeZone": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100,
+                              "description": "Fuso IANA, por exemplo Europe/Lisbon."
+                            },
+                            "intervals": {
+                              "type": "array",
+                              "minItems": 1,
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "start",
+                                  "end"
+                                ],
+                                "properties": {
+                                  "start": {
+                                    "type": "string",
+                                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                                    "description": "Hora local incluída."
+                                  },
+                                  "end": {
+                                    "type": "string",
+                                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                                    "description": "Hora excluída. Se anterior ao início, termina no dia seguinte."
+                                  }
+                                }
+                              },
+                              "description": "Ordenados ao guardar. Podem ser consecutivos. Sobreposições, duplicados e horas iguais devolvem 400."
+                            }
+                          }
+                        }
+                      ],
+                      "description": "Janela semanal. Use start e end ou intervals. Fora dela, envios síncronos devolvem 429 com Retry-After e envios assíncronos aguardam a próxima abertura sem consumir quota."
+                    },
+                    "intervalMs": {
+                      "type": "integer",
+                      "minimum": 1000,
+                      "maximum": 3600000,
+                      "description": "Intervalo mínimo entre submissões, em milissegundos. Predefinição 120000."
+                    },
+                    "hourly": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000,
+                      "description": "Quota de destinos por hora. Predefinição 20."
+                    },
+                    "daily": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000,
+                      "description": "Quota de destinos em 24 horas. Predefinição 50."
+                    },
+                    "intervalEnabled": {
+                      "type": "boolean"
                     },
                     "hourlyUsed": {
                       "type": "integer",
@@ -895,6 +1174,7 @@
                     "intervalMs",
                     "hourly",
                     "daily",
+                    "intervalEnabled",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -1040,6 +1320,9 @@
                       "minimum": 1,
                       "maximum": 100000,
                       "description": "Quota de destinos em 24 horas. Predefinição 50."
+                    },
+                    "intervalEnabled": {
+                      "type": "boolean"
                     },
                     "hourlyUsed": {
                       "type": "integer",

@@ -245,6 +245,13 @@ export class SendQueue {
     return this.db.prepare('DELETE FROM tasks WHERE id=?').run(id).changes > 0
   }
 
+  setIntervalEnabled(enabled: boolean) {
+    const { owner } = this.wa.account()
+    this.controls.setIntervalEnabled(owner, enabled)
+    this.wake()
+    return this.controls.status(owner)
+  }
+
   updateLimits(limits: Limits) {
     const { owner } = this.wa.account()
     this.controls.save(owner, limits)
@@ -456,7 +463,7 @@ export class SendQueue {
         estimatedAt: job.end && !job.incompatible && !delayed ? new Date(job.end).toISOString() : null }
     })
     return { items, hourly: limits.hourly, daily: limits.daily, hourlyUsed: limits.hourlyUsed,
-      dailyUsed: limits.dailyUsed, intervalMs: limits.intervalMs }
+      dailyUsed: limits.dailyUsed, intervalMs: SendControls.effectiveInterval(limits) }
   }
 
   admit(input: Admission & { deadline: number }): Promise<Result>
@@ -522,7 +529,7 @@ export class SendQueue {
       if (Number(quota.n) >= config.accountSends) throw busy(Math.max(1, Math.ceil((Number(quota.first) + 60000 - now) / 1000)))
       const fingerprint = digest([message, imageHash])
       const limits = this.controls.admit(owner, recipients, direct, schedule ?? now, fingerprint)
-      const { intervalMs } = limits
+      const intervalMs = SendControls.effectiveInterval(limits)
       const available = Math.max(this.controls.availability(owner, limits, now).at, now + this.gateway.delay)
       const size = db.prepare('SELECT count(*) AS n FROM tasks WHERE owner=?').get(owner)!
       const retryAfter = (start: number) => Math.max(1, Math.ceil((start - now) / 1000))
