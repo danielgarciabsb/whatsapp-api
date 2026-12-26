@@ -24,14 +24,14 @@ async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab 
     status: 'connected', sessionId: 'session-A', owner: 'A',
     async prepare(to, text) {
       const recipientName = to === group.id ? group.name : this.contacts().find(contact => contact.phone === to)?.name
-      return Object.assign((message = text, image) => this.send(to, message, image), { recipientName })
+      return Object.assign((message = text, images) => this.send(to, message, images), { recipientName })
     },
     account() { return { owner: this.owner, sessionId: this.sessionId, signal: new AbortController().signal } },
     getStatus() { return { status: this.status, sessionId: this.sessionId, paired: true, qrAvailable: false } },
     contacts() { return [{ name: 'João <Teste>', phone }, { name: 'Ana', phone: '351900000000' }] },
     groups() { return [group, { id: '12345@g.us', name: 'Avisos', canSend: false }] },
-    async send(to, message, image) {
-      sent.push({ to, message, ...(image ? { image } : {}) })
+    async send(to, message, images = []) {
+      sent.push({ to, message, ...(images.length > 1 ? { images } : images.length ? { image: images[0] } : {}) })
       return { id: 'msg-' + sent.length }
     }
   }
@@ -4158,12 +4158,12 @@ test('imagens • anexar, substituir, remover, colar e enviar sem legenda no tel
   assert.ok(await page.isVisible('#caption-label'))
   await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
   const jpeg = await sharp(file.buffer).jpeg().toBuffer()
-  await choose('#replace-image', { name: 'outra.jpg', mimeType: 'image/jpeg', buffer: jpeg })
+  await choose('.replace-image', { name: 'outra.jpg', mimeType: 'image/jpeg', buffer: jpeg })
   await page.waitForSelector('#image-preview img[src^="data:image/jpeg"]')
   await checkWidth(page)
-  await page.click('#remove-image')
+  await page.click('.remove-image')
   assert.ok(await page.isDisabled('#send'))
-  assert.equal(await page.getAttribute('#image-preview img', 'src'), null)
+  assert.equal(await page.locator('#image-preview img').count(), 0)
   await page.setInputFiles('#image-input', { ...file, buffer: Buffer.from('fake') })
   await page.waitForSelector('#image-error')
   assert.ok(await page.isDisabled('#send'))
@@ -5203,3 +5203,71 @@ for (const mobile of [false, true]) test('intervalo • dupla confirmação e pe
   assert.ok(await banner.isHidden())
   assert.deepEqual(writes, [{ intervalEnabled: false }, { intervalEnabled: true }])
 })
+
+for (const mobile of [false, true]) {
+  test('álbum • seleção, adição, substituição, remoção e rascunho ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
+    const { page, sent } = await setup(t, mobile)
+    const png = await panelImage()
+    const jpeg = { name: 'b.jpg', mimeType: 'image/jpeg', buffer: await sharp(png.buffer).jpeg().toBuffer() }
+    const webp = { name: 'c.webp', mimeType: 'image/webp', buffer: await sharp(png.buffer).webp().toBuffer() }
+    const urls = files => files.map(file => 'data:' + file.mimeType + ';base64,' + file.buffer.toString('base64'))
+    const check = async files => {
+      await page.waitForSelector('#image-count:text("' + files.length + ' / 10")')
+      assert.deepEqual(await page.locator('#image-preview img').evaluateAll(nodes => nodes.map(node => node.src)), urls(files))
+      await checkWidth(page)
+    }
+    const transfer = async (type, files) => page.evaluate(({ type, urls }) => {
+      const data = new DataTransfer()
+      for (const [i, url] of urls.entries()) {
+        const [prefix, base64] = url.split(',')
+        data.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], String(i), { type: prefix.slice(5, -7) }))
+      }
+      document.querySelector('#message').dispatchEvent(type === 'paste'
+        ? new ClipboardEvent(type, { clipboardData: data, bubbles: true })
+        : new DragEvent(type, { dataTransfer: data, bubbles: true }))
+    }, { type, urls: urls(files) })
+
+    await page.click('#contacts .primary')
+    await page.setInputFiles('#image-input', [png, jpeg])
+    await check([png, jpeg])
+    assert.ok(await page.isVisible('#album-caption'))
+    await page.setInputFiles('#image-input', [webp, { ...png, buffer: Buffer.from('fake') }])
+    await page.waitForSelector('#image-error')
+    await check([png, jpeg])
+    await page.setInputFiles('#image-input', [webp])
+    await check([png, jpeg, webp])
+    const chooser = page.waitForEvent('filechooser')
+    await page.locator('.replace-image').nth(1).click()
+    const picker = await chooser
+    assert.equal(picker.isMultiple(), false)
+    await picker.setFiles(png)
+    await page.waitForSelector('.image-item:nth-child(2) img[src^="data:image/png"]')
+    await check([png, png, webp])
+    await page.locator('.remove-image').first().click()
+    await check([png, webp])
+    await transfer('paste', [jpeg, webp])
+    await check([png, webp, jpeg, webp])
+    await transfer('drop', [jpeg, png, png, jpeg, webp, jpeg])
+    const files = [png, webp, jpeg, webp, jpeg, png, png, jpeg, webp, jpeg]
+    await check(files)
+    assert.ok(await page.isDisabled('#attach-image'))
+    await transfer('paste', [webp])
+    await page.waitForSelector('#image-error:text("10 imagens")')
+    await check(files)
+    await page.fill('#message', 'Olá {primeironome} 👋')
+    await page.click('#composer-expand')
+    await page.click('#compose-back')
+    await page.click('#draft-resume')
+    await check(files)
+    await page.waitForSelector('#preview-content:text("Olá João")')
+    await page.click('#send')
+    await page.waitForSelector('#receipt:text("msg-1")')
+    assert.deepEqual(sent, [{ to: phone, message: 'Olá João 👋', images: files.map(file => ({
+      data: file.buffer, mimetype: file.mimeType
+    })) }])
+    await page.click('#cancel')
+    await page.click('#history-tab')
+    await page.waitForSelector('#history-items .report-message:text("📷 10 imagens")')
+    assert.ok(await page.evaluate(() => !JSON.stringify([localStorage, sessionStorage]).includes('data:image/')))
+  })
+}

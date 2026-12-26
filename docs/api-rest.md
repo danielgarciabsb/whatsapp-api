@@ -186,7 +186,7 @@ Com preenchimento ativo, escreva `{{nome}}` para enviar `{nome}`. O servidor rec
 
 ## Imagens e legendas
 
-Os quatro pedidos POST de envio aceitam uma imagem em `image` em conjunto com os campos habituais de destino e agendamento.
+Os quatro pedidos POST de envio aceitam `image` para uma imagem ou `images` para uma lista ordenada de **1 a 10 imagens**. Os dois campos são mutuamente exclusivos. Uma lista com um elemento equivale a `image`. A partir de duas imagens, o serviço envia um álbum pela ordem da lista.
 
 | Rota | Destino |
 | --- | --- |
@@ -195,16 +195,19 @@ Os quatro pedidos POST de envio aceitam uma imagem em `image` em conjunto com os
 | `/api/channels/{id}/send` | Canal, com `version` opcional |
 | `/api/messages/batch` | `recipients`, `channelIds` e `version` da seleção revista |
 
-Use Base64 padrão com padding e sem quebras de linha. Inclua o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. O limite é de **5 MiB (5 242 880 bytes)** antes da codificação e **25 milhões de píxeis**. O servidor verifica o conteúdo e as dimensões com Sharp. Formato incorreto, imagem corrompida ou dimensões excessivas devolvem 400. Tamanho excessivo devolve 413.
+Use Base64 padrão com padding e sem quebras de linha. Inclua o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. O limite por imagem é de **5 MiB (5 242 880 bytes)** antes da codificação e **25 milhões de píxeis**. O servidor verifica o conteúdo e as dimensões com Sharp. O pedido inteiro é recusado com 400 se incluir os dois campos, uma lista vazia ou com mais de 10 elementos, formato incorreto, imagem corrompida ou dimensões excessivas. Tamanho excessivo devolve 413.
 
-Para enviar apenas a imagem, omita `message` e `templateId`. Também pode indicar `message` como cadeia vazia com `image`. Para incluir uma legenda na mesma mensagem, use `message` ou `templateId` com as regras de formatação e preenchimento acima. A prévia de texto e os modelos não aceitam imagens.
+Para enviar sem legenda, omita `message` e `templateId` ou indique `message` como cadeia vazia. A legenda opcional em `message` ou `templateId` segue as regras de formatação e preenchimento acima e aparece apenas na primeira imagem. A prévia de texto e os modelos não aceitam imagens.
 
-Este exemplo usa Node.js 22, o ficheiro local `foto.jpg` e um número autorizado. Substitua o número antes de executar.
+Este exemplo usa Node.js 22, os ficheiros locais `foto.jpg` e `mapa.png` e um número autorizado. Substitua o número antes de executar.
 
 ```bash
 node --env-file=.env --input-type=module <<'JS'
 import { readFile } from 'node:fs/promises'
-const image = 'data:image/jpeg;base64,' + await readFile('foto.jpg', 'base64')
+const images = [
+  'data:image/jpeg;base64,' + await readFile('foto.jpg', 'base64'),
+  'data:image/png;base64,' + await readFile('mapa.png', 'base64')
+]
 const key = crypto.randomUUID()
 console.log('Idempotency-Key', key)
 const base = 'http://127.0.0.1:' + (process.env.PORT || 3000)
@@ -215,13 +218,15 @@ const response = await fetch(base + '/api/messages/async', {
     'Content-Type': 'application/json',
     'Idempotency-Key': key
   },
-  body: JSON.stringify({ to: '351912345678', image, message: 'Olá, *{primeironome}*! 👋', resolvePlaceholders: true })
+  body: JSON.stringify({ to: '351912345678', images, message: 'Olá, *{primeironome}*! 👋', resolvePlaceholders: true })
 })
 console.log(response.status, await response.json())
 JS
 ```
 
-O servidor guarda uma cópia da imagem por envio no SQLite para retomar tarefas após reinícios. Elimina os bytes da fila quando termina o último destino ou quando cancela o agendamento. O histórico e os relatórios devolvem `hasImage`, a legenda original em `message` e a legenda submetida por destino em `submittedMessage`. Sem legenda, os textos são cadeias vazias após a submissão. Os bytes da imagem ficam fora das respostas.
+O álbum conta como um envio por destinatário. O `id` síncrono e o `messageId` de cada resultado bem-sucedido identificam o álbum. O serviço só regista sucesso após submeter todas as imagens. Uma interrupção durante a submissão pode deixar o álbum incompleto. O serviço regista o resultado como incerto e não repete o envio automaticamente. Confira a conversa antes de repetir.
+
+O servidor guarda uma cópia de cada imagem por envio no SQLite para retomar tarefas após reinícios. Elimina os bytes da fila quando termina o último destino ou quando cancela o agendamento. O histórico e os relatórios devolvem `hasImage`, `imageCount` (0 a 10), a legenda original em `message` e a legenda submetida por destino em `submittedMessage`. Sem legenda, os textos são cadeias vazias após a submissão. Os bytes das imagens ficam fora das respostas.
 
 ## Controlos de envio
 
@@ -266,7 +271,7 @@ O indicador `waitMs` estima a espera até à próxima submissão possível, cons
 
 ## Envio assíncrono e idempotência
 
-Para o mesmo destino, o serviço recusa durante dez minutos uma repetição com outra chave, mesmo entre rotas diferentes. Compara o texto original antes da personalização e os bytes da imagem. Considera também tarefas pendentes próximas da hora pedida. Uma repetição válida com a mesma chave continua a devolver o recibo original.
+Para o mesmo destino, o serviço recusa durante dez minutos uma repetição com outra chave, mesmo entre rotas diferentes. Compara o texto original antes da personalização e os bytes de cada imagem pela ordem de envio. Considera também tarefas pendentes próximas da hora pedida. Uma repetição válida com a mesma chave continua a devolver o recibo original.
 
 Use o mesmo corpo de `/api/messages/send` para uma pessoa ou grupo. Gere uma chave por operação e guarde-a até confirmar o resultado.
 
@@ -278,7 +283,7 @@ wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
 
 Uma resposta 202 como `{"sendId":"…","status":"pending","total":1}` confirma a admissão persistente. Consulte `GET /api/messages/async/{sendId}` enquanto o estado for `pending` ou `running`. A resposta contém `sendId`, `recipient`, `status`, `messageId`, `error`, `createdAt` e `finishedAt`. Em `sent`, guarde o identificador do WhatsApp. Em `failed` ou `interrupted`, consulte o erro e confirme a conversa.
 
-O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. A imagem, a legenda, a ordem das listas, a versão indicada do canal ou da seleção, o preenchimento e, quando ativo, o idioma e o fuso fazem parte do conteúdo. Omitir `locale` equivale a indicar `pt-PT`. Em envios literais o idioma é ignorado. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
+O cabeçalho opcional `Idempotency-Key` aceita 1 a 128 caracteres ASCII visíveis sem espaços em todos os envios, incluindo canais e seleções. A chave pertence à conta e vale por 24 horas por omissão. A expiração fica suspensa enquanto existirem tarefas ou submissões externas pendentes. As imagens e a sua ordem, a legenda, a ordem das listas, a versão indicada do canal ou da seleção, o preenchimento e, quando ativo, o idioma e o fuso fazem parte do conteúdo. Omitir `locale` equivale a indicar `pt-PT`. Em envios literais o idioma é ignorado. A API devolve o recibo inicial ou o resultado síncrono guardado, mesmo se o canal tiver sido editado. Outro conteúdo com essa chave devolve 409. Apagar o histórico mantém a proteção da chave até expirar, mas o relatório excluído deixa de estar disponível.
 
 Se perder a resposta, consulte o recibo sem criar outra tarefa. Use o mesmo cabeçalho com a chave original e, se disponível, o `X-WhatsApp-Session` da conta que iniciou o pedido.
 
@@ -349,12 +354,14 @@ A sincronização de contactos pode ser parcial. É possível enviar para um nú
 
 ### Submeter uma mensagem
 
-Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os campos definidos, com os tipos indicados. O limite do corpo é de 32 KiB, excluindo o valor de `image` nas quatro rotas de envio.
+Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os campos definidos, com os tipos indicados. O limite do corpo é de 32 KiB, excluindo as cadeias Base64 com prefixo em `image` ou `images` nas quatro rotas de envio.
 
 | Campo | Validação |
 | --- | --- |
 | `to` | String de 8 a 15 dígitos com indicativo internacional, sem zero inicial, espaços ou sinal de mais. Para grupos, copie o `id` completo terminado em `@g.us`. |
-| `message` | Até 4096 pontos de código Unicode após preenchimento, com conteúdo visível. Aceita acentos, emojis e quebras de linha. Rejeita NUL, UTF-8 inválido, substitutos UTF-16 isolados e texto composto apenas por caracteres invisíveis. |
+| `image` | Uma [imagem em Base64](#imagens-e-legendas). Incompatível com `images`. |
+| `images` | Lista ordenada de 1 a 10 imagens em Base64. Incompatível com `image`. |
+| `message` | Legenda opcional com imagens. Até 4096 pontos de código Unicode após preenchimento, com conteúdo visível. Aceita acentos, emojis e quebras de linha. Rejeita NUL, UTF-8 inválido, substitutos UTF-16 isolados e texto composto apenas por caracteres invisíveis. |
 
 **Substitua todos os destinatários dos exemplos por números e grupos autorizados antes de enviar.** A aplicação verifica o registo do número ou as permissões atuais do grupo antes de submeter a mensagem. Se a consulta do WhatsApp devolver apenas identificadores de outros destinatários, a verificação do número falha e a mensagem não é submetida.
 
@@ -377,7 +384,7 @@ Antes do envio, confira as [autorizações dos destinatários](#controlos-de-env
 
 1. Envie a seleção para `POST /api/messages/batch/preview`. Inclua os dois arrays. Um deles pode estar vazio. Use números e IDs de grupo em `recipients` e IDs de canais da conta ligada em `channelIds`.
 2. Confira `recipients` na resposta. Contém a união dos destinos diretos e dos canais, sem repetições. A prévia não envia mensagens.
-3. Envie a **seleção original** para `POST /api/messages/batch`, acrescentando `version` da prévia e o conteúdo da mensagem (texto, modelo ou imagem com legenda opcional). Se a lista final mudar, o servidor devolve 409. Reveja a nova lista antes de reenviar.
+3. Envie a **seleção original** para `POST /api/messages/batch`, acrescentando `version` da prévia e o conteúdo da mensagem (texto, modelo ou imagens com legenda opcional). Se a lista final mudar, o servidor devolve 409. Reveja a nova lista antes de reenviar.
 4. A resposta 202 inclui `sendId`, `total` e `status`. Consulte `GET /api/messages/batch/{sendId}` para acompanhar os mesmos estados e resultados individuais dos envios de canal.
 
 Se já consultou os canais, pode incluir na prévia o objeto `channelVersions`, com o ID de cada canal selecionado como chave e a sua `version` como valor. Se faltar uma versão ou os destinatários tiverem mudado, a prévia devolve 409. Volte a consultar os canais e reveja a seleção. No envio, utilize apenas `recipients`, `channelIds`, a `version` devolvida pela prévia e os campos da mensagem.
@@ -486,6 +493,7 @@ Exemplo com uma falha parcial. A lista de histórico devolve um array destes obj
   "total":2,
   "message":"Reunião às 10h.",
   "hasImage":false,
+  "imageCount":0,
   "createdAt":"2026-01-15T09:05:00.000Z",
   "finishedAt":"2026-01-15T09:05:03.000Z",
   "results":[
@@ -567,7 +575,7 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 403 | Confirme participação no grupo e autorização de envio. |
 | 404 | Verifique a rota, o número, o canal e a associação entre envio, canal e conta. |
 | 409 | Verifique suspensões, autorizações e repetições. Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
-| 413 / 415 | Respeite os 32 KiB de JSON além do valor de `image`, os 5 MiB da imagem e o tipo de conteúdo. |
+| 413 / 415 | Respeite os 32 KiB de JSON além dos valores de `image` ou `images`, os 5 MiB por imagem e o tipo de conteúdo. |
 | 429 | Verifique as quotas horária e diária e o tamanho do lote. Para falta de capacidade, `Retry-After` estima a espera em segundos com base na quota, na fila e no intervalo entre submissões. |
 | 500 | Erro interno inesperado. Consulte os registos do servidor antes de repetir. |
 | 502 | Confirme a submissão antes de repetir um pedido que possa ter chegado ao WhatsApp. |

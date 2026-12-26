@@ -7,12 +7,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
 import {
   DisconnectReason, jidNormalizedUser, makeWASocket, useSqliteAuthState,
-  type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket
+  type AnyMessageContent, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket
 } from '@whiskeysockets/baileys'
 import { pino } from 'pino'
 import QRCode from 'qrcode'
 import { settings } from './config.ts'
-import { ApiError, bounded } from './resilience.ts'
+import { ApiError, bounded, timeoutError } from './resilience.ts'
 export { ApiError }
 
 function statusCode(error: unknown) {
@@ -379,18 +379,32 @@ export class WhatsApp {
       }
     }
     check()
-    const submit = async (text = message, image?: SendImage) => {
+    const send = async (content: AnyMessageContent) => {
       check()
-      const result = await socket.sendMessage(jid, image
-        ? { image: image.data, mimetype: image.mimetype, caption: text || undefined }
-        : { text, linkPreview: null }).catch(error => {
-          if (!account.signal.aborted && [429, 463].includes(Number(statusCode(error)))) {
-            this.session.emit('restricted', account.owner)
-          }
-          throw error
-        })
+      const result = await socket.sendMessage(jid, content).catch(error => {
+        if (!account.signal.aborted && [429, 463].includes(Number(statusCode(error)))) {
+          this.session.emit('restricted', account.owner)
+        }
+        throw error
+      })
       if (!result?.key.id) throw new ApiError(502, 'Envio sem identificador. Verifique a conversa.')
-      return { id: result.key.id, name }
+      return { key: result.key, id: result.key.id }
+    }
+    const submit = async (text = message, images: SendImage[] = [], deadline = Infinity) => {
+      if (images.length < 2) {
+        const image = images[0]
+        const { id } = await send(image
+          ? { image: image.data, mimetype: image.mimetype, caption: text || undefined }
+          : { text, linkPreview: null })
+        return { id, name }
+      }
+      const { key, id } = await send({ album: { expectedImageCount: images.length, expectedVideoCount: 0 } })
+      for (const [index, image] of images.entries()) {
+        if (Date.now() >= deadline) throw timeoutError()
+        await send({ image: image.data, mimetype: image.mimetype, caption: index === 0 && text ? text : undefined,
+          association: { type: 'MEDIA_ALBUM', parent: key } })
+      }
+      return { id, name }
     }
     return Object.assign(submit, { recipientName: name })
   }

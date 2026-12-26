@@ -294,12 +294,32 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
   #attach-image span:last-child { display: none }
 }
 #image-preview {
-  display: flex; gap: var(--space-2); align-items: center; padding: var(--space-2); margin-bottom: var(--space-2);
-  background: var(--subtle); border-radius: 12px;
+  padding: var(--space-2); margin-bottom: var(--space-2); background: var(--subtle); border-radius: 12px;
 }
-#image-preview img { width: 42%; height: 108px; object-fit: contain; border-radius: 8px; background: var(--field) }
-#image-preview button { color: var(--accent); text-align: start }
-#image-preview #remove-image, #image-error { color: var(--danger) }
+.image-summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: var(--space-1); margin-bottom: var(--space-2); font-size: 13px;
+}
+#image-count { color: var(--accent) }
+#image-list { display: flex; gap: var(--space-2); overflow-x: auto; padding: 3px }
+.image-item {
+  position: relative; flex: none; display: grid; grid-template-columns: repeat(2, 1fr);
+  width: 104px; background: var(--surface); border-radius: 9px;
+}
+@media (min-width: 541px) {
+  #image-list { flex-wrap: wrap }
+  .image-item { width: clamp(calc(2 * var(--control)), (100% - 4 * var(--space-2)) / 5, 104px) }
+}
+.image-item img {
+  grid-column: span 2; width: 100%; height: 82px; object-fit: contain; background: var(--field); border-radius: 9px 9px 0 0;
+}
+.image-item span {
+  position: absolute; inset-block-start: 4px; inset-inline-start: 4px; padding: 2px 6px;
+  color: white; background: #000b; font-size: 12px; border-radius: 8px;
+}
+.image-item button { color: var(--accent); border-radius: 8px }
+.image-item button:hover:enabled { background: var(--tint) }
+.image-item .remove-image, #image-error { color: var(--danger) }
 #image-error { display: block; margin-bottom: var(--space-2) }
 .editor.dragging { outline: 2px dashed var(--green); outline-offset: 3px; border-radius: 10px }
 #emoji-toggle[aria-expanded=true] { background: var(--subtle); }

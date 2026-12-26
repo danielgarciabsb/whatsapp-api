@@ -1471,6 +1471,19 @@ test('imagens • agendamento, cancelamento e recuperação de um canal e uma se
   assert.equal(copies(), 2)
   await app.close()
   assert.equal(sent.length, 0)
+  // Reproduzir a estrutura anterior à introdução de álbuns.
+  db.exec(`DROP TRIGGER release_image;
+    ALTER TABLE send_images RENAME TO temp_images;
+    CREATE TABLE send_images (id TEXT PRIMARY KEY, data BLOB NOT NULL);
+    INSERT INTO send_images SELECT id,data FROM temp_images;
+    DROP TABLE temp_images;
+    CREATE TRIGGER release_image AFTER DELETE ON tasks WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id=OLD.id)
+      BEGIN DELETE FROM send_images WHERE id=OLD.id; END;`)
+  for (const table of ['direct_sends', 'channel_sends']) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN image_type TEXT;
+      UPDATE ${table} SET image_type='image/webp' WHERE image_count=1;
+      ALTER TABLE ${table} DROP COLUMN image_count`)
+  }
   db.prepare('UPDATE tasks SET scheduled=?').run(Date.now() - 1)
   const restored = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, requireConsent: false, interval: 0 })
   try {
@@ -1485,6 +1498,7 @@ test('imagens • agendamento, cancelamento e recuperação de um canal e uma se
     assert.deepEqual(sent.map(row => row.content.caption).sort(), ['_' + phone + '_ 📷', '_Projeto_ 📷', undefined, undefined])
     const report = (await call(restored, 'GET', '/' + id + '/sends/' + channelSend.sendId)).json()
     assert.equal(report.hasImage, true)
+    assert.equal(report.imageCount, 1)
     assert.equal(report.results[1].submittedMessage, '_Projeto_ 📷')
     assert.equal((await restored.inject({ url: '/api/messages/batch/' + batch.sendId, headers })).json().hasImage, true)
   } finally {
@@ -1513,6 +1527,164 @@ test('imagens • valida formato, base64, descodificação, dimensões, tamanho 
   const data = await sharp(randomBytes(256 * 256 * 3), { raw: { width: 256, height: 256, channels: 3 } }).png().toBuffer()
   assert.ok(data.length > 32768)
   assert.equal((await send({ to: phone, image: 'data:image/png;base64,' + data.toString('base64') })).statusCode, 202)
+})
+
+test('álbum • ordem, personalização, recibo do álbum e quota por destino', async t => {
+  const { app, socket, sent, get, send } = await setup(t, { duplicateWindow: 600000 })
+  socket.open()
+  const png = await sampleImage('png')
+  const jpeg = await sampleImage('jpeg')
+  const body = { to: groupId, images: [png.url, jpeg.url], message: 'Olá *{nome}* 👋', resolvePlaceholders: true }
+  const post = payload => app.inject({ method: 'POST', url: '/api/messages/send', payload,
+    headers: { ...headers, 'idempotency-key': 'album' } })
+  assert.deepEqual((await post(body)).json(), { id: 'msg-1' })
+  assert.deepEqual((await post(body)).json(), { id: 'msg-1' })
+  assert.equal((await post({ ...body, images: body.images.toReversed() })).statusCode, 409)
+  assert.equal((await send(body)).statusCode, 409)
+  assert.equal((await get('/api/send-controls')).json().hourlyUsed, 1)
+  const association = { type: 'MEDIA_ALBUM', parent: { id: 'msg-1' } }
+  assert.deepEqual(sent, [
+    { jid: groupId, content: { album: { expectedImageCount: 2, expectedVideoCount: 0 } } },
+    { jid: groupId, content: { image: png.data, mimetype: 'image/png', caption: 'Olá *Projeto* 👋', association } },
+    { jid: groupId, content: { image: jpeg.data, mimetype: 'image/jpeg', caption: undefined, association } }
+  ])
+  const history = await get('/api/history')
+  assert.ok(!history.body.includes('base64'))
+  const [item] = history.json().items
+  assert.equal(item.imageCount, 2)
+  assert.equal(item.hasImage, true)
+  assert.equal(item.messageId, 'msg-1')
+  assert.equal(item.submittedMessage, 'Olá *Projeto* 👋')
+  assert.equal((await send({ ...body, images: body.images.toReversed() })).statusCode, 202)
+  assert.equal((await send({ to: phone, images: [png.url] })).statusCode, 202)
+  assert.deepEqual(sent.at(-1).content, { image: png.data, mimetype: 'image/png', caption: undefined })
+  assert.equal((await send({ to: phone, image: png.url })).statusCode, 409)
+})
+
+test('álbum • rejeita a seleção inteira e mantém o limite de JSON fora dos anexos', async t => {
+  const { socket, sent, send, get } = await setup(t, { ipSends: 30 })
+  socket.open()
+  const { url } = await sampleImage('png')
+  const large = await sampleImage('png', 5001, 5000)
+  for (const images of [[], null, url, [null], [url, ''], [url, url.slice(0, -48)], [url, large.url], Array(11).fill(url)]) {
+    assert.equal((await send({ to: phone, images, message })).statusCode, 400)
+  }
+  for (const text of [undefined, message]) {
+    assert.equal((await send({ to: phone, image: url, images: [url], message: text })).statusCode, 400)
+  }
+  const over = 'data:image/png;base64,' + Buffer.alloc(5242881).toString('base64')
+  assert.equal((await send({ to: phone, images: [url, over] })).statusCode, 413)
+  assert.equal((await send({ to: phone, images: [url, url], message: 'x'.repeat(33000) })).statusCode, 413)
+  assert.equal((await get('/api/history')).json().items.length, 0)
+  assert.equal(sent.length, 0)
+  const data = await sharp(randomBytes(128 * 128 * 3), { raw: { width: 128, height: 128, channels: 3 } }).png().toBuffer()
+  const images = Array(10).fill('data:image/png;base64,' + data.toString('base64'))
+  assert.equal((await send({ to: phone, images })).statusCode, 202)
+  assert.equal(sent.length, 11)
+  assert.equal(sent[0].content.album.expectedImageCount, 10)
+  assert.ok(sent.slice(1).every(row => row.content.caption === undefined && row.content.image.equals(data)))
+})
+
+test('álbum • falha parcial fica incerta, sem repetir o álbum nem continuar a enviar', async t => {
+  const { app, socket, sent, get, path } = await setup(t)
+  socket.open()
+  const { url } = await sampleImage('webp')
+  const original = socket.sendMessage.bind(socket)
+  socket.sendMessage = async (...args) => {
+    const result = await original(...args)
+    if (sent.length === 3) throw new Error('ligação interrompida')
+    return result
+  }
+  const post = () => app.inject({ method: 'POST', url: '/api/messages/send',
+    payload: { to: phone, images: [url, url, url] }, headers: { ...headers, 'idempotency-key': 'parcial' } })
+  for (let i = 0; i < 2; i++) {
+    const response = await post()
+    assert.equal(response.statusCode, 502)
+    assert.equal(response.json().submission, 'unknown')
+  }
+  assert.equal(sent.length, 3)
+  assert.equal((await get('/api/send-controls')).json().hourlyUsed, 1)
+  const [item] = (await get('/api/history')).json().items
+  assert.equal(item.status, 'interrupted')
+  assert.equal(item.imageCount, 3)
+  const db = new DatabaseSync(path)
+  t.after(() => db.close())
+  assert.equal(db.prepare('SELECT count(*) AS n FROM send_images').get().n, 0)
+})
+
+test('álbum • resposta tardia do WhatsApp não inicia a imagem seguinte após timeout', async t => {
+  const { socket, send, sent } = await setup(t, { timeout: 100 })
+  socket.open()
+  const { url } = await sampleImage('png')
+  const gate = Promise.withResolvers()
+  const original = socket.sendMessage.bind(socket)
+  socket.sendMessage = async (...args) => {
+    const result = await original(...args)
+    if (sent.length === 2) await gate.promise
+    return result
+  }
+  const response = await send({ to: phone, images: [url, url] })
+  gate.resolve()
+  await setImmediate()
+  assert.equal(response.statusCode, 504)
+  assert.equal(response.json().submission, 'unknown')
+  assert.equal(sent.length, 2)
+})
+
+test('álbum • agendamentos partilham imagens entre destinos, recuperam após reinício e limpam ao cancelar', async t => {
+  const { app, socket, path, sent, wa, get } = await setup(t)
+  socket.open()
+  const db = new DatabaseSync(path)
+  t.after(() => db.close())
+  const png = await sampleImage('png')
+  const webp = await sampleImage('webp')
+  const post = (url, payload) => app.inject({ method: 'POST', url: '/api/' + url, headers, payload })
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
+  const template = (await post('templates', { name: 'Fotos', message: '_{nome}_ 📷' })).json()
+  const schedule = { scheduledAt: new Date(Date.now() + 60000).toISOString(), images: [png.url, webp.url] }
+  const direct = (await post('messages/async', { ...schedule, to: phone })).json()
+  assert.equal((await get('/api/messages/async/' + direct.sendId)).json().imageCount, 2)
+  const channel = (await post('channels/' + id + '/send', { ...schedule, templateId: template.id })).json()
+  const selection = { recipients: [phone], channelIds: [id] }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const batch = (await post('messages/batch', { ...selection, version, ...schedule, message: '' })).json()
+  const copies = () => db.prepare('SELECT count(*) AS n FROM send_images').get().n
+  assert.equal(copies(), 6)
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/history/' + direct.sendId + '?cancel=1', headers })).statusCode, 200)
+  assert.equal(copies(), 4)
+  const interrupted = (await post('messages/async', { ...schedule, to: phone })).json()
+  await app.close()
+  assert.equal(sent.length, 0)
+  // Simular um reinício entre a criação do álbum e o envio da última imagem.
+  db.prepare("UPDATE tasks SET phase='submitting' WHERE id=?").run(interrupted.sendId)
+  db.prepare('UPDATE tasks SET scheduled=?').run(Date.now() - 1)
+  const restored = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, requireConsent: false, interval: 0 })
+  try {
+    await restored.ready()
+    for (let i = 0; i < 100 && copies(); i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(copies(), 0)
+    const previous = (await restored.inject({ url: '/api/messages/async/' + interrupted.sendId, headers })).json()
+    assert.equal(previous.status, 'interrupted')
+    assert.equal(previous.imageCount, 2)
+    assert.equal(sent.length, 12)
+    for (let i = 0; i < sent.length; i += 3) {
+      assert.equal(sent[i].content.album.expectedImageCount, 2)
+      assert.deepEqual(sent[i + 1].content.image, png.data)
+      assert.deepEqual(sent[i + 2].content.image, webp.data)
+      assert.equal(sent[i + 2].content.caption, undefined)
+      for (const child of sent.slice(i + 1, i + 3)) {
+        assert.equal(child.jid, sent[i].jid)
+        assert.equal(child.content.association.parent.id, 'msg-' + (i + 1))
+      }
+    }
+    const report = (await call(restored, 'GET', '/' + id + '/sends/' + channel.sendId)).json()
+    assert.equal(report.imageCount, 2)
+    assert.deepEqual(report.results.map(row => row.submittedMessage), ['_' + phone + '_ 📷', '_Projeto_ 📷'])
+    assert.equal((await restored.inject({ url: '/api/messages/batch/' + batch.sendId, headers })).json().imageCount, 2)
+    assert.equal((await restored.inject({ url: '/api/send-controls', headers })).json().hourlyUsed, 4)
+  } finally {
+    await restored.close()
+  }
 })
 
 const putControl = (app, path, payload) => app.inject({ method: 'PUT', url: '/api/' + path, headers, payload })
