@@ -109,3 +109,9 @@ Atualizado em: 2026-12-26
 - **Testes:** `npm run build`, `node --test --test-name-pattern="espera por quota devolve" test/load.mjs` (1/1), `npm test` (88/88), `npm run test:load` (41/41) e `npm run test:panel` (178/178) — todos aprovados.
 - **Commit:** `Devolve envios em espera à fila sem manter estado em curso` (branch `melhoria-continua`).
 - **Impedimentos:** Nenhum.
+
+## Auditoria contínua — estado final
+
+- **Âmbito revisto:** fila e recuperação (`src/queue.ts`), admissão/controlos e janela de envio (`src/send-controls.ts`, `src/config.ts`), circuito e classificação de erros (`src/resilience.ts`), API e autenticação (`src/api.ts`), canais/histórico/favoritos (`src/channels.ts`), contactos, bloqueios, biblioteca, placeholders, imagens, armazenamento e métricas; documentação/OpenAPI e traduções; seletor de data e hora e fluxos de painel cobertos por `test/panel.mjs`.
+- **Validação global após T7:** `npm run build`; `npm test` (88/88); `npm run test:load` (41/41); `npm run test:panel` (178/178), todos aprovados.
+- **Conclusão:** não foram identificados novos defeitos ou melhorias relevantes com evidência suficiente para justificar alteração sem risco ou complexidade desnecessários. A auditoria foi limitada a testes simulados (sem conta WhatsApp real nem inspeção visual manual em dispositivos físicos).
