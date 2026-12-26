@@ -9,6 +9,7 @@ Atualizado em: 2026-12-26
 | T3 | Alta | Concluída | Harmonizar predefinições e documentação de limites, ambiente e Compose |
 | T4 | Média | Concluída | Revalidar documentação e OpenAPI das funcionalidades recentes (bloqueios, imagens, janela) |
 | T5 | Crítica | Concluída | Libertar a sondagem do circuito após erro local e evitar bloqueio permanente de envios |
+| T6 | Alta | Concluída | Traduzir a interface e rótulos acessíveis do seletor de data e hora |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
 
@@ -74,4 +75,20 @@ Atualizado em: 2026-12-26
 - **Critérios de aceite:** Erro local numa sondagem liberta o circuito; a chamada seguinte é tentada e fecha o circuito; toda a suite passa.
 - **Testes:** `npm run build`, `node --test test/resilience.test.mjs` (1/1), `npm test` (88/88) e `npm run test:load` (40/40) — todos aprovados.
 - **Commit:** `Liberta a sondagem do circuito após erro local` (branch `melhoria-continua`).
+- **Impedimentos:** Nenhum.
+
+## T6 — Traduzir a interface do seletor de data e hora
+
+- **Descrição:** O seletor de data e hora (`public/datepicker.js`) mostra textos visíveis e rótulos acessíveis fixos em português em todos os idiomas, apesar de o painel suportar 15 idiomas e já conter as chaves de tradução correspondentes em `public/locales/*.json`.
+- **Causa:** O template do elemento `<schedule-picker>` usa literais em português (`Escolher data e hora`, `Limpar agendamento`, `Hoje`, `Amanhã`, `Em 1 semana`, `Hora`, `Minuto`, `Limpar`, `Agendar`, etc.) e `localize()` apenas atualiza meses, anos, dias da semana e rótulos relativos dos botões de navegação. O evento `localechange` chama `localize()`, mas os literais não são atualizados.
+- **Prioridade:** Alta.
+- **Impacto:** Utilizadores de qualquer idioma diferente de português veem um calendário parcialmente traduzido e leitores de ecrã anunciam controlos em português; a interface fica inconsistente com o restante painel e os seus 15 idiomas.
+- **Solução:** Remover os literais do template, preencher texto e atributos (`aria-label`, `title`) com as chaves existentes via `tr()` em `localize()` e atualizar o controlo já montado quando o idioma muda, preservando a data confirmada e o estado aberto/fechado. Adicionar teste de painel para os rótulos em vários idiomas e para a troca dinâmica de idioma.
+- **Critérios de aceite:**
+  - Todos os textos visíveis e rótulos acessíveis do seletor seguem `i18n.locale`, incluindo botão de limpar, diálogo, grelha, atalhos, campos de hora/minuto, erro e ações.
+  - A troca de idioma atualiza o seletor já montado (fechado e aberto) sem perder a data/hora confirmada nem o rascunho.
+  - Não existem literais de interface em português no template de `public/datepicker.js`.
+  - Testes unitários, de painel e de carga existentes continuam a passar, acrescido o novo teste de regressão.
+- **Testes:** `npm run build`, `node --test --test-name-pattern="datepicker labels" test/panel.mjs` (1/1), `npm test` (88/88), `npm run test:panel` (178/178) e `npm run test:load` (40/40) — todos aprovados. A primeira execução completa de `test:load` teve uma falha transitória de timing em `prazos antes da submissão` (45 ms); o teste isolado e a execução completa seguinte passaram.
+- **Commit:** `Traduz a interface do seletor de data e hora` (branch `melhoria-continua`).
 - **Impedimentos:** Nenhum.
