@@ -1,6 +1,6 @@
 import type { BlockChange, Recipient } from './blocks.ts'
 import type { Consent, Limits, ControlAction } from './send-controls.ts'
-import { catalogs, failureDetails, locales } from './i18n.ts'
+import { catalogs, failureDetails, fallback, locales } from './i18n.ts'
 import { automaticFor, automaticReferences, resolveMessage, visibleText } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import type { SendBody } from './queue.ts'
@@ -199,7 +199,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       security: [{ bearerAuth: [] }]
     }
   })
-  app.setErrorHandler((error: Error & { statusCode?: number, code?: string }, _, reply) => {
+  app.setErrorHandler((error: Error & { statusCode?: number, code?: string }, request, reply) => {
     if (error instanceof ApiError) {
       if (error.retryAfter) reply.header('Retry-After', error.retryAfter)
       return reply.code(error.statusCode).send({ ...failureDetails(error.message), ...(error.total !== undefined ? { total: error.total } : {}), submission: error.submission })
@@ -214,7 +214,9 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       case 429:
         return reply.code(429).send(failureDetails('Limite de pedidos atingido.'))
       default:
-        return reply.code(502).send(failureDetails('Falha ao comunicar com o WhatsApp. Confirme o resultado antes de repetir.'))
+        request.log.error({ err: error }, 'Erro interno inesperado.')
+        if (!logging) console.error('Erro interno inesperado:', error)
+        return reply.code(500).send(failureDetails(catalogs[fallback].ui.couldNotCompleteTheRequest))
     }
   })
   app.setNotFoundHandler((_, reply) => reply.code(404).send(failureDetails('Rota inexistente.')))

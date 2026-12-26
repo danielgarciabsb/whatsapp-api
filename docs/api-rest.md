@@ -537,6 +537,7 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 409 | Verifique suspensões, autorizações e repetições. Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
 | 413 / 415 | Respeite os 32 KiB de JSON além do valor de `image`, os 5 MiB da imagem e o tipo de conteúdo. |
 | 429 | Verifique as quotas horária e diária e o tamanho do lote. Para falta de capacidade, `Retry-After` estima a espera em segundos com base na quota, na fila e no intervalo entre submissões. |
+| 500 | Erro interno inesperado. Consulte os registos do servidor antes de repetir. |
 | 502 | Confirme a submissão antes de repetir um pedido que possa ter chegado ao WhatsApp. |
 | 503 | Verifique a ligação, o circuito e a escrita no SQLite. Respeite `Retry-After` quando presente. |
 | 504 | Prazo esgotado. Verifique se houve submissão antes de iniciar outro envio. |

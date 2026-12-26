@@ -244,6 +244,7 @@ A fila comum alterna envios diretos e lotes. A capacidade técnica inicial é de
 | 404 | Número sem registo, canal, envio ou rota inexistente |
 | 409 | Conflito de chave, versão, conta ou envio ativo |
 | 429 | Quota ou capacidade excedida. Consulte `Retry-After` |
+| 500 | Erro interno inesperado; os detalhes ficam registados no servidor sem serem expostos ao cliente |
 | 502, 503 | Falha externa ou indisponibilidade da ligação, circuito ou armazenamento |
 | 504 | Prazo esgotado. Verifique o histórico antes de repetir |
 
