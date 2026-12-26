@@ -1891,23 +1891,109 @@ function resetMessagePreview() {
 
 let sendControls, controlsRead = 0, controlsVersion = 0, controlsBusy = false
 let consents = new Map(), consentsLoaded = false
+let windowBaseline = null
+
+const clockValue = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
+
+function updateWeekdayLabels() {
+  const format = new Intl.DateTimeFormat(i18n.locale, { weekday: 'short', timeZone: 'UTC' })
+  for (let day = 1; day <= 7; day++) {
+    $('[data-weekday="' + day + '"]').textContent = format.format(new Date(Date.UTC(2024, 0, day)))
+  }
+}
+
+function readWindow() {
+  return {
+    enabled: $('#window-enabled').checked,
+    days: [1, 2, 3, 4, 5, 6, 7].filter(day => $('#window-day-' + day).checked),
+    start: $('#window-start').value,
+    end: $('#window-end').value,
+    allDay: $('#window-allday').checked,
+    timeZone: $('#window-timezone').value.trim()
+  }
+}
+
+function normalizeWindow(value) {
+  return { ...value, days: [...new Set(value.days)].sort((a, b) => a - b) }
+}
+
+function sameWindow(a, b) {
+  return !!a && !!b && a.enabled === b.enabled && a.start === b.start && a.end === b.end &&
+    a.allDay === b.allDay && a.timeZone === b.timeZone && a.days.length === b.days.length &&
+    a.days.every((day, index) => day === b.days[index])
+}
+
+function writeWindow(value) {
+  const win = normalizeWindow(value)
+  $('#window-enabled').checked = win.enabled
+  for (let day = 1; day <= 7; day++) $('#window-day-' + day).checked = win.days.includes(day)
+  $('#window-start').value = win.start
+  $('#window-end').value = win.end
+  $('#window-allday').checked = win.allDay
+  $('#window-timezone').value = win.timeZone
+}
+
+function syncWindowInputs() {
+  const ready = !!sendControls && !controlsBusy
+  const enabled = $('#window-enabled').checked
+  const allDay = $('#window-allday').checked
+  if (allDay) {
+    if (!$('#window-start').value) $('#window-start').value = '00:00'
+    if (!$('#window-end').value) $('#window-end').value = '23:59'
+  }
+  $('#window-enabled').disabled = !ready
+  for (let day = 1; day <= 7; day++) $('#window-day-' + day).disabled = !ready || !enabled
+  $('#window-allday').disabled = !ready || !enabled
+  $('#window-start').disabled = $('#window-end').disabled = !ready || !enabled || allDay
+  $('#window-timezone').disabled = !ready || !enabled
+}
+
+function windowError(value) {
+  if (!value.days.length) return { key: 'selectAtLeastOneDay', invalid: ['#window-days'] }
+  const startOk = clockValue.test(value.start)
+  const endOk = clockValue.test(value.end)
+  const sameTime = value.start === value.end
+  if (!startOk || !endOk || (!value.allDay && sameTime)) {
+    return { key: 'invalidSendWindow', invalid: [
+      ...(!startOk || (!value.allDay && sameTime) ? ['#window-start'] : []),
+      ...(!endOk || (!value.allDay && sameTime) ? ['#window-end'] : [])
+    ] }
+  }
+  let zoneOk = /^[A-Za-z]/.test(value.timeZone)
+  if (zoneOk) {
+    try { new Intl.DateTimeFormat('en', { timeZone: value.timeZone }) } catch { zoneOk = false }
+  }
+  return zoneOk ? null : { key: 'invalidSendWindow', invalid: ['#window-timezone'] }
+}
+
+function markWindowInvalid(invalid = []) {
+  for (const selector of ['#window-days', '#window-start', '#window-end', '#window-timezone']) {
+    if (invalid.includes(selector)) $(selector).setAttribute('aria-invalid', 'true')
+    else $(selector).removeAttribute('aria-invalid')
+  }
+}
 
 function resetSendControls() {
   controlsVersion++
   controlsRead = 0
   sendControls = null
+  windowBaseline = null
   consents.clear()
   consentsLoaded = false
   controlsBusy = false
   for (const input of $('#limits-form').querySelectorAll('input')) input.defaultValue = ''
-  $('#limits-saved').hidden = true
   $('#limits-form').reset()
   $('#consent-form').reset()
+  $('#limits-saved').hidden = true
+  $('#limits-error').hidden = true
   $('#controls-error').hidden = true
+  markWindowInvalid()
   renderSendControls()
 }
 
 function renderSendControls() {
+  updateWeekdayLabels()
+  syncWindowInputs()
   const limits = sendControls
   const warning = limits?.restricted ? tr('restrictedSend') +
     (limits.until ? ' · ' + new Date(limits.until).toLocaleString(i18n.locale) : '') : ''
@@ -1945,6 +2031,11 @@ function applyLimits(data) {
     if (field.value === field.defaultValue || !sendControls) field.value = value
     field.defaultValue = value
   }
+  if (data.sendWindow) {
+    const incoming = normalizeWindow(data.sendWindow)
+    if (!sendControls || !windowBaseline || sameWindow(readWindow(), windowBaseline)) writeWindow(incoming)
+    windowBaseline = incoming
+  }
   controlsRead = Date.now()
   sendControls = data
 }
@@ -1964,16 +2055,17 @@ async function loadSendControls() {
     }
     renderSendControls()
   } catch (error) {
-    if (version === controlsVersion) showError($('#controls-error'), error)
+    if (version === controlsVersion) showError($('#limits-error'), error)
   }
 }
 
 async function updateControls(path, body) {
   if (controlsBusy || !sendControls) return
   const current = session
+  const errorBox = $(path === 'consents' ? '#controls-error' : '#limits-error')
   controlsVersion++
   controlsBusy = true
-  $('#controls-error').hidden = true
+  errorBox.hidden = true
   renderSendControls()
   try {
     const data = await (await request('/api/' + path, 'PUT', body)).json()
@@ -1986,7 +2078,7 @@ async function updateControls(path, body) {
       if (path === 'send-controls') $('#limits-saved').hidden = false
     }
   } catch (error) {
-    if (session === current) showError($('#controls-error'), error)
+    if (session === current) showError(errorBox, error)
   } finally {
     if (session === current) {
       controlsBusy = false
@@ -2005,11 +2097,40 @@ function filterConsents() {
 }
 
 function initSendControls() {
-  $('#limits-form').oninput = () => { $('#limits-saved').hidden = true }
+  const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
+  const options = document.createDocumentFragment()
+  for (const zone of zones) {
+    const option = document.createElement('option')
+    option.value = zone
+    options.append(option)
+  }
+  $('#timezones').replaceChildren(options)
+  updateWeekdayLabels()
+  syncWindowInputs()
+  $('#limits-form').oninput = event => {
+    $('#limits-saved').hidden = true
+    $('#limits-error').hidden = true
+    if (event.target instanceof HTMLElement) event.target.removeAttribute('aria-invalid')
+    syncWindowInputs()
+  }
   $('#limits-form').onsubmit = event => {
     event.preventDefault()
+    if (controlsBusy || !sendControls) return
+    let draft = readWindow()
+    let invalid = windowError(draft)
+    if (invalid && !draft.enabled && windowBaseline) {
+      draft = { ...windowBaseline, enabled: false }
+      invalid = null
+    }
+    markWindowInvalid(invalid?.invalid)
+    if (invalid) {
+      $('#limits-error').hidden = false
+      $('#limits-error').textContent = tr(invalid.key)
+      return
+    }
+    $('#limits-error').hidden = true
     void updateControls('send-controls', { intervalMs: Math.round($('#interval').valueAsNumber * 1000),
-      hourly: $('#hourly').valueAsNumber, daily: $('#daily').valueAsNumber })
+      hourly: $('#hourly').valueAsNumber, daily: $('#daily').valueAsNumber, sendWindow: draft })
   }
   $('#consent-form').onsubmit = event => {
     event.preventDefault()
@@ -4498,6 +4619,7 @@ document.addEventListener('localechange', () => {
   if (!$('#login').hidden) return loginView()
   favoriteNames = new Intl.Collator(i18n.locale, { sensitivity: 'base' })
   recipientOrder = new Intl.Collator(i18n.locale, { sensitivity: 'base', numeric: true })
+  updateWeekdayLabels()
   applyPhoneLocale()
   void localizeEmojis()
   $('#schedule').localize()
