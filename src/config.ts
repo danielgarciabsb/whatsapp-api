@@ -6,17 +6,44 @@ function integer(key: string, fallback: number, min = 1) {
   return value
 }
 
+type Interval = { start: string, end: string }
 export type SendWindow = {
-  enabled: boolean, days: number[], start: string, end: string, allDay: boolean, timeZone: string
-}
+  enabled: boolean, days: number[], allDay: boolean, timeZone: string
+} & (Interval | { intervals: Interval[] })
 
 export const clockPattern = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
 
-export function validWindow({ days, start, end, allDay, timeZone }: SendWindow) {
+const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
+
+export function dailyRanges(win: SendWindow): [number, number][] {
+  if (win.allDay) return [[0, 1440]]
+  return ('intervals' in win ? win.intervals : [win]).map<[number, number]>(({ start, end }) =>
+    [minutes(start), minutes(end) + (end < start ? 1440 : 0)])
+    .sort(([a], [b]) => a - b)
+}
+
+export function serializeWindow(win: SendWindow) {
+  return JSON.stringify('intervals' in win
+    ? { ...win, intervals: [...win.intervals].sort((a, b) => a.start.localeCompare(b.start)) }
+    : win)
+}
+
+export function validWindow(win: SendWindow) {
+  const { days, timeZone, allDay } = win
   if (!days.length || new Set(days).size !== days.length ||
       days.some(d => !Number.isInteger(d) || d < 1 || d > 7) ||
-      !clockPattern.test(start) || !clockPattern.test(end) || (!allDay && start === end) ||
       !/^[A-Za-z]/.test(timeZone)) return false
+  if ('intervals' in win && ('start' in win || 'end' in win || !Array.isArray(win.intervals))) return false
+  const rows = 'intervals' in win ? win.intervals : [win]
+  if (!rows.length || rows.some(row => !row || !clockPattern.test(row.start) || !clockPattern.test(row.end) ||
+      (row.start === row.end && (!allDay || 'intervals' in win)))) return false
+
+  // Só há conflito entre dias se dois dias de abertura forem consecutivos.
+  if ('intervals' in win) {
+    const ranges = dailyRanges({ ...win, allDay: false })
+    if (ranges.some(([start], i) => i > 0 && start < ranges[i - 1][1])) return false
+    if (ranges.at(-1)![1] > 1440 + ranges[0][0] && days.some(d => days.includes(d % 7 + 1))) return false
+  }
   try {
     new Intl.DateTimeFormat('en', { timeZone })
     return true
@@ -30,8 +57,8 @@ function flag(key: string, fallback: boolean) {
   return value === 'true'
 }
 
-export function settings() {
-  const sendWindow: SendWindow = {
+function defaultWindow(): SendWindow {
+  const sendWindow = {
     enabled: flag('SEND_WINDOW_ENABLED', true),
     days: (process.env.SEND_WINDOW_DAYS ?? '1,2,3,4,5').split(',').map(Number),
     start: process.env.SEND_WINDOW_START ?? '09:00',
@@ -40,6 +67,10 @@ export function settings() {
     timeZone: process.env.SEND_WINDOW_TIME_ZONE ?? 'Europe/Lisbon'
   }
   if (!validWindow(sendWindow)) throw new Error('Horário de envio inválido (SEND_WINDOW_*).')
+  return sendWindow
+}
+
+export function settings() {
   const concurrency = integer('SEND_CONCURRENCY', 1)
   return {
     queries: integer('HTTP_PER_MINUTE', 120),
@@ -54,7 +85,7 @@ export function settings() {
     interval: integer('SEND_INTERVAL_MS', 120000, 0),
     hourly: integer('SEND_HOURLY_LIMIT', 20),
     daily: integer('SEND_DAILY_LIMIT', 50),
-    sendWindow,
+    sendWindow: defaultWindow(),
     duplicateWindow: 600000,
     requireConsent: true,
     batchSize: integer('BATCH_LIMIT', 1000),

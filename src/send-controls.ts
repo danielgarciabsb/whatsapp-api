@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { Temporal } from '@js-temporal/polyfill'
-import { validWindow, type Settings, type SendWindow } from './config.ts'
+import { dailyRanges, serializeWindow, validWindow, type Settings, type SendWindow } from './config.ts'
 import { ApiError } from './resilience.ts'
 
 const hour = 3600000
@@ -54,31 +54,108 @@ export class SendControls {
     this.db.prepare(`INSERT INTO send_limits(owner,interval_ms,hourly,daily,send_window) VALUES (?,?,?,?,?)
       ON CONFLICT(owner) DO UPDATE SET interval_ms=excluded.interval_ms,hourly=excluded.hourly,
         daily=excluded.daily,send_window=coalesce(excluded.send_window,send_limits.send_window)`)
-      .run(owner, intervalMs, hourly, daily, sendWindow ? JSON.stringify(sendWindow) : null)
+      .run(owner, intervalMs, hourly, daily, sendWindow ? serializeWindow(sendWindow) : null)
   }
 
   static nextAllowed(at: number, window: SendWindow): number {
     if (!window.enabled) return at
-    const { days, timeZone, allDay } = window
-    const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
-    const start = allDay ? 0 : minutes(window.start)
-    const end = allDay ? 1440 : minutes(window.end)
+    const { days, timeZone } = window
+    const ranges = dailyRanges(window)
     let local = Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO(timeZone)
     for (;;) {
       const minute = local.hour * 60 + local.minute
       const today = days.includes(local.dayOfWeek)
       const yesterday = days.includes(local.dayOfWeek === 1 ? 7 : local.dayOfWeek - 1)
       // A parte depois da meia-noite pertence ao dia de abertura.
-      if (start < end ? today && minute >= start && minute < end
-        : (today && minute >= start) || (yesterday && minute < end)) return local.epochMilliseconds
+      if (today && ranges.some(([start, end]) => minute >= start && minute < end) ||
+          yesterday && minute + 1440 < ranges.at(-1)![1]) return local.epochMilliseconds
 
-      let ahead = minute < start ? 0 : 1
+      const later = today && ranges.find(([start]) => start > minute)
+      const start = later ? later[0] : ranges[0][0]
+      let ahead = later ? 0 : 1
       while (!days.includes((local.dayOfWeek - 1 + ahead) % 7 + 1)) ahead++
       // Avançar até à abertura ou à primeira mudança de fuso. Reavaliar no
       // instante da mudança também cobre horas repetidas e inexistentes.
       const delta = ((ahead * 1440 + start - minute) * 60 - local.second) * 1000 - local.millisecond
       const candidate = local.add({ milliseconds: delta })
       local = candidate.offset === local.offset ? candidate : local.getTimeZoneTransition('next')!
+    }
+  }
+
+  // Entre mudanças de fuso, cada horário repete-se exatamente a cada sete dias.
+  // Intersetar intervalos absolutos e recomeçar no instante da mudança cobre
+  // tanto horas repetidas como horas inexistentes.
+  static nextCommon(at: number, windows: SendWindow[]): number {
+    const active = windows.filter(win => win.enabled)
+    if (!active.length) return at
+    if (active.length === 1) return this.nextAllowed(at, active[0])
+    const horizon = at + 400 * day
+    while (at < horizon) {
+      const instant = Temporal.Instant.fromEpochMilliseconds(at)
+      const zones = new Map<string, Temporal.ZonedDateTime>()
+      let common = [[at, at + 7 * day]]
+      for (const win of active) {
+        const local = zones.get(win.timeZone) ?? instant.toZonedDateTimeISO(win.timeZone)
+        zones.set(win.timeZone, local)
+        const midnight = at - local.hour * hour - local.minute * 60000 - local.second * 1000 - local.millisecond
+        const ranges = dailyRanges(win)
+        const overlap: number[][] = []
+        let index = 0
+        for (let d = -1; d <= 7 && index < common.length; d++) {
+          if (!win.days.includes((local.dayOfWeek + d + 6) % 7 + 1)) continue
+          const date = midnight + d * day
+          for (const [start, end] of ranges) {
+            const from = date + start * 60000
+            const to = date + end * 60000
+            while (index < common.length && common[index][0] < to) {
+              const [left, right] = common[index]
+              if (right > from) overlap.push([Math.max(left, from), Math.min(right, to)])
+              if (right > to) break
+              index++
+            }
+          }
+        }
+        common = overlap
+        if (!common.length) break
+      }
+      const candidate = common[0]?.[0] ?? Infinity
+      if (candidate === at) return at
+      if (!common.length && zones.size === 1) return Infinity
+      let transition = Infinity
+      for (const local of zones.values()) {
+        transition = Math.min(transition, local.getTimeZoneTransition('next')?.epochMilliseconds ?? Infinity)
+      }
+      if (candidate < transition) return candidate
+      at = transition
+    }
+    return Infinity
+  }
+
+  // Carregar cada canal usado uma vez por ciclo. Só as origens ficam congeladas.
+  schedule(owner: string, global = this.limits(owner).sendWindow) {
+    const query = this.db.prepare('SELECT send_window FROM channels WHERE owner=? AND id=?')
+    const windows = new Map<string, SendWindow | null>()
+    const cache = new Map<string, { from: number, next: number, applicable: SendWindow[] }>()
+    return (at: number, origins: string) => {
+      let entry = cache.get(origins)
+      if (!entry) {
+        const applicable = [global]
+        for (const id of JSON.parse(origins) as string[]) {
+          if (!windows.has(id)) {
+            const raw = query.get(owner, id)?.send_window
+            windows.set(id, raw ? JSON.parse(String(raw)) : null)
+          }
+          const win = windows.get(id)
+          if (win?.enabled) applicable.push(win)
+        }
+        entry = { from: Infinity, next: -Infinity, applicable }
+        cache.set(origins, entry)
+      }
+      if (at < entry.from || at > entry.next) {
+        entry.from = at
+        entry.next = SendControls.nextCommon(at, entry.applicable)
+      }
+      return entry.next
     }
   }
 
@@ -150,11 +227,11 @@ export class SendControls {
     const { intervalMs, hourly, daily, sendWindow = this.config.sendWindow } = this.limits(owner)
     const starts = this.db.prepare('SELECT started FROM send_usage WHERE owner=? AND started>? ORDER BY started')
       .all(owner, now - day).map(row => Number(row.started))
-    return (earliest: number) => {
+    return (earliest: number, commit = true) => {
       const after = (n: number, duration: number) => starts.length < n ? 0 : starts[starts.length - n] + duration
       const next = SendControls.nextAllowed(
         Math.max(earliest, after(1, intervalMs), after(hourly, hour), after(daily, day)), sendWindow)
-      starts.push(next)
+      if (commit) starts.push(next)
       return next
     }
   }
@@ -209,11 +286,11 @@ export class SendControls {
   }
 
   // A tentativa conta mesmo quando se perde a resposta do WhatsApp.
-  record(owner: string, to: string, direct: boolean, fingerprint: string | null) {
+  record(owner: string, to: string, direct: boolean, fingerprint: string | null, origins = '[]') {
     if (this.hold(owner)) throw restricted()
     const now = Date.now()
     const limits = this.limits(owner)
-    const until = SendControls.nextAllowed(now, limits.sendWindow ?? this.config.sendWindow)
+    const until = origins === '[]' ? SendControls.nextAllowed(now, limits.sendWindow) : this.schedule(owner, limits.sendWindow)(now, origins)
     if (until > now) throw new OutsideWindow(until, now)
     this.checkConsent(owner, [to], direct)
     const { hourlyUsed, dailyUsed } = this.usage(owner, now)

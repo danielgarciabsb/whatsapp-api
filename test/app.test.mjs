@@ -1990,3 +1990,26 @@ test('Bloqueios • altera a seleção numa única operação e recusa um lote i
   assert.equal((await save(false)).statusCode, 200)
   assert.deepEqual((await get('/api/blocks')).json(), [])
 })
+
+test('horários múltiplos • valida ambos os formatos, sobreposições e domingo para segunda', async t => {
+  const { app, socket } = await setup(t)
+  socket.open()
+  const window = { enabled: true, days: [1, 2, 3, 4, 5, 6, 7], allDay: false, timeZone: 'UTC' }
+  const put = sendWindow => putControl(app, 'send-controls', { intervalMs: 1000, hourly: 10, daily: 20, sendWindow })
+  const interval = (start, end) => ({ start, end })
+  const a = interval('09:00', '11:00')
+  const night = [interval('22:00', '02:00'), interval('01:00', '04:00')]
+  for (const intervals of [[], [a, interval('10:00', '12:00')], [interval('09:00', '18:00'), interval('12:00', '14:00')],
+    [a, a], [interval('09:00', '09:00')], night, [interval('00:00', '24:00')]]) {
+    const sendWindow = { ...window, intervals }
+    assert.equal((await put(sendWindow)).statusCode, 400)
+    assert.equal((await call(app, 'POST', '', { name: 'Teste', recipients: [phone], sendWindow })).statusCode, 400)
+  }
+  for (const mixed of [a, { start: a.start }, { end: a.end }]) {
+    assert.equal((await put({ ...window, ...mixed, intervals: [a] })).statusCode, 400)
+  }
+  assert.equal((await put({ ...window, days: [7, 1], intervals: night })).statusCode, 400)
+  assert.equal((await put({ ...window, days: [7, 2], intervals: night })).statusCode, 200)
+  const b = interval('11:00', '12:00')
+  assert.deepEqual((await put({ ...window, intervals: [b, a] })).json().sendWindow.intervals, [a, b])
+})

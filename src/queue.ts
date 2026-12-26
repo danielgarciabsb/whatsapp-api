@@ -13,7 +13,9 @@ import type { SendImage } from './images.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
 export type SendBody = MessageSource & Personalization & { image?: SendImage }
+const incompatible = () => new ApiError(409, 'Sem horário comum. Reveja as janelas de envio da conta e dos canais.')
 type Task = {
+  origins: string,
   id: string, owner: string, recipient: string, direct: number, sync: number,
   expires: number, scheduled: number | null, phase: string, message: string, fingerprint: string | null, imageType: string | null, personalization: string | null
 }
@@ -23,7 +25,7 @@ type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, err
 type Admission = {
   key?: string, replayOnly?: boolean, content: unknown[], body: SendBody, direct?: boolean, deadline?: number,
   scheduledAt?: number,
-  expand: () => { recipients: string[], channel?: string, sources?: string[] }
+  expand: () => { recipients: string[], channel?: string, sources?: string[], origins?: Map<string, string[]> }
 }
 const taskKey = (id: string, recipient: string) => JSON.stringify([id, recipient])
 const uncertain = 'Resultado incerto. Verifique a conversa antes de repetir.'
@@ -76,6 +78,7 @@ export class SendQueue {
         WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id=OLD.id)
         BEGIN DELETE FROM send_images WHERE id=OLD.id; END;
       CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner,created);
+      CREATE INDEX IF NOT EXISTS tasks_active ON tasks(id) WHERE phase<>'queued';
       CREATE TABLE IF NOT EXISTS send_sources (
         id TEXT REFERENCES channel_sends ON DELETE CASCADE, channel TEXT,
         PRIMARY KEY(id,channel)
@@ -126,6 +129,17 @@ export class SendQueue {
       if (!db.prepare('PRAGMA table_info(send_sources)').all().some(column => column.name === 'name')) {
         db.exec(`ALTER TABLE send_sources ADD COLUMN name TEXT;
           UPDATE send_sources SET name=(SELECT name FROM channels WHERE id=send_sources.channel)`)
+      }
+      if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'origins')) {
+        db.exec(`ALTER TABLE tasks ADD COLUMN origins TEXT NOT NULL DEFAULT '[]';
+          UPDATE tasks SET origins=(
+            SELECT CASE WHEN c.is_batch THEN (
+              SELECT json_group_array(src.channel) FROM send_sources src
+              JOIN channel_recipients r ON r.channel_id=src.channel
+              WHERE src.id=tasks.id AND r.recipient=tasks.recipient
+            ) ELSE json_array(c.id) END
+            FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE s.id=tasks.id
+          ) WHERE direct=0`)
       }
       // Históricos anteriores à fila não permitem distinguir uma tentativa já submetida.
       db.exec(`UPDATE channel_send_results SET status='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='pending'
@@ -346,43 +360,72 @@ export class SendQueue {
     }
   }
 
-  // Uma linha por envio, sem carregar a lista de telefones ou as legendas individuais.
-  private timeline(owner: string, now: number, draft?: { total: number, direct: boolean, scheduled?: number }) {
-    const rows = this.db.prepare(`SELECT id, direct, scheduled, count(*) AS pending,
-        count(*) FILTER (WHERE phase='submitting') AS submitting,
-        count(*) FILTER (WHERE phase='checking') AS checking,
-        count(paused_at) AS paused
-      FROM tasks WHERE owner=? GROUP BY id ORDER BY min(rowid)`).all(owner)
-    const jobs = rows.map(row => ({
-      id: String(row.id), direct: !!row.direct, scheduled: Number(row.scheduled), paused: !!row.paused,
-      checking: !!row.checking, submitting: !!row.submitting, pending: Number(row.pending),
-      remaining: Number(row.pending) - Number(row.submitting), next: 0, end: 0
-    }))
-    if (draft) jobs.push({ id: '', direct: draft.direct, scheduled: draft.scheduled ?? 0, paused: false,
-      checking: false, submitting: false, pending: draft.total, remaining: draft.total, next: 0, end: 0 })
-    const waiting = jobs.filter(job => !job.paused && job.remaining)
+  // Manter a ordem de entrada e agrupar destinos consecutivos com os mesmos canais.
+  private timeline(owner: string, now: number, draft?: { total: number, direct: boolean, scheduled?: number, origins?: string[][] }) {
+    const rows = this.db.prepare(`SELECT id,direct,scheduled,paused_at,phase,origins FROM tasks
+      WHERE owner=? ORDER BY rowid`).all(owner)
+    const jobs = new Map<string, { id: string, direct: boolean, scheduled: number, paused: boolean,
+      submitting: boolean, pending: number, next: number, end: number, incompatible: boolean }>()
+    type Job = NonNullable<ReturnType<typeof jobs.get>>
+    const waiting: { job: Job, origins: string, checking: boolean, remaining: number }[] = []
+    function add(id: string, direct: boolean, scheduled: number, paused: boolean, phase: string, origins: string) {
+      const job = jobs.get(id) ?? { id, direct, scheduled, paused, submitting: false, pending: 0,
+        next: 0, end: 0, incompatible: false }
+      jobs.set(id, job)
+      job.pending++
+      if (phase === 'submitting') job.submitting = true
+      else if (!paused) {
+        const last = waiting.at(-1)
+        if (last?.job === job && last.origins === origins && !last.checking && phase === 'queued') last.remaining++
+        else waiting.push({ job, origins, checking: phase === 'checking', remaining: 1 })
+      }
+    }
+    for (const row of rows) add(String(row.id), !!row.direct, Number(row.scheduled), row.paused_at != null,
+      String(row.phase), String(row.origins))
+    if (draft) for (let i = 0; i < draft.total; i++) {
+      add('', draft.direct, draft.scheduled ?? 0, false, 'queued', JSON.stringify(draft.origins?.[i] ?? []))
+    }
+    const opening = this.controls.schedule(owner)
     const reserve = this.controls.projection(owner, now)
     let preferDirect = this.preferDirect
     let time = now + this.gateway.delay
     while (waiting.length) {
-      // São elegíveis os agendamentos que já chegaram à hora da próxima vaga.
-      const earliest = waiting.reduce((min, job) => Math.min(min, job.scheduled), Infinity)
-      time = reserve(Math.max(time, earliest))
-      const job = waiting.find(item => item.checking) ??
-        waiting.find(item => item.direct === preferDirect && item.scheduled <= time) ??
-        waiting.find(item => item.scheduled <= time)!
-      if (!job.checking) preferDirect = !job.direct
-      job.checking = false
-      job.next ||= time
-      job.end = time
-      if (!--job.remaining) waiting.splice(waiting.indexOf(job), 1)
+      const slot = reserve(time, false)
+      let earliest = Infinity
+      let chosen = -1
+      let priority = -1
+      for (let i = 0; i < waiting.length; i++) {
+        const { job, origins, checking } = waiting[i]
+        const rank = checking ? 2 : Number(job.direct === preferDirect)
+        // Se a vaga já pode ser usada, só uma prioridade maior muda a escolha.
+        if (earliest === slot && rank <= priority) continue
+        const at = opening(Math.max(slot, job.scheduled), origins)
+        if (!Number.isFinite(at)) {
+          job.incompatible = true
+          waiting.splice(i--, 1)
+          continue
+        }
+        if (at < earliest || (at === earliest && rank > priority)) {
+          earliest = at
+          chosen = i
+          priority = rank
+        }
+      }
+      if (chosen < 0) break
+      const item = waiting[chosen]
+      if (!item.checking) preferDirect = !item.job.direct
+      time = reserve(earliest)
+      item.job.next ||= time
+      item.job.end = time
+      if (!--item.remaining) waiting.splice(chosen, 1)
     }
-    return jobs
+    return [...jobs.values()]
   }
 
-  estimate(total: number, direct: boolean, scheduled?: number) {
+  estimate(total: number, direct: boolean, scheduled?: number, origins?: string[][]) {
     const { owner } = this.wa.account()
-    const job = this.timeline(owner, Date.now(), { total, direct, scheduled }).at(-1)!
+    const job = this.timeline(owner, Date.now(), { total, direct, scheduled, origins }).at(-1)!
+    if (job.incompatible) throw incompatible()
     return { nextAt: new Date(job.next).toISOString(), estimatedAt: new Date(job.end).toISOString() }
   }
 
@@ -404,13 +447,13 @@ export class SendQueue {
       JOIN channel_send_results r ON r.send_id=s.id WHERE s.id=:id AND c.owner=:owner GROUP BY s.id`)
     const items = this.timeline(owner, now).map(job => {
       const row = details.get({ ':owner': owner, ':id': job.id })!
-      const state = job.paused ? 'paused' : job.submitting ? 'submitting'
+      const state = job.incompatible ? 'incompatible' : job.paused ? 'paused' : job.submitting ? 'submitting'
         : job.scheduled > now ? 'scheduled' : delayed ? 'blocked'
         : slot.daily > now && slot.daily >= slot.hourly ? 'daily'
         : slot.hourly > now ? 'hourly' : job.next > now ? 'waiting' : 'processing'
       return { ...row, state, sendId: job.id, pending: job.pending, paused: job.paused,
         nextAt: job.next && !delayed ? new Date(job.next).toISOString() : null,
-        estimatedAt: job.end && !delayed ? new Date(job.end).toISOString() : null }
+        estimatedAt: job.end && !job.incompatible && !delayed ? new Date(job.end).toISOString() : null }
     })
     return { items, hourly: limits.hourly, daily: limits.daily, hourlyUsed: limits.hourlyUsed,
       dailyUsed: limits.dailyUsed, intervalMs: limits.intervalMs }
@@ -457,13 +500,20 @@ export class SendQueue {
       if (resolvePlaceholders && body.placeholderRevisions !== undefined) {
         this.library.checkPlaceholderRevisions(message, body.placeholderRevisions)
       }
-      const { recipients, channel, sources } = input.expand()
+      const { recipients, channel, sources, origins } = input.expand()
       this.blocks.check(owner, recipients, channel ? [channel] : sources)
       const total = recipients.length
       if (total > config.batchSize) {
         const error = new ApiError(400, `Máximo de ${config.batchSize} destinos por envio.`)
         error.total = total
         throw error
+      }
+      const originKeys = recipients.map(to => JSON.stringify(channel ? [channel] : origins?.get(to) ?? []))
+      if (channel || sources?.length) {
+        const opening = this.controls.schedule(owner)
+        for (const key of new Set(originKeys)) {
+          if (!Number.isFinite(opening(schedule ?? now, key))) throw incompatible()
+        }
       }
       const personalization = resolvePlaceholders && message
         ? JSON.stringify(this.library.snapshot(message, timeZone, recipients, locale)) : null
@@ -509,8 +559,8 @@ export class SendQueue {
       // Zero significa que a espera assíncrona não expira. O prazo de execução
       // só começa quando o destino é retirado da fila para verificação.
       const expires = deadline ?? 0
-      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id,fingerprint) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      for (const to of recipients) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId, fingerprint)
+      const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id,fingerprint,origins) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      for (const [index, to] of recipients.entries()) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId, fingerprint, originKeys[index])
       const response: Receipt | undefined = deadline ? undefined
         : { sendId: id, status: 'pending', total, ...(schedule ? { scheduledAt: new Date(schedule).toISOString() } : {}) }
       if (key) db.prepare('INSERT INTO receipts(owner,key,hash,id,expires,response,code) VALUES (?,?,?,?,?,?,?)').run(owner, key, digest(content), id,
@@ -645,7 +695,7 @@ export class SendQueue {
 
   private busyAttempts = 0
   private scheduled = false
-  private wake = () => {
+  readonly wake = () => {
     if (this.stopped || this.scheduled || this.draining) return
     this.scheduled = true
     queueMicrotask(() => {
@@ -699,15 +749,29 @@ export class SendQueue {
       this.interruptUnsent(account.owner, restricted().message)
       return
     }
-    const delay = Math.max(this.gateway.delay, this.controls.availability(account.owner, undefined, now).at - now)
+    const limits = this.controls.limits(account.owner)
+    const delay = Math.max(this.gateway.delay, this.controls.availability(account.owner, limits, now).at - now)
     if (delay) return this.schedule(Math.min(expiry, due, delay))
+    const opening = this.controls.schedule(account.owner, limits.sendWindow)
+    let nextOpening = Infinity
+    let rowId
+    const candidates = db.prepare(`SELECT t.rowid,t.origins FROM tasks t
+      WHERE t.phase='queued' AND t.paused_at IS NULL AND t.owner=? AND (t.scheduled IS NULL OR t.scheduled<=?) AND NOT EXISTS
+        (SELECT 1 FROM tasks a WHERE a.id=t.id AND a.phase<>'queued')
+      ORDER BY (t.direct=?) DESC,t.rowid`).iterate(account.owner, now, +this.preferDirect)
+    for (const candidate of candidates) {
+      const at = opening(now, String(candidate.origins))
+      if (at <= now) {
+        rowId = candidate.rowid
+        break
+      }
+      nextOpening = Math.min(nextOpening, at)
+    }
+    if (rowId == null) return this.schedule(Math.min(expiry, due, nextOpening - now))
     const task = db.prepare(`SELECT t.*,coalesce(d.message,s.message) AS message, coalesce(d.image_type,s.image_type) AS imageType,
         coalesce(d.personalization,s.personalization) AS personalization FROM tasks t
       LEFT JOIN direct_sends d ON d.id=t.id LEFT JOIN channel_sends s ON s.id=t.id
-      WHERE t.phase='queued' AND t.paused_at IS NULL AND t.owner=? AND (t.scheduled IS NULL OR t.scheduled<=?) AND NOT EXISTS
-        (SELECT 1 FROM tasks a WHERE a.id=t.id AND a.phase<>'queued')
-      ORDER BY (t.direct=?) DESC,t.rowid LIMIT 1`).get(account.owner, now, +this.preferDirect) as Task | undefined
-    if (!task) return this.schedule(Math.min(expiry, due))
+      WHERE t.rowid=?`).get(rowId) as Task
     if (!task.sync) task.expires = Date.now() + this.config.ttl
     this.preferDirect = !task.direct
     transaction(db, () => {
@@ -761,7 +825,7 @@ export class SendQueue {
           const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking' AND paused_at IS NULL")
             .run(task.id, task.recipient)
           if (!change.changes || Date.now() >= task.expires) throw timeoutError()
-          this.controls.record(owner, task.recipient, !!task.direct, task.fingerprint)
+          this.controls.record(owner, task.recipient, !!task.direct, task.fingerprint, task.origins)
           if (task.direct) this.db.prepare('UPDATE direct_sends SET submitted_message=? WHERE id=?').run(message, task.id)
           else this.db.prepare('UPDATE channel_send_results SET submitted_message=? WHERE send_id=? AND recipient=?')
             .run(message, task.id, task.recipient)

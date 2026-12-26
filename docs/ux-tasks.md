@@ -556,3 +556,25 @@ Executar de cima para baixo na secção 7. Impacto alto cobre envio incorreto, p
   - **Aceite** — Nas entradas por `/docs`, `/settings` e `/` o botão após erro conserva a intenção inicial em cada idioma. Corrigir a credencial com teclado abre o destino original e preserva o hash.
   - **Histórico** — 23/12/2026 · Chromium, 1366 · O pedido a `/panel` devolveu 401. O rótulo mudou e o foco regressou a `BODY`.
   - **Verificação** — 23/12/2026 · Nos 15 idiomas, a falha de acesso manteve o rótulo de /, /settings e /docs#swagger. Fechar devolveu o foco ao token e Enter com a credencial correta abriu o destino original.
+
+## 8. Segunda verificação do painel · 26/12/2026
+
+Esta recolha complementa a auditoria de 23/12. Os ensaios usam Chromium, uma conta simulada e uma base de dados em memória.
+
+[Comparar as capturas antes e depois](ux-capturas/painel/README.md) · 320, 360, 390, 768, 1024 e 1440 px · português, inglês e árabe · temas claro e escuro.
+
+| Tarefa | Problema observado | Correção e verificação |
+|---|---|---|
+| C8 · Hora | Escolher minutos exatos dependia dos controlos do navegador. | Edição direta em Início e Fim nas configurações e nos canais, com um único par de setas por campo. Toque nas horas ou nos minutos para escolher o que ajustar. Mantenha a seta premida para acelerar. No teclado, use ← e → para selecionar e ↑ e ↓ para ajustar. O calendário conserva os campos de hora e minuto sem abrir outro diálogo. Ensaiados 00:00, 09:05, 14:37 e 23:59, escrita com e sem separador, toque, setas e cancelamento. |
+| C9 · Agendamento | Era difícil escolher uma hora próxima e distinguir o pedido da previsão de submissão. | Atalhos de 15, 30 e 60 minutos, confirmação explícita, fuso do navegador e previsão separada. Verificados a passagem da meia-noite, o intervalo inexistente na mudança de hora de Lisboa e Enter sem envio. |
+| C10 · Janelas | Configurar dias um a um dificultava reconhecer períodos noturnos e conflitos entre horários. | Atalhos semanais, resumo com dia seguinte, pesquisa por cidade, hora local e desvio UTC. Verificados dias úteis, fim de semana, fusos de Lisboa e São Paulo e períodos sem interseção. O aviso compara a semana com os desvios UTC atuais. O servidor continua a calcular as próximas aberturas com as mudanças de hora. |
+| C11 · Formulários | Os erros e as ações ficavam longe do campo em edição. | Nome, destinatários e horário em sequência, ações visíveis e erro junto ao campo com foco no primeiro problema. Verificados nome vazio, hora inválida, fuso desconhecido, cancelamento e conversão de 1,25 minutos em 75 000 ms no pedido. |
+| C12 · Destinatários | O resumo deslocava a lista e a linha desaparecia ao selecionar. | Barra inferior com contador e expansão, lista do canal com ordem estável. Verificadas a posição de uma linha intermédia entre 60 contactos, a deslocação interna e a navegação por teclado. Limpar a pesquisa preserva os destinatários escolhidos. |
+| C13 · Mensagem e pesquisa | As ferramentas estavam dispersas e faltavam ações de limpeza consistentes. | Agrupadas as ferramentas de modelos e de edição. Verificados os botões de limpeza, os estados sem resultados, as ações do editor e a reposição conjunta de texto, tipo e estado no histórico. |
+| C14 · Filas | As previsões não identificavam o fuso e a espera tinha pouco contexto. | Verificados o estado, a próxima tentativa e a conclusão com indicação do fuso do navegador. Quando a API devolve apenas `waiting`, a interface enumera as causas possíveis. |
+
+Os testes de regressão estão em `test/panel.mjs`, incluindo o grupo «painel UX». Na comparação visual, a navegação vertical do calendário ocultava parte dos campos de hora a 768 px. Os botões passaram a ficar lado a lado no computador. A nova recolha confirmou os campos visíveis nessa largura. Nos 15 idiomas, a verificação adicional a 320 px conferiu os rótulos, a navegação com setas e a preservação da hora com Escape.
+
+**Resultados de 26/12/2026** — `npm test` passou 91 testes, `npm run test:panel` passou 188 e `npm run test:load` passou 47. As três execuções terminaram sem falhas.
+
+**Revisão C8** — Retirado o diálogo de horas. Passaram os 20 testes selecionados e as verificações de edição direta nas seis larguras da galeria.

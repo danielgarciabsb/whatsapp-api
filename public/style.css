@@ -745,8 +745,8 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
   font-size: 14px; font-weight: 600; color: var(--action); cursor: pointer;
 }
 #panel #selection-bar {
-  position: sticky; top: var(--space-2); z-index: 5;
-  padding: var(--space-2) var(--inset);
+  position: fixed; inset: auto 8px 8px; z-index: 5; margin: auto; max-width: 980px;
+  padding: 6px var(--inset); box-shadow: 0 4px 24px #102b2533;
 }
 body:has(dialog[open]) #panel #selection-bar { visibility: hidden }
 html { scroll-padding-top: var(--sticky-offset, 0px) }
@@ -755,7 +755,7 @@ html { scroll-padding-top: var(--sticky-offset, 0px) }
   scroll-margin-bottom: 16px;
 }
 #favorite-error:not([hidden]) {
-  position: sticky; top: calc(var(--selection-offset, 0px) + var(--space-2)); z-index: 6;
+  position: sticky; top: var(--space-2); z-index: 6;
   background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
   padding: var(--space-2) var(--space-3);
 }
@@ -923,7 +923,7 @@ schedule-picker .sp-month + .sp-steps {
 }
 [dir=rtl] schedule-picker .sp-month + .sp-steps { background-position: left center; }
 schedule-picker .sp-nav {
-  width: 34px; height: 24px; padding: 0; border-radius: 8px; color: var(--muted);
+  width: 42px; height: 36px; padding: 0; border-radius: 8px; color: var(--muted);
 }
 schedule-picker .sp-steps .sp-nav svg { width: 16px; height: 16px; }
 schedule-picker .sp-nav:first-child svg { transform: rotate(180deg); }
@@ -932,7 +932,7 @@ schedule-picker .sp-period :is(select, button):focus-visible {
   outline: 2px solid var(--green); outline-offset: -2px;
 }
 @media (any-pointer: coarse) {
-  schedule-picker .sp-nav { width: 38px; height: 30px; }
+  schedule-picker .sp-nav { width: 44px; height: 40px; }
 }
 schedule-picker .sp-weekdays, schedule-picker .sp-days { display: grid; grid-template-columns: repeat(7, 1fr); }
 schedule-picker .sp-weekdays { color: var(--muted); font-size: 13px; font-weight: 650; margin-bottom: var(--space-1); }
@@ -945,7 +945,7 @@ schedule-picker .sp-day {
 schedule-picker .sp-day:hover:not(:disabled):not(.selected) { background: var(--subtle); }
 schedule-picker .sp-day:disabled { color: var(--muted); opacity: .35; cursor: default; }
 schedule-picker .sp-day.today { box-shadow: inset 0 0 0 1px var(--green); }
-schedule-picker .sp-day.selected { background: var(--green); color: white; font-weight: 650; }
+schedule-picker .sp-day.selected { background: var(--accent); color: white; font-weight: 750; }
 [data-theme=dark] schedule-picker .sp-day.selected { color: #08251d; }
 
 schedule-picker .sp-presets { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
@@ -1070,33 +1070,40 @@ nav { flex-wrap: wrap }
 #draft-recovery { align-items: center; justify-content: space-between; gap: var(--space-3); }
 #draft-recovery[hidden] { display: none; }
 
-#send-settings { display: grid; gap: var(--space-3) }
+#send-settings { overflow: visible; display: grid; gap: var(--space-3) }
 #send-settings form, #send-settings .row { display: flex; flex-wrap: wrap; gap: var(--space-2) }
 #send-settings form { align-items: flex-end }
 #send-settings label { flex: 1 1 135px; min-width: 0; font-size: 14px; font-weight: 600 }
 #send-settings .field { display: block; margin-top: var(--space-1) }
-#send-window {
+:is(#send-window, #channel-send-window) {
   flex: 1 1 100%; min-width: 0; display: grid; gap: var(--space-2);
+  container: send-hours / inline-size;
   border: 1px solid var(--line); border-radius: 12px; padding: var(--space-3); margin: 0;
 }
-#send-window > legend { padding-inline: var(--space-1); font-size: 14px; font-weight: 650; color: var(--text); }
-#send-window > p { margin: 0; font-size: 13px; }
-#send-window label.check { display: flex; align-items: center; gap: var(--space-2); flex: none; font-weight: 500; }
-#send-window label.check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
-#window-days { min-width: 0; border: 0; padding: 0; margin: 0; }
-#window-days legend { padding: 0; margin-bottom: var(--space-1); font-size: 13px; font-weight: 600; color: var(--muted); }
-.window-days-list { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-#window-days label {
+:is(#send-window, #channel-send-window) > legend { padding-inline: var(--space-1); font-size: 14px; font-weight: 650; color: var(--text); }
+:is(#send-window, #channel-send-window) > p { margin: 0; font-size: 13px; }
+:is(#send-window, #channel-send-window) label.check { display: flex; align-items: center; gap: var(--space-2); flex: none; font-weight: 500; }
+:is(#send-window, #channel-send-window) label.check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
+:is(#window-days, #channel-window-days) { min-width: 0; border: 0; padding: 0; margin: 0; }
+:is(#window-days, #channel-window-days) legend { padding: 0; margin-bottom: var(--space-1); font-size: 13px; font-weight: 600; color: var(--muted); }
+:is(#window-days, #channel-window-days) { container-type: inline-size }
+.window-days-list { display: grid; gap: var(--space-1); grid-template-columns: repeat(7, minmax(0, 1fr)) }
+:is(#window-days, #channel-window-days) label {
   display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0;
   min-height: 36px; padding: var(--space-1) var(--space-2); border: 1px solid var(--line);
   border-radius: 10px; font-weight: 500; cursor: pointer;
 }
-#window-days input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
-#window-days label:has(input:checked) { border-color: var(--green); background: var(--tint); color: var(--accent); }
+:is(#window-days, #channel-window-days) input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
+:is(#window-days, #channel-window-days) label:has(input:checked) { border-color: var(--green); background: var(--tint); color: var(--accent); }
+.window-details {
+  --time-height: 50px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2) var(--space-4);
+  align-items: start;
+}
 .window-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
-#send-window input:disabled { opacity: .65; }
-#send-window label:has(input:disabled) { opacity: .55; cursor: default; }
-#send-window .field:has(input:disabled) { opacity: .65; background: var(--subtle); }
+:is(#send-window, #channel-send-window) input:disabled { opacity: .65; }
+:is(#send-window, #channel-send-window) label:has(input:disabled) { opacity: .55; cursor: default; }
+:is(#send-window, #channel-send-window) .field:has(input:disabled) { opacity: .65; background: var(--subtle); }
 #send-settings #limits-error { flex: 1 1 100%; margin: 0; }
 #send-settings > h2 { border-top: 1px solid var(--line); padding-top: var(--space-4) }
 #consent-form label { flex-basis: 290px }
@@ -1237,4 +1244,185 @@ nav { flex-wrap: wrap }
   #panel #new-block { width: 100% }
   #block-options li > div:first-child { padding-inline-start: 74px }
   #block-options .block-type-icon { width: 26px; height: 26px; padding: 4px }
+}
+
+#channel-send-window { margin-top: var(--space-2); }
+#channel-send-window:not(:has(#channel-window-enabled:checked)) > :is(fieldset, div, label:not(:has(#channel-window-enabled)), p) { display: none; }
+#editor .window-times label { display: block; padding: 0; min-height: 0; }
+#editor .window-times .field, #channel-send-window > label .field { display: block; }
+.queue-item [data-state="incompatible"] { white-space: normal; color: var(--danger); }
+
+.window-zone, .zone-picker { min-width: 0 }
+.zone-picker { position: relative }
+.zone-title {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 0 var(--space-1); font-size: 14px; font-weight: 600;
+}
+.zone-title small { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums }
+@container send-hours (min-width: 360px) {
+  .window-details { grid-template-columns: minmax(0, 1fr) fit-content(33%) }
+  .window-details .check { margin-top: 26px; min-height: var(--time-height); overflow-wrap: anywhere }
+  .window-zone { grid-column: 1 / -1 }
+}
+@container send-hours (min-width: 610px) {
+  .window-details { grid-template-columns: minmax(240px, 30%) fit-content(20%) minmax(0, 1fr) }
+  .window-zone { grid-column: auto }
+  .window-zone .zone-picker input { height: calc(var(--time-height) - 2px) }
+  .window-zone .zone-picker .field::after { bottom: calc(var(--time-height) / 2 - 11px) }
+}
+#editor .zone-picker > label { display: block; padding: 0 }
+.zone-picker .field { display: block }
+.zone-picker input { padding-right: 22px }
+.zone-picker .field::after { content: '▾'; position: absolute; right: 14px; bottom: 12px; pointer-events: none }
+.zone-options {
+  position: absolute; z-index: 3; inset-inline: 0; top: 100%; max-height: min(185px, 35vh);
+  overflow: auto; overscroll-behavior: contain; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px; padding: 4px; font-size: 14px;
+  box-shadow: 0 6px 16px #0002;
+}
+.zone-options.above { top: auto; bottom: var(--control) }
+.zone-options [role=option] { cursor: pointer; padding: 11px 8px; border-radius: 6px; overflow-wrap: anywhere; direction: ltr }
+.zone-options [role=option]:is(:hover, [aria-selected=true]) { background: var(--tint); color: var(--accent) }
+
+/* Controles de horário e ações acessíveis durante a edição */
+#panel dialog { scroll-padding-block: 12px 84px }
+#panel :is(#message-form, #channel-form, #library-form, #limits-form) > .actions:not(#receipt-actions),
+schedule-picker .sp-actions {
+  position: sticky; bottom: 0; z-index: 2; background: var(--surface);
+  border-top: 1px solid var(--line); padding-block: 8px; flex-wrap: wrap;
+}
+#panel :is(button,input,select,textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+#panel .field input:focus-visible { outline: none }
+.field:has([aria-invalid=true]) { border-color: var(--danger) }
+.field-error { display: block; color: var(--danger); font-size: 14px; font-weight: 500 }
+#interval-unit { min-height: calc(var(--control) + 2px); padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--field); color: var(--text); font: inherit }
+#panel .quick-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 4px 8px }
+#panel .quick-actions button { padding-inline: 10px; border-radius: 10px; background: var(--subtle); font-size: 13px }
+#panel .quick-actions button[aria-pressed=true], #choices label:has(:checked) { background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1px var(--green) }
+#panel [data-days] { flex: 1 1 0; min-width: 0; padding-inline: 4px; line-height: 1.25; overflow-wrap: anywhere }
+#panel .window-times label { display: block }
+@container (max-width: 625px) {
+  #panel .window-days-list { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  #panel .window-days-list label { grid-column: span 3 }
+  #panel .window-days-list label:nth-child(n+5) { grid-column: span 4 }
+}
+@container (max-width: 370px) {
+  #panel .window-days-list label:has(input) { position: relative; font-size: 13px; padding: 2px; gap: 0 }
+  #panel .window-days-list label input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: inherit }
+  #panel .window-days-list label:has(input:checked) { color: var(--surface); background: var(--accent); border-color: var(--accent); font-weight: 600 }
+  #panel .window-days-list label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px }
+}
+@container (max-width: 255px) {
+  #panel .window-days-list label:has(input) { font-size: 12px; padding-inline: 0 }
+}
+#panel .window-days-list label { justify-content: center; padding: 3px; gap: 5px; font-size: 14px; min-height: var(--control) }
+.window-days-list span { overflow-wrap: anywhere }
+.window-times > div { min-width: 0 }
+.time-steps {
+  display: grid; grid-template-columns: 24px minmax(48px, 1fr) 32px;
+  min-height: var(--time-height); align-items: center;
+  margin-top: var(--space-1); border-radius: 10px; border: 1px solid var(--border); background: var(--field);
+}
+.time-steps:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px #0084571a }
+.time-steps:has([aria-invalid=true]) { border-color: var(--danger) }
+#panel .time-steps > svg {
+  grid-area: 1 / 1 / 3; width: 16px; height: 16px; justify-self: end; color: var(--muted);
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+#panel .time-steps .field {
+  grid-area: 1 / 2 / 3; margin: 0; padding: 0;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+#panel .time-steps input {
+  text-align: center; font: 550 16px system-ui, sans-serif; font-variant-numeric: tabular-nums; padding: 0;
+}
+.time-steps input::selection { color: var(--surface); background: var(--accent) }
+.time-step {
+  grid-column: 3; align-self: stretch; min-height: 24px; padding: 0; color: var(--muted);
+  border-left: 1px solid var(--line); touch-action: manipulation; user-select: none; -webkit-touch-callout: none;
+}
+#panel .time-step svg { width: 16px; height: 16px; stroke-width: 2 }
+.time-step:first-of-type { border-radius: 0 9px 0 0 }
+.time-step:first-of-type svg { transform: rotate(180deg) }
+.time-step:last-of-type { border-radius: 0 0 9px 0 }
+.time-step:enabled:is(:hover, :focus-visible) { background: var(--tint); color: var(--accent) }
+.time-step:enabled:active { background: var(--accent); color: var(--surface) }
+.time-steps:has(input:disabled) { background: var(--subtle) }
+.time-steps:has(input:disabled) .time-step { display: none !important }
+@media (any-pointer: coarse) {
+  .window-details { --time-height: 58px }
+  .time-step { min-height: 28px }
+}
+#panel .window-times label { font-size: 14px; line-height: 1.55 }
+#panel :is(#send-window,#channel-send-window) output { padding: 10px; background: var(--tint); color: var(--accent); font-size: 14px; border-radius: 10px; overflow-wrap: anywhere }
+#panel #window-conflict { color: var(--warning) }
+schedule-picker .sp-popover { scroll-padding-bottom: 70px }
+schedule-picker .sp-actions { gap: 6px }
+schedule-picker .sp-actions button { padding-inline: 8px }
+#schedule-label { flex-wrap: wrap }
+#schedule-help { overflow-wrap: anywhere }
+#send-estimate { background: var(--tint); color: var(--accent); padding: 8px; border-radius: 10px }
+#panel .message-tools { gap: 4px 12px; padding: 4px 8px; border-radius: 12px; background: var(--subtle); margin-block: 10px }
+#panel .editor-tools button { min-width: 40px; min-height: var(--control) }
+#panel #attach-image { margin-inline-start: auto; color: var(--accent) }
+#selection[aria-expanded=true] svg { transform: rotate(180deg) }
+#choices label { border-radius: 9px; cursor: pointer }
+#dashboard:has(#selection-bar:not([hidden])) { padding-bottom: var(--selection-offset) }
+html { scroll-padding-bottom: var(--selection-offset, 0px) }
+.field input[type=search]::-webkit-search-cancel-button { appearance: none }
+.clear-search { flex: none; width: var(--control); margin-inline-end: -10px }
+:is(#panel,#docs) input:is(:placeholder-shown,:disabled,:read-only) + .clear-search { display: none }
+@media (max-width: 520px) {
+  schedule-picker .sp-nav { height: 40px }
+  #panel #selection-bar .row { gap: 2px 6px }
+  #panel #batch-review { flex: 1 1 auto }
+}
+#panel #limits-form .actions { flex: 1 1 100%; margin-top: 0; align-self: stretch }
+#panel .emoji-panel .field input { padding: 0; border: 0; box-shadow: none }
+#panel #chosen:not(:empty) { height: min(16vh, 132px) }
+@media (min-width: 521px) {
+  schedule-picker .sp-popover { width: min(416px, calc(100vw - 16px)) }
+  schedule-picker .sp-steps { grid-template-columns: 1fr 1fr }
+  schedule-picker .sp-period { margin-bottom: 4px }
+  schedule-picker .sp-presets { margin-top: 4px }
+  schedule-picker .sp-preset { min-height: 36px }
+  schedule-picker .sp-time { margin-top: 4px; padding-top: 4px }
+  schedule-picker .sp-actions { margin-top: 4px }
+}
+
+.window-intervals {
+  display: grid; min-width: 0; gap: var(--space-2) var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+.add-interval { justify-self: start; align-self: center; min-height: 44px; overflow-wrap: anywhere }
+.window-times:has(.remove-interval:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)) 44px }
+.window-times > .remove-interval {
+  grid-area: 1 / 3; align-self: start; margin-top: 26px; min-height: var(--time-height);
+  border-radius: 10px; color: var(--muted);
+}
+.window-times > .remove-interval:enabled:is(:hover, :focus-visible, :active) {
+  color: var(--danger); background: var(--subtle);
+}
+.interval-error { grid-column: 1 / -1; overflow-wrap: anywhere }
+
+/* Os campos seguintes partilham os cabeçalhos, mantendo as etiquetas acessíveis. */
+@container send-hours (width < 900px) {
+  .window-times + .window-times label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .window-times + .window-times :is(.time-steps, .remove-interval) { margin-top: 0 }
+}
+@container send-hours (width < 290px) {
+  #panel .window-times:has(.remove-interval:not([hidden])) .time-steps { grid-template-columns: 0 minmax(0, 1fr) 32px }
+  #panel .window-times:has(.remove-interval:not([hidden])) .time-steps > svg { display: none }
+}
+@container send-hours (360px <= width < 610px) {
+  .window-details:has(.window-times + .window-times) { grid-template-columns: minmax(268px, 1fr) minmax(0, auto) }
+}
+@container send-hours (610px <= width < 900px) {
+  .window-details:has(.window-times + .window-times) { grid-template-columns: minmax(280px, 44%) fit-content(18%) minmax(0, 1fr) }
+}
+@container send-hours (min-width: 900px) {
+  .window-details:has(.window-times + .window-times) { grid-template-columns: minmax(560px, 62%) fit-content(15%) minmax(0, 1fr) }
+  .window-intervals:has(.window-times + .window-times) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }

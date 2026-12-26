@@ -236,6 +236,23 @@ Todas as rotas abaixo usam o token e a conta ligada. Recomenda-se o cabeçalho `
 | `PUT /api/consents` | Registe uma autorização recebida com `{"recipient":"351912345678","allowed":true}`. Use `false` para revogar. Aceita também IDs de grupo. |
 | `PUT /api/history/{sendId}/control` | Envie `{"action":"pause"}`, `{"action":"resume"}` ou `{"action":"cancel"}`. A resposta indica quantos destinos mudaram em `changed`. |
 
+Para definir vários horários na conta ou num canal, envie `intervals` em `sendWindow`. O exemplo permite enviar nos dias úteis, com uma pausa das 10:00 às 12:00.
+
+```json
+{
+  "enabled": true,
+  "days": [1, 2, 3, 4, 5],
+  "intervals": [
+    { "start": "09:00", "end": "10:00" },
+    { "start": "12:00", "end": "18:00" }
+  ],
+  "allDay": false,
+  "timeZone": "Europe/Lisbon"
+}
+```
+
+Use apenas uma representação por janela. Para um único período, pode manter `start` e `end` diretamente em `sendWindow`. A API conserva o formato e ordena `intervals` pela hora de início. Uma lista vazia, formatos misturados, períodos de duração zero na lista, duplicados ou sobreposições devolvem HTTP 400. Os períodos podem tocar-se. A validação considera os dias de abertura, incluindo a passagem de domingo para segunda-feira. Por exemplo, 22:00–02:00 e 01:00–04:00 entram em conflito se selecionar domingo e segunda-feira. Sem abertura comum entre janelas válidas, a admissão e a estimativa devolvem HTTP 409.
+
 A primeira utilização assume os valores de ambiente ou, sem eles, 120000 ms de intervalo, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Os valores guardados pela API ou pelo painel persistem. Em `sendWindow`, `days` usa 1 para segunda-feira e 7 para domingo, `start` é incluído e `end` é excluído; se `end` for anterior a `start`, o período termina no dia seguinte. `allDay` ignora as horas e `enabled: false` desativa a janela. Dias vazios ou repetidos, horas inválidas, `start` igual a `end` fora de `allDay` e fusos desconhecidos são recusados com 400. Cada destinatário ou grupo consome uma tentativa quando a aplicação inicia a submissão, mesmo que a resposta se perca. As janelas móveis cobrem a última hora e as últimas 24 horas. A admissão reserva capacidade para os pendentes, incluindo agendamentos nas janelas relevantes. Um lote que não cabe inteiro é recusado com 429. O serviço volta a verificar as quotas e as autorizações antes de cada submissão.
 
 Envios para canais e seleções exigem registo de autorização de todos os destinos. Uma revogação impede também envios diretos. O registo não solicita consentimento ao contacto. Obtenha a autorização antes de o criar. Limpar o histórico não remove estas decisões nem repõe as quotas.
@@ -407,7 +424,19 @@ wa_api "$base/api/channels/$canal"
 
 Na criação e na edição, use um nome Unicode visível sem NUL e entre 1 e `BATCH_LIMIT` destinatários únicos (1000 por omissão). Os canais antigos acima do limite permanecem acessíveis para correção.
 
-Guarde `revision` ao ler o canal. Inclua esse valor no corpo do `PUT` e no parâmetro `?revision=...` do `DELETE`. A revisão inclui o nome e os destinatários ordenados. Se mudar, a API recusa a operação com HTTP 409. Volte a consultar o canal e reveja as alterações. Para compatibilidade, o servidor aceita pedidos sem revisão e nesse caso não consegue detetar uma edição concorrente.
+O campo opcional `sendWindow` em `POST /api/channels` e `PUT /api/channels/{id}` usa o formato de [Controlos de envio](#controlos-de-envio). Omitir o campo na criação ou enviar `null` faz o canal herdar a janela global. Omiti-lo no PUT preserva o valor anterior. A listagem e o detalhe devolvem o objeto ou `null`. Alterar só o horário conserva a `version` dos destinatários.
+
+```json
+{"name":"Equipa","recipients":["351912345678"],"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"10:00","end":"16:00","allDay":false,"timeZone":"Europe/Lisbon"}}
+```
+
+O servidor fixa os canais de origem de cada destinatário ao aceitar o envio e consulta as janelas atuais antes de cada submissão. Cada destino, mesmo se também escolhido diretamente, tem de respeitar a janela da conta e as de todos os seus canais selecionados. A migração SQLite reconstrói as origens dos lotes antigos pendentes a partir dos membros disponíveis na atualização.
+
+Para prever o início e a conclusão, envie a seleção original de `/api/messages/batch/preview` para `POST /api/queues/estimate`, com `scheduledAt` opcional. Para um canal, envie `{"recipients":[],"channelIds":["UUID"]}`. A resposta inclui `nextAt` e `estimatedAt`. O GET com `total` continua a estimar apenas com a janela global para os novos destinos.
+
+Sem abertura comum nos próximos 400 dias a partir da data prevista, a estimativa e a admissão devolvem HTTP 409. Se os horários mudarem depois da admissão, `GET /api/queues` assinala `state: "incompatible"` e `estimatedAt: null`. A fila mantém esses destinos em espera sem gastar quota e pode processar os restantes.
+
+Guarde `revision` ao ler o canal. Inclua esse valor no corpo do `PUT` e no parâmetro `?revision=...` do `DELETE`. A revisão inclui o nome, a janela de envio e os destinatários ordenados. Se mudar, a API recusa a operação com HTTP 409. Volte a consultar o canal e reveja as alterações. Para compatibilidade, o servidor aceita pedidos sem revisão e nesse caso não consegue detetar uma edição concorrente.
 
 A listagem devolve um array de resumos sem `recipients`. O detalhe e a resposta de atualização têm o formato da criação. O `PUT` exige o nome e **todos** os destinatários que devem permanecer. A edição conserva o ID e os resultados anteriores.
 
