@@ -26,10 +26,15 @@ async function until(check) {
   }
 }
 
+const testConfig = (overrides = {}) => {
+  const base = settings()
+  return { ...base, sendWindow: { ...base.sendWindow, enabled: false }, ...overrides }
+}
+
 async function setup(t, overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'queue-'))
   const path = join(dir, 'load.sqlite')
-  const config = { ...settings(), duplicateWindow: 0, requireConsent: false, hourly: 100000, daily: 100000, interval: 0, backoff: 1, ...overrides }
+  const config = { ...testConfig(), duplicateWindow: 0, requireConsent: false, hourly: 100000, daily: 100000, interval: 0, backoff: 1, ...overrides }
   const sent = []
   const wa = {
     session: new EventEmitter(), owner: 'A', connection: new AbortController(), online: true,
@@ -629,6 +634,8 @@ test('bloqueio entre processos • arranque concorrente e recuperação após SI
   const program = `
     import { EventEmitter } from 'node:events'
     import { buildApp } from './dist/api.js'
+    import { settings } from './dist/config.js'
+    const base = settings()
     const signal = new AbortController().signal
     const wa = {
       session: new EventEmitter(),
@@ -639,7 +646,7 @@ test('bloqueio entre processos • arranque concorrente e recuperação após SI
         return new Promise(() => {})
       }
     }
-    const app = await buildApp(wa, 'simulation'.repeat(4), process.argv[1])
+    const app = await buildApp(wa, 'simulation'.repeat(4), process.argv[1], { ...base, sendWindow: { ...base.sendWindow, enabled: false } })
     await app.inject({ method: 'POST', url: '/api/messages/async',
       headers: { authorization: 'Bearer ' + 'simulation'.repeat(4), 'idempotency-key': 'crash' },
       payload: { to: '351911111111', message: 'teste' } })

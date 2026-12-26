@@ -11,6 +11,11 @@ import { ApiError } from '../dist/whatsapp.js'
 const phone = '351912345678'
 const group = { id: '120363012345678901@g.us', name: 'Projeto <teste>', canSend: true }
 
+const testWindow = () => {
+  const base = settings()
+  return { ...base, sendWindow: { ...base.sendWindow, enabled: false } }
+}
+
 async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab = 'people') {
   const token = randomBytes(32).toString('hex')
   const sent = []
@@ -30,7 +35,7 @@ async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab 
       return { id: 'msg-' + sent.length }
     }
   }
-  const app = await buildApp(wa, token, ':memory:', { ...settings(), duplicateWindow: 0, requireConsent: false, interval: 0, ...config })
+  const app = await buildApp(wa, token, ':memory:', { ...testWindow(), duplicateWindow: 0, requireConsent: false, interval: 0, ...config })
   const url = await app.listen({ port: 0, host: '127.0.0.1' })
   t.after(() => app.close())
   const browser = await chromium.launch()

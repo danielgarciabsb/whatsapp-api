@@ -5,6 +5,7 @@ import type { WhatsApp } from './whatsapp.ts'
 export class ApiError extends Error {
   submission?: 'not_submitted' | 'unknown'
   total?: number
+  local?: boolean
   constructor(public statusCode: number, message: string, public retryAfter?: number) {
     super(message)
   }
@@ -175,6 +176,7 @@ export class Gateway {
         }
         return result
       } catch (error) {
+        if (error instanceof ApiError && error.local) throw error
         const { transient, wait } = classify(error)
         const expired = signal.aborted && signal.reason instanceof ApiError && signal.reason.statusCode === 504
         if (epoch !== circuit.epoch || (signal.aborted && !expired) || isStorageError(error)) {

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { settings } from '../dist/config.js'
-import { SendControls } from '../dist/send-controls.js'
+import { SendControls, OutsideWindow } from '../dist/send-controls.js'
 
 const weekdays = { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00', allDay: false, timeZone: 'Europe/Lisbon' }
 
@@ -46,4 +46,43 @@ test('horário • hora inexistente e hora repetida na mudança de hora', () => 
   check('2026-10-24T23:00Z', '2026-10-25T00:30Z', sunday)
   check('2026-10-25T00:50Z', '2026-10-25T01:30Z', { ...sunday, end: '01:45' })
   check('2026-10-25T01:05Z', '2026-10-25T01:30Z', sunday)
+})
+
+test('horário • disponibilidade, previsão e registo respeitam a janela', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const controls = new SendControls(db, settings())
+  controls.save('A', { intervalMs: 3600000, hourly: 2, daily: 3, sendWindow: weekdays })
+
+  const friday = Date.parse('2026-03-27T09:00Z')
+  assert.deepEqual(controls.availability('A', undefined, friday), {
+    at: friday, hourly: 0, daily: 0
+  })
+  assert.equal(controls.availability('A', undefined, Date.parse('2026-03-28T11:00Z')).at,
+    Date.parse('2026-03-30T08:00Z'))
+
+  const reserve = controls.projection('A', Date.parse('2026-03-27T16:30Z'))
+  const first = Date.parse('2026-03-27T16:30Z')
+  assert.equal(reserve(first), first)
+  assert.equal(reserve(first), Date.parse('2026-03-27T17:30Z'))
+  assert.equal(reserve(first), Date.parse('2026-03-30T08:00Z'))
+})
+
+test('horário • registo fora da janela é rejeitado sem consumir quota', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const controls = new SendControls(db, settings())
+  controls.save('A', { intervalMs: 3600000, hourly: 10, daily: 10, sendWindow: weekdays })
+  const closed = Date.parse('2026-03-28T11:00Z')
+  const originalNow = Date.now
+  t.after(() => { Date.now = originalNow })
+  Date.now = () => closed
+  assert.throws(() => controls.record('A', '351910000000', true, 'fp'),
+    error => error instanceof OutsideWindow && error.statusCode === 429 &&
+      error.retryAfter === Math.ceil((Date.parse('2026-03-30T08:00Z') - closed) / 1000))
+  assert.equal(db.prepare('SELECT count(*) AS n FROM send_usage').get().n, 0)
+  Date.now = () => Date.parse('2026-03-27T09:00Z')
+  controls.record('A', '351910000000', true, 'fp')
+  assert.equal(db.prepare('SELECT count(*) AS n FROM send_usage').get().n, 1)
+  assert.equal(controls.availability('A').at, Date.parse('2026-03-27T10:00Z'))
 })

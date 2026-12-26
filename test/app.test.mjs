@@ -18,6 +18,10 @@ const headers = { authorization: 'Bearer ' + token }
 const phone = '351912345678'
 const groupId = '120363012345678901@g.us'
 const message = 'Teste de envio'
+const testSettings = () => {
+  const base = settings()
+  return { ...base, sendWindow: { ...base.sendWindow, enabled: false } }
+}
 const me = { id: '123456789:3@s.whatsapp.net', lid: '778899:3@lid' }
 const metadata = {
   id: groupId, subject: 'Projeto', participants: [{ id: '778899@lid' }]
@@ -56,7 +60,7 @@ async function setup(t, config = {}) {
     return socket
   })
   const path = join(dir, 'channels.sqlite')
-  const app = await buildApp(wa, token, path, { ...settings(), duplicateWindow: 0, requireConsent: false, interval: 0, ...config })
+  const app = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, requireConsent: false, interval: 0, ...config })
   t.after(async () => {
     await app.close()
     await wa.stop()
@@ -336,7 +340,7 @@ test('Canal • isola a ligação anterior, cancela no logout e interrompe envio
   db.exec('ALTER TABLE channel_send_results DROP COLUMN name; ALTER TABLE send_sources DROP COLUMN name')
   db.exec("UPDATE channel_sends SET status='running',finished_at=NULL; UPDATE channel_send_results SET status='pending'")
   db.close()
-  const restored = await buildApp(wa, token, path, { ...settings(), requireConsent: false })
+  const restored = await buildApp(wa, token, path, { ...testSettings(), requireConsent: false })
   try {
     const data = (await call(restored, 'GET', id + '/sends/' + sendId)).json()
     assert.equal(data.status, 'interrupted')
@@ -481,7 +485,7 @@ test('Atividade • mantém os resultados antigos e regista a conclusão de cada
   db.exec("UPDATE channel_sends SET finished_at='2025-02-13T23:59:59.999Z'")
   db.exec('DROP INDEX result_finished; ALTER TABLE channel_send_results DROP COLUMN finished_at')
   db.close()
-  const restored = await buildApp(wa, token, path)
+  const restored = await buildApp(wa, token, path, testSettings())
   try {
     const url = '/api/history/summary?from=2025-02-13T00:00:00Z&until=2025-02-14T00:00:00Z'
     assert.equal((await restored.inject({ url, headers })).json().sent, 2)
@@ -498,7 +502,7 @@ test('Histórico • paginação e persistência de envios diretos após reiníc
     SELECT ?,owner,recipient,message,status,created_at,finished_at FROM direct_sends LIMIT 1`)
   for (let i = 0; i < 30; i++) copy.run('item-' + i)
   db.close()
-  const restored = await buildApp(wa, token, path)
+  const restored = await buildApp(wa, token, path, testSettings())
   try {
     const page = async offset => (await restored.inject({ url: '/api/history?offset=' + offset, headers })).json()
     const first = await page(0)
@@ -703,11 +707,11 @@ test('logout com fila SQLite bloqueada e reinício na mesma conta não retomam t
   try {
     await wa.logout()
     await app.close()
-    await assert.rejects(buildApp(wa, token, path), { code: 'ERR_SQLITE_ERROR' })
+    await assert.rejects(buildApp(wa, token, path, testSettings()), { code: 'ERR_SQLITE_ERROR' })
   } finally { db.exec('ROLLBACK'); db.close() }
   sockets[1].open()
   assert.notEqual(wa.getStatus().sessionId, original)
-  const restarted = await buildApp(wa, token, path)
+  const restarted = await buildApp(wa, token, path, testSettings())
   try {
     const report = await restarted.inject({ url: url + '/' + response.json().sendId, headers })
     assert.equal(report.json().status, 'interrupted')
@@ -909,7 +913,7 @@ test('agendamento • canal e seleção múltipla também agendam e persistem ap
   assert.equal((await get('/api/history?status=scheduled')).json().items.length, 2)
   // A reinicialização preserva o agendamento sem enviar imediatamente.
   await app.close()
-  const restored = await buildApp(wa, token, path)
+  const restored = await buildApp(wa, token, path, testSettings())
   try {
     assert.equal((await restored.inject({ url: '/api/history?status=scheduled', headers })).json().items.length, 2)
     assert.deepEqual(sent, [])
@@ -1088,7 +1092,7 @@ test('agendamento • retoma com o valor confirmado e calcula a data e o contact
   t.mock.timers.setTime(Date.parse('2026-03-28T15:05:00Z'))
   socket.ev.emit('contacts.upsert', [{ id: phone + '@s.whatsapp.net', name: 'Maria' }])
   await wa.contacts()
-  const restored = await buildApp(wa, token, path)
+  const restored = await buildApp(wa, token, path, testSettings())
   try {
     for (let i = 0; i < 80 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 20))
     const result = (await restored.inject({ url: '/api/messages/async/' + sendId, headers })).json()
@@ -1454,7 +1458,7 @@ test('imagens • agendamento, cancelamento e recuperação de um canal e uma se
   await app.close()
   assert.equal(sent.length, 0)
   db.prepare('UPDATE tasks SET scheduled=?').run(Date.now() - 1)
-  const restored = await buildApp(wa, token, path, { ...settings(), duplicateWindow: 0, requireConsent: false, interval: 0 })
+  const restored = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, requireConsent: false, interval: 0 })
   try {
     await restored.ready()
     for (let i = 0; i < 50 && copies(); i++) await new Promise(resolve => setTimeout(resolve, 10))
@@ -1562,7 +1566,7 @@ test('controlos • autorização individual, revogação na fila e isolamento e
 })
 
 test('controlos • idempotência e deteção de repetição entre rotas, inclusive após reinício', async t => {
-  const config = { ...settings(), interval: 0 }
+  const config = { ...testSettings(), interval: 0 }
   const { wa, app, socket, path, sent } = await setup(t, config)
   socket.open()
   const post = (instance, key) => instance.inject({ method: 'POST', url: '/api/messages/async',
@@ -1617,7 +1621,7 @@ test('controlos • a pausa de um agendamento persiste e pode ser retomada', asy
   const control = 'history/' + sendId + '/control'
   assert.equal((await putControl(app, control, { action: 'pause' })).statusCode, 200)
   await app.close()
-  const restored = await buildApp(wa, token, path)
+  const restored = await buildApp(wa, token, path, testSettings())
   try {
     await new Promise(resolve => setTimeout(resolve, 450))
     const result = await restored.inject({ url: '/api/messages/async/' + sendId, headers })
@@ -1647,7 +1651,7 @@ test('controlos • restrição cancela agendamentos, persiste e exige verifica�
   const db = new DatabaseSync(path)
   db.exec('UPDATE send_holds SET until_ms=0')
   db.close()
-  const restored = await buildApp(wa, token, path)
+  const restored = await buildApp(wa, token, path, testSettings())
   try {
     const status = async () => (await restored.inject({ url: controlsPath, headers })).json()
     assert.equal((await status()).restricted, true)
@@ -1701,6 +1705,74 @@ test('horário • valida a configuração e preserva-a em pedidos de clientes a
   assert.deepEqual((await get(controlsPath)).json().sendWindow, sendWindow)
 })
 
+test('horário • bloqueia envio síncrono, adia a fila e preserva o Retry-After', async t => {
+  const { app, socket, get, send, sent } = await setup(t)
+  socket.open()
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-28T11:00:00Z') })
+  const limits = { intervalMs: 1000, hourly: 10, daily: 20 }
+  const sendWindow = { enabled: true, days: [1, 2, 3, 4, 5], allDay: false, start: '09:00', end: '18:00', timeZone: 'Europe/Lisbon' }
+  const opening = Date.parse('2026-03-30T08:00:00Z')
+  const controls = (await putControl(app, 'send-controls', { ...limits, sendWindow })).json()
+  assert.equal(controls.waitMs, opening - Date.now())
+
+  const estimate = (await get('/api/queues/estimate?total=1&direct=true')).json()
+  assert.equal(estimate.nextAt, new Date(opening).toISOString())
+  const sync = await send({ to: phone, message })
+  assert.equal(sync.statusCode, 429, sync.body)
+  assert.equal(Number(sync.headers['retry-after']), Math.ceil((opening - Date.now()) / 1000))
+  assert.equal(sent.length, 0)
+
+  const queued = await app.inject({ method: 'POST', url: '/api/messages/async',
+    headers: { ...headers, 'idempotency-key': 'window' }, payload: { to: phone, message } })
+  assert.equal(queued.statusCode, 202)
+  await setImmediate()
+  const [job] = (await get('/api/queues')).json().items
+  assert.equal(job.state, 'waiting')
+  assert.equal(job.nextAt, new Date(opening).toISOString())
+  assert.equal((await get(controlsPath)).json().waitMs, opening - Date.now())
+  assert.equal(sent.length, 0)
+
+  await putControl(app, 'send-controls', { ...limits, sendWindow: { ...sendWindow, enabled: false } })
+  for (let i = 0; i < 100 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].jid, phone + '@s.whatsapp.net')
+})
+
+test('horário • fecho na fronteira devolve o destino à fila sem submeter', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  let entered
+  let release
+  const started = new Promise(resolve => { entered = resolve })
+  const gate = new Promise(resolve => { release = resolve })
+  socket.onWhatsApp = async to => {
+    entered()
+    await gate
+    return [{ exists: to === phone, jid: to + '@s.whatsapp.net' }]
+  }
+  socket.open()
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-27T17:59:59Z') })
+  const limits = { intervalMs: 1000, hourly: 10, daily: 20 }
+  const sendWindow = { enabled: true, days: [1, 2, 3, 4, 5], allDay: false, start: '09:00', end: '18:00', timeZone: 'Europe/Lisbon' }
+  await putControl(app, 'send-controls', { ...limits, sendWindow })
+  const response = await app.inject({ method: 'POST', url: '/api/messages/async',
+    headers: { ...headers, 'idempotency-key': 'boundary' }, payload: { to: phone, message } })
+  assert.equal(response.statusCode, 202)
+  await started
+  t.mock.timers.setTime(Date.parse('2026-03-27T18:00:01Z'))
+  release()
+  await setImmediate()
+  await setImmediate()
+  assert.equal(sent.length, 0)
+  const [job] = (await get('/api/queues')).json().items
+  assert.equal(job.state, 'waiting')
+  assert.equal(job.nextAt, '2026-03-30T08:00:00.000Z')
+
+  await putControl(app, 'send-controls', { ...limits, sendWindow: { ...sendWindow, enabled: false } })
+  for (let i = 0; i < 100 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].jid, phone + '@s.whatsapp.net')
+})
+
 function blockRequests(app) {
   const post = (url, payload) => app.inject({ method: 'POST', url: '/api/' + url, headers, payload })
   const block = (type, id, blocked = true) => app.inject({
@@ -1745,7 +1817,7 @@ test('Bloqueios • validação, isolamento, reinício, limpeza do histórico e 
   await app.inject({ method: 'DELETE', url: '/api/history', headers })
   assert.deepEqual(await list(), [entry])
   await app.close()
-  const restored = await buildApp(wa, token, path)
+  const restored = await buildApp(wa, token, path, testSettings())
   try {
     assert.deepEqual((await restored.inject({ url: '/api/blocks', headers })).json(), [entry])
     assertBlocked(await blockRequests(restored).post('messages/send', { to: unknown, message }), '+' + unknown)
