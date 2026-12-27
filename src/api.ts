@@ -268,9 +268,11 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     return { ok: true }
   })
   const streams = new Set<import('node:http').ServerResponse>()
-  app.addHook('onClose', async () => {
+  app.addHook('preClose', async () => {
     for (const stream of streams) { try { stream.end() } catch {} }
     streams.clear()
+  })
+  app.addHook('onClose', async () => {
     chat.close()
     channels.close()
   })

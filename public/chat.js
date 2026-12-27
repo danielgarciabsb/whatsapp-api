@@ -230,6 +230,8 @@
     removeAttachmentBtn = attachmentEl.querySelector('.chat-attachment-remove')
     backBtn.textContent = '‹'
     sendBtn.textContent = '➤'
+    refreshBtn.textContent = '↻'
+    newBtn.textContent = '＋'
     searchEl.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (opened) void loadConversations() }, 150) })
     backBtn.addEventListener('click', () => { shell.dataset.mobileView = 'list'; closeEmojiPicker(); stopTyping() })
     sendBtn.addEventListener('click', () => void sendMessage())

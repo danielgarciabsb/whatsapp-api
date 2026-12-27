@@ -255,6 +255,8 @@ test('Conversas • scroll funciona com muitas mensagens e multimédia sem escon
 test('Conversas • nova conversa por número abre chat vazio e permite enviar a primeira mensagem', async t => {
   const { page, sent, openChat, errors } = await setup(t)
   await openChat()
+  assert.equal(await page.locator('.chat-new').innerText(), '＋')
+  assert.equal(await page.locator('.chat-refresh').innerText(), '↻')
   await page.click('.chat-new')
   await page.waitForSelector('.chat-new-backdrop:not([hidden])')
   await page.fill('.chat-new-search input', '+' + phone)
