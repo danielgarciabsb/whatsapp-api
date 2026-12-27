@@ -200,3 +200,51 @@ test('Conversas • tema escuro, emojis e envio de imagem com legenda', async t 
   assert.equal(await page.locator('.chat-emoji-panel').isVisible(), false)
   assert.deepEqual(errors, [])
 })
+
+test('Conversas • scroll funciona com muitas mensagens e multimédia sem esconder o compositor', async t => {
+  const { sockets, page, openChat, errors } = await setup(t)
+  await openChat()
+  const now = Math.floor(Date.now() / 1000)
+  const batch = Array.from({ length: 36 }, (_, index) => ({
+    key: { remoteJid: phoneJid, id: 'scroll-' + index, fromMe: index % 2 === 0 },
+    message: index === 4 ? { imageMessage: { mimetype: 'image/png', caption: 'Imagem no histórico' } } : { conversation: 'Mensagem ' + index + ' para testar o deslocamento da conversa' },
+    messageTimestamp: now - (36 - index) * 60, pushName: 'Maria', status: 4
+  }))
+  sockets.at(-1).ev.emit('messages.upsert', { type: 'notify', messages: batch })
+  await page.waitForSelector('.chat-conversation-item')
+  await page.click('.chat-conversation-item')
+  await page.waitForSelector('.chat-message')
+  await page.waitForTimeout(200)
+  const metrics = () => page.evaluate(() => {
+    const history = document.querySelector('.chat-history')
+    const shell = document.querySelector('.chat-shell').getBoundingClientRect()
+    const composer = document.querySelector('.chat-composer').getBoundingClientRect()
+    return {
+      top: history.scrollTop, height: history.clientHeight, scrollHeight: history.scrollHeight,
+      atBottom: history.scrollTop + history.clientHeight >= history.scrollHeight - 2,
+      composerVisible: composer.top >= shell.top && composer.bottom <= shell.bottom + 1
+    }
+  })
+  let state = await metrics()
+  assert.ok(state.scrollHeight > state.height, 'a conversa deve ter conteúdo deslocável')
+  assert.equal(state.atBottom, true)
+  assert.equal(state.composerVisible, true)
+  await page.locator('.chat-history').evaluate(element => { element.scrollTop = 0; element.dispatchEvent(new Event('scroll')) })
+  const box = await page.locator('.chat-history').boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.wheel(0, 450)
+  await page.waitForTimeout(150)
+  state = await metrics()
+  assert.ok(state.top > 0 && !state.atBottom, 'a roda deve deslocar a conversa')
+  await page.locator('.chat-media-button').first().click()
+  await page.waitForSelector('.chat-media-image')
+  await page.waitForTimeout(150)
+  state = await metrics()
+  assert.equal(state.composerVisible, true)
+  assert.ok(state.scrollHeight > state.height)
+  await page.mouse.wheel(0, 6000)
+  await page.waitForTimeout(200)
+  state = await metrics()
+  assert.equal(state.atBottom, true)
+  assert.deepEqual(errors, [])
+})

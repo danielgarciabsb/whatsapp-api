@@ -2,7 +2,7 @@
   'use strict'
   const labels = {
     'pt-PT': {
-      title: 'Conversas', search: 'Pesquisar por nome, número ou mensagem', emptyList: 'Sem conversas para mostrar. As mensagens recebidas aparecem aqui.',
+      title: 'Conversas', search: 'Pesquisar conversas', emptyList: 'Sem conversas para mostrar. As mensagens recebidas aparecem aqui.',
       emptyChat: 'Escolha uma conversa para ler e responder.', back: 'Voltar às conversas', composer: 'Escreva uma mensagem', send: 'Enviar',
       hint: 'Enter envia · Shift+Enter muda de linha', offline: 'Ligação indisponível', syncing: 'A sincronizar conversas…',
       activate: 'A preparar o histórico de conversas…', older: 'Mensagens anteriores', deleted: 'Mensagem apagada', unsupported: 'Mensagem não suportada',
@@ -15,7 +15,7 @@
       invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta a enviar', caption: 'Escreva uma legenda ou mensagem'
     },
     'pt-BR': {
-      title: 'Conversas', search: 'Pesquisar por nome, número ou mensagem', emptyList: 'Nenhuma conversa para mostrar. As mensagens recebidas aparecem aqui.',
+      title: 'Conversas', search: 'Pesquisar conversas', emptyList: 'Nenhuma conversa para mostrar. As mensagens recebidas aparecem aqui.',
       emptyChat: 'Escolha uma conversa para ler e responder.', back: 'Voltar às conversas', composer: 'Escreva uma mensagem', send: 'Enviar',
       hint: 'Enter envia · Shift+Enter quebra a linha', offline: 'Conexão indisponível', syncing: 'Sincronizando conversas…',
       activate: 'Preparando o histórico de conversas…', older: 'Mensagens anteriores', deleted: 'Mensagem apagada', unsupported: 'Mensagem não suportada',
@@ -28,7 +28,7 @@
       invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta para enviar', caption: 'Escreva uma legenda ou mensagem'
     },
     en: {
-      title: 'Chats', search: 'Search by name, number or message', emptyList: 'No conversations to show. Incoming messages appear here.',
+      title: 'Chats', search: 'Search chats', emptyList: 'No conversations to show. Incoming messages appear here.',
       emptyChat: 'Choose a conversation to read and reply.', back: 'Back to conversations', composer: 'Write a message', send: 'Send',
       hint: 'Enter sends · Shift+Enter adds a line break', offline: 'Connection unavailable', syncing: 'Syncing conversations…',
       activate: 'Preparing conversation history…', older: 'Older messages', deleted: 'Message deleted', unsupported: 'Unsupported message',
@@ -41,7 +41,7 @@
       invalidImage: 'Choose a JPEG, PNG or WebP image.', imageTooLarge: 'The image exceeds 5 MiB.', imageReady: 'Image ready to send', caption: 'Write a caption or message'
     },
     es: {
-      title: 'Conversaciones', search: 'Buscar por nombre, número o mensaje', emptyList: 'No hay conversaciones. Los mensajes recibidos aparecen aquí.',
+      title: 'Conversaciones', search: 'Buscar conversaciones', emptyList: 'No hay conversaciones. Los mensajes recibidos aparecen aquí.',
       emptyChat: 'Elige una conversación para leer y responder.', back: 'Volver a las conversaciones', composer: 'Escribe un mensaje', send: 'Enviar',
       hint: 'Enter envía · Shift+Enter añade una línea', offline: 'Conexión no disponible', syncing: 'Sincronizando conversaciones…',
       activate: 'Preparando el historial de conversaciones…', older: 'Mensajes anteriores', deleted: 'Mensaje eliminado', unsupported: 'Mensaje no compatible',
@@ -125,6 +125,7 @@
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
   let remoteTyping = false, remoteTypingTimer = null
+  let followBottom = true
   let attachment = null, emojiOpen = false, emojiCategory = ''
   const mediaUrls = new Map()
   const mediaLoading = new Set()
@@ -179,6 +180,10 @@
     headTitle = root.querySelector('.chat-conversation-title h2')
     headSub = root.querySelector('.chat-conversation-title p')
     historyEl = root.querySelector('.chat-history')
+    historyEl.addEventListener('scroll', () => {
+      if (!historyEl) return
+      followBottom = historyEl.scrollTop + historyEl.clientHeight >= historyEl.scrollHeight - 40
+    })
     emptyEl = root.querySelector('.chat-empty')
     composerEl = root.querySelector('.chat-composer')
     textarea = root.querySelector('.chat-composer textarea')
@@ -400,6 +405,7 @@
       textarea.value = ''; autoGrow(); clearAttachment(true); closeEmojiPicker(); updateComposer()
     }
     shell.dataset.mobileView = 'chat'
+    followBottom = true
     renderList(); renderConversation()
     await loadMessages(jid, { replace: true })
     textarea.focus()
@@ -419,8 +425,11 @@
         for (const message of incoming) byId.set(message.id, { ...(byId.get(message.id) || {}), ...message })
         messages = [...byId.values()].sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
         nextCursor = data.next ?? null
+        const stick = followBottom
+        const previousTop = historyEl.scrollTop
         renderConversation()
-        scrollToBottom()
+        if (stick) scrollToBottom()
+        else historyEl.scrollTop = previousTop
       } else if (before) {
         const existing = new Set(messages.map(message => message.id))
         const older = (data.messages || []).filter(message => !existing.has(message.id))
@@ -479,6 +488,7 @@
   }
 
   function scrollToBottom() {
+    followBottom = true
     requestAnimationFrame(() => { if (historyEl) historyEl.scrollTop = historyEl.scrollHeight })
   }
 
@@ -572,9 +582,11 @@
       const url = URL.createObjectURL(blob)
       mediaUrls.set(key, url)
       const top = historyEl?.scrollTop ?? 0
+      const stick = followBottom
       if (currentJid === message.chatJid) {
         renderMessages()
-        if (historyEl) historyEl.scrollTop = top
+        if (historyEl) historyEl.scrollTop = stick ? historyEl.scrollHeight : top
+        followBottom = stick
       }
     } catch (error) {
       if (started === generation) container.replaceChildren(el('span', 'chat-media-note', error.message || t('unavailable')))
@@ -586,7 +598,8 @@
     const name = message.mediaName || mediaLabel(message.type)
     let node
     if (message.type === 'image' || message.type === 'sticker') {
-      node = el('img', 'chat-media-image'); node.src = url; node.alt = name; node.loading = 'lazy'
+      node = el('img', 'chat-media-image' + (message.type === 'sticker' ? ' chat-media-sticker' : '')); node.src = url; node.alt = name; node.loading = 'lazy'
+      node.addEventListener('load', () => { if (followBottom && currentJid === message.chatJid) scrollToBottom() })
     } else if (message.type === 'video') {
       node = el('video', 'chat-media-video'); node.src = url; node.controls = true; node.preload = 'metadata'
     } else if (message.type === 'audio') {
