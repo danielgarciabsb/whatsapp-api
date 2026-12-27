@@ -92,6 +92,35 @@ function message(overrides = {}) {
   }
 }
 
+test('arquivo reflete o histórico e as atualizações do WhatsApp e usa a última mensagem ao alterar o estado', async t => {
+  const { sockets, request, modified, tick } = await setup(t)
+  const socket = sockets[0]
+  const groupKey = { remoteJid: groupId, participant: phoneJid, id: 'group-new', fromMe: false }
+  const timestamp = Math.floor(Date.now() / 1000)
+  socket.ev.emit('messaging-history.set', {
+    chats: [{ id: phoneJid, archived: true }, { id: groupId, name: 'Equipa', archived: true }],
+    messages: [message({ messageTimestamp: timestamp - 1 })]
+  })
+  await tick()
+  const list = async () => (await request('/api/chat/conversations')).json()
+  assert.deepEqual((await list()).map(({ jid, archived }) => [jid, archived]).sort(), [[phoneJid, true], [groupId, true]].sort())
+  const path = '/api/chat/conversations/' + encodeURIComponent(groupId) + '/archive'
+  const setArchived = archived => request(path, { method: 'PUT', payload: { archived } })
+  assert.equal((await setArchived(false)).statusCode, 409)
+  assert.deepEqual(modified, [])
+  socket.ev.emit('chats.update', [{ id: groupId, archived: false }])
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [message({ key: groupKey, messageTimestamp: timestamp })] })
+  await tick()
+  assert.equal((await list()).find(item => item.jid === groupId).archived, false)
+  assert.deepEqual((await setArchived(true)).json(), { jid: groupId, archived: true })
+  assert.deepEqual(modified, [{ jid: groupId, modification: {
+    archive: true, lastMessages: [{ key: groupKey, messageTimestamp: timestamp }]
+  } }])
+  assert.deepEqual((await setArchived(false)).json(), { jid: groupId, archived: false })
+  assert.equal((await list()).find(item => item.jid === groupId).archived, false)
+  assert.equal((await setArchived('false')).statusCode, 400)
+})
+
 test('bloqueio nativo reconhece telefone e LID, preserva o histórico e valida a sessão', async t => {
   const { wa, sockets, request, nativeBlocks, blockCalls } = await setup(t)
   const socket = sockets[0]

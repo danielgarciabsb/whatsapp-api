@@ -44,7 +44,7 @@ export type ChatMessage = {
 
 export type ChatConversation = {
   jid: string, kind: ChatKind, name: string, lastAt: number, lastText: string,
-  lastType: MessageType, lastFromMe: boolean, unread: number, fallbackName?: true
+  lastType: MessageType, lastFromMe: boolean, unread: number, archived: boolean, fallbackName?: true
 }
 
 const jidPattern = /^[0-9-]+@(?:s\.whatsapp\.net|lid|g\.us)$/
@@ -205,6 +205,7 @@ export class ChatService {
   private downloading = new Map<string, Promise<{ file: string, mime: string, name: string | null }>>()
   private activeSends = new Map<string, number>()
   private readBatches = new Map<string, Promise<{ read: number, unread: number }>>()
+  private archiving = new Set<string>()
   private historyUnread = new Map<string, Map<string, HistoryUnread>>()
 
   constructor(private wa: WhatsApp, path: string, private blocks: Blocks, mediaDirectory?: string) {
@@ -218,7 +219,7 @@ export class ChatService {
           owner TEXT NOT NULL, jid TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, name_is_fallback INTEGER,
           last_at INTEGER NOT NULL DEFAULT 0, last_text TEXT NOT NULL DEFAULT '',
           last_type TEXT NOT NULL DEFAULT 'text', last_from_me INTEGER NOT NULL DEFAULT 0,
-          unread INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner, jid)
+          unread INTEGER NOT NULL DEFAULT 0, archived INTEGER, PRIMARY KEY(owner, jid)
         );
         CREATE INDEX IF NOT EXISTS chat_conversations_owner ON chat_conversations(owner, last_at DESC);
         CREATE TABLE IF NOT EXISTS chat_messages (
@@ -264,6 +265,9 @@ export class ChatService {
       const conversationColumns = this.db.prepare('PRAGMA table_info(chat_conversations)').all() as Row[]
       if (!conversationColumns.some(column => column.name === 'name_is_fallback')) {
         this.db.exec('ALTER TABLE chat_conversations ADD COLUMN name_is_fallback INTEGER')
+      }
+      if (!conversationColumns.some(column => column.name === 'archived')) {
+        this.db.exec('ALTER TABLE chat_conversations ADD COLUMN archived INTEGER')
       }
       const messageColumns = this.db.prepare('PRAGMA table_info(chat_messages)').all() as Row[]
       if (!messageColumns.some(column => column.name === 'is_read')) {
@@ -454,8 +458,9 @@ export class ChatService {
     } else {
       const newer = old.last_at > current.last_at ? old : current
       const name = current.name && current.name !== displayFallbackName(newJid) ? current.name : old.name
-      this.db.prepare(`UPDATE chat_conversations SET name=?, last_at=?, last_text=?, last_type=?, last_from_me=?
-        WHERE owner=? AND jid=?`).run(name, newer.last_at, newer.last_text, newer.last_type, newer.last_from_me, owner, newJid)
+      this.db.prepare(`UPDATE chat_conversations SET name=?, last_at=?, last_text=?, last_type=?, last_from_me=?,
+        archived=COALESCE(archived,?) WHERE owner=? AND jid=?`)
+        .run(name, newer.last_at, newer.last_text, newer.last_type, newer.last_from_me, old.archived, owner, newJid)
       this.db.prepare('DELETE FROM chat_conversations WHERE owner=? AND jid=?').run(owner, oldJid)
     }
     const oldMedia = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=? AND media_status IS NOT NULL').all(owner, oldJid) as Row[]
@@ -684,6 +689,19 @@ export class ChatService {
     this.db.prepare('UPDATE chat_conversations SET name=?,name_is_fallback=0 WHERE owner=? AND jid=?').run(name, owner, jid)
   }
 
+  private syncArchive(owner: string, jid: string, archived: unknown, onlyIfUnknown = false) {
+    if (typeof archived !== 'boolean' || !jidPattern.test(jid)) return
+    // O histórico pedido para uma conversa pode ser anterior ao estado já sincronizado.
+    const updated = this.db.prepare(`UPDATE chat_conversations SET archived=?
+      WHERE owner=? AND jid=? AND (archived IS NULL OR NOT ?)`).run(Number(archived), owner, jid, Number(onlyIfUnknown))
+    if (updated.changes || !archived || this.db.prepare(
+      'SELECT 1 FROM chat_local_deletions WHERE owner=? AND jid=?').get(owner, jid)) return
+    const group = jid.endsWith('@g.us')
+    const name = this.nameOf(owner, jid)
+    this.db.prepare(`INSERT OR IGNORE INTO chat_conversations(owner,jid,kind,name,name_is_fallback,archived)
+      VALUES (?,?,?,?,?,1)`).run(owner, jid, group ? 'group' : 'person', name || displayFallbackName(jid), Number(group && !name))
+  }
+
   private async receive({ owner, event, data }: { owner: string, event: string, data: any }) {
     if (this.owner() && this.owner() !== owner) return
     if (event === 'messages.sent') {
@@ -745,6 +763,7 @@ export class ChatService {
         for (const chat of data?.chats ?? []) {
           const jid = this.resolveJid(owner, chat.id)
           if (ignoredJid(jid)) continue
+          if (Object.hasOwn(chat, 'archived')) this.syncArchive(owner, jid, chat.archived, onDemand)
           const name = chat.name || chat.subject
           if (name) this.setConversationName(owner, jid, name, jid.endsWith('@g.us'))
           const total = Number(chat.unreadCount)
@@ -863,6 +882,7 @@ export class ChatService {
       for (const chat of data ?? []) {
         const jid = this.resolveJid(owner, chat.id)
         if (ignoredJid(jid)) continue
+        if (Object.hasOwn(chat, 'archived')) this.syncArchive(owner, jid, chat.archived)
         if (chat.name || chat.subject) this.setConversationName(owner, jid, chat.name || chat.subject, jid.endsWith('@g.us'))
         if (event === 'chats.update' && chat.unreadCount === 0) {
           // Baileys envia zero quando outro dispositivo marca a conversa como lida.
@@ -1150,12 +1170,14 @@ export class ChatService {
     return {
       jid: String(row.jid), kind: row.kind as ChatKind, name: String(row.name),
       lastAt: Number(row.last_at), lastText: display ?? String(row.last_text ?? ''), lastType: row.last_type as MessageType,
-      lastFromMe: !!row.last_from_me, unread: Number(row.local_unread), ...(fallbackName ? { fallbackName: true } : {})
+      lastFromMe: !!row.last_from_me, unread: Number(row.local_unread), archived: row.archived === 1,
+      ...(fallbackName ? { fallbackName: true } : {})
     }
   }
 
   async conversations(owner: string, query = '', groupLabel?: string) {
-    const rows = this.db.prepare(conversationsWithUnread + ' WHERE c.owner=? ORDER BY c.last_at DESC LIMIT 500').all(owner) as Row[]
+    const list = this.db.prepare(conversationsWithUnread + ' WHERE c.owner=? AND COALESCE(c.archived,0)=? ORDER BY c.last_at DESC LIMIT 500')
+    const rows = ([...list.all(owner, 0), ...list.all(owner, 1)] as Row[]).sort((a, b) => b.last_at - a.last_at)
     const previews = rows.map(row => this.conversationPreview(row) ?? null)
     const phones = await this.mentionPhones(owner, previews.flatMap(row => row ? this.messageMentions(row) : []))
     const conversations = rows.map((row, index) => this.rowToConversation(row, previews[index], phones))
@@ -1316,6 +1338,36 @@ export class ChatService {
     const row = this.db.prepare(`SELECT COUNT(*) AS n FROM chat_messages
       WHERE owner=? AND chat_jid=? AND ${unreadMessages}`).get(owner, jid) as { n: number }
     return row.n
+  }
+
+  async archiveConversation(owner: string, sessionId: string, jidValue: string, archived: boolean) {
+    this.assertSession(owner, sessionId)
+    const jid = this.resolveJid(owner, normalizeJid(jidValue))
+    if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
+    const conversation = this.db.prepare('SELECT archived FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid)
+    if (!conversation) throw new ApiError(404, 'Conversa indisponível.')
+    const operation = owner + '\n' + jid
+    if (this.archiving.has(operation)) throw new ApiError(409, 'Já existe uma alteração de arquivo em curso.')
+    if (conversation.archived === Number(archived)) return { jid, archived }
+    const last = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?
+      ORDER BY timestamp DESC, id DESC LIMIT 1`).get(owner, jid) as Row | undefined
+    const key = last && this.messageActionKey(last)
+    const messageTimestamp = last && Math.floor(last.timestamp / 1000)
+    if (!key?.id || !key.remoteJid || !messageTimestamp || messageTimestamp <= 0 ||
+        (jid.endsWith('@g.us') && !key.fromMe && !key.participant)) {
+      throw new ApiError(409, 'A mensagem mais recente ainda não está disponível. Sincronize o histórico e tente novamente.')
+    }
+    const address = normalizeJid(key.remoteJid)
+    if (this.resolveJid(owner, address) !== jid) throw new ApiError(409, 'A conversa mudou. Atualize e tente novamente.')
+    this.archiving.add(operation)
+    try {
+      await this.wa.modifyChat(address, { archive: archived, lastMessages: [{ key, messageTimestamp }] })
+      this.assertSession(owner, sessionId)
+      const canonical = this.resolveJid(owner, jid)
+      this.db.prepare('UPDATE chat_conversations SET archived=? WHERE owner=? AND jid=?').run(Number(archived), owner, canonical)
+      this.emit({ type: 'conversation', jid: canonical })
+      return { jid: canonical, archived }
+    } finally { this.archiving.delete(operation) }
   }
 
   async markRead(owner: string, sessionId: string, jidValue: string) {

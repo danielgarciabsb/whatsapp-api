@@ -913,6 +913,12 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const { owner, sessionId } = wa.account()
       return chat.contactBlock(owner, sessionId, req.params.jid, req.body.blocked)
     })
+    protectedApp.put<{ Params: { jid: string }, Body: { archived?: unknown } }>(
+      '/api/chat/conversations/:jid/archive', hiddenRoute, async req => {
+        if (typeof req.body?.archived !== 'boolean') throw new ApiError(400, 'Indique o estado de arquivo da conversa.')
+        const { owner, sessionId } = wa.account()
+        return chat.archiveConversation(owner, sessionId, req.params.jid, req.body.archived)
+      })
     protectedApp.get<{ Params: { jid: string, id: string } }>(
       '/api/chat/conversations/:jid/messages/:id/receipts', hiddenRoute, async (req, reply) =>
         reply.header('Cache-Control', 'no-store').send(chat.receipts(chatOwner(), req.params.jid, req.params.id)))

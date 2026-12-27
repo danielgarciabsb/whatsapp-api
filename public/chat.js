@@ -88,6 +88,7 @@
   }
 
   let root, shell, listEl, searchEl, conversationHead, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
+  let archiveEntry, archiveBack, showingArchived = false
   let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail, profilePresence, sendBlockedNotice
   let photoDialog, profileFields, profileShortcuts, profileHistoryDialog
   let profileChatButton, profileChatStatus, deleteConversationDialog, blockContactDialog
@@ -96,6 +97,7 @@
   let photoTrigger
   let profileRequest, profileData, profileHistoryRequest
   let messageMenu, messageMenuTrigger, messageDialog, messageDialogTarget
+  let selectionBar, messageSelection
   let emojiBtn, emojiPanel, composerEmojiPicker, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
   let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
   let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
@@ -245,6 +247,7 @@
       <div class="chat-shell" data-mobile-view="list">
         <aside class="chat-sidebar" aria-labelledby="chat-heading">
           <div class="chat-sidebar-head">
+            <button type="button" class="chat-icon-button chat-archive-back" hidden><svg aria-hidden="true"><use href="#chevron-left"/></svg></button>
             <h1 id="chat-heading"></h1>
             <div class="chat-sidebar-actions">
               <button type="button" class="chat-icon-button chat-refresh"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
@@ -255,6 +258,9 @@
             <svg aria-hidden="true"><use href="#search"/></svg>
             <input type="search" autocomplete="off" maxlength="200">
           </div>
+          <button type="button" class="chat-archive-entry" hidden>
+            <svg aria-hidden="true"><use href="#archive-chat"/></svg><span></span><span class="chat-archive-count"></span>
+          </button>
           <div class="chat-list" role="list"></div>
         </aside>
         <section class="chat-conversation">
@@ -270,6 +276,12 @@
           </header>
           <div class="chat-history" role="log" aria-live="polite" tabindex="0"></div>
           <div class="chat-empty"></div>
+          <div class="chat-selection-bar" hidden>
+            <button type="button" class="chat-icon-button" data-selection="cancel"><svg aria-hidden="true"><use href="#x"/></svg></button>
+            <span class="chat-selection-count" role="status"></span>
+            <button type="button" class="chat-icon-button" data-selection="deleteMessage"><svg aria-hidden="true"><use href="#trash"/></svg></button>
+            <button type="button" class="chat-icon-button" data-selection="forward"><svg aria-hidden="true"><use href="#forward-icon"/></svg></button>
+          </div>
           <div class="chat-composer" hidden>
             <div class="chat-composer-previews">
               <div class="chat-quote-preview" hidden>
@@ -391,6 +403,10 @@
     shell = root.querySelector('.chat-shell')
     listEl = root.querySelector('.chat-list')
     searchEl = root.querySelector('.chat-search input')
+    archiveEntry = root.querySelector('.chat-archive-entry')
+    archiveBack = root.querySelector('.chat-archive-back')
+    archiveEntry.onclick = () => showArchive(true)
+    archiveBack.onclick = () => showArchive(false)
     profileToggle = root.querySelector('.chat-profile-toggle')
     headAvatar = profileToggle.querySelector('.chat-avatar')
     conversationHead = root.querySelector('.chat-conversation-head')
@@ -460,11 +476,16 @@
     messageMenu = root.querySelector('#chat-message-menu')
     messageDialog = root.querySelector('#chat-message-dialog')
     messageDialog.querySelector('.chat-message-dialog-close').addEventListener('click', () => messageDialog.close())
+    messageDialog.addEventListener('cancel', event => {
+      if (messageDialogTarget?.busy) event.preventDefault()
+    })
     messageDialog.addEventListener('close', () => {
       if (messageDialog.open || !messageDialogTarget) return
-      const { id } = messageDialogTarget
+      const { id, selection, action } = messageDialogTarget
       messageDialogTarget = null
-      const target = messageTrigger(id) || historyEl
+      const target = selection && messageSelection === selection
+        ? selectionBar.querySelector('[data-selection="' + action + '"]:enabled') || selectionBar.querySelector('button')
+        : messageTrigger(id) || historyEl
       target.focus({ preventScroll: true })
     })
     messageMenu.addEventListener('toggle', () => {
@@ -477,6 +498,14 @@
       if (messageMenu.matches(':popover-open')) positionMessageMenu()
     })
     emptyEl = root.querySelector('.chat-empty')
+    selectionBar = root.querySelector('.chat-selection-bar')
+    for (const button of selectionBar.querySelectorAll('button')) {
+      button.onclick = () => {
+        const action = button.dataset.selection
+        if (action === 'cancel') endMessageSelection()
+        else showMessageDialog(action, selectedMessages(), messageSelection)
+      }
+    }
     composerEl = root.querySelector('.chat-composer')
     textarea = root.querySelector('.chat-composer textarea')
     sendBtn = root.querySelector('.chat-send')
@@ -535,6 +564,7 @@
       else if (emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
       else if (!profileEl.hidden) { event.preventDefault(); setProfileOpen(false, true) }
       else if (messageDataTarget) { event.preventDefault(); closeMessageData(true) }
+      else if (messageSelection) { event.preventDefault(); endMessageSelection() }
     })
     textarea.addEventListener('beforeinput', undoEmoticon)
     textarea.addEventListener('input', event => {
@@ -568,7 +598,9 @@
   }
 
   function updateTexts() {
-    root.querySelector('#chat-heading').textContent = tr('conversations')
+    root.querySelector('#chat-heading').textContent = showingArchived ? t('archivedChats') : tr('conversations')
+    archiveEntry.querySelector('span').textContent = t('archivedChats')
+    archiveBack.setAttribute('aria-label', t('back'))
     root.querySelector('.chat-conversation').setAttribute('aria-label', t('member'))
     searchEl.placeholder = t('search')
     searchEl.setAttribute('aria-label', t('search'))
@@ -595,6 +627,11 @@
     profileHistoryDialog.querySelector('.chat-profile-history-more').textContent = t('older')
     messageMenu.setAttribute('aria-label', t('messageActions'))
     messageDialog.querySelector('.chat-message-dialog-close').textContent = t('close')
+    for (const button of selectionBar.querySelectorAll('button')) {
+      const action = button.dataset.selection
+      button.title = action === 'cancel' ? tr('clearSelection') : t(action)
+      button.setAttribute('aria-label', button.title)
+    }
     if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
     if (sendBtn) sendBtn.setAttribute('aria-label', t('send'))
     if (newBtn) { newBtn.setAttribute('aria-label', t('newConversation')); newBtn.title = t('newConversation') }
@@ -640,6 +677,7 @@
     const notice = blocked ? i18n.text('chatSendBlocked') : ''
     if (sendBlockedNotice.textContent !== notice) sendBlockedNotice.textContent = notice
     sendBtn.disabled = !online || !currentJid || sending || blocked || !!blockedKey || (!textarea.value.trim() && !attachment)
+    updateMessageSelection()
   }
 
   function autoGrow() {
@@ -718,6 +756,7 @@
   function handleSessionChanged() {
     blockedDrafts.clear()
     closeNewConversation()
+    showingArchived = false
     sessionId = null; conversations = []; currentJid = null; resetHistory(); listSeq++
     activationAsked = false; convLoadedFor = null; clearMedia()
     renderList(); renderConversation(); void pollStatus(true)
@@ -728,6 +767,7 @@
     const wasOnline = online
     if (changed) {
       closeNewConversation()
+      showingArchived = false
       for (const [jid, draft] of blockedDrafts) {
         if (draft.sessionId !== status.sessionId) blockedDrafts.delete(jid)
       }
@@ -806,13 +846,19 @@
 
   function renderList() {
     if (!listEl) return
+    const archiveCount = conversations.filter(conv => conv.archived === true).length
+    archiveEntry.hidden = showingArchived || !archiveCount || !!searchEl.value.trim()
+    archiveEntry.querySelector('.chat-archive-count').textContent = archiveCount
+    archiveBack.hidden = !showingArchived
+    root.querySelector('#chat-heading').textContent = showingArchived ? t('archivedChats') : tr('conversations')
+    const visible = conversations.filter(conv => (conv.archived === true) === showingArchived)
     for (const avatar of listEl.querySelectorAll('.chat-avatar')) avatarObserver.unobserve(avatar)
     const fragment = document.createDocumentFragment()
-    if (!conversations.length) {
-      const empty = el('p', 'chat-list-empty', online ? t('emptyList') : t('offline'))
+    if (!visible.length) {
+      const empty = el('p', 'chat-list-empty', online ? t(showingArchived ? 'emptyArchive' : 'emptyList') : t('offline'))
       fragment.append(empty)
     }
-    for (const conv of conversations) {
+    for (const conv of visible) {
       const item = el('button', 'chat-conversation-item')
       item.type = 'button'
       item.setAttribute('role', 'listitem')
@@ -833,6 +879,18 @@
       fragment.append(item)
     }
     listEl.replaceChildren(fragment)
+  }
+
+  function showArchive(show) {
+    showingArchived = show
+    const wasSearching = !!searchEl.value.trim()
+    searchEl.value = ''
+    clearTimeout(searchTimer)
+    renderList()
+    listEl.scrollTop = 0
+    if (show) archiveBack.focus()
+    else (archiveEntry.hidden ? searchEl : archiveEntry).focus()
+    if (wasSearching) void loadConversations()
   }
 
   function closeNewConversation(restoreFocus = true) {
@@ -976,7 +1034,7 @@
     subscribePresence()
     await loadMessages(jid)
     if (opened && currentJid === jid && shell.dataset.mobileView === 'chat' && profileEl.hidden &&
-        !messageDataTarget && !conversationMenuState && document.activeElement !== profileToggle) {
+        !messageDataTarget && !conversationMenuState && !messageSelection && document.activeElement !== profileToggle) {
       textarea.focus()
     }
   }
@@ -1117,6 +1175,9 @@
   function updateCurrentConversation(conversation) {
     const previous = currentConversation
     currentConversation = conversation
+    if (previous?.archived !== conversation.archived && conversationMenuState) {
+      renderArchiveAction(conversationMenuState.archiveButton)
+    }
     if (previous?.canSend !== conversation.canSend) {
       updateComposer()
       closeMessageMenu()
@@ -1272,17 +1333,24 @@
     if (!currentJid || !sessionId || sending) return
     closeMessageMenu()
     const state = conversationMenuState = { jid: currentJid, session: sessionId, context: generation }
+    const archive = state.archiveButton = actionButton('', () => void changeArchive(state))
+    renderArchiveAction(archive)
+    const select = actionButton(t('selectMessages'), () => {
+      closeConversationMenu()
+      startMessageSelection()
+    })
+    select.prepend(menuIcon('sent-check'))
     const remove = actionButton(t('deleteConversation'), () => {
       closeConversationMenu(true)
       deleteConversationDialog.querySelector('[role=status]').textContent = ''
       deleteConversationDialog.showModal()
     }, 'is-danger')
     remove.prepend(menuIcon('trash'))
-    conversationMenu.replaceChildren(remove)
+    conversationMenu.replaceChildren(archive, select, remove)
     conversationMenuButton.setAttribute('aria-expanded', 'true')
     conversationMenu.showPopover()
     positionConversationMenu()
-    remove.focus({ preventScroll: true })
+    archive.focus({ preventScroll: true })
     if (currentConversation?.kind === 'person') {
       const block = actionButton('', () => void changeContactBlock(state, block, status))
       const status = el('p', 'chat-message-dialog-status', t('loading'))
@@ -1297,6 +1365,37 @@
     const icon = el('span', 'chat-menu-icon')
     icon.innerHTML = '<svg aria-hidden="true"><use href="#' + name + '"/></svg>'
     return icon
+  }
+
+  function renderArchiveAction(button) {
+    const archived = currentConversation?.archived === true
+    button.replaceChildren(menuIcon(archived ? 'unarchive-chat' : 'archive-chat'),
+      document.createTextNode(t(archived ? 'unarchiveConversation' : 'archiveConversation')))
+  }
+
+  async function changeArchive(state) {
+    const button = state.archiveButton
+    if (button.disabled) return
+    button.disabled = true
+    const sameSession = () => opened && generation === state.context && sessionId === state.session
+    try {
+      const path = '/api/chat/conversations/' + encodeURIComponent(state.jid) + '/archive'
+      const { jid, archived } = await request(path, { method: 'PUT', body: { archived: !currentConversation?.archived } })
+      if (!sameSession()) return
+      listSeq++
+      conversations = conversations.map(conv => conv.jid === jid || conv.jid === state.jid ? { ...conv, archived } : conv)
+      if (currentJid === state.jid || currentJid === jid) {
+        updateCurrentConversation({ ...currentConversation, archived })
+        if (conversationMenuState === state) closeConversationMenu(true)
+      }
+      renderList()
+      void loadConversations()
+    } catch (error) {
+      if (sameSession() && currentJid === state.jid) {
+        if (conversationMenuState === state) closeConversationMenu(true)
+        messageFeedback(error.message || t('actionFailed'), true)
+      }
+    } finally { button.disabled = false }
   }
 
   function confirmContactBlock(name, final) {
@@ -1630,7 +1729,7 @@
       setAvatar(headAvatar, '?')
       return
     }
-    emptyEl.hidden = true; historyEl.hidden = false; composerEl.hidden = false
+    emptyEl.hidden = true; historyEl.hidden = false
     renderContactDetails()
     updateComposer()
     renderMessages()
@@ -1643,6 +1742,7 @@
 
   function renderMessages() {
     const active = document.activeElement
+    const focusedCheckbox = historyEl.contains(active) && active.matches('.chat-message-checkbox') ? active.dataset.messageId : null
     const focusedMessageId = historyEl.contains(active) ? active.closest('.chat-message')?.dataset.id : null
     const focusedPhotoId = focusedMessageId && active.matches('.chat-media-expand') ? focusedMessageId : null
     const focusedParticipant = focusedMessageId && active.matches('button.chat-message-sender, .chat-message-mention')
@@ -1661,6 +1761,12 @@
       fragment.append(older)
     }
     const visibleMessages = messages.filter(message => !message.hidden)
+    if (messageSelection) {
+      const eligible = new Set(visibleMessages.filter(canSelectMessage).map(message => message.id))
+      for (const id of messageSelection.ids) {
+        if (!eligible.has(id)) messageSelection.ids.delete(id)
+      }
+    }
     if (!visibleMessages.length) {
       const empty = el('div', 'chat-history-empty', t('noMessages'))
       fragment.append(empty)
@@ -1670,12 +1776,15 @@
       const day = dayLabel(message.timestamp)
       if (day !== previousDay) { fragment.append(el('div', 'chat-day', day)); previousDay = day }
       const audio = message.type === 'audio' && audioPlayers.get(mediaUrls.get(message.chatJid + '\n' + message.id))
-      fragment.append(messageNode(message, audio))
+      const article = messageNode(message, audio)
+      fragment.append(messageSelection ? selectableMessageRow(message, article) : article)
     }
     historyEl.replaceChildren(fragment)
-    const restoredFocus = participantProfileTrigger(focusedParticipant) || messagePhotoTrigger(focusedPhotoId) ||
-      (active?.matches('.chat-audio') && historyEl.contains(active) ? active : null)
+    const restoredFocus = selectionCheckbox(focusedCheckbox) || participantProfileTrigger(focusedParticipant) || messagePhotoTrigger(focusedPhotoId) ||
+      (active?.matches('.chat-audio') && historyEl.contains(active) ? active : null) ||
+      (focusedCheckbox ? selectionBar.querySelector('button') : null)
     restoredFocus?.focus({ preventScroll: true })
+    updateMessageSelection()
     if (messageMenu.matches(':popover-open')) {
       const trigger = messageTrigger(messageMenuTrigger?.closest('.chat-message')?.dataset.id)
       if (trigger) {
@@ -1902,6 +2011,87 @@
     closeMessageData()
     messageDialogTarget = null
     if (messageDialog.open) messageDialog.close()
+    if (messageSelection) endMessageSelection(false)
+  }
+
+  function canSelectMessage(message) {
+    return !message.deleted && !message.hidden && (message.canModify || message.canForward)
+  }
+
+  function selectedMessages() {
+    return messages.filter(message => messageSelection?.ids.has(message.id) && canSelectMessage(message))
+  }
+
+  function updateMessageSelection() {
+    selectionBar.hidden = !messageSelection
+    composerEl.hidden = !currentJid || !!messageSelection
+    if (!messageSelection) return
+    const selected = selectedMessages()
+    const count = new Intl.NumberFormat(i18n.locale).format(selected.length)
+    const label = t('selectedMessages').replace('{count}', count)
+    const status = selectionBar.querySelector('.chat-selection-count')
+    if (status.textContent !== label) status.textContent = label
+    selectionBar.querySelector('[data-selection=forward]').disabled = !online || !selected.length || selected.some(message => !message.canForward)
+    selectionBar.querySelector('[data-selection=deleteMessage]').disabled = !online || !selected.length || selected.some(message => !message.canModify)
+  }
+
+  function selectionCheckbox(id) {
+    return id ? historyEl.querySelector('.chat-message-checkbox[data-message-id="' + CSS.escape(id) + '"]') : null
+  }
+
+  function selectableMessageRow(message, article) {
+    const row = el('div', 'chat-message-selection-row')
+    article.inert = true
+    if (canSelectMessage(message)) {
+      const checkbox = el('input', 'chat-message-checkbox')
+      checkbox.type = 'checkbox'
+      checkbox.dataset.messageId = message.id
+      checkbox.checked = messageSelection.ids.has(message.id)
+      const preview = (message.displayText || message.text || mediaLabel(message.type)).slice(0, 120)
+      checkbox.setAttribute('aria-label', t('selectMessage') + ' · ' + preview + ' · ' + formatTime(message.timestamp, true))
+      checkbox.onchange = () => {
+        if (checkbox.checked) messageSelection.ids.add(message.id)
+        else messageSelection.ids.delete(message.id)
+        updateMessageSelection()
+      }
+      row.onclick = event => {
+        if (event.target !== checkbox) {
+          checkbox.focus({ preventScroll: true })
+          checkbox.click()
+        }
+      }
+      row.append(checkbox)
+    }
+    row.append(article)
+    return row
+  }
+
+  function startMessageSelection(id = null) {
+    if (!messageSelection) {
+      messageSelection = { id, ids: new Set(id ? [id] : []), keys: new Map() }
+      closeEmojiPicker()
+      stopTyping()
+      renderMessageSelection(id)
+    }
+    const focusTarget = selectionCheckbox(id) || historyEl
+    focusTarget.focus({ preventScroll: true })
+  }
+
+  function endMessageSelection(restoreFocus = true) {
+    const { id } = messageSelection
+    messageSelection = null
+    renderMessageSelection(id)
+    if (restoreFocus) (id ? messageTrigger(id) || historyEl : conversationMenuButton).focus({ preventScroll: true })
+  }
+
+  function renderMessageSelection(id) {
+    const offset = messageTrigger(id)?.closest('.chat-message')?.getBoundingClientRect().top
+    const previousTop = historyEl.scrollTop
+    renderMessages()
+    const updated = messageTrigger(id)?.closest('.chat-message')
+    if (followBottom) historyEl.scrollTop = historyEl.scrollHeight
+    else if (offset !== undefined && updated) historyEl.scrollTop += updated.getBoundingClientRect().top - offset
+    else historyEl.scrollTop = previousTop
   }
 
   function actionButton(label, run, className = '') {
@@ -1928,6 +2118,7 @@
           () => void applyMessageAction(message, { action: 'star', starred: !message.starred }), !online])
         options.push([t('deleteMessage'), () => showMessageDialog('deleteMessage', message), !online, 'is-danger'])
       }
+      if (canSelectMessage(message)) options.push([t('selectMessages'), () => startMessageSelection(message.id)])
     }
     messageMenu.replaceChildren(...options.map(([label, run, disabled, className]) => {
       const button = actionButton(label, () => { closeMessageMenu(true); run() }, className)
@@ -2062,10 +2253,15 @@
     }
   }
 
-  function showMessageDialog(action, message) {
+  function showMessageDialog(action, message, selection = null) {
     const body = messageDialog.querySelector('.chat-message-dialog-body')
     const status = messageDialog.querySelector('.chat-message-dialog-status')
-    const target = { id: message.id, action }
+    const items = selection ? message : [message]
+    if (!items.length) return
+    const target = { id: selection?.id ?? message.id, action, selection }
+    const apply = selection
+      ? actionBody => void applySelectedMessageAction(actionBody, target)
+      : actionBody => void applyMessageAction(message, actionBody, target)
     messageDialogTarget = target
     body.replaceChildren()
     status.textContent = ''
@@ -2075,7 +2271,7 @@
 
     if (action === 'react') {
       const choices = el('div', 'chat-message-emoji')
-      const react = text => void applyMessageAction(message, { action: 'react', text }, target)
+      const react = text => apply({ action: 'react', text })
       const chooseEmoji = emoji => react(message.myReaction === emoji ? '' : emoji)
       for (const emoji of reactionChoices) {
         const button = actionButton(emoji, () => chooseEmoji(emoji))
@@ -2088,21 +2284,25 @@
       if (message.myReaction) body.append(actionButton(t('removeReaction'), () => react('')))
       picker.refresh()
     } else if (action === 'forward') {
-      target.refresh = () => void renderForwardTargets(message, target, body, status)
+      target.refresh = () => { if (!target.busy) void renderForwardTargets(apply, target, body, status) }
       target.refresh()
     } else if (action === 'deleteMessage') {
+      const canDeleteForEveryone = items.every(item => item.canDeleteForEveryone)
       const buttons = el('div', 'chat-message-dialog-actions')
       buttons.append(actionButton(t('deleteForMe'),
-        () => void applyMessageAction(message, { action: 'delete', scope: 'me' }, target), 'chat-message-confirm is-danger'))
-      if (message.canDeleteForEveryone) {
+        () => apply({ action: 'delete', scope: 'me' }), 'chat-message-confirm is-danger'))
+      if (canDeleteForEveryone) {
         buttons.append(actionButton(t('deleteForEveryone'),
-          () => void applyMessageAction(message, { action: 'delete', scope: 'everyone' }, target), 'chat-message-confirm is-danger'))
+          () => apply({ action: 'delete', scope: 'everyone' }), 'chat-message-confirm is-danger'))
       }
-      body.append(el('p', '', t(message.canDeleteForEveryone ? 'deleteScope' : 'deletePrompt')), buttons)
+      const prompt = canDeleteForEveryone
+        ? (selection ? 'deleteSelectedScope' : 'deleteScope')
+        : (selection ? 'deleteSelectedPrompt' : 'deletePrompt')
+      body.append(el('p', '', t(prompt)), buttons)
     }
   }
 
-  async function renderForwardTargets(message, target, body, status) {
+  async function renderForwardTargets(apply, target, body, status) {
     const load = target.load = (target.load || 0) + 1
     const selected = body.querySelector('select')?.value
     const active = () => messageDialogTarget === target && messageDialog.open && target.load === load
@@ -2128,8 +2328,8 @@
       const button = actionButton(t('forward'), () => {
         const to = select.value
         if (!to || select.selectedOptions[0]?.disabled) return
-        if (!keys.has(to)) keys.set(to, makeKey())
-        void applyMessageAction(message, { action: 'forward', to, key: keys.get(to) }, target)
+        if (!target.selection && !keys.has(to)) keys.set(to, makeKey())
+        apply({ action: 'forward', to, key: keys.get(to) })
       }, 'chat-message-confirm')
       const update = () => { button.disabled = !select.value || select.selectedOptions[0]?.disabled }
       update()
@@ -2140,6 +2340,80 @@
       if (!active()) return
       status.textContent = error.message || t('actionFailed')
       status.classList.add('is-error')
+    }
+  }
+
+  function submitMessageAction(jid, id, body) {
+    const path = '/api/chat/conversations/' + encodeURIComponent(jid) + '/messages/' + encodeURIComponent(id) + '/actions'
+    return request(path, { method: 'POST', body })
+  }
+
+  function updateMessageAfterAction(changed) {
+    messages = messages.map(item => item.id === changed.id ? changed : item)
+    if (changed.deleted && quoteTarget?.id === changed.id) clearQuote()
+  }
+
+  async function applySelectedMessageAction(body, target) {
+    const { selection } = target
+    if (target.busy || selection !== messageSelection) return
+    const jid = currentJid, session = sessionId, seq = messageSeq
+    const active = () => currentHistory(jid, seq) && sessionId === session && messageSelection === selection &&
+      messageDialogTarget === target && messageDialog.open
+    const selected = selectedMessages()
+    const status = messageDialog.querySelector('.chat-message-dialog-status')
+    const forwarding = body.action === 'forward'
+    if (!selected.length || selected.some(message => forwarding ? !message.canForward :
+      !message.canModify || (body.scope === 'everyone' && !message.canDeleteForEveryone))) {
+      status.textContent = t('actionFailed')
+      status.classList.add('is-error')
+      return
+    }
+
+    const controls = [...messageDialog.querySelectorAll(':is(button, select):enabled')]
+    target.busy = true
+    for (const control of controls) control.disabled = true
+    status.textContent = t('loading')
+    status.classList.remove('is-error')
+    let completed = 0
+    try {
+      for (const message of selected) {
+        const { id } = message
+        const pending = session + '\n' + jid + '\n' + id
+        if (pendingMessageActions.has(pending)) throw new Error(t('actionFailed'))
+        pendingMessageActions.add(pending)
+        try {
+          const action = { ...body }
+          if (forwarding) {
+            const key = body.to + '\n' + id
+            if (!selection.keys.has(key)) selection.keys.set(key, makeKey())
+            action.key = selection.keys.get(key)
+          }
+          const changed = await submitMessageAction(jid, id, action)
+          if (!active()) return
+          if (!forwarding) updateMessageAfterAction(changed)
+          selection.ids.delete(id)
+          completed++
+        } finally {
+          pendingMessageActions.delete(pending)
+        }
+      }
+      endMessageSelection(false)
+      messageDialog.close()
+      if (forwarding) messageFeedback(t('forwardedSelection'))
+    } catch (error) {
+      if (!active()) return
+      renderMessageSelection(selection.id)
+      if (forwarding && error.errorKey === 'recipientBlocked' && error.submission === 'not_submitted') {
+        await renderForwardTargets(actionBody => void applySelectedMessageAction(actionBody, target), target,
+          messageDialog.querySelector('.chat-message-dialog-body'), status)
+        if (!active()) return
+      }
+      const detail = error.message || t('actionFailed')
+      status.textContent = completed ? t('selectionPartiallyCompleted') + ' ' + detail : detail
+      status.classList.add('is-error')
+    } finally {
+      target.busy = false
+      for (const control of controls) control.disabled = false
     }
   }
 
@@ -2155,16 +2429,13 @@
     const controls = activeDialog() ? [...messageDialog.querySelectorAll('.chat-message-dialog-body :is(button, select, input):enabled')] : []
     for (const control of controls) control.disabled = true
     try {
-      const changed = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages/' + encodeURIComponent(id) + '/actions', {
-        method: 'POST', body
-      })
+      const changed = await submitMessageAction(jid, id, body)
       if (!activeChat()) return
       if (body.action === 'forward') messageFeedback(t('forwarded'))
       else {
         const focusedTrigger = document.activeElement === messageTrigger(id)
         const previousTop = historyEl.scrollTop
-        messages = messages.map(item => item.id === id ? changed : item)
-        if (changed.deleted && quoteTarget?.id === id) clearQuote()
+        updateMessageAfterAction(changed)
         renderMessages()
         if (followBottom) scrollToBottom()
         else historyEl.scrollTop = previousTop
@@ -2833,7 +3104,7 @@
     window.removeEventListener('resize', positionConversationMenu)
     document.removeEventListener('click', dismissConversationMenu, true)
     document.removeEventListener('keydown', dismissConversationMenu, true)
-    conversations = []; resetHistory(); currentJid = null; currentConversation = null; sessionId = null; online = false
+    conversations = []; showingArchived = false; resetHistory(); currentJid = null; currentConversation = null; sessionId = null; online = false
     sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; pollBusy = false; pollAgain = false; activationAsked = false
     if (root) root.replaceChildren()
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }
