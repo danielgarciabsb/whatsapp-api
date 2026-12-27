@@ -14,6 +14,7 @@
   --chat-day-bg: rgba(0, 0, 0, .08);
   --chat-link: #087bb9;
   --chat-sender: #008457;
+  --chat-sender-lightness: 29%;
   --chat-shadow: rgba(8, 58, 36, .14);
   color: var(--text);
   position: relative;
@@ -37,6 +38,7 @@
   --chat-day-bg: #182229;
   --chat-link: #53bdeb;
   --chat-sender: #57dfaa;
+  --chat-sender-lightness: 74%;
   --chat-shadow: rgba(0, 0, 0, .35);
   color-scheme: dark;
 }
@@ -146,9 +148,22 @@
 .chat-message-star { color: var(--chat-sender); }
 .chat-clipboard { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .chat-message.is-deleted .chat-message-text { font-style: italic; color: var(--muted); }
-.chat-message-sender { font-size: .76rem; font-weight: 700; color: var(--chat-sender); margin-bottom: .15rem; }
-button.chat-message-sender { display: block; max-width: 100%; padding: 0; text-align: start; overflow-wrap: anywhere; }
-button.chat-message-sender:hover { text-decoration: underline; }
+.chat-shell .chat-message-sender {
+  font-size: .76rem;
+  font-weight: 700;
+  color: hsl(var(--chat-sender-hue) 62% var(--chat-sender-lightness));
+  margin-bottom: .15rem;
+  overflow-wrap: anywhere;
+}
+button.chat-message-sender {
+  display: block;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  max-inline-size: 100%;
+  padding: 0;
+  text-align: start;
+}
+button.chat-message-sender:is(:hover, :focus-visible, :active) { text-decoration: underline; }
 .chat-message-text { margin: 0; white-space: pre-wrap; line-height: 1.4; font-size: .94rem; }
 .chat-message-text a { color: var(--chat-link); }
 .chat-quote { display: flex; align-items: center; gap: .55rem; border-inline-start: 3px solid var(--chat-sender); background: var(--chat-quote-bg); border-radius: 6px; padding: .3rem .5rem; margin-bottom: .35rem; font-size: .82rem; color: var(--muted); white-space: pre-wrap; }

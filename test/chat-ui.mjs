@@ -342,6 +342,7 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   assert.equal((await fetch(endpoint(phoneJid), { headers: { Authorization: 'Bearer ' + token } })).status, 404)
   const unavailable = page.waitForResponse(response => response.url() === endpoint(groupJid) && response.status() === 404)
   receive('Olá', 'avatar-person')
+  receive('Outra mensagem', 'avatar-group-maria', { key: { remoteJid: groupJid, participant: phoneJid } })
   receive('Mensagem de grupo', 'avatar-group', {
     key: { remoteJid: groupJid, participant: participantJid }, pushName: 'Joana'
   })
@@ -367,7 +368,7 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   await headerPhoto.click()
   await profile.waitFor()
 
-  const group = page.locator('.chat-conversation-item').filter({ hasText: 'Mensagem de grupo' })
+  const group = page.locator('.chat-conversation-item').filter({ hasText: 'Equipa de Teste' })
   await group.locator('.chat-avatar.is-group').waitFor()
   await unavailable
   await group.click()
@@ -383,6 +384,20 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   assert.equal(await profile.locator('.chat-avatar-image').count(), 0)
 
   const sender = page.getByRole('button', { name: 'Joana', exact: true })
+  const otherSender = page.getByRole('button', { name: 'Maria', exact: true })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const senderColor = locator => locator.evaluate(button => getComputedStyle(button).color)
+  const lightColor = await senderColor(sender)
+  assert.notEqual(lightColor, await senderColor(otherSender))
+  assert.ok(await sender.evaluate(button => {
+    const body = button.closest('.chat-message-bubble').querySelector('.chat-message-text')
+    return parseFloat(getComputedStyle(button).fontSize) < parseFloat(getComputedStyle(body).fontSize)
+  }))
+  await page.click('#theme-toggle')
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+  const darkColor = await senderColor(sender)
+  assert.notEqual(darkColor, lightColor)
+  assert.notEqual(darkColor, await senderColor(otherSender))
   await sender.click()
   await profile.getByRole('heading', { name: 'Joana' }).waitFor()
   await enlargedPhoto.waitFor()
@@ -398,6 +413,10 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   await profile.getByRole('heading', { name: 'Joana' }).waitFor()
   await trigger.click()
   await profile.getByRole('heading', { name: 'Equipa de Teste' }).waitFor()
+  await profile.getByRole('button', { name: 'Fechar' }).click()
+  await page.setViewportSize({ width: 375, height: 720 })
+  await sender.click()
+  await profile.getByRole('heading', { name: 'Joana' }).waitFor()
   assert.deepEqual(errors, [])
 })
 

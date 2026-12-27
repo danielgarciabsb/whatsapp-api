@@ -122,10 +122,13 @@
     const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
     return (parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : (parts[0] || '?').slice(0, 2)).toUpperCase()
   }
-  function colorFor(text) {
+  function hueFor(text) {
     let sum = 0
     for (const char of String(text)) sum = (sum * 31 + char.codePointAt(0)) % 360
-    return `hsl(${sum} 42% 38%)`
+    return sum
+  }
+  function colorFor(text) {
+    return `hsl(${hueFor(text)} 42% 38%)`
   }
   function appendFormatted(container, text) {
     const source = String(text ?? '')
@@ -946,6 +949,7 @@
     if (!message.fromMe && currentConversation?.kind === 'group' && message.senderName) {
       const canOpenProfile = message.sender && message.sender !== message.chatJid
       const sender = el(canOpenProfile ? 'button' : 'div', 'chat-message-sender', message.senderName)
+      sender.style.setProperty('--chat-sender-hue', String(hueFor(canOpenProfile ? message.sender : message.senderName)))
       if (canOpenProfile) {
         sender.type = 'button'
         sender.setAttribute('aria-controls', 'chat-contact-profile')
