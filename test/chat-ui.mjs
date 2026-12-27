@@ -20,6 +20,7 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-ui-'))
   const sockets = []
   const sent = []
+  const modified = []
   const reads = []
   const token = randomBytes(32).toString('hex')
   const wa = new WhatsApp(join(dir, 'session.sqlite'), options => {
@@ -33,8 +34,10 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
       async groupFetchAllParticipating() { return {} },
       async sendMessage(jid, content, opts) {
         sent.push({ jid, content, opts })
-        return { key: { id: 'out-' + sent.length, remoteJid: jid, fromMe: true }, message: { conversation: content.text } }
+        const message = content.forward?.message || (content.react ? { reactionMessage: content.react } : { conversation: content.text })
+        return { key: { id: 'out-' + sent.length, remoteJid: jid, fromMe: true }, message }
       },
+      async chatModify(modification, jid) { modified.push({ modification, jid }) },
       async readMessages(keys) { reads.push(keys) },
       async sendPresenceUpdate() {},
       async downloadMediaMessage() { return png },
@@ -89,10 +92,10 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
     type: 'notify', messages: [{
       key: { remoteJid: phoneJid, id, fromMe: false, ...(extra.key || {}) },
       message: extra.message || { conversation: text }, messageTimestamp: Math.floor(Date.now() / 1000),
-      pushName: 'Maria', status: 4
+      pushName: extra.pushName ?? 'Maria', status: 4
     }]
   })
-  return { page, url, token, sockets, sent, reads, receive, openChat, errors }
+  return { page, url, token, sockets, sent, modified, reads, receive, openChat, errors }
 }
 
 test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem perder sessão', async t => {
@@ -110,7 +113,8 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   await page.waitForFunction(() => document.querySelectorAll('.chat-message').length === 2)
 
   // Responder com citação.
-  await page.click('.chat-message:not(.is-me) .chat-reply-button')
+  await page.locator('[data-id="m1"] .chat-message-toggle').click()
+  await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).click()
   await page.waitForSelector('.chat-quote-preview:not([hidden])')
   await page.fill('.chat-composer textarea', 'Resposta de teste')
   await page.press('.chat-composer textarea', 'Enter')
@@ -118,15 +122,39 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   assert.equal(sent.length, 1)
   assert.equal(sent[0].content.text, 'Resposta de teste')
   assert.equal(sent[0].opts.quoted.key.id, 'm1')
+  assert.equal(await page.locator('[data-id="out-1"] .chat-quote').innerText(), 'Olá <img src=x onerror=alert(1)>')
+
+  receive('', 'photo-without-caption', { message: { imageMessage: { mimetype: 'image/png' } } })
+  receive('', 'existing-reply', { key: { fromMe: true }, message: { extendedTextMessage: {
+    text: 'Resposta anterior', contextInfo: { stanzaId: 'photo-without-caption', quotedMessage: { conversation: '' } }
+  } } })
+  const photoQuote = page.locator('[data-id="existing-reply"] .chat-quote')
+  await photoQuote.waitFor()
+  assert.equal(await photoQuote.innerText(), 'Imagem')
+  const thumbnail = photoQuote.locator('img')
+  await thumbnail.waitFor()
+  await page.waitForFunction(() => document.querySelector('[data-id="existing-reply"] .chat-quote img')?.naturalWidth === 144)
+  assert.equal((await thumbnail.boundingBox()).width, 48)
+  assert.equal(await page.locator('[data-id="photo-without-caption"] .chat-media-image').count(), 0)
+  await page.locator('[data-id="photo-without-caption"] .chat-message-toggle').click()
+  await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).click()
+  assert.match(await page.locator('.chat-quote-preview').innerText(), /Imagem/)
+  await page.fill('.chat-composer textarea', 'Resposta à imagem')
+  await page.press('.chat-composer textarea', 'Enter')
+  const confirmedQuote = page.locator('[data-id="out-2"] .chat-quote')
+  await confirmedQuote.waitFor()
+  assert.equal(await confirmedQuote.innerText(), 'Imagem')
+  await confirmedQuote.locator('img').waitFor()
 
   receive('', 'unsupported1', { message: { pollCreationMessage: { name: 'Votação' } } })
 
   // Multimédia é descarregada apenas quando pedida.
   receive('', 'img1', { message: { imageMessage: { mimetype: 'image/png', caption: 'Foto' } } })
-  await page.waitForSelector('.chat-media-button')
+  const media = page.locator('[data-id="img1"] .chat-media-button')
+  await media.waitFor()
   assert.equal(await page.locator('[data-id="unsupported1"]').count(), 0)
   assert.equal(await page.locator('.chat-media-image').count(), 0)
-  await page.click('.chat-media-button')
+  await media.click()
   await page.waitForSelector('.chat-media-image')
 
   // A modalidade Envio continua intacta e o token não foi persistido.
@@ -137,6 +165,94 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   assert.equal(await page.evaluate(() => (JSON.stringify(sessionStorage) + JSON.stringify(localStorage)).includes(document.querySelector('#token')?.value || '\u0000')), false)
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
   assert.ok(!(await page.content()).includes(token))
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • menu da mensagem permite consultar, copiar, reagir, favoritar, encaminhar e apagar', async t => {
+  const { page, url, sent, modified, receive, openChat, errors } = await setup(t)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url })
+  await openChat()
+  const groupJid = '120363012345678901@g.us'
+  receive('*Olá*, mensagem para copiar.', 'actions')
+  receive('Destino do encaminhamento', 'destination', { key: { remoteJid: groupJid, participant: phoneJid } })
+  await page.locator('.chat-conversation-item').filter({ hasText: 'mensagem para copiar' }).click()
+  const message = page.locator('[data-id="actions"]')
+  const trigger = message.getByRole('button', { name: 'Opções da mensagem' })
+  const menu = page.locator('#chat-message-menu')
+  const choose = async name => {
+    await trigger.click()
+    await menu.getByRole('button', { name, exact: true }).click()
+  }
+  const bounds = await message.boundingBox()
+  const chevron = await trigger.boundingBox()
+  assert.ok(chevron.x + chevron.width >= bounds.x + bounds.width - 4)
+  assert.ok(chevron.y - bounds.y <= 4)
+  await trigger.press('Enter')
+  await menu.waitFor()
+  assert.deepEqual(await menu.getByRole('button').allTextContents(),
+    ['Dados da mensagem', 'Responder', 'Copiar', 'Reagir', 'Encaminhar', 'Favoritar', 'Apagar'])
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  assert.equal(await trigger.evaluate(button => button === document.activeElement), true)
+
+  await choose('Dados da mensagem')
+  const info = page.getByRole('dialog', { name: 'Dados da mensagem' })
+  assert.deepEqual(await info.locator('dt').allTextContents(), ['Remetente', 'Data e hora', 'Estado'])
+  assert.equal(await info.locator('dd').first().innerText(), 'Maria')
+  assert.equal(await info.locator('dd').last().innerText(), 'Recebida')
+  await info.getByRole('button', { name: 'Fechar' }).click()
+  await choose('Copiar')
+  await page.waitForFunction(() => document.querySelector('.chat-composer-hint')?.textContent === 'Mensagem copiada.')
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '*Olá*, mensagem para copiar.')
+
+  await choose('Reagir')
+  const reactions = page.getByRole('dialog', { name: 'Reagir' })
+  await reactions.getByRole('button', { name: '👍', exact: true }).click()
+  await message.locator('.chat-reaction.is-mine').waitFor()
+  assert.equal(sent.at(-1).content.react.key.id, 'actions')
+  await reactions.waitFor({ state: 'hidden' })
+  await choose('Reagir')
+  await reactions.getByRole('button', { name: 'Remover reação' }).click()
+  await message.locator('.chat-reaction').waitFor({ state: 'hidden' })
+  await reactions.waitFor({ state: 'hidden' })
+  assert.equal(sent.at(-1).content.react.text, '')
+
+  await choose('Favoritar')
+  const star = message.getByRole('img', { name: 'Mensagem favorita' })
+  await star.waitFor()
+  await choose('Remover dos favoritos')
+  await star.waitFor({ state: 'hidden' })
+  assert.deepEqual(modified.slice(0, 2).map(item => item.modification.star.star), [true, false])
+
+  await choose('Encaminhar')
+  const forward = page.getByRole('dialog', { name: 'Encaminhar' })
+  const target = forward.getByLabel('Conversa de destino')
+  await target.selectOption(groupJid)
+  await forward.getByRole('button', { name: 'Encaminhar', exact: true }).click()
+  await forward.waitFor({ state: 'hidden' })
+  assert.equal(sent.at(-1).jid, groupJid)
+  assert.equal(sent.at(-1).content.forward.message.conversation, '*Olá*, mensagem para copiar.')
+
+  await choose('Apagar')
+  const deletion = page.getByRole('dialog', { name: 'Apagar' })
+  assert.equal(await deletion.getByRole('button', { name: 'Apagar para todos' }).count(), 0)
+  await deletion.getByRole('button', { name: 'Fechar' }).click()
+  assert.ok(await message.isVisible())
+  assert.equal(modified.length, 2)
+  await choose('Apagar')
+  await deletion.getByRole('button', { name: 'Apagar para mim' }).click()
+  await message.waitFor({ state: 'detached' })
+  await deletion.waitFor({ state: 'hidden' })
+  assert.equal(modified.at(-1).modification.deleteForMe.key.id, 'actions')
+
+  receive('Mensagem enviada por mim', 'revoke', { key: { fromMe: true } })
+  const outgoing = page.locator('[data-id="revoke"]')
+  await outgoing.getByRole('button', { name: 'Opções da mensagem' }).click()
+  await menu.getByRole('button', { name: 'Apagar', exact: true }).click()
+  await deletion.getByRole('button', { name: 'Apagar para todos' }).click()
+  await deletion.waitFor({ state: 'hidden' })
+  assert.equal(await outgoing.locator('.chat-message-text').innerText(), 'Mensagem apagada')
+  assert.equal(sent.at(-1).content.delete.id, 'revoke')
   assert.deepEqual(errors, [])
 })
 
@@ -195,8 +311,8 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   assert.deepEqual(errors, [])
 })
 
-test('Conversas • mostra a foto na lista e no cabeçalho e mantém iniciais quando indisponível', async t => {
-  const { page, url, token, sockets, receive, openChat } = await setup(t)
+test('Conversas • reutiliza a foto no perfil e mostra as iniciais e o nome do grupo sem foto', async t => {
+  const { page, url, token, sockets, receive, openChat, errors } = await setup(t)
   await openChat()
   const avatarUrl = 'https://pps.whatsapp.net/test-avatar.png'
   const groupJid = '12345@g.us'
@@ -218,19 +334,109 @@ test('Conversas • mostra a foto na lista e no cabeçalho e mantém iniciais qu
   const unavailable = page.waitForResponse(response => response.url() === endpoint(groupJid) && response.status() === 404)
   receive('Olá', 'avatar-person')
   receive('Mensagem de grupo', 'avatar-group', { key: { remoteJid: groupJid, participant: phoneJid } })
+  sockets.at(-1).ev.emit('groups.update', [{ id: groupJid, subject: 'Equipa de Teste' }])
 
   const person = page.locator('.chat-conversation-item').filter({ hasText: 'Olá' })
   await person.locator('.chat-avatar-image').waitFor()
   await person.click()
-  await page.waitForSelector('.chat-conversation-head .chat-avatar-image')
+  const headerPhoto = page.locator('.chat-conversation-head .chat-avatar-image')
+  await headerPhoto.waitFor()
+  await page.locator('#chat-contact-name').click()
+  const profile = page.getByRole('region', { name: 'Perfil' })
+  const enlargedPhoto = profile.locator('.chat-avatar-image')
+  await enlargedPhoto.waitFor()
+  assert.equal(await enlargedPhoto.getAttribute('src'), await headerPhoto.getAttribute('src'))
+  assert.ok((await enlargedPhoto.boundingBox()).width > (await headerPhoto.boundingBox()).width)
+  assert.equal(await profile.getByRole('heading', { name: 'Maria' }).count(), 1)
+  assert.equal(await profile.locator('bdi').innerText(), '+351 912 345 678')
   assert.equal(lookups.filter(jid => jid === phoneJid).length, 1)
+
+  await profile.getByRole('button', { name: 'Fechar' }).click()
+  await profile.waitFor({ state: 'hidden' })
+  await headerPhoto.click()
+  await profile.waitFor()
 
   const group = page.locator('.chat-conversation-item').filter({ hasText: 'Mensagem de grupo' })
   await group.locator('.chat-avatar.is-group').waitFor()
   await unavailable
   await group.click()
-  assert.match(await page.locator('.chat-conversation-head .chat-avatar.is-group').innerText(), /\S/)
-  assert.equal(await page.locator('.chat-conversation-head .chat-avatar-image').count(), 0)
+  await profile.waitFor({ state: 'hidden' })
+  const trigger = page.getByRole('button', { name: 'Equipa de Teste', exact: true })
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
+  assert.equal(await trigger.locator('.chat-avatar.is-group').innerText(), 'ET')
+  assert.equal(await trigger.locator('.chat-avatar-image').count(), 0)
+  await trigger.click()
+  assert.equal(await profile.getByRole('heading', { name: 'Equipa de Teste' }).count(), 1)
+  assert.equal(await profile.locator('bdi').innerText(), 'Grupo')
+  assert.equal(await profile.locator('.chat-avatar.is-group').innerText(), 'ET')
+  assert.equal(await profile.locator('.chat-avatar-image').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • mantém o perfil disponível durante a pesquisa e ajusta a coluna aos 1024 px', async t => {
+  const { page, receive, openChat, errors } = await setup(t)
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await openChat()
+  const lid = phone + '@lid'
+  receive('Mensagem sem número', 'no-number', { key: { remoteJid: lid }, pushName: '' })
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Mensagem sem número' }).click()
+  await page.waitForSelector('[data-id="no-number"]')
+  const search = page.getByRole('searchbox', { name: 'Pesquisar conversas' })
+  await search.fill('outra conversa')
+  await page.waitForSelector('.chat-list-empty')
+
+  const sidebar = page.locator('.chat-sidebar')
+  const conversation = page.locator('.chat-conversation')
+  const trigger = page.locator('.chat-profile-toggle')
+  const profile = page.locator('#chat-contact-profile')
+  const close = profile.getByRole('button', { name: 'Fechar' })
+  assert.equal(await trigger.getAttribute('aria-controls'), 'chat-contact-profile')
+  await trigger.press('Enter')
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'true')
+  assert.equal(await close.evaluate(button => button === document.activeElement), true)
+  assert.equal(await profile.getByRole('heading', { name: 'Contacto' }).count(), 1)
+  assert.equal(await profile.locator('bdi').innerText(), 'Número indisponível')
+  assert.equal(await profile.locator('.chat-avatar').innerText(), 'CO')
+  assert.ok(await sidebar.isVisible())
+  assert.ok(await conversation.isVisible())
+  const listBox = await sidebar.boundingBox()
+  const chatBox = await conversation.boundingBox()
+  const profileBox = await profile.boundingBox()
+  assert.equal(listBox.x + listBox.width, chatBox.x)
+  assert.equal(chatBox.x + chatBox.width, profileBox.x)
+  assert.equal(profileBox.y, chatBox.y)
+  assert.equal(profileBox.height, chatBox.height)
+
+  await page.setViewportSize({ width: 1023, height: 800 })
+  assert.ok(await sidebar.isVisible())
+  assert.equal(await conversation.isVisible(), false)
+  const intermediateBox = await profile.boundingBox()
+  const intermediateList = await sidebar.boundingBox()
+  assert.equal(intermediateBox.x, intermediateList.x + intermediateList.width)
+  await page.keyboard.press('Escape')
+  await profile.waitFor({ state: 'hidden' })
+  assert.deepEqual(intermediateBox, await conversation.boundingBox())
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
+  assert.equal(await trigger.evaluate(button => button === document.activeElement), true)
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • fecha o perfil quando a sessão do WhatsApp é substituída', async t => {
+  const { page, url, token, receive, openChat, errors } = await setup(t)
+  await openChat()
+  receive('Mensagem antes da troca', 'before-reset')
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('.chat-profile-toggle').click()
+  const profile = page.locator('#chat-contact-profile')
+  await profile.waitFor()
+
+  const logout = await fetch(url + '/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } })
+  assert.equal(logout.status, 200)
+  await profile.waitFor({ state: 'hidden' })
+  assert.equal(await profile.locator('h3').textContent(), '')
+  assert.equal(await page.locator('.chat-profile-toggle').getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.locator('.chat-profile-toggle').isEnabled(), false)
+  assert.deepEqual(errors, [])
 })
 
 test('Conversas • navegação móvel em coluna única e acesso direto por /chat', async t => {
@@ -246,11 +452,38 @@ test('Conversas • navegação móvel em coluna única e acesso direto por /cha
   assert.equal(await page.locator('.chat-sidebar').isVisible(), false)
   assert.equal(await page.locator('.chat-back').isVisible(), true)
   assert.equal(await page.locator('#send-link').isVisible(), true)
+  const messageOptions = page.getByRole('button', { name: 'Opções da mensagem' })
+  await messageOptions.tap()
+  const menu = page.locator('#chat-message-menu')
+  assert.ok(await menu.isVisible())
+  const menuBox = await menu.boundingBox()
+  assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= 360)
+  await menu.getByRole('button', { name: 'Dados da mensagem' }).tap()
+  await page.getByRole('dialog', { name: 'Dados da mensagem' }).getByRole('button', { name: 'Fechar' }).tap()
+  const trigger = page.getByRole('button', { name: 'Maria', exact: true })
+  const profile = page.getByRole('region', { name: 'Perfil' })
+  const conversationBox = await page.locator('.chat-conversation').boundingBox()
+  await page.fill('.chat-composer textarea', 'Rascunho no telemóvel')
+  await page.locator('#chat-contact-name').tap()
+  assert.equal(await page.locator('.chat-conversation').isVisible(), false)
+  assert.equal(await page.locator('.chat-sidebar').isVisible(), false)
+  assert.deepEqual(await profile.boundingBox(), conversationBox)
   const overflow = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.chat-shell')]
     .some(element => element.scrollWidth > element.clientWidth))
   assert.equal(overflow, false)
+  await profile.getByRole('button', { name: 'Fechar' }).click()
+  await profile.waitFor({ state: 'hidden' })
+  assert.equal(await trigger.evaluate(button => button === document.activeElement), true)
+  assert.equal(await page.inputValue('.chat-composer textarea'), 'Rascunho no telemóvel')
   await page.click('.chat-back')
   assert.equal(await page.locator('.chat-sidebar').isVisible(), true)
+  await page.click('.chat-conversation-item')
+  await trigger.click()
+  await page.click('#send-link')
+  await page.waitForSelector('#panel:not([hidden])')
+  await page.click('#chat-link')
+  await page.waitForSelector('.chat-sidebar')
+  assert.equal(await profile.isVisible(), false)
   assert.deepEqual(errors, [])
 })
 
@@ -335,6 +568,16 @@ test('Conversas • scroll funciona com muitas mensagens e multimédia sem escon
   await page.waitForTimeout(150)
   state = await metrics()
   assert.ok(state.top > 0 && !state.atBottom, 'a roda deve deslocar a conversa')
+  const firstVisible = () => page.locator('.chat-history').evaluate(history => {
+    const top = history.getBoundingClientRect().top
+    const message = [...history.querySelectorAll('.chat-message')].find(item => item.getBoundingClientRect().bottom > top)
+    return { id: message.dataset.id, offset: Math.round(message.getBoundingClientRect().top - top) }
+  })
+  const scrollPosition = await firstVisible()
+  await page.locator('.chat-profile-toggle').click()
+  assert.deepEqual(await firstVisible(), scrollPosition)
+  await page.keyboard.press('Escape')
+  assert.deepEqual(await firstVisible(), scrollPosition)
   await page.locator('.chat-media-button').first().click()
   await page.waitForSelector('.chat-media-image')
   await page.waitForTimeout(150)
@@ -360,7 +603,7 @@ test('Conversas • nova conversa por número abre chat vazio e permite enviar a
   await page.click('.chat-new-item.is-manual')
   await page.waitForSelector('.chat-history-empty')
   assert.match(await page.locator('.chat-history-empty').innerText(), /Sem mensagens nesta conversa/)
-  assert.match(await page.locator('.chat-conversation-title h2').innerText(), /351912345678/)
+  assert.match(await page.locator('#chat-contact-name').innerText(), /351912345678/)
   assert.equal(await page.locator('.chat-conversation-item[aria-current="true"]').count(), 1)
   await page.fill('.chat-composer textarea', 'Primeira mensagem')
   await page.click('.chat-send')

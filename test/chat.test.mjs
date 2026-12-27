@@ -25,6 +25,7 @@ async function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-test-'))
   const sockets = []
   const sent = []
+  const modified = []
   const read = []
   const presence = []
   let media = Buffer.from('imagem')
@@ -38,8 +39,10 @@ async function setup(t) {
       async groupMetadata(jid) { return { id: jid, subject: 'Equipa', participants: [], announce: false, isCommunity: false } },
       async sendMessage(jid, content, opts) {
         sent.push({ jid, content, opts })
-        return { key: { id: 'out-' + sent.length, remoteJid: jid, fromMe: true }, message: { conversation: content.text } }
+        const message = content.forward?.message || (content.react ? { reactionMessage: content.react } : { conversation: content.text })
+        return { key: { id: 'out-' + sent.length, remoteJid: jid, fromMe: true }, message }
       },
+      async chatModify(modification, jid) { modified.push({ modification, jid }) },
       async readMessages(keys) { read.push(keys) },
       async sendPresenceUpdate(type, jid) { presence.push({ type, jid }) },
       async downloadMediaMessage() { return media },
@@ -65,7 +68,7 @@ async function setup(t) {
   const request = (path, { method = 'GET', payload, session = wa.account().sessionId, headers = {} } = {}) =>
     app.inject({ method, url: path, headers: { ...auth, ...(session ? { 'x-whatsapp-session': session } : {}), ...headers }, ...(payload !== undefined ? { payload } : {}) })
   const tick = () => setImmediate()
-  return { dir, wa, app, sockets, sent, read, presence, request, tick, url, setMedia(value) { media = value } }
+  return { dir, wa, app, sockets, sent, modified, read, presence, request, tick, url, setMedia(value) { media = value } }
 }
 
 function message(overrides = {}) {
@@ -90,6 +93,93 @@ test('conversas exigem token e não entram no OpenAPI existente', async t => {
   assert.equal(Object.values(spec.paths).some(path => JSON.stringify(path).includes('/api/chat')), false)
   assert.equal((await request('/api/chat/status')).json().status, 'connected')
   assert.equal(wa.getStatus().sessionId, (await request('/api/chat/status')).json().sessionId)
+})
+
+test('ações das mensagens usam a chave original e sincronizam reações, favoritos e exclusão', async t => {
+  const { app, sockets, sent, modified, request, tick } = await setup(t)
+  const group = '/api/chat/conversations/' + encodeURIComponent(groupId) + '/messages'
+  const path = group + '/m1/actions'
+  const action = payload => request(path, { method: 'POST', payload })
+  const getMessage = async () => (await request(group)).json().messages.find(item => item.id === 'm1')
+  const key = { remoteJid: groupId, participant: '987654321@lid', participantAlt: phoneJid, id: 'm1', fromMe: false }
+  const socket = sockets[0]
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [message({ key })] })
+  await tick()
+
+  assert.equal((await app.inject({ method: 'POST', url: path, payload: { action: 'react', text: '👍' } })).statusCode, 401)
+  assert.equal((await request(path, { method: 'POST', session: 'sessão-antiga', payload: { action: 'delete' } })).statusCode, 409)
+  assert.equal((await action({ action: 'react', text: 'texto' })).statusCode, 400)
+  assert.equal((await action({ action: 'delete', scope: 'everyone' })).statusCode, 409)
+  const reaction = await action({ action: 'react', text: '👍' })
+  assert.equal(reaction.statusCode, 200, reaction.body)
+  assert.equal(reaction.json().myReaction, '👍')
+  assert.deepEqual(sent[0].content.react, { key, text: '👍' })
+  socket.ev.emit('messages.reaction', [{ key, reaction: { key: { remoteJid: groupId, participant: phoneJid }, text: '❤️' } }])
+  await tick()
+  assert.deepEqual((await getMessage()).reactions, ['👍', '❤️'])
+  assert.deepEqual((await action({ action: 'react', text: '' })).json().reactions, ['❤️'])
+
+  assert.equal((await action({ action: 'star', starred: true })).json().starred, true)
+  assert.deepEqual(modified[0].modification.star, { messages: [{ id: 'm1', fromMe: false, participant: key.participant }], star: true })
+  socket.ev.emit('messages.update', [{ key, update: { starred: false } }])
+  await tick()
+  assert.equal((await getMessage()).starred, false)
+
+  const removed = await action({ action: 'delete' })
+  assert.equal(removed.statusCode, 200, removed.body)
+  assert.equal(removed.json().hidden, true)
+  assert.deepEqual(modified.at(-1), { jid: groupId, modification: { deleteForMe: {
+    key, deleteMedia: true, timestamp: Math.floor(removed.json().timestamp / 1000)
+  } } })
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [message({ key })] })
+  await tick()
+  const stored = await getMessage()
+  assert.equal(stored.hidden, true)
+  assert.equal(stored.text, '')
+  assert.deepEqual(stored.reactions, [])
+  assert.equal((await action({ action: 'delete' })).statusCode, 200)
+  assert.equal(modified.length, 2)
+
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [
+    message({ key: { id: 'recent', fromMe: true } }),
+    message({ key: { id: 'old', fromMe: true }, messageTimestamp: Math.floor(Date.now() / 1000) - 3 * 24 * 60 * 60 })
+  ] })
+  await tick()
+  const direct = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages/'
+  const revoke = id => request(direct + id + '/actions', { method: 'POST', payload: { action: 'delete', scope: 'everyone' } })
+  assert.equal((await revoke('old')).statusCode, 409)
+  const revoked = await revoke('recent')
+  assert.equal(revoked.statusCode, 200, revoked.body)
+  assert.equal(revoked.json().deleted, true)
+  assert.equal(revoked.json().hidden, false)
+  assert.equal(sent.at(-1).content.delete.id, 'recent')
+})
+
+test('encaminhamento usa o conteúdo original, verifica o destino e impede envios duplicados', async t => {
+  const { sockets, sent, request, tick } = await setup(t)
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  const send = (id, to, key) => request(path + '/' + id + '/actions', { method: 'POST', payload: { action: 'forward', to, key } })
+  const image = { imageMessage: { caption: 'Legenda', mimetype: 'image/jpeg', url: 'https://example.test/image' } }
+  const socket = sockets[0]
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [
+    message({ key: { id: 'photo' }, message: image }),
+    message({ key: { id: 'once' }, message: { ephemeralMessage: { message: { viewOnceMessageV2: { message: image } } } } }),
+    message({ key: { remoteJid: groupId, participant: phoneJid, id: 'group-message' } })
+  ] })
+  await tick()
+  const found = (await request(path)).json().messages
+  assert.equal(found.find(item => item.id === 'photo').canForward, true)
+  assert.equal(found.find(item => item.id === 'once').canForward, false)
+  assert.equal((await send('photo', '10000@g.us', 'missing-destination')).statusCode, 404)
+  assert.equal((await send('once', groupId, 'one-off')).statusCode, 409)
+  const forwarded = await send('photo', groupId, 'forward-image')
+  assert.equal(forwarded.statusCode, 200, forwarded.body)
+  assert.equal(forwarded.json().chatJid, groupId)
+  assert.equal((await send('photo', groupId, 'forward-image')).json().id, forwarded.json().id)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].jid, groupId)
+  assert.equal(sent[0].content.force, true)
+  assert.deepEqual(sent[0].content.forward.message, image)
 })
 
 test('alterações da foto do grupo não entram no histórico nem nas mensagens novas', async t => {

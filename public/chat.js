@@ -12,6 +12,14 @@
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'A enviar', failedStatus: 'Falhou',
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
+      profile: 'Perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
+      react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
+      starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
+      deleteMessage: 'Apagar', deleteForMe: 'Apagar para mim', deletePrompt: 'A mensagem será apagada nos seus dispositivos.',
+      deleteForEveryone: 'Apagar para todos', deleteScope: 'Como quer apagar esta mensagem?',
+      messageFrom: 'Remetente', messageDate: 'Data e hora', messageStatus: 'Estado', received: 'Recebida', self: 'Eu',
+      actionFailed: 'Não foi possível concluir a ação.', copyFailed: 'Não foi possível copiar a mensagem.',
       invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta a enviar', caption: 'Escreva uma legenda ou mensagem', newConversation: 'Nova conversa', refresh: 'Atualizar conversas', searchNew: 'Pesquisar contacto, grupo ou número', loadingContacts: 'A carregar contactos…', noResults: 'Nenhum contacto ou grupo encontrado.', openWith: 'Abrir conversa com +', close: 'Fechar', noMessages: 'Sem mensagens nesta conversa. Escreva a primeira.'
     },
     'pt-BR': {
@@ -25,6 +33,14 @@
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'Enviando', failedStatus: 'Falhou',
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
+      profile: 'Perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
+      react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
+      starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
+      deleteMessage: 'Apagar', deleteForMe: 'Apagar para mim', deletePrompt: 'A mensagem será apagada nos seus dispositivos.',
+      deleteForEveryone: 'Apagar para todos', deleteScope: 'Como você quer apagar esta mensagem?',
+      messageFrom: 'Remetente', messageDate: 'Data e hora', messageStatus: 'Status', received: 'Recebida', self: 'Eu',
+      actionFailed: 'Não foi possível concluir a ação.', copyFailed: 'Não foi possível copiar a mensagem.',
       invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta para enviar', caption: 'Escreva uma legenda ou mensagem', newConversation: 'Nova conversa', refresh: 'Atualizar conversas', searchNew: 'Pesquisar contato, grupo ou número', loadingContacts: 'Carregando contatos…', noResults: 'Nenhum contato ou grupo encontrado.', openWith: 'Abrir conversa com +', close: 'Fechar', noMessages: 'Sem mensagens nesta conversa. Escreva a primeira.'
     },
     en: {
@@ -38,6 +54,14 @@
       invalid: 'Write a visible message with up to 4096 characters.', failed: 'Could not send the message.', read: 'Read', delivered: 'Delivered', sent: 'Sent', pending: 'Sending', failedStatus: 'Failed',
       image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact',
       emoji: 'Emojis', searchEmojis: 'Search emojis', noEmojis: 'No emoji found.', attach: 'Attach image', removeImage: 'Remove image',
+      profile: 'Profile', numberUnavailable: 'Number unavailable', quotedMessage: 'Quoted message',
+      messageActions: 'Message options', messageData: 'Message info', copyMessage: 'Copy', copiedMessage: 'Message copied.',
+      react: 'React', removeReaction: 'Remove reaction', forward: 'Forward', forwardTo: 'Destination chat', forwarded: 'Message forwarded.',
+      starMessage: 'Star', unstarMessage: 'Unstar', starredMessage: 'Starred message',
+      deleteMessage: 'Delete', deleteForMe: 'Delete for me', deletePrompt: 'The message will be deleted from your devices.',
+      deleteForEveryone: 'Delete for everyone', deleteScope: 'How do you want to delete this message?',
+      messageFrom: 'Sender', messageDate: 'Date and time', messageStatus: 'Status', received: 'Received', self: 'Me',
+      actionFailed: 'Could not complete the action.', copyFailed: 'Could not copy the message.',
       invalidImage: 'Choose a JPEG, PNG or WebP image.', imageTooLarge: 'The image exceeds 5 MiB.', imageReady: 'Image ready to send', caption: 'Write a caption or message', newConversation: 'New chat', refresh: 'Refresh chats', searchNew: 'Search contact, group or number', loadingContacts: 'Loading contacts…', noResults: 'No contact or group found.', openWith: 'Open chat with +', close: 'Close', noMessages: 'No messages in this chat. Write the first one.'
     },
     es: {
@@ -51,6 +75,14 @@
       invalid: 'Escribe un mensaje visible de hasta 4096 caracteres.', failed: 'No se pudo enviar el mensaje.', read: 'Leído', delivered: 'Entregado', sent: 'Enviado', pending: 'Enviando', failedStatus: 'Falló',
       image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Buscar emojis', noEmojis: 'No se encontró ningún emoji.', attach: 'Adjuntar imagen', removeImage: 'Quitar imagen',
+      profile: 'Perfil', numberUnavailable: 'Número no disponible', quotedMessage: 'Mensaje citado',
+      messageActions: 'Opciones del mensaje', messageData: 'Datos del mensaje', copyMessage: 'Copiar', copiedMessage: 'Mensaje copiado.',
+      react: 'Reaccionar', removeReaction: 'Quitar reacción', forward: 'Reenviar', forwardTo: 'Conversación de destino', forwarded: 'Mensaje reenviado.',
+      starMessage: 'Destacar', unstarMessage: 'Quitar de destacados', starredMessage: 'Mensaje destacado',
+      deleteMessage: 'Eliminar', deleteForMe: 'Eliminar para mí', deletePrompt: 'El mensaje se eliminará de tus dispositivos.',
+      deleteForEveryone: 'Eliminar para todos', deleteScope: '¿Cómo quieres eliminar este mensaje?',
+      messageFrom: 'Remitente', messageDate: 'Fecha y hora', messageStatus: 'Estado', received: 'Recibido', self: 'Yo',
+      actionFailed: 'No se pudo completar la acción.', copyFailed: 'No se pudo copiar el mensaje.',
       invalidImage: 'Elige una imagen JPEG, PNG o WebP.', imageTooLarge: 'La imagen supera 5 MiB.', imageReady: 'Imagen lista para enviar', caption: 'Escribe un texto o mensaje', newConversation: 'Nueva conversación', refresh: 'Actualizar conversaciones', searchNew: 'Buscar contacto, grupo o número', loadingContacts: 'Cargando contactos…', noResults: 'No se encontró ningún contacto o grupo.', openWith: 'Abrir conversación con +', close: 'Cerrar', noMessages: 'No hay mensajes en esta conversación. Escribe el primero.'
     }
   }
@@ -118,10 +150,12 @@
   }
 
   let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
+  let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail
+  let messageMenu, messageMenuTrigger, messageDialog, messageDialogTarget
   let emojiBtn, emojiPanel, emojiSearch, emojiTabs, emojiList, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
   let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
   let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
-  let conversations = [], currentJid = null, messages = [], nextCursor = null
+  let conversations = [], currentJid = null, currentConversation = null, messages = [], nextCursor = null
   let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
@@ -129,10 +163,20 @@
   let followBottom = true
   let attachment = null, emojiOpen = false, emojiCategory = '', newTargets = null, newLoading = false, newError = ''
   let autoLoadMedia = false
+  const pendingMessageActions = new Set()
+  const reactionChoices = ['👍', '❤️', '😂', '😮', '😢', '🙌']
   let mediaRequests = new AbortController()
   const mediaUrls = new Map()
   const mediaLoading = new Map()
   const mediaErrors = new Map()
+  const quoteThumbnails = new Map()
+  const quoteThumbnailObserver = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue
+      quoteThumbnailObserver.unobserve(target)
+      if (target.isConnected) void showQuoteThumbnail(target)
+    }
+  })
   const mediaObserver = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) {
       if (!isIntersecting || !target.isConnected) continue
@@ -213,8 +257,12 @@
         <section class="chat-conversation" aria-label="Conversa">
           <header class="chat-conversation-head">
             <button type="button" class="chat-back" aria-label=""></button>
-            <div class="chat-avatar" aria-hidden="true">?</div>
-            <div class="chat-conversation-title"><h2></h2><p></p></div>
+            <h2 class="chat-conversation-heading">
+              <button type="button" class="chat-profile-toggle" aria-expanded="false" aria-controls="chat-contact-profile" aria-labelledby="chat-contact-name" disabled>
+                <span class="chat-avatar" aria-hidden="true">?</span>
+                <span class="chat-conversation-title"><span id="chat-contact-name" dir="auto"></span><span class="chat-conversation-subtitle"></span></span>
+              </button>
+            </h2>
           </header>
           <div class="chat-history" role="log" aria-live="polite" tabindex="0"></div>
           <div class="chat-empty"></div>
@@ -241,9 +289,26 @@
               <textarea rows="1" maxlength="4096" aria-label=""></textarea>
               <button type="button" class="chat-send" aria-label=""></button>
             </div>
-            <p class="chat-composer-hint"></p>
+            <p class="chat-composer-hint" role="status"></p>
           </div>
         </section>
+        <section class="chat-profile" id="chat-contact-profile" aria-labelledby="chat-profile-heading" hidden>
+          <header class="chat-profile-head">
+            <h2 id="chat-profile-heading"></h2>
+            <button type="button" class="chat-profile-close"></button>
+          </header>
+          <div class="chat-profile-content">
+            <div class="chat-avatar" aria-hidden="true"></div>
+            <h3 dir="auto"></h3>
+            <p><bdi></bdi></p>
+          </div>
+        </section>
+        <div class="chat-message-menu" id="chat-message-menu" role="group" popover="auto"></div>
+        <dialog class="chat-message-dialog" aria-labelledby="chat-message-dialog-title">
+          <header><h2 id="chat-message-dialog-title"></h2><button type="button" class="chat-message-dialog-close"></button></header>
+          <div class="chat-message-dialog-body"></div>
+          <p class="chat-message-dialog-status" role="status"></p>
+        </dialog>
         <div class="chat-new-backdrop" hidden>
           <section class="chat-new-dialog" role="dialog" aria-modal="true">
             <header><h2></h2><button type="button" class="chat-new-close"></button></header>
@@ -257,12 +322,33 @@
     statusEl = root.querySelector('.chat-status')
     listEl = root.querySelector('.chat-list')
     searchEl = root.querySelector('.chat-search input')
-    headTitle = root.querySelector('.chat-conversation-title h2')
-    headSub = root.querySelector('.chat-conversation-title p')
+    profileToggle = root.querySelector('.chat-profile-toggle')
+    headAvatar = profileToggle.querySelector('.chat-avatar')
+    headTitle = root.querySelector('#chat-contact-name')
+    headSub = root.querySelector('.chat-conversation-subtitle')
+    profileEl = root.querySelector('#chat-contact-profile')
+    profileClose = profileEl.querySelector('.chat-profile-close')
+    profileAvatar = profileEl.querySelector('.chat-avatar')
+    profileName = profileEl.querySelector('h3')
+    profileDetail = profileEl.querySelector('bdi')
+    messageMenu = root.querySelector('#chat-message-menu')
+    messageDialog = root.querySelector('.chat-message-dialog')
+    messageDialog.querySelector('.chat-message-dialog-close').addEventListener('click', () => messageDialog.close())
+    messageDialog.addEventListener('close', () => {
+      if (messageDialog.open || !messageDialogTarget) return
+      const { id } = messageDialogTarget
+      messageDialogTarget = null
+      const target = messageTrigger(id) || historyEl
+      target.focus({ preventScroll: true })
+    })
+    messageMenu.addEventListener('toggle', () => {
+      if (!messageMenu.matches(':popover-open')) closeMessageMenu()
+    })
     historyEl = root.querySelector('.chat-history')
     historyEl.addEventListener('scroll', () => {
       if (!historyEl) return
       followBottom = historyEl.scrollTop + historyEl.clientHeight >= historyEl.scrollHeight - 40
+      if (messageMenu.matches(':popover-open')) positionMessageMenu()
     })
     emptyEl = root.querySelector('.chat-empty')
     composerEl = root.querySelector('.chat-composer')
@@ -297,7 +383,9 @@
     refreshBtn.textContent = '↻'
     newBtn.textContent = '＋'
     searchEl.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (opened) void loadConversations() }, 150) })
-    backBtn.addEventListener('click', () => { shell.dataset.mobileView = 'list'; closeEmojiPicker(); stopTyping() })
+    backBtn.addEventListener('click', () => { resetMessageActions(); setProfileOpen(false); shell.dataset.mobileView = 'list'; closeEmojiPicker(); stopTyping() })
+    profileToggle.addEventListener('click', () => setProfileOpen(profileEl.hidden, true))
+    profileClose.addEventListener('click', () => setProfileOpen(false, true))
     sendBtn.addEventListener('click', () => void sendMessage())
     newBtn.addEventListener('click', openNewConversation)
     newClose.addEventListener('click', closeNewConversation)
@@ -320,7 +408,11 @@
       if (emojiOpen && !emojiPanel.contains(event.target) && !emojiBtn.contains(event.target)) closeEmojiPicker()
     })
     shell.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
+      if (event.key !== 'Escape' || event.isComposing || newBackdrop.contains(event.target)) return
+      if (messageDialog.open) return
+      if (messageMenu.matches(':popover-open')) { event.preventDefault(); closeMessageMenu(true) }
+      else if (emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
+      else if (!profileEl.hidden) { event.preventDefault(); setProfileOpen(false, true) }
     })
     textarea.addEventListener('input', () => {
       if (blockedKey) { blockedKey = null; attemptKey = null; hintEl.textContent = ''; hintEl.classList.remove('is-error') }
@@ -335,12 +427,18 @@
     textarea.addEventListener('blur', () => { if (typing) stopTyping() })
     document.addEventListener('visibilitychange', onVisibility)
     document.addEventListener('localechange', onLocale)
+    window.addEventListener('resize', positionMessageMenu)
   }
 
   function updateTexts() {
     const h1 = root.querySelector('.chat-sidebar-head h1'); if (h1) h1.textContent = t('title')
     if (searchEl) searchEl.placeholder = t('search')
     if (backBtn) backBtn.setAttribute('aria-label', t('back'))
+    profileToggle.title = t('profile')
+    profileEl.querySelector('h2').textContent = t('profile')
+    profileClose.textContent = t('close')
+    messageMenu.setAttribute('aria-label', t('messageActions'))
+    messageDialog.querySelector('.chat-message-dialog-close').textContent = t('close')
     if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
     if (sendBtn) sendBtn.setAttribute('aria-label', t('send'))
     if (newBtn) { newBtn.setAttribute('aria-label', t('newConversation')); newBtn.title = t('newConversation') }
@@ -404,10 +502,12 @@
 
   function clearMedia() {
     mediaObserver.disconnect()
+    quoteThumbnailObserver.disconnect()
     mediaRequests.abort()
     mediaRequests = new AbortController()
     for (const url of mediaUrls.values()) { try { URL.revokeObjectURL(url) } catch {} }
     mediaUrls.clear(); mediaLoading.clear(); mediaErrors.clear()
+    quoteThumbnails.clear()
     avatarObserver.disconnect()
     avatarRequests.abort()
     avatarRequests = new AbortController()
@@ -478,6 +578,8 @@
       const data = await request('/api/chat/conversations' + (query ? '?q=' + encodeURIComponent(query) : ''))
       if (seq !== listSeq || !opened) return
       conversations = Array.isArray(data) ? data : []
+      const selected = conversations.find(conv => conv.jid === currentJid)
+      if (selected) updateCurrentConversation(selected)
       renderList()
     } catch {}
   }
@@ -503,7 +605,7 @@
       side.append(el('span', '', conv.lastAt ? formatTime(conv.lastAt) : ''))
       if (conv.unread > 0) side.append(el('span', 'chat-unread', conv.unread > 999 ? '999+' : String(conv.unread)))
       item.append(avatar, main, side)
-      item.addEventListener('click', () => void selectConversation(conv.jid))
+      item.addEventListener('click', () => void selectConversation(conv))
       fragment.append(item)
     }
     listEl.replaceChildren(fragment)
@@ -520,6 +622,7 @@
 
   async function openNewConversation() {
     if (!newBackdrop) return
+    resetMessageActions()
     newBackdrop.hidden = false
     newSearch.value = ''
     newHint.textContent = ''
@@ -598,26 +701,34 @@
       newBackdrop.hidden = true
       newTargets = null
       mergeConversation(conversation)
-      await selectConversation(conversation.jid)
+      await selectConversation(conversation)
     } catch (error) {
       newHint.textContent = error.message || t('failed')
       newHint.classList.add('is-error')
     }
   }
 
-  async function selectConversation(jid) {
+  async function selectConversation(conversation) {
+    const { jid } = conversation
     if (!jid || sending) return
     if (currentJid !== jid) {
+      resetMessageActions()
+      setProfileOpen(false)
       if (currentJid) stopTyping()
       currentJid = jid; messages = []; nextCursor = null; remoteTyping = false; clearTimeout(remoteTypingTimer)
+      currentConversation = conversation
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
       textarea.value = ''; autoGrow(); clearAttachment(true); closeEmojiPicker(); updateComposer()
+    } else {
+      updateCurrentConversation(conversation)
     }
     shell.dataset.mobileView = 'chat'
     followBottom = true
     renderList(); renderConversation()
     await loadMessages(jid, { replace: true })
-    textarea.focus()
+    if (opened && currentJid === jid && shell.dataset.mobileView === 'chat' && profileEl.hidden && document.activeElement !== profileToggle) {
+      textarea.focus()
+    }
   }
 
   async function loadMessages(jid, { before, replace = false } = {}) {
@@ -628,6 +739,7 @@
       if (before) params.set('before', before)
       const data = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages?' + params)
       if (seq !== messageSeq || !opened || currentJid !== jid) return
+      if (data.conversation) updateCurrentConversation(data.conversation)
       if (replace) {
         const incoming = Array.isArray(data.messages) ? data.messages : []
         const byId = new Map(messages.map(message => [message.id, message]))
@@ -649,7 +761,9 @@
         renderMessages()
         historyEl.scrollTop = historyEl.scrollHeight - previousHeight + previousTop
       }
-      if (data.conversation) mergeConversation(data.conversation)
+      if (data.conversation && (!searchEl.value.trim() || conversations.some(conv => conv.jid === data.conversation.jid))) {
+        mergeConversation(data.conversation)
+      }
       if (!before) void markRead()
     } catch (error) {
       if (seq === messageSeq && opened && error.status !== 409 && error.status !== 401) {
@@ -668,25 +782,83 @@
   }
   function sortConversations() { conversations.sort((a, b) => b.lastAt - a.lastAt) }
 
+  function updateCurrentConversation(conversation) {
+    const previous = currentConversation
+    currentConversation = conversation
+    if (previous?.name !== conversation.name || previous?.jid !== conversation.jid || previous?.kind !== conversation.kind) {
+      renderContactDetails()
+      if (!profileEl.hidden) renderProfile()
+    }
+  }
+
   function renderConversationHeader() {
-    const conv = conversations.find(item => item.jid === currentJid)
-    headSub.textContent = remoteTyping ? t('typing') : conv?.kind === 'group' ? t('group') : t('member')
+    headSub.textContent = remoteTyping ? t('typing') : currentConversation?.kind === 'group' ? t('group') : t('member')
+  }
+
+  function renderContactDetails() {
+    const { name, jid, kind } = currentConversation
+    headTitle.textContent = name || jid
+    renderConversationHeader()
+    setAvatar(headAvatar, name || jid, jid, kind)
+  }
+
+  function renderProfile() {
+    const { name, jid, kind } = currentConversation
+    const digits = /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1]
+    const phone = digits && globalThis.libphonenumber?.parsePhoneNumberFromString('+' + digits)
+    const number = phone?.isPossible() ? phone.formatInternational() : digits && '+' + digits
+    const internalId = /^(\d+)@lid$/.exec(jid)?.[1]
+    const hasName = name && name !== jid && (!internalId || (name !== internalId && name !== '+' + internalId))
+    const title = hasName ? name : kind === 'group' ? t('group') : number || t('contact')
+    profileName.textContent = title
+    profileDetail.textContent = kind === 'group' ? t('group') : number || t('numberUnavailable')
+    profileDetail.dir = number ? 'ltr' : 'auto'
+    setAvatar(profileAvatar, title, jid, kind)
+  }
+
+  function setProfileOpen(show, restoreFocus = false) {
+    if (profileEl.hidden === !show) return
+    const preserveScroll = show || restoreFocus
+    const atBottom = preserveScroll && historyEl.scrollHeight - historyEl.clientHeight - historyEl.scrollTop <= 1
+    const historyTop = preserveScroll ? historyEl.getBoundingClientRect().top : 0
+    const anchor = preserveScroll && !atBottom
+      ? Array.from(historyEl.children).find(node => node.getBoundingClientRect().bottom > historyTop)
+      : null
+    const offset = anchor?.getBoundingClientRect().top
+
+    profileEl.hidden = !show
+    profileToggle.setAttribute('aria-expanded', String(show))
+    if (show) {
+      resetMessageActions()
+      closeEmojiPicker()
+      renderProfile()
+      profileClose.focus({ preventScroll: true })
+    } else {
+      setAvatar(profileAvatar, '')
+      profileName.textContent = ''
+      profileDetail.textContent = ''
+      if (restoreFocus) profileToggle.focus({ preventScroll: true })
+    }
+
+    // At desktop widths, resizing the chat can wrap messages onto different lines.
+    if (anchor) historyEl.scrollTop += anchor.getBoundingClientRect().top - offset
+    else if (atBottom) historyEl.scrollTop = historyEl.scrollHeight
   }
 
   function renderConversation() {
-    const conv = conversations.find(item => item.jid === currentJid)
-    const avatar = root.querySelector('.chat-conversation-head .chat-avatar')
+    profileToggle.disabled = !currentJid
     if (!currentJid) {
+      resetMessageActions()
+      setProfileOpen(false)
+      shell.dataset.mobileView = 'list'
+      currentConversation = null
       emptyEl.hidden = false; emptyEl.textContent = t('emptyChat'); historyEl.hidden = true; composerEl.hidden = true
       headTitle.textContent = ''; headSub.textContent = ''
-      if (avatar) setAvatar(avatar, '?')
+      setAvatar(headAvatar, '?')
       return
     }
     emptyEl.hidden = true; historyEl.hidden = false; composerEl.hidden = false
-    const name = conv?.name || currentJid
-    headTitle.textContent = name
-    renderConversationHeader()
-    if (avatar) setAvatar(avatar, name, currentJid, conv?.kind)
+    renderContactDetails()
     updateComposer()
     renderMessages()
   }
@@ -698,6 +870,7 @@
 
   function renderMessages() {
     mediaObserver.disconnect()
+    for (const tile of historyEl.querySelectorAll('.chat-quote-thumbnail')) quoteThumbnailObserver.unobserve(tile)
     const fragment = document.createDocumentFragment()
     if (nextCursor) {
       const older = el('button', 'chat-older', t('older'))
@@ -705,21 +878,36 @@
       older.onclick = () => { older.disabled = true; older.textContent = t('loading'); void loadMessages(currentJid, { before: nextCursor }) }
       fragment.append(older)
     }
-    if (!messages.length) {
+    const visibleMessages = messages.filter(message => !message.hidden)
+    if (!visibleMessages.length) {
       const empty = el('div', 'chat-history-empty', t('noMessages'))
       fragment.append(empty)
     }
     let previousDay = ''
-    for (const message of messages) {
+    for (const message of visibleMessages) {
       const day = dayLabel(message.timestamp)
       if (day !== previousDay) { fragment.append(el('div', 'chat-day', day)); previousDay = day }
       fragment.append(messageNode(message))
     }
     historyEl.replaceChildren(fragment)
+    if (messageMenu.matches(':popover-open')) {
+      const trigger = messageTrigger(messageMenuTrigger?.closest('.chat-message')?.dataset.id)
+      if (trigger) {
+        messageMenuTrigger = trigger
+        trigger.setAttribute('aria-expanded', 'true')
+        positionMessageMenu()
+      } else {
+        closeMessageMenu()
+      }
+    }
+  }
+
+  function messageStatus(status) {
+    return status >= 4 ? 'read' : status >= 3 ? 'delivered' : status >= 2 ? 'sent' : status === 1 ? 'pending' : 'failedStatus'
   }
 
   function statusMark(status) {
-    const state = status >= 4 ? 'read' : status >= 3 ? 'delivered' : status >= 2 ? 'sent' : status === 1 ? 'pending' : 'failedStatus'
+    const state = messageStatus(status)
     const symbols = { read: 'delivered-check', delivered: 'delivered-check', sent: 'sent-check', pending: 'clock', failedStatus: 'warning' }
     const mark = el('span', 'chat-status-mark')
     mark.title = t(state)
@@ -740,10 +928,20 @@
   function messageNode(message) {
     const bubble = el('article', 'chat-message' + (message.fromMe ? ' is-me' : '') + (message.deleted ? ' is-deleted' : ''))
     bubble.dataset.id = message.id
-    const conv = conversations.find(item => item.jid === message.chatJid)
-    if (!message.fromMe && conv?.kind === 'group' && message.senderName) bubble.append(el('div', 'chat-message-sender', message.senderName))
-    if (message.quotedText && !message.deleted) {
-      const quote = el('div', 'chat-quote', message.quotedText)
+    const actions = el('button', 'chat-message-toggle')
+    actions.type = 'button'
+    actions.setAttribute('aria-label', t('messageActions'))
+    actions.setAttribute('aria-expanded', 'false')
+    actions.setAttribute('aria-controls', 'chat-message-menu')
+    actions.title = t('messageActions')
+    actions.addEventListener('click', () => openMessageMenu(actions, message))
+    bubble.append(actions)
+    if (!message.fromMe && currentConversation?.kind === 'group' && message.senderName) bubble.append(el('div', 'chat-message-sender', message.senderName))
+    if ((message.quotedId || message.quotedText) && !message.deleted) {
+      const fallback = message.quotedType && message.quotedType !== 'text' ? mediaLabel(message.quotedType) : t('quotedMessage')
+      const quote = el('div', 'chat-quote')
+      quote.append(el('span', 'chat-quote-text', message.quotedText || fallback))
+      if (message.quotedType === 'image' && message.quotedId) quote.append(quoteThumbnail(message.chatJid, message.quotedId))
       bubble.append(quote)
     }
     if (message.deleted) {
@@ -758,16 +956,245 @@
     }
     const meta = el('div', 'chat-message-meta')
     if (message.edited && !message.deleted) meta.append(el('span', '', 'editada'))
+    if (message.starred) {
+      const star = el('span', 'chat-message-star', '★')
+      star.setAttribute('role', 'img')
+      star.setAttribute('aria-label', t('starredMessage'))
+      star.title = t('starredMessage')
+      meta.append(star)
+    }
     meta.append(el('time', '', formatTime(message.timestamp, true)))
     if (message.fromMe) meta.append(statusMark(message.status))
-    if (!message.deleted && !String(message.id).startsWith('local-')) {
-      const reply = el('button', 'chat-reply-button', '↩')
-      reply.type = 'button'; reply.title = t('reply'); reply.setAttribute('aria-label', t('reply'))
-      reply.onclick = () => startQuote(message)
-      meta.prepend(reply)
-    }
     bubble.append(meta)
+    if (message.reactions?.length) {
+      const counts = new Map()
+      for (const emoji of message.reactions) counts.set(emoji, (counts.get(emoji) || 0) + 1)
+      const reactions = el('div', 'chat-message-reactions')
+      reactions.setAttribute('aria-label', t('react'))
+      for (const [emoji, count] of counts) {
+        const pill = el('span', 'chat-reaction' + (emoji === message.myReaction ? ' is-mine' : ''), emoji + (count > 1 ? ' ' + count : ''))
+        reactions.append(pill)
+      }
+      bubble.append(reactions)
+    }
     return bubble
+  }
+
+  function messageTrigger(id) {
+    return id ? historyEl.querySelector('[data-id="' + CSS.escape(id) + '"] .chat-message-toggle') : null
+  }
+
+  function positionMessageMenu() {
+    if (!messageMenu.matches(':popover-open') || !messageMenuTrigger) return
+    const anchor = messageMenuTrigger.getBoundingClientRect()
+    const bounds = historyEl.getBoundingClientRect()
+    if (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom) { closeMessageMenu(); return }
+    const gap = 6
+    messageMenu.style.maxHeight = Math.max(0, bounds.height - gap * 2) + 'px'
+    const { width, height } = messageMenu.getBoundingClientRect()
+    const above = anchor.top - bounds.top
+    const below = bounds.bottom - anchor.bottom
+    const top = below >= height + gap || below >= above ? anchor.bottom + gap : anchor.top - height - gap
+    messageMenu.style.left = Math.max(bounds.left + gap, Math.min(anchor.right - width, bounds.right - width - gap)) + 'px'
+    messageMenu.style.top = Math.max(bounds.top + gap, Math.min(top, bounds.bottom - height - gap)) + 'px'
+  }
+
+  function closeMessageMenu(restoreFocus = false) {
+    if (messageMenu.matches(':popover-open')) messageMenu.hidePopover()
+    if (messageMenuTrigger) {
+      messageMenuTrigger.setAttribute('aria-expanded', 'false')
+      if (restoreFocus) messageMenuTrigger.focus({ preventScroll: true })
+    }
+    messageMenuTrigger = null
+  }
+
+  function resetMessageActions() {
+    closeMessageMenu()
+    messageDialogTarget = null
+    if (messageDialog.open) messageDialog.close()
+  }
+
+  function actionButton(label, run, className = '') {
+    const button = el('button', className, label)
+    button.type = 'button'
+    button.addEventListener('click', run)
+    return button
+  }
+
+  function openMessageMenu(trigger, message) {
+    if (messageMenuTrigger === trigger && messageMenu.matches(':popover-open')) { closeMessageMenu(true); return }
+    closeMessageMenu()
+    const options = [
+      [t('messageData'), () => showMessageDialog('messageData', message)]
+    ]
+    if (!message.deleted) {
+      if (!message.id.startsWith('local-')) options.push([t('reply'), () => startQuote(message)])
+      if (message.text) options.push([t('copyMessage'), () => void copyMessage(message.text)])
+      if (message.canModify) options.push([t('react'), () => showMessageDialog('react', message), !online])
+      if (message.canForward) options.push([t('forward'), () => showMessageDialog('forward', message), !online])
+      if (message.canModify) {
+        options.push([t(message.starred ? 'unstarMessage' : 'starMessage'),
+          () => void applyMessageAction(message, { action: 'star', starred: !message.starred }), !online])
+        options.push([t('deleteMessage'), () => showMessageDialog('deleteMessage', message), !online, 'is-danger'])
+      }
+    }
+    messageMenu.replaceChildren(...options.map(([label, run, disabled, className]) => {
+      const button = actionButton(label, () => { closeMessageMenu(true); run() }, className)
+      button.disabled = !!disabled
+      return button
+    }))
+    messageMenuTrigger = trigger
+    trigger.setAttribute('aria-expanded', 'true')
+    messageMenu.showPopover()
+    positionMessageMenu()
+    if (messageMenuTrigger) messageMenu.querySelector('button').focus({ preventScroll: true })
+  }
+
+  function messageFeedback(text, error = false) {
+    hintEl.textContent = text
+    hintEl.classList.toggle('is-error', error)
+  }
+
+  async function copyMessage(text) {
+    const context = generation
+    const jid = currentJid
+    let copied = false
+    try {
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text)
+        copied = true
+      }
+    } catch {}
+    if (!opened || generation !== context || jid !== currentJid) return
+    if (!copied) {
+      const previousFocus = document.activeElement
+      const field = el('textarea', 'chat-clipboard')
+      field.value = text
+      field.readOnly = true
+      shell.append(field)
+      field.select()
+      try { copied = document.execCommand('copy') } catch {}
+      field.remove()
+      previousFocus?.focus({ preventScroll: true })
+    }
+    messageFeedback(t(copied ? 'copiedMessage' : 'copyFailed'), !copied)
+  }
+
+  function showMessageDialog(action, message) {
+    const body = messageDialog.querySelector('.chat-message-dialog-body')
+    const status = messageDialog.querySelector('.chat-message-dialog-status')
+    const target = { id: message.id }
+    messageDialogTarget = target
+    body.replaceChildren()
+    status.textContent = ''
+    status.classList.remove('is-error')
+    messageDialog.querySelector('h2').textContent = t(action)
+    messageDialog.showModal()
+
+    if (action === 'messageData') {
+      if (message.text && !message.deleted) body.append(el('p', 'chat-message-dialog-quote', message.text))
+      const details = el('dl', 'chat-message-details')
+      const sender = message.fromMe ? t('self') : message.senderName || currentConversation?.name || t('contact')
+      const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
+      const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(message.timestamp)
+      for (const [label, value] of [[t('messageFrom'), sender], [t('messageDate'), date],
+        [t('messageStatus'), t(message.deleted ? 'deleted' : message.fromMe ? messageStatus(message.status) : 'received')]]) {
+        details.append(el('dt', '', label), el('dd', '', value))
+      }
+      body.append(details)
+    } else if (action === 'react') {
+      const choices = el('div', 'chat-message-emoji')
+      const react = text => void applyMessageAction(message, { action: 'react', text }, target)
+      for (const emoji of reactionChoices) {
+        const button = actionButton(emoji, () => react(message.myReaction === emoji ? '' : emoji))
+        button.setAttribute('aria-pressed', String(message.myReaction === emoji))
+        choices.append(button)
+      }
+      body.append(choices)
+      if (message.myReaction) body.append(actionButton(t('removeReaction'), () => react('')))
+    } else if (action === 'forward') {
+      void renderForwardTargets(message, target, body, status)
+    } else if (action === 'deleteMessage') {
+      const buttons = el('div', 'chat-message-dialog-actions')
+      buttons.append(actionButton(t('deleteForMe'),
+        () => void applyMessageAction(message, { action: 'delete', scope: 'me' }, target), 'chat-message-confirm is-danger'))
+      if (message.canDeleteForEveryone) {
+        buttons.append(actionButton(t('deleteForEveryone'),
+          () => void applyMessageAction(message, { action: 'delete', scope: 'everyone' }, target), 'chat-message-confirm is-danger'))
+      }
+      body.append(el('p', '', t(message.canDeleteForEveryone ? 'deleteScope' : 'deletePrompt')), buttons)
+    }
+  }
+
+  async function renderForwardTargets(message, target, body, status) {
+    status.textContent = t('loading')
+    try {
+      const items = await request('/api/chat/conversations')
+      if (messageDialogTarget !== target || !messageDialog.open) return
+      if (!items.length) { status.textContent = t('emptyList'); return }
+      status.textContent = ''
+      const label = el('label', '', t('forwardTo'))
+      const select = el('select')
+      select.append(new Option('', ''))
+      for (const { jid, name } of items) select.append(new Option(name || jid, jid))
+      label.append(select)
+      const keys = new Map()
+      const button = actionButton(t('forward'), () => {
+        const to = select.value
+        if (!keys.has(to)) keys.set(to, makeKey())
+        void applyMessageAction(message, { action: 'forward', to, key: keys.get(to) }, target)
+      }, 'chat-message-confirm')
+      button.disabled = true
+      select.addEventListener('change', () => { button.disabled = !select.value })
+      body.append(label, button)
+      select.focus()
+    } catch (error) {
+      if (messageDialogTarget !== target || !messageDialog.open) return
+      status.textContent = error.message || t('actionFailed')
+      status.classList.add('is-error')
+    }
+  }
+
+  async function applyMessageAction(message, body, target = null) {
+    const { id } = message
+    const jid = currentJid, session = sessionId, context = generation
+    const pending = session + '\n' + jid + '\n' + id
+    if (pendingMessageActions.has(pending)) return
+    pendingMessageActions.add(pending)
+    const activeChat = () => opened && generation === context && currentJid === jid && sessionId === session
+    const activeDialog = () => target && messageDialogTarget === target && messageDialog.open
+    const controls = activeDialog() ? [...messageDialog.querySelectorAll('.chat-message-dialog-body :is(button, select):enabled')] : []
+    for (const control of controls) control.disabled = true
+    try {
+      const changed = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages/' + encodeURIComponent(id) + '/actions', {
+        method: 'POST', body
+      })
+      if (!activeChat()) return
+      if (body.action === 'forward') messageFeedback(t('forwarded'))
+      else {
+        const focusedTrigger = document.activeElement === messageTrigger(id)
+        const previousTop = historyEl.scrollTop
+        messages = messages.map(item => item.id === id ? changed : item)
+        if (changed.deleted && quoteTarget?.id === id) clearQuote()
+        renderMessages()
+        if (followBottom) scrollToBottom()
+        else historyEl.scrollTop = previousTop
+        if (focusedTrigger) (messageTrigger(id) || historyEl).focus({ preventScroll: true })
+      }
+      if (activeDialog()) messageDialog.close()
+    } catch (error) {
+      if (!activeChat()) return
+      if (activeDialog()) {
+        const status = messageDialog.querySelector('.chat-message-dialog-status')
+        status.textContent = error.message || t('actionFailed')
+        status.classList.add('is-error')
+      } else {
+        messageFeedback(error.message || t('actionFailed'), true)
+      }
+    } finally {
+      pendingMessageActions.delete(pending)
+      for (const control of controls) control.disabled = false
+    }
   }
 
   function renderMedia(container, message) {
@@ -790,6 +1217,44 @@
     container.replaceChildren(button)
     if (error) container.prepend(el('p', 'chat-media-note', error))
     if (!pending && !error && autoLoadMedia && ['image', 'sticker', 'video', 'document'].includes(message.type)) mediaObserver.observe(button)
+  }
+
+  function quoteThumbnail(jid, id) {
+    const tile = el('span', 'chat-quote-thumbnail')
+    tile.dataset.jid = jid
+    tile.dataset.id = id
+    quoteThumbnailObserver.observe(tile)
+    return tile
+  }
+
+  async function showQuoteThumbnail(tile) {
+    const { jid, id } = tile.dataset
+    const key = 'thumbnail\n' + jid + '\n' + id
+    const { signal } = mediaRequests
+    let pending = quoteThumbnails.get(key)
+    if (!pending) {
+      const headers = { Authorization: 'Bearer ' + token, 'X-WhatsApp-Session': sessionId }
+      const params = new URLSearchParams({ jid, id, thumbnail: '1' })
+      pending = fetch('/api/chat/media?' + params, { headers, signal }).then(async response => {
+        if (signal.aborted) return null
+        if (response.status === 401) { location.replace('/'); return null }
+        if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return null }
+        if (!response.ok) return null
+        const blob = await response.blob()
+        if (signal.aborted) return null
+        const url = URL.createObjectURL(blob)
+        mediaUrls.set(key, url)
+        return url
+      }).catch(() => null)
+      quoteThumbnails.set(key, pending)
+    }
+    const url = await pending
+    if (!tile.isConnected || signal.aborted) return
+    if (!url) { tile.remove(); return }
+    const image = el('img')
+    image.alt = ''
+    image.src = url
+    tile.append(image)
   }
 
   async function loadMedia(container, message, button) {
@@ -846,12 +1311,22 @@
 
   function startQuote(message) {
     if (!message || message.deleted) return
+    clearQuote()
     quoteTarget = message
     quoteText.textContent = t('quoted') + ': ' + (message.text || mediaLabel(message.type))
     quoteEl.hidden = false
+    if (message.type === 'image') quoteEl.insertBefore(quoteThumbnail(message.chatJid, message.id), quoteEl.lastElementChild)
     textarea.focus()
   }
-  function clearQuote() { quoteTarget = null; quoteEl.hidden = true }
+  function clearQuote() {
+    quoteTarget = null
+    quoteEl.hidden = true
+    const thumbnail = quoteEl.querySelector('.chat-quote-thumbnail')
+    if (thumbnail) {
+      quoteThumbnailObserver.unobserve(thumbnail)
+      thumbnail.remove()
+    }
+  }
 
   function renderAttachment() {
     if (!attachment) return
@@ -1025,7 +1500,7 @@
     const optimistic = {
       id: optimisticId, chatJid: jid, fromMe: true, sender: null, senderName: null, timestamp: Date.now(),
       type: outgoingAttachment ? 'image' : 'text', text, status: 1,
-      quotedId: quoted?.id ?? null, quotedText: quoted?.text ?? null,
+      quotedId: quoted?.id ?? null, quotedText: quoted?.text ?? null, quotedType: quoted?.type ?? null,
       mediaMime: outgoingAttachment?.mime ?? null, mediaName: outgoingAttachment?.name ?? null,
       mediaStatus: outgoingAttachment ? 'local' : null, deleted: false, edited: false
     }
@@ -1099,7 +1574,7 @@
   function onLocale() {
     if (!opened) return
     updateTexts(); renderList(); renderConversation()
-    if (currentJid) renderMessages()
+    if (!profileEl.hidden) renderProfile()
   }
 
   function scheduleEventRefresh(event) {
@@ -1195,6 +1670,7 @@
     generation++; listSeq++; messageSeq++
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(remoteTypingTimer); clearTimeout(pollTimer)
     streamAbort?.abort(); streamAbort = null
+    resetMessageActions()
     closeEmojiPicker()
     if (newBackdrop) newBackdrop.hidden = true
     newTargets = null
@@ -1203,7 +1679,8 @@
     clearMedia()
     document.removeEventListener('visibilitychange', onVisibility)
     document.removeEventListener('localechange', onLocale)
-    conversations = []; messages = []; currentJid = null; nextCursor = null; sessionId = null; online = false
+    window.removeEventListener('resize', positionMessageMenu)
+    conversations = []; messages = []; currentJid = null; currentConversation = null; nextCursor = null; sessionId = null; online = false
     sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; remoteTyping = false; pollBusy = false; activationAsked = false
     if (root) root.replaceChildren()
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }

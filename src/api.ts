@@ -4,7 +4,7 @@ import { catalogs, failureDetails, fallback, locales } from './i18n.ts'
 import { automaticFor, automaticReferences, resolveMessage, visibleText } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import type { SendBody } from './queue.ts'
-import { ChatService } from './chat.ts'
+import { ChatService, type MessageAction } from './chat.ts'
 import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery, type ScheduleSelection } from './channels.ts'
 import { decodeImage, maxImages, maxImageUrlLength } from './images.ts'
 import { isUtf8 } from 'node:buffer'
@@ -895,6 +895,13 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         const message = await chat.send(owner, account.sessionId, req.params.jid, text, key, replyTo, image)
         return reply.code(201).send(message)
       })
+    protectedApp.post<{ Params: { jid: string, id: string }, Body: MessageAction }>('/api/chat/conversations/:jid/messages/:id/actions',
+      { ...hiddenRoute, bodyLimit: 4096 }, async req => {
+        const owner = chatOwner()
+        const account = wa.account()
+        const body = req.body && typeof req.body === 'object' ? req.body : {}
+        return chat.messageAction(owner, account.sessionId, req.params.jid, req.params.id, body)
+      })
     protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/read', hiddenRoute, async req => {
       const owner = chatOwner(); wa.account()
       return chat.markRead(owner, req.params.jid)
@@ -903,11 +910,15 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       const owner = chatOwner(); wa.account()
       return chat.typing(owner, req.params.jid, req.body?.typing)
     })
-    protectedApp.get<{ Querystring: { jid?: string, id?: string } }>('/api/chat/media', hiddenRoute, async (req, reply) => {
+    protectedApp.get<{ Querystring: { jid?: string, id?: string, thumbnail?: string } }>('/api/chat/media', hiddenRoute, async (req, reply) => {
       const owner = chatOwner()
       const jid = typeof req.query.jid === 'string' ? req.query.jid : ''
       const id = typeof req.query.id === 'string' ? req.query.id : ''
       if (!jid || !id || id.length > 200) throw new ApiError(400, 'Pedido inválido.')
+      if (req.query.thumbnail === '1') {
+        const thumbnail = await chat.imageThumbnail(owner, jid, id)
+        return reply.type('image/jpeg').header('Cache-Control', 'no-store').send(thumbnail)
+      }
       const media = await chat.media(owner, jid, id)
       const safe = (media.name || 'multimedia').replace(/[^\w.,() -]/g, '_').slice(0, 120) || 'multimedia'
       const mime = /^[\w.+-]+\/[\w.+-]+$/.test(media.mime) ? media.mime : 'application/octet-stream'

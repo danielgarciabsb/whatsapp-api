@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import sharp from 'sharp'
 import {
   BufferJSON, getContentType, isJidBroadcast, isJidGroup, isJidNewsletter,
-  jidNormalizedUser, normalizeMessageContent, proto, type WAMessage, type WAMessageKey
+  jidNormalizedUser, normalizeMessageContent, proto, type AnyMessageContent, type WAMessage, type WAMessageKey
 } from '@whiskeysockets/baileys'
 import { ApiError } from './whatsapp.ts'
 import { instanceLock, transaction } from './storage.ts'
@@ -21,8 +22,9 @@ export type MessageType = 'text' | 'image' | 'video' | 'audio' | 'sticker' | 'do
 export type ChatMessage = {
   id: string, chatJid: string, fromMe: boolean, sender: string | null, senderName: string | null,
   timestamp: number, type: MessageType, text: string, status: number, quotedId: string | null,
-  quotedText: string | null, mediaMime: string | null, mediaName: string | null,
-  mediaStatus: string | null, deleted: boolean, edited: boolean
+  quotedText: string | null, quotedType: MessageType | null, mediaMime: string | null, mediaName: string | null,
+  mediaStatus: string | null, deleted: boolean, hidden: boolean, edited: boolean,
+  starred: boolean, reactions: string[], myReaction: string, canForward: boolean, canModify: boolean, canDeleteForEveryone: boolean
 }
 
 export type ChatConversation = {
@@ -33,7 +35,25 @@ export type ChatConversation = {
 const jidPattern = /^[0-9-]+@(?:s\.whatsapp\.net|lid|g\.us)$/
 const keyPattern = /^[!-~]{1,128}$/
 const maxText = 4096
+const deletedForMe = 2
+const revokeWindowMs = 2 * 24 * 60 * 60 * 1000
+const emojiGraphemes = new Intl.Segmenter()
+const forwardTypes = new Set(['conversation', 'extendedTextMessage', 'imageMessage', 'videoMessage',
+  'audioMessage', 'documentMessage', 'stickerMessage', 'locationMessage', 'contactMessage', 'contactsArrayMessage'])
 const visible = /[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/u
+
+type Reactions = Record<string, { text: string, timestamp: number }>
+export type MessageAction = { action?: unknown, text?: unknown, starred?: unknown, to?: unknown, key?: unknown, scope?: unknown }
+
+function isForwardable(message: proto.IMessage | null | undefined) {
+  let content = message
+  while (content?.ephemeralMessage?.message || content?.documentWithCaptionMessage?.message) {
+    content = content.ephemeralMessage?.message ?? content.documentWithCaptionMessage?.message
+  }
+  const type = content && getContentType(content)
+  if (!type || !forwardTypes.has(type)) return false
+  return !content?.imageMessage?.viewOnce && !content?.videoMessage?.viewOnce && !content?.audioMessage?.viewOnce
+}
 
 function normalizeJid(value: unknown) {
   if (typeof value !== 'string' || !value) return ''
@@ -81,7 +101,10 @@ function displayFallbackName(jid: string) {
   return number ? '+' + number : jid
 }
 
-function parseMessageContent(message: WAMessage) {
+function parseMessageContent(message: Pick<WAMessage, 'message'>, includeQuote = true): {
+  type: MessageType, text: string, media: { mime: string | null, name: string | null } | null,
+  quotedId: string | null, quotedText: string
+} {
   const normalized = normalizeMessageContent(message.message) ?? message.message ?? undefined
   const contentType = normalized ? getContentType(normalized as proto.IMessage) : undefined
   const content: any = normalized && contentType ? (normalized as any)[contentType] : undefined
@@ -117,8 +140,9 @@ function parseMessageContent(message: WAMessage) {
     default: break
   }
   const context = content?.contextInfo ?? content?.message?.contextInfo
-  const quotedText = context?.quotedMessage ? textOf(normalizeMessageContent(context.quotedMessage)) : ''
-  return { type, text, media, quotedId: context?.stanzaId ?? null, quotedText: quotedText || '' }
+  const quotedText = includeQuote && context?.quotedMessage
+    ? parseMessageContent({ message: context.quotedMessage }, false).text : ''
+  return { type, text, media, quotedId: context?.stanzaId ?? null, quotedText }
 }
 
 function protocolOf(message: WAMessage) {
@@ -164,7 +188,8 @@ export class ChatService {
           status INTEGER NOT NULL DEFAULT 0, quoted_id TEXT, quoted_text TEXT,
           media_mime TEXT, media_name TEXT, media_status TEXT, raw TEXT,
           deleted INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0,
-          is_read INTEGER NOT NULL DEFAULT 1,
+          is_read INTEGER NOT NULL DEFAULT 1, wa_key TEXT, forwardable INTEGER,
+          starred INTEGER NOT NULL DEFAULT 0, reactions TEXT NOT NULL DEFAULT '{}',
           PRIMARY KEY(owner, chat_jid, id)
         );
         CREATE INDEX IF NOT EXISTS chat_messages_page ON chat_messages(owner, chat_jid, timestamp DESC, id DESC);
@@ -186,6 +211,12 @@ export class ChatService {
       const messageColumns = this.db.prepare('PRAGMA table_info(chat_messages)').all() as Row[]
       if (!messageColumns.some(column => column.name === 'is_read')) {
         this.db.exec('ALTER TABLE chat_messages ADD COLUMN is_read INTEGER NOT NULL DEFAULT 1')
+      }
+      for (const [name, definition] of [
+        ['wa_key', 'TEXT'], ['forwardable', 'INTEGER'], ['starred', 'INTEGER NOT NULL DEFAULT 0'],
+        ['reactions', "TEXT NOT NULL DEFAULT '{}'"]
+      ]) {
+        if (!messageColumns.some(column => column.name === name)) this.db.exec(`ALTER TABLE chat_messages ADD COLUMN ${name} ${definition}`)
       }
       const sendColumns = this.db.prepare('PRAGMA table_info(chat_sends)').all() as Row[]
       if (!sendColumns.some(column => column.name === 'text_hash')) {
@@ -342,7 +373,7 @@ export class ChatService {
     return row ? String(row.name) : null
   }
 
-  private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' = 'live') {
+  private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' = 'live', quoted?: WAMessage) {
     const key: any = message.key
     if (!key?.id || !key.remoteJid) return null
     if (message.messageStubType === proto.WebMessageInfo.StubType.GROUP_CHANGE_ICON) return null
@@ -362,10 +393,7 @@ export class ChatService {
       if (protocol.type === proto.Message.ProtocolMessage.Type.REVOKE || protocol.type === 0) {
         const target = String(protocol.key?.id ?? '')
         if (target) {
-          this.db.prepare('UPDATE chat_messages SET deleted=1,text=\'\',quoted_text=NULL,media_status=\'gone\',raw=NULL,media_mime=NULL,media_name=NULL WHERE owner=? AND chat_jid=? AND id=?')
-            .run(owner, chatJid, target)
-          this.removeMediaFile(owner, chatJid, target)
-          this.refreshConversationPreview(owner, chatJid)
+          this.removeMessage(owner, chatJid, target)
           return { jid: chatJid, id: target, target: true }
         }
       }
@@ -373,7 +401,8 @@ export class ChatService {
         const target = String(protocol.key?.id ?? key.id)
         const edited = protocol.editedMessage ? textOf(normalizeMessageContent(protocol.editedMessage)) : ''
         if (edited) {
-          this.db.prepare('UPDATE chat_messages SET text=?, edited=1 WHERE owner=? AND chat_jid=? AND id=?').run(edited, owner, chatJid, target)
+          this.db.prepare('UPDATE chat_messages SET text=?, edited=1 WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+            .run(edited, owner, chatJid, target)
           this.refreshConversationPreview(owner, chatJid)
           return { jid: chatJid, id: target, target: true }
         }
@@ -381,6 +410,8 @@ export class ChatService {
       return null
     }
     const parsed = parseMessageContent(message)
+    const quotedId = parsed.quotedId ?? quoted?.key.id ?? null
+    const quotedText = parsed.quotedText || (quoted ? parseMessageContent(quoted, false).text : '') || null
     if (parsed.type === 'unsupported' && !parsed.text && !parsed.media) return null
     const senderJid = fromMe ? owner : normalizeJid(key.participant || chatJid)
     let sender = senderJid
@@ -394,23 +425,32 @@ export class ChatService {
     const senderName = fromMe ? null : this.nameOf(owner, sender) || pushName || (chatJid.endsWith('@g.us') ? displayFallbackName(sender) : null)
     const existing = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, chatJid, String(key.id)) as Row | undefined
     const status = Number(message.status ?? (fromMe ? 2 : 4))
+    const forwardable = isForwardable(message.message)
+    const raw = parsed.media || forwardable ? JSON.stringify(message.message, BufferJSON.replacer) : null
+    const starred = Object.hasOwn(message, 'starred') && typeof message.starred === 'boolean' ? Number(message.starred) : null
     if (existing) {
+      if (existing.deleted) return null
       const nextStatus = Math.max(Number(existing.status), status)
       const text = !existing.edited && parsed.text ? parsed.text : existing.text
-      this.db.prepare('UPDATE chat_messages SET status=?, text=?, sender_name=COALESCE(?,sender_name) WHERE owner=? AND chat_jid=? AND id=?')
-        .run(nextStatus, text, senderName, owner, chatJid, String(key.id))
+      this.db.prepare(`UPDATE chat_messages SET status=?, text=?, sender_name=COALESCE(?,sender_name),
+        starred=COALESCE(?,starred), wa_key=COALESCE(wa_key,?), forwardable=COALESCE(forwardable,?), raw=COALESCE(raw,?),
+        quoted_id=COALESCE(quoted_id,?), quoted_text=COALESCE(NULLIF(quoted_text,''),?)
+        WHERE owner=? AND chat_jid=? AND id=?`)
+        .run(nextStatus, text, senderName, starred, JSON.stringify(key), Number(forwardable), raw, quotedId, quotedText, owner, chatJid, String(key.id))
+      if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
       if (nextStatus !== Number(existing.status)) this.emit({ type: 'message', jid: chatJid, id: String(key.id), update: true })
       return { jid: chatJid, id: String(key.id) }
     }
     const kind: ChatKind = chatJid.endsWith('@g.us') ? 'group' : 'person'
-    const raw = parsed.media ? JSON.stringify(normalizeMessageContent(message.message) ?? message.message ?? {}, BufferJSON.replacer) : null
     const mediaStatus = parsed.media ? 'pending' : null
     this.db.prepare(`INSERT INTO chat_messages
-      (owner,chat_jid,id,from_me,sender,sender_name,timestamp,type,text,status,quoted_id,quoted_text,media_mime,media_name,media_status,raw,deleted,edited,is_read)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,?)`)
+      (owner,chat_jid,id,from_me,sender,sender_name,timestamp,type,text,status,quoted_id,quoted_text,media_mime,media_name,media_status,raw,is_read,wa_key,forwardable,starred)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(owner, chatJid, String(key.id), fromMe ? 1 : 0, sender || null, senderName,
-        timestamp, parsed.type, parsed.text, status, parsed.quotedId, parsed.quotedText || null,
-        parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, source === 'live' && !fromMe ? 0 : 1)
+        timestamp, parsed.type, parsed.text, status, quotedId, quotedText,
+        parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, source === 'live' && !fromMe ? 0 : 1,
+        JSON.stringify(key), Number(forwardable), starred ?? 0)
+    if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
     const existingConv = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, chatJid) as Row | undefined
     const fallbackName = kind === 'group'
       ? (existingConv?.name || ('Grupo ' + chatJid.replace(/@.*$/, '')))
@@ -441,11 +481,42 @@ export class ChatService {
   }
 
   private refreshConversationPreview(owner: string, jid: string) {
-    const latest = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? ORDER BY timestamp DESC,id DESC LIMIT 1')
-      .get(owner, jid) as Row | undefined
-    if (!latest) return
+    const latest = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND deleted!=? ORDER BY timestamp DESC,id DESC LIMIT 1')
+      .get(owner, jid, deletedForMe) as Row | undefined
     this.db.prepare('UPDATE chat_conversations SET last_at=?,last_text=?,last_type=?,last_from_me=? WHERE owner=? AND jid=?')
-      .run(latest.timestamp, latest.deleted ? '' : latest.text, latest.type, latest.from_me, owner, jid)
+      .run(latest?.timestamp ?? 0, !latest || latest.deleted ? '' : latest.text, latest?.type ?? 'text', latest?.from_me ?? 0, owner, jid)
+  }
+
+  private removeMessage(owner: string, jid: string, id: string, forMe = false) {
+    const row = this.db.prepare('SELECT is_read FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+      .get(owner, jid, id)
+    if (!row) return
+    this.db.prepare(`UPDATE chat_messages SET deleted=MAX(deleted,?), text='', quoted_text=NULL, media_status='gone',
+      raw=NULL, media_mime=NULL, media_name=NULL, starred=0, reactions='{}', is_read=1 WHERE owner=? AND chat_jid=? AND id=?`)
+      .run(forMe ? deletedForMe : 1, owner, jid, id)
+    if (!row.is_read) this.db.prepare('UPDATE chat_conversations SET unread=MAX(unread-1,0) WHERE owner=? AND jid=?').run(owner, jid)
+    this.removeMediaFile(owner, jid, id)
+    this.refreshConversationPreview(owner, jid)
+  }
+
+  private saveReactions(owner: string, jid: string, id: string, updates: readonly proto.IReaction[]) {
+    const row = this.db.prepare('SELECT reactions FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+      .get(owner, jid, id)
+    if (!row) return false
+    const reactions = JSON.parse(String(row.reactions)) as Reactions
+    let changed = false
+    for (const { key, text, senderTimestampMs } of updates) {
+      const author = this.resolveJid(owner, key?.participant ?? key?.remoteJid)
+      const sender = key?.fromMe ? 'self' : author
+      if (sender !== 'self' && !isOneToOne(sender)) continue
+      const timestamp = Number(senderTimestampMs) || Date.now()
+      if ((reactions[sender]?.timestamp ?? 0) > timestamp) continue
+      reactions[sender] = { timestamp, text: text || '' }
+      changed = true
+    }
+    if (changed) this.db.prepare('UPDATE chat_messages SET reactions=? WHERE owner=? AND chat_jid=? AND id=?')
+      .run(JSON.stringify(reactions), owner, jid, id)
+    return changed
   }
 
   private setConversationName(owner: string, jidValue: unknown, nameValue: unknown, group = false) {
@@ -551,16 +622,18 @@ export class ChatService {
           this.db.prepare('UPDATE chat_messages SET status=MAX(status,?) WHERE owner=? AND chat_jid=? AND id=?').run(status, owner, jid, String(key.id))
           touched.add(jid)
         }
+        if (typeof item.update?.starred === 'boolean') {
+          this.db.prepare('UPDATE chat_messages SET starred=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+            .run(Number(item.update.starred), owner, jid, String(key.id))
+          touched.add(jid)
+        }
         if (item.update?.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
-          this.db.prepare('UPDATE chat_messages SET deleted=1,text=\'\',quoted_text=NULL,media_status=\'gone\',raw=NULL,media_mime=NULL,media_name=NULL WHERE owner=? AND chat_jid=? AND id=?')
-            .run(owner, jid, String(key.id))
-          this.removeMediaFile(owner, jid, String(key.id))
-          this.refreshConversationPreview(owner, jid)
+          this.removeMessage(owner, jid, String(key.id))
           touched.add(jid)
         } else if (item.update?.message) {
           const parsed = parseMessageContent({ key, message: item.update.message } as WAMessage)
           if (parsed.text) {
-            this.db.prepare('UPDATE chat_messages SET text=?, edited=1 WHERE owner=? AND chat_jid=? AND id=?')
+            this.db.prepare('UPDATE chat_messages SET text=?, edited=1 WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
               .run(parsed.text, owner, jid, String(key.id))
             this.refreshConversationPreview(owner, jid)
             touched.add(jid)
@@ -568,6 +641,16 @@ export class ChatService {
         }
       }
       for (const jid of touched) this.emit({ type: 'message', jid, update: true })
+      return
+    }
+    if (event === 'messages.reaction') {
+      for (const { key, reaction } of data ?? []) {
+        if (!key?.remoteJid || !key?.id || !reaction?.key) continue
+        const remote = normalizeJid(key.remoteJid)
+        const alternative = normalizeJid(key.remoteJidAlt)
+        const jid = this.resolveJid(owner, remote.endsWith('@lid') && alternative.endsWith('@s.whatsapp.net') ? alternative : remote)
+        if (this.saveReactions(owner, jid, key.id, [reaction])) this.emit({ type: 'message', jid, update: true })
+      }
       return
     }
     if (event === 'message-receipt.update') {
@@ -588,10 +671,7 @@ export class ChatService {
       for (const key of keys) {
         if (!key?.remoteJid || !key?.id) continue
         const jid = this.resolveJid(owner, normalizeJid(key.remoteJid))
-        this.db.prepare('UPDATE chat_messages SET deleted=1,text=\'\',quoted_text=NULL,media_status=\'gone\',raw=NULL,media_mime=NULL,media_name=NULL WHERE owner=? AND chat_jid=? AND id=?')
-          .run(owner, jid, String(key.id))
-        this.removeMediaFile(owner, jid, String(key.id))
-        this.refreshConversationPreview(owner, jid)
+        this.removeMessage(owner, jid, String(key.id), true)
         touched.add(jid)
       }
       for (const jid of touched) this.emit({ type: 'message', jid, update: true })
@@ -643,13 +723,42 @@ export class ChatService {
   }
 
   private rowToMessage(row: Row): ChatMessage {
+    const reactions = JSON.parse(String(row.reactions)) as Reactions
+    const original = row.quoted_id && !row.deleted
+      ? this.db.prepare('SELECT type, text FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+        .get(row.owner, row.chat_jid, row.quoted_id) as Row | undefined
+      : undefined
     return {
       id: String(row.id), chatJid: String(row.chat_jid), fromMe: !!row.from_me, sender: row.sender ?? null,
       senderName: row.sender_name ?? null, timestamp: Number(row.timestamp), type: row.type as MessageType,
       text: String(row.text ?? ''), status: Number(row.status), quotedId: row.quoted_id ?? null,
-      quotedText: row.quoted_text ?? null, mediaMime: row.media_mime ?? null, mediaName: row.media_name ?? null,
-      mediaStatus: row.media_status ?? null, deleted: !!row.deleted, edited: !!row.edited
+      quotedText: row.quoted_text || original?.text || null, quotedType: original?.type ?? null,
+      mediaMime: row.media_mime ?? null, mediaName: row.media_name ?? null,
+      mediaStatus: row.media_status ?? null, deleted: !!row.deleted, hidden: row.deleted === deletedForMe, edited: !!row.edited,
+      starred: !!row.starred, reactions: Object.values(reactions).map(({ text }) => text).filter(Boolean),
+      myReaction: reactions.self?.text || '', canForward: this.canForward(row),
+      canModify: !row.deleted && this.hasActionKey(row), canDeleteForEveryone: this.canDeleteForEveryone(row)
     }
+  }
+
+  private canForward(row: Row) {
+    return !row.deleted && (row.forwardable === 1 && !!row.raw ||
+      row.forwardable == null && row.type === 'text' && !!row.text)
+  }
+
+  private messageActionKey(row: Row): WAMessageKey {
+    if (row.wa_key) return JSON.parse(row.wa_key) as WAMessageKey
+    return { remoteJid: row.chat_jid, id: row.id, fromMe: !!row.from_me,
+      participant: row.chat_jid.endsWith('@g.us') && !row.from_me ? row.sender : undefined }
+  }
+
+  private hasActionKey(row: Row) {
+    return !!row.from_me || !row.chat_jid.endsWith('@g.us') || !!this.messageActionKey(row).participant
+  }
+
+  private canDeleteForEveryone(row: Row) {
+    return !row.deleted && !!row.from_me && row.status >= proto.WebMessageInfo.Status.SERVER_ACK &&
+      Date.now() - row.timestamp <= revokeWindowMs
   }
 
   private rowToConversation(row: Row): ChatConversation {
@@ -768,12 +877,35 @@ export class ChatService {
         (!image && !visible.test(text))) {
       throw new ApiError(400, 'Mensagem inválida. Verifique o texto e os limites.')
     }
-    if (typeof requestKey !== 'string' || !keyPattern.test(requestKey)) {
-      throw new ApiError(400, 'Chave de envio inválida.')
-    }
-    const existing = this.db.prepare('SELECT * FROM chat_sends WHERE owner=? AND key=?').get(owner, requestKey) as Row | undefined
     const imageHash = image ? createHash('sha256').update(image.mimetype).update(image.data).digest('hex') : ''
     const fingerprint = hash(text + '\u0000' + (replyTo || '') + '\u0000' + imageHash)
+    let quoted: WAMessage | undefined
+    if (replyTo) {
+      const target = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+        .get(owner, jid, replyTo) as Row | undefined
+      if (target) {
+        const original = target.type !== 'text' && target.raw && this.canForward(target)
+          ? normalizeMessageContent(JSON.parse(target.raw, BufferJSON.reviver) as proto.IMessage) : undefined
+        quoted = { key: this.messageActionKey(target), message: original || { conversation: String(target.text || '') } } as WAMessage
+      }
+    }
+    const content = image
+      ? { image: image.data, mimetype: image.mimetype, ...(text ? { caption: text } : {}) }
+      : { text, linkPreview: null }
+    const fallback = image ? { imageMessage: { mimetype: image.mimetype, ...(text ? { caption: text } : {}) } } : { conversation: text }
+    return this.submitMessage(owner, sessionId, jid, requestKey, fingerprint, content, fallback, quoted, image)
+  }
+
+  private assertSession(owner: string, sessionId: string) {
+    const current = this.wa.account()
+    if (current.owner !== owner || current.sessionId !== sessionId) throw new ApiError(409, 'A sessão mudou.')
+  }
+
+  private async submitMessage(owner: string, sessionId: string, jid: string, requestKey: unknown, fingerprint: string,
+    content: AnyMessageContent, fallback: proto.IMessage, quoted?: WAMessage, image?: SendImage) {
+    if (typeof requestKey !== 'string' || !keyPattern.test(requestKey)) throw new ApiError(400, 'Chave de envio inválida.')
+    this.assertSession(owner, sessionId)
+    const existing = this.db.prepare('SELECT * FROM chat_sends WHERE owner=? AND key=?').get(owner, requestKey) as Row | undefined
     if (existing) {
       if (existing.chat_jid !== jid || (existing.text_hash && existing.text_hash !== fingerprint)) {
         throw new ApiError(409, 'Esta chave de envio já pertence a outra mensagem.')
@@ -788,46 +920,29 @@ export class ChatService {
       }
       this.db.prepare('DELETE FROM chat_sends WHERE owner=? AND key=?').run(owner, requestKey)
     }
-    const current = this.wa.account?.()
-    if (!current || current.owner !== owner || current.sessionId !== sessionId) throw new ApiError(409, 'A sessão mudou.')
     this.db.prepare('INSERT INTO chat_sends(owner,key,chat_jid,text_hash,status,created_at) VALUES (?,?,?,?,?,?)')
       .run(owner, requestKey, jid, fingerprint, 'pending', Date.now())
-    let quoted: WAMessage | undefined
-    if (replyTo) {
-      const target = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, replyTo) as Row | undefined
-      if (target) {
-        quoted = {
-          key: { remoteJid: jid, id: String(target.id), fromMe: !!target.from_me, participant: target.sender ?? undefined },
-          message: { conversation: String(target.text || '') }
-        } as WAMessage
-      }
-    }
     try {
-      const content = image
-        ? { image: image.data, mimetype: image.mimetype, ...(text ? { caption: text } : {}) }
-        : { text, linkPreview: null }
       const result = await this.wa.sendChat(jid, content, quoted)
-      if (this.wa.account?.().sessionId !== sessionId || !result?.key?.id) throw new ApiError(409, 'A sessão mudou.')
+      this.assertSession(owner, sessionId)
       const outgoing = {
         ...result,
-        key: { ...result.key, remoteJid: jid, id: String(result.key.id), fromMe: true },
-        message: image
-          ? { imageMessage: { mimetype: image.mimetype, ...(text ? { caption: text } : {}) } }
-          : { conversation: text },
-        messageTimestamp: Math.floor(Date.now() / 1000),
+        key: { ...result.key, remoteJid: result.key.remoteJid || jid, id: String(result.key.id), fromMe: true },
+        message: (image ? (result.message?.imageMessage && result.message) : result.message) || fallback,
+        messageTimestamp: result.messageTimestamp ?? Math.floor(Date.now() / 1000),
         status: proto.WebMessageInfo.Status.SERVER_ACK
       } as WAMessage
       this.transaction(() => {
         this.db.prepare('UPDATE chat_sends SET status=?,message_id=? WHERE owner=? AND key=?')
           .run('sent', String(result.key.id), owner, requestKey)
-        this.upsertMessage(owner, outgoing, 'self')
+        this.upsertMessage(owner, outgoing, 'self', quoted)
       })
       if (image) {
         try {
           const file = join(this.mediaDir, this.mediaKey(owner, jid, String(result.key.id)))
           writeFileSync(file, image.data, { mode: 0o600 })
           const extension = image.mimetype === 'image/png' ? 'png' : image.mimetype === 'image/webp' ? 'webp' : 'jpg'
-          this.db.prepare('UPDATE chat_messages SET media_status=\'ready\', raw=NULL, media_mime=?, media_name=? WHERE owner=? AND chat_jid=? AND id=?')
+          this.db.prepare('UPDATE chat_messages SET media_status=\'ready\', media_mime=?, media_name=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
             .run(image.mimetype, 'imagem.' + extension, owner, jid, String(result.key.id))
         } catch {}
       }
@@ -844,6 +959,68 @@ export class ChatService {
     }
   }
 
+  async messageAction(owner: string, sessionId: string, jidValue: string, id: string, body: MessageAction) {
+    this.assertSession(owner, sessionId)
+    const jid = this.resolveJid(owner, jidValue)
+    if (!jidPattern.test(jid) || !id || id.length > 200) throw new ApiError(400, 'Mensagem inválida.')
+    const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
+    if (!row) throw new ApiError(404, 'Mensagem indisponível.')
+    if (row.deleted && body.action === 'delete' && (body.scope === undefined || body.scope === 'me') && row.deleted === deletedForMe) {
+      return this.rowToMessage(row)
+    }
+    if (row.deleted) throw new ApiError(404, 'Mensagem indisponível.')
+    const key = this.messageActionKey(row)
+    if (body.action === 'forward') {
+      const to = this.resolveJid(owner, body.to)
+      if (!jidPattern.test(to) || !this.conversation(owner, to)) throw new ApiError(404, 'Conversa de destino indisponível.')
+      if (!this.canForward(row)) throw new ApiError(409, 'Esta mensagem não está disponível para encaminhar.')
+      const stored = row.raw && normalizeMessageContent(JSON.parse(row.raw, BufferJSON.reviver) as proto.IMessage)
+      const message: proto.IMessage = !stored || (row.edited && row.type === 'text') ? { conversation: row.text } : stored
+      const media = message.imageMessage ?? message.videoMessage ?? message.documentMessage
+      if (media && row.edited) media.caption = row.text
+      const forward = { key, message } as WAMessage
+      const fingerprint = hash('forward\u0000' + jid + '\u0000' + id)
+      return this.submitMessage(owner, sessionId, to, body.key, fingerprint, { forward, force: true }, message)
+    }
+
+    if (!this.hasActionKey(row)) throw new ApiError(409, 'A identificação da mensagem está incompleta.')
+    const address = key.remoteJid || jid
+    if (body.action === 'react') {
+      const { text } = body
+      if (typeof text !== 'string' || text.length > 64 ||
+          (text && (!/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(text) || [...emojiGraphemes.segment(text)].length !== 1))) {
+        throw new ApiError(400, 'Escolha um emoji para reagir.')
+      }
+      const sent = await this.wa.sendChat(address, { react: { key, text } })
+      this.assertSession(owner, sessionId)
+      this.saveReactions(owner, this.resolveJid(owner, jid), id,
+        [{ key: { fromMe: true }, text, senderTimestampMs: sent.message?.reactionMessage?.senderTimestampMs ?? Date.now() }])
+    } else if (body.action === 'star' && typeof body.starred === 'boolean') {
+      const target = { id, fromMe: !!key.fromMe, participant: key.participant }
+      await this.wa.modifyChat(address, { star: { messages: [target], star: body.starred } })
+      this.assertSession(owner, sessionId)
+      this.db.prepare('UPDATE chat_messages SET starred=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+        .run(Number(body.starred), owner, this.resolveJid(owner, jid), id)
+    } else if (body.action === 'delete' && body.scope === 'everyone') {
+      if (!this.canDeleteForEveryone(row)) throw new ApiError(409, 'Esta mensagem não pode ser apagada para todos.')
+      await this.wa.sendChat(address, { delete: key })
+      this.assertSession(owner, sessionId)
+      this.transaction(() => this.removeMessage(owner, this.resolveJid(owner, jid), id))
+    } else if (body.action === 'delete' && (body.scope === undefined || body.scope === 'me')) {
+      await this.wa.modifyChat(address, { deleteForMe: { key, timestamp: Math.floor(row.timestamp / 1000), deleteMedia: true } })
+      this.assertSession(owner, sessionId)
+      this.transaction(() => this.removeMessage(owner, this.resolveJid(owner, jid), id, true))
+    } else {
+      throw new ApiError(400, 'Ação inválida.')
+    }
+    const canonical = this.resolveJid(owner, jid)
+    this.emit({ type: 'message', jid: canonical, update: true })
+    const updated = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+      .get(owner, canonical, id) as Row | undefined
+    if (!updated) throw new ApiError(404, 'Mensagem indisponível.')
+    return this.rowToMessage(updated)
+  }
+
   private mediaKey(owner: string, jid: string, id: string) {
     return hash(owner + '\n' + jid + '\n' + id)
   }
@@ -853,11 +1030,27 @@ export class ChatService {
     try { rmSync(file, { force: true }) } catch {}
   }
 
+  async imageThumbnail(owner: string, jidValue: string, id: string) {
+    const jid = this.resolveJid(owner, jidValue)
+    const row = this.db.prepare("SELECT raw, forwardable FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND type='image' AND deleted=0")
+      .get(owner, jid, id)
+    if (!row || row.forwardable === 0) throw new ApiError(404, 'Miniatura indisponível.')
+    const original = row.raw ? JSON.parse(String(row.raw), BufferJSON.reviver) as proto.IMessage : undefined
+    if (original && !isForwardable(original)) throw new ApiError(404, 'Miniatura indisponível.')
+    const embedded = normalizeMessageContent(original)?.imageMessage?.jpegThumbnail
+    const resize = (buffer: Buffer) => sharp(buffer, { limitInputPixels: 25_000_000 })
+      .autoOrient().resize(144, 144, { fit: 'cover' }).jpeg({ quality: 78 }).toBuffer()
+    if (embedded?.length) {
+      try { return await resize(Buffer.from(embedded)) } catch {}
+    }
+    const { buffer } = await this.media(owner, jid, id)
+    try { return await resize(buffer) } catch { throw new ApiError(404, 'Miniatura indisponível.') }
+  }
+
   async media(owner: string, jidValue: string, id: string) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
-    if (!row || row.deleted) throw new ApiError(404, 'Multimédia indisponível.')
-    if (!row.media_mime && row.type === 'text') throw new ApiError(404, 'Multimédia indisponível.')
+    if (!row || row.deleted || !row.media_status) throw new ApiError(404, 'Multimédia indisponível.')
     const file = join(this.mediaDir, this.mediaKey(owner, jid, id))
     const mime = typeof row.media_mime === 'string' ? row.media_mime : 'application/octet-stream'
     const name = typeof row.media_name === 'string' ? row.media_name : 'multimedia'

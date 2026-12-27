@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
 import {
   DisconnectReason, jidNormalizedUser, makeWASocket, useSqliteAuthState,
-  type AnyMessageContent, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, BufferJSON, proto
+  type AnyMessageContent, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, BufferJSON, proto
 } from '@whiskeysockets/baileys'
 import { pino } from 'pino'
 import QRCode from 'qrcode'
@@ -173,7 +173,7 @@ export class WhatsApp {
     const people = this.people = await retryBusy(() => new Contacts(this.dbPath))
     const owner = () => this.socket === socket && socket.user?.id && jidNormalizedUser(socket.user.id)
     for (const event of ['messages.upsert', 'messaging-history.set', 'messaging-history.status',
-      'messages.update', 'message-receipt.update', 'messages.delete', 'chats.upsert', 'chats.update',
+      'messages.update', 'messages.reaction', 'message-receipt.update', 'messages.delete', 'chats.upsert', 'chats.update',
       'contacts.upsert', 'contacts.update', 'lid-mapping.update', 'presence.update', 'groups.update']) {
       socket.ev.on(event as any, (data: any) => {
         if (this.socket !== socket) return
@@ -433,6 +433,19 @@ export class WhatsApp {
     } catch (error) {
       if (error instanceof ApiError) throw error
       throw new ApiError(502, 'Não foi possível marcar a conversa como lida.')
+    }
+  }
+
+  async modifyChat(jid: string, modification: ChatModification) {
+    const { socket, account } = this.chatAccount()
+    try {
+      await bounded(() => socket.chatModify(modification, jid), this.timeout, account.signal)
+      if (account.signal.aborted || this.socket !== socket || this.account().owner !== account.owner) {
+        throw new ApiError(409, 'A conta mudou.')
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error
+      throw new ApiError(502, 'Não foi possível aplicar a alteração no WhatsApp.')
     }
   }
 
