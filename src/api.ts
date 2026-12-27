@@ -290,6 +290,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     return [code, ui]
   }))
   const assets = [
+    ['/favicon.svg', 'image/svg+xml', asset('favicon.svg')],
     ['/style.css', css, asset('style.css')],
     ['/catalogs.js', js, Buffer.from('window.catalogs = ' + JSON.stringify(languages))],
     ['/i18n.js', js, asset('i18n.js')],
