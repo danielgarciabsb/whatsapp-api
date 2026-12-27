@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
 import {
   DisconnectReason, jidNormalizedUser, makeWASocket, useSqliteAuthState,
-  type AnyMessageContent, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, BufferJSON, proto
+  type AnyMessageContent, type BaileysEventMap, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, BufferJSON, proto
 } from '@whiskeysockets/baileys'
 import { pino } from 'pino'
 import QRCode from 'qrcode'
@@ -52,6 +52,7 @@ function canSend(group: GroupMetadata, user?: Contact) {
 
 type Status = 'connecting' | 'disconnected' | 'connected' | 'reconnecting'
 type Store = Awaited<ReturnType<typeof useSqliteAuthState>>
+type ChatPresence = BaileysEventMap['presence.update']
 
 export class WhatsApp {
   readonly session = new EventEmitter()
@@ -90,6 +91,8 @@ export class WhatsApp {
       }
     }
     this.restrictionCheck = undefined
+    clearTimeout(this.presenceLease?.timer)
+    this.presenceLease = undefined
     this.connection.abort()
     this.connection = new AbortController()
     this.session.emit(reset ? 'reset' : 'offline')
@@ -105,6 +108,7 @@ export class WhatsApp {
   private retiring?: Promise<void>
   private reconnecting?: Promise<void>
   private saving?: Promise<void>
+  private presenceLease?: { available: Promise<void>, timer: ReturnType<typeof setTimeout>, updates: Map<string, ChatPresence> }
 
   storageReady() {
     return this.people?.ready() ?? false
@@ -179,6 +183,7 @@ export class WhatsApp {
         if (this.socket !== socket) return
         const account = owner()
         if (!account) return
+        if (event === 'presence.update') this.rememberChatPresence(data)
         this.chatEvents.emit('event', { owner: account, event, data })
       })
     }
@@ -458,15 +463,55 @@ export class WhatsApp {
     }
   }
 
-  async subscribeChatPresence(owner: string, jid: string) {
+  async subscribeChatPresence(owner: string, jid: string, conversationJid = jid) {
     const { socket, account } = this.chatAccount()
     if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')
+    const timeout = Math.min(this.timeout, 5000)
     try {
-      await bounded(() => socket.presenceSubscribe(jid), Math.min(this.timeout, 5000), account.signal)
+      if (!jid.endsWith('@g.us')) {
+        await this.keepChatPresenceAvailable(socket, account.signal, timeout)
+        const updates = this.presenceLease?.updates
+        const update = updates && [...updates.values()].findLast(item => item.id === jid || item.id === conversationJid)
+        if (update && !account.signal.aborted) {
+          this.chatEvents.emit('event', { owner, event: 'presence.update', data: { ...update, snapshot: true } })
+        }
+      }
+      await bounded(() => socket.presenceSubscribe(jid), timeout, account.signal)
     } catch (error) {
       if (error instanceof ApiError) throw error
       throw new ApiError(502, 'Não foi possível consultar a presença.')
     }
+  }
+
+  private rememberChatPresence(update: ChatPresence) {
+    const updates = this.presenceLease?.updates
+    const jid = jidNormalizedUser(update.id)
+    if (!updates || !jid || jid.endsWith('@g.us')) return
+    const presences = Object.fromEntries(Object.entries(update.presences).filter(([, state]) =>
+      state.lastKnownPresence === 'unavailable' || (state.lastKnownPresence === 'available' && Object.hasOwn(state, 'lastSeen'))))
+    if (!Object.keys(presences).length) return
+    updates.delete(jid)
+    updates.set(jid, { id: jid, presences })
+    if (updates.size > 128) updates.delete(updates.keys().next().value!)
+  }
+
+  private keepChatPresenceAvailable(socket: WASocket, signal: AbortSignal, timeout: number) {
+    const previous = this.presenceLease
+    clearTimeout(previous?.timer)
+    // O WhatsApp só entrega presença individual enquanto a sessão vinculada está disponível.
+    const available = previous?.available ?? bounded(() => socket.sendPresenceUpdate('available'), timeout, signal)
+    const timer = setTimeout(() => {
+      this.presenceLease = undefined
+      void bounded(() => socket.sendPresenceUpdate('unavailable'), timeout, signal).catch(() => {})
+    }, 35000).unref()
+    this.presenceLease = { available, timer, updates: previous?.updates ?? new Map() }
+    return available.catch(error => {
+      if (this.presenceLease?.available === available) {
+        clearTimeout(this.presenceLease.timer)
+        this.presenceLease = undefined
+      }
+      throw error
+    })
   }
 
   async chatContactInfo(owner: string, jid: string) {

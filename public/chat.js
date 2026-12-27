@@ -12,7 +12,7 @@
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'A enviar', failedStatus: 'Falhou',
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
-      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagem', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
       about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Morada', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Por marcação', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Ficheiros', favorites: 'Mensagens favoritas', emptyHistory: 'Sem resultados no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'a gravar áudio…',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
@@ -34,7 +34,7 @@
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'Enviando', failedStatus: 'Falhou',
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
-      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagem', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
       about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Endereço', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Com agendamento', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Arquivos', favorites: 'Mensagens favoritas', emptyHistory: 'Nenhum resultado no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'gravando áudio…',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
@@ -56,7 +56,7 @@
       invalid: 'Write a visible message with up to 4096 characters.', failed: 'Could not send the message.', read: 'Read', delivered: 'Delivered', sent: 'Sent', pending: 'Sending', failedStatus: 'Failed',
       image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact',
       emoji: 'Emojis', searchEmojis: 'Search emojis', noEmojis: 'No emoji found.', attach: 'Attach image', removeImage: 'Remove image',
-      profile: 'Profile', profilePhoto: 'Profile photo', expandProfilePhoto: 'Enlarge profile photo', numberUnavailable: 'Number unavailable', quotedMessage: 'Quoted message',
+      profile: 'Profile', profilePhoto: 'Profile photo', expandProfilePhoto: 'Enlarge profile photo', expandImage: 'Enlarge image', numberUnavailable: 'Number unavailable', quotedMessage: 'Quoted message',
       about: 'About', business: 'Business profile', description: 'Description', category: 'Category', website: 'Website', email: 'Email', address: 'Address', hours: 'Hours', allDay: 'Open 24 hours', appointment: 'By appointment', lastMessage: 'Last message', photos: 'Photos', files: 'Files', favorites: 'Starred messages', emptyHistory: 'No results in the chat history.', historyFailed: 'Could not load the chat history.', presenceOnline: 'Online', lastSeen: 'Last seen', recording: 'recording audio…',
       messageActions: 'Message options', messageData: 'Message info', copyMessage: 'Copy', copiedMessage: 'Message copied.',
       react: 'React', removeReaction: 'Remove reaction', forward: 'Forward', forwardTo: 'Destination chat', forwarded: 'Message forwarded.',
@@ -78,7 +78,7 @@
       invalid: 'Escribe un mensaje visible de hasta 4096 caracteres.', failed: 'No se pudo enviar el mensaje.', read: 'Leído', delivered: 'Entregado', sent: 'Enviado', pending: 'Enviando', failedStatus: 'Falló',
       image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Buscar emojis', noEmojis: 'No se encontró ningún emoji.', attach: 'Adjuntar imagen', removeImage: 'Quitar imagen',
-      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número no disponible', quotedMessage: 'Mensaje citado',
+      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagen', numberUnavailable: 'Número no disponible', quotedMessage: 'Mensaje citado',
       about: 'Información', business: 'Perfil de empresa', description: 'Descripción', category: 'Categoría', website: 'Sitio web', email: 'Correo electrónico', address: 'Dirección', hours: 'Horario', allDay: 'Abierto 24 horas', appointment: 'Con cita previa', lastMessage: 'Último mensaje', photos: 'Fotos', files: 'Archivos', favorites: 'Mensajes destacados', emptyHistory: 'No hay resultados en el historial.', historyFailed: 'No se pudo cargar el historial.', presenceOnline: 'En línea', lastSeen: 'Última vez', recording: 'grabando audio…',
       messageActions: 'Opciones del mensaje', messageData: 'Datos del mensaje', copyMessage: 'Copiar', copiedMessage: 'Mensaje copiado.',
       react: 'Reaccionar', removeReaction: 'Quitar reacción', forward: 'Reenviar', forwardTo: 'Conversación de destino', forwarded: 'Mensaje reenviado.',
@@ -162,7 +162,8 @@
 
   let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
   let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail
-  let profilePhotoDialog, profileFields, profileHistoryDialog
+  let photoDialog, profileFields, profileHistoryDialog
+  let photoTrigger
   let profileRequest, profileData, profileHistoryRequest
   let messageMenu, messageMenuTrigger, messageDialog, messageDialogTarget
   let emojiBtn, emojiPanel, emojiSearch, emojiTabs, emojiList, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
@@ -173,7 +174,8 @@
   let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
-  let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null
+  let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null, remotePresenceKnown = false
+  let presenceRenewTimer
   let followBottom = true
   let attachment = null, emojiOpen = false, emojiCategory = '', newTargets = null, newLoading = false, newError = ''
   let autoLoadMedia = false
@@ -297,7 +299,10 @@
           <div class="chat-history" role="log" aria-live="polite" tabindex="0"></div>
           <div class="chat-empty"></div>
           <div class="chat-composer" hidden>
-            <div class="chat-quote-preview" hidden><span></span><button type="button" aria-label=""></button></div>
+            <div class="chat-quote-preview" hidden>
+              <span><strong></strong> <span></span></span>
+              <button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+            </div>
             <div class="chat-attachment-preview" hidden>
               <img alt="">
               <div class="chat-attachment-info"><strong></strong><small></small></div>
@@ -325,7 +330,7 @@
         <section class="chat-profile" id="chat-contact-profile" aria-labelledby="chat-profile-heading" hidden>
           <header class="chat-profile-head">
             <h2 id="chat-profile-heading"></h2>
-            <button type="button" class="chat-profile-close"></button>
+            <button type="button" class="chat-profile-close"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
           </header>
           <div class="chat-profile-content">
             <button type="button" class="chat-avatar" aria-hidden="true" aria-haspopup="dialog" disabled></button>
@@ -334,8 +339,8 @@
             <div class="chat-profile-fields"></div>
           </div>
         </section>
-        <dialog class="chat-profile-photo-dialog">
-          <button type="button" class="chat-profile-photo-close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+        <dialog class="chat-photo-dialog">
+          <button type="button" class="chat-photo-close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
           <img alt="">
         </dialog>
         <dialog class="chat-message-dialog chat-profile-history" aria-labelledby="chat-profile-history-title">
@@ -378,16 +383,14 @@
     profileHistoryDialog.addEventListener('close', () => {
       if (!profileHistoryDialog.open) profileHistoryRequest?.abort()
     })
-    const photoDialog = root.querySelector('.chat-profile-photo-dialog')
+    photoDialog = root.querySelector('.chat-photo-dialog')
     const photo = photoDialog.querySelector('img')
-    profilePhotoDialog = photoDialog
     profileAvatar.addEventListener('click', () => {
       const avatar = profileAvatar.querySelector('img')
-      if (!avatar || photoDialog.open) return
-      photoDialog.style.setProperty('--chat-photo-ratio', avatar.naturalWidth / avatar.naturalHeight)
-      photo.src = avatar.src
-      profileAvatar.focus({ preventScroll: true })
-      photoDialog.showModal()
+      if (avatar) openPhoto(avatar, profileAvatar, 'profilePhoto', profileName.textContent)
+    })
+    photo.addEventListener('load', () => {
+      photoDialog.style.setProperty('--chat-photo-ratio', photo.naturalWidth / photo.naturalHeight)
     })
     photoDialog.querySelector('button').addEventListener('click', () => photoDialog.close())
     const isOutsidePhotoDialog = event => {
@@ -401,7 +404,13 @@
       if (pressedOutsidePhotoDialog && isOutsidePhotoDialog(event)) photoDialog.close()
     })
     photoDialog.addEventListener('close', () => {
-      if (!photoDialog.open) photo.removeAttribute('src')
+      if (photoDialog.open) return
+      photo.removeAttribute('src')
+      if (opened && photoTrigger?.context === generation && photoTrigger.jid === currentJid) {
+        const trigger = photoTrigger.element.isConnected ? photoTrigger.element : messagePhotoTrigger(photoTrigger.id)
+        trigger?.focus({ preventScroll: true })
+      }
+      photoTrigger = null
     })
     messageMenu = root.querySelector('#chat-message-menu')
     messageDialog = root.querySelector('#chat-message-dialog')
@@ -428,7 +437,7 @@
     sendBtn = root.querySelector('.chat-send')
     hintEl = root.querySelector('.chat-composer-hint')
     quoteEl = root.querySelector('.chat-quote-preview')
-    quoteText = quoteEl.querySelector('span')
+    quoteText = quoteEl.querySelector('span span')
     backBtn = root.querySelector('.chat-back')
     newBtn = root.querySelector('.chat-new')
     refreshBtn = root.querySelector('.chat-refresh')
@@ -455,7 +464,7 @@
     refreshBtn.textContent = '↻'
     newBtn.textContent = '＋'
     searchEl.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (opened) void loadConversations() }, 150) })
-    backBtn.addEventListener('click', () => { resetMessageActions(); setProfileOpen(false); shell.dataset.mobileView = 'list'; closeEmojiPicker(); stopTyping() })
+    backBtn.addEventListener('click', () => { resetMessageActions(); setProfileOpen(false); shell.dataset.mobileView = 'list'; clearTimeout(presenceRenewTimer); closeEmojiPicker(); stopTyping() })
     profileToggle.addEventListener('click', () => setProfileOpen(profileEl.hidden || !!profileParticipant, true))
     profileClose.addEventListener('click', () => setProfileOpen(false, true))
     sendBtn.addEventListener('click', () => void sendMessage())
@@ -481,7 +490,7 @@
     })
     shell.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || event.isComposing || newBackdrop.contains(event.target)) return
-      if (messageDialog.open || profilePhotoDialog.open || profileHistoryDialog.open) return
+      if (messageDialog.open || photoDialog.open || profileHistoryDialog.open) return
       if (messageMenu.matches(':popover-open')) { event.preventDefault(); closeMessageMenu(true) }
       else if (emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
       else if (!profileEl.hidden) { event.preventDefault(); setProfileOpen(false, true) }
@@ -495,7 +504,10 @@
     textarea.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void sendMessage() }
     })
-    quoteEl.querySelector('button').addEventListener('click', clearQuote)
+    quoteEl.querySelector('button').addEventListener('click', () => {
+      clearQuote()
+      textarea.focus()
+    })
     textarea.addEventListener('blur', () => { if (typing) stopTyping() })
     document.addEventListener('visibilitychange', onVisibility)
     document.addEventListener('localechange', onLocale)
@@ -508,10 +520,11 @@
     if (backBtn) backBtn.setAttribute('aria-label', t('back'))
     profileToggle.title = t('profile')
     profileEl.querySelector('h2').textContent = t('profile')
-    profileClose.textContent = t('close')
+    profileClose.setAttribute('aria-label', t('close'))
+    profileClose.title = t('close')
     profileAvatar.setAttribute('aria-label', t('expandProfilePhoto'))
-    profilePhotoDialog.setAttribute('aria-label', t('profilePhoto'))
-    profilePhotoDialog.querySelector('button').setAttribute('aria-label', t('close'))
+    photoDialog.setAttribute('aria-label', t(photoDialog.dataset.label || 'image'))
+    photoDialog.querySelector('button').setAttribute('aria-label', t('close'))
     profileHistoryDialog.querySelector('.chat-profile-history-close').textContent = t('close')
     profileHistoryDialog.querySelector('.chat-profile-history-more').textContent = t('older')
     messageMenu.setAttribute('aria-label', t('messageActions'))
@@ -529,7 +542,11 @@
     if (removeAttachmentBtn) removeAttachmentBtn.setAttribute('aria-label', t('removeImage'))
     if (emojiSearch) { emojiSearch.placeholder = t('searchEmojis'); emojiSearch.setAttribute('aria-label', t('searchEmojis')) }
     if (emptyEl) emptyEl.textContent = currentJid ? '' : t('emptyChat')
-    if (quoteEl && quoteTarget) quoteText.textContent = t('quoted') + ': ' + (quoteTarget.text || mediaLabel(quoteTarget.type))
+    const cancelReply = quoteEl.querySelector('button')
+    cancelReply.setAttribute('aria-label', t('cancelReply'))
+    cancelReply.title = t('cancelReply')
+    quoteEl.querySelector('strong').textContent = t('quoted') + ':'
+    if (quoteTarget) quoteText.textContent = quoteTarget.text || mediaLabel(quoteTarget.type)
     if (attachment) renderAttachment()
     else if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
     if (emojiPanel && !emojiPanel.hidden) { renderEmojiTabs(); renderEmojiList() }
@@ -578,6 +595,7 @@
   }
 
   function clearMedia() {
+    if (photoDialog.open) photoDialog.close()
     mediaObserver.disconnect()
     quoteThumbnailObserver.disconnect()
     mediaRequests.abort()
@@ -799,6 +817,7 @@
     if (!jid || sending) return
     const changed = currentJid !== jid
     if (changed) {
+      if (photoDialog.open) photoDialog.close()
       resetMessageActions()
       setProfileOpen(false)
       if (currentJid) stopTyping()
@@ -808,11 +827,12 @@
       textarea.value = ''; autoGrow(); clearAttachment(true); closeEmojiPicker(); updateComposer()
     } else {
       updateCurrentConversation(conversation)
+      if (shell.dataset.mobileView === 'list') clearRemotePresence()
     }
     shell.dataset.mobileView = 'chat'
     followBottom = true
     renderList(); renderConversation()
-    if (changed) subscribePresence()
+    subscribePresence()
     await loadMessages(jid, { replace: true })
     if (opened && currentJid === jid && shell.dataset.mobileView === 'chat' && profileEl.hidden && document.activeElement !== profileToggle) {
       textarea.focus()
@@ -889,12 +909,14 @@
 
   function clearRemotePresence() {
     clearTimeout(remoteActivityTimer)
-    remoteActivity = null; remoteOnline = false; remoteLastSeen = null
+    remoteActivity = null; remoteOnline = false; remoteLastSeen = null; remotePresenceKnown = false
   }
 
   function subscribePresence() {
-    if (online && currentJid && sessionId) {
+    clearTimeout(presenceRenewTimer)
+    if (opened && online && currentJid && sessionId && shell.dataset.mobileView === 'chat' && document.visibilityState === 'visible') {
       void request('/api/chat/conversations/' + encodeURIComponent(currentJid) + '/presence', { method: 'POST' }).catch(() => {})
+      if (currentConversation?.kind !== 'group') presenceRenewTimer = setTimeout(subscribePresence, 20000)
     }
   }
 
@@ -914,7 +936,6 @@
     const hasName = name && name !== jid && (!internalId || (name !== internalId && name !== '+' + internalId))
     const title = hasName ? name : kind === 'group' ? t('group') : number || t('contact')
     profileName.textContent = title
-    profilePhotoDialog.querySelector('img').alt = title
     profileDetail.textContent = kind === 'group' ? t('group') : number || t('numberUnavailable')
     profileDetail.dir = number ? 'ltr' : 'auto'
     setAvatar(profileAvatar, title, jid, kind)
@@ -1068,7 +1089,7 @@
 
   function setProfileOpen(show, restoreFocus = false, participant = null) {
     if (!show && profileEl.hidden) return
-    if (profilePhotoDialog.open) profilePhotoDialog.close()
+    if (photoDialog.open) photoDialog.close()
     if (profileHistoryDialog.open) profileHistoryDialog.close()
     profileHistoryRequest?.abort()
     profileRequest?.abort()
@@ -1131,6 +1152,9 @@
   }
 
   function renderMessages() {
+    const active = document.activeElement
+    const focusedPhotoId = historyEl.contains(active) && active.matches('.chat-media-expand')
+      ? active.closest('.chat-message')?.dataset.id : null
     mediaObserver.disconnect()
     for (const tile of historyEl.querySelectorAll('.chat-quote-thumbnail')) quoteThumbnailObserver.unobserve(tile)
     const fragment = document.createDocumentFragment()
@@ -1152,6 +1176,7 @@
       fragment.append(messageNode(message))
     }
     historyEl.replaceChildren(fragment)
+    messagePhotoTrigger(focusedPhotoId)?.focus({ preventScroll: true })
     if (messageMenu.matches(':popover-open')) {
       const trigger = messageTrigger(messageMenuTrigger?.closest('.chat-message')?.dataset.id)
       if (trigger) {
@@ -1226,6 +1251,7 @@
     } else if (message.type === 'unsupported') {
       if (!message.text) bubble.append(el('p', 'chat-message-text', t('unsupported')))
     } else if (['image', 'video', 'audio', 'sticker', 'document'].includes(message.type)) {
+      if (message.type === 'image' || message.type === 'sticker') article.classList.add('has-visual-media')
       const media = el('div', 'chat-media'); bubble.append(media); renderMedia(media, message)
     }
     if (message.text && !message.deleted) {
@@ -1263,6 +1289,10 @@
 
   function messageTrigger(id) {
     return id ? historyEl.querySelector('[data-id="' + CSS.escape(id) + '"] .chat-message-toggle') : null
+  }
+
+  function messagePhotoTrigger(id) {
+    return id ? historyEl.querySelector('[data-id="' + CSS.escape(id) + '"] .chat-media-expand') : null
   }
 
   function positionMessageMenu() {
@@ -1589,14 +1619,37 @@
     } else {
       node = el('a', 'chat-media-link', name); node.href = url; node.download = name
     }
+    if (node.matches('img:not(.chat-media-sticker)')) {
+      const thumbnail = node
+      node = el('button', 'chat-media-expand')
+      node.type = 'button'
+      node.setAttribute('aria-label', message.mediaName ? t('expandImage') + ' · ' + name : t('expandImage'))
+      node.setAttribute('aria-haspopup', 'dialog')
+      node.append(thumbnail)
+      node.onclick = () => openPhoto(thumbnail, node, 'image', name)
+    }
     container.replaceChildren(node)
+  }
+
+  function openPhoto(image, trigger, label, alt) {
+    if (photoDialog.open) return
+    const photo = photoDialog.querySelector('img')
+    const message = trigger.closest('.chat-message')
+    photoTrigger = message ? { element: trigger, id: message.dataset.id, jid: currentJid, context: generation } : null
+    photoDialog.dataset.label = label
+    photoDialog.setAttribute('aria-label', t(label))
+    photoDialog.style.setProperty('--chat-photo-ratio', image.naturalWidth / image.naturalHeight || 1)
+    photo.alt = alt
+    photo.src = image.src
+    trigger.focus({ preventScroll: true })
+    photoDialog.showModal()
   }
 
   function startQuote(message) {
     if (!message || message.deleted) return
     clearQuote()
     quoteTarget = message
-    quoteText.textContent = t('quoted') + ': ' + (message.text || mediaLabel(message.type))
+    quoteText.textContent = message.text || mediaLabel(message.type)
     quoteEl.hidden = false
     if (message.type === 'image') quoteEl.insertBefore(quoteThumbnail(message.chatJid, message.id), quoteEl.lastElementChild)
     textarea.focus()
@@ -1852,7 +1905,13 @@
   }
 
   function onVisibility() {
-    if (document.visibilityState === 'visible' && opened) { void markRead(); void pollStatus() }
+    subscribePresence()
+    if (!opened) return
+    if (document.visibilityState === 'visible') { void markRead(); void pollStatus() }
+    else {
+      clearRemotePresence()
+      if (currentJid) renderConversationHeader()
+    }
   }
   function onLocale() {
     if (!opened) return
@@ -1874,14 +1933,18 @@
     if (event?.type === 'clear') { messages = []; conversations = []; currentJid = null; nextCursor = null; renderList(); renderConversation(); return }
     if (event?.type === 'history-done') { void refreshAll(); return }
     if (event?.type === 'presence') {
-      if (event.jid === currentJid && online) {
-        clearTimeout(remoteActivityTimer)
-        remoteActivity = event.status === 'composing' ? 'typing' : event.status === 'recording' ? 'recording' : null
+      if (event.jid === currentJid && online && shell.dataset.mobileView === 'chat' && document.visibilityState === 'visible') {
+        if (event.snapshot && remotePresenceKnown) return
+        if (!event.snapshot) {
+          clearTimeout(remoteActivityTimer)
+          remoteActivity = event.status === 'composing' ? 'typing' : event.status === 'recording' ? 'recording' : null
+          if (remoteActivity) remoteActivityTimer = setTimeout(() => { remoteActivity = null; renderConversationHeader() }, 8000)
+        }
         if (event.status === 'available' || event.status === 'unavailable') {
+          remotePresenceKnown = true
           remoteOnline = event.status === 'available'
           remoteLastSeen = remoteOnline ? null : event.lastSeen
         }
-        if (remoteActivity) remoteActivityTimer = setTimeout(() => { remoteActivity = null; renderConversationHeader() }, 8000)
         renderConversationHeader()
       }
       return
@@ -1964,6 +2027,7 @@
     continueStream = false
     generation++; listSeq++; messageSeq++
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(pollTimer)
+    clearTimeout(presenceRenewTimer)
     clearRemotePresence()
     streamAbort?.abort(); streamAbort = null
     resetMessageActions()

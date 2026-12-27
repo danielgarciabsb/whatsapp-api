@@ -155,6 +155,15 @@ function protocolOf(message: WAMessage) {
   return normalized?.protocolMessage
 }
 
+function hdImageParent(message: proto.IMessage | null | undefined, id: string) {
+  const association = message?.messageContextInfo?.messageAssociation
+  const type = association?.associationType
+  if (type !== proto.MessageAssociation.AssociationType.HD_IMAGE_DUAL_UPLOAD &&
+      String(type) !== 'HD_IMAGE_DUAL_UPLOAD') return null
+  const parent = association?.parentMessageKey?.id
+  return parent && parent !== id ? parent : null
+}
+
 function hash(value: string) {
   return createHash('sha256').update(value).digest('hex')
 }
@@ -194,7 +203,7 @@ export class ChatService {
           media_mime TEXT, media_name TEXT, media_status TEXT, raw TEXT,
           deleted INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0,
           is_read INTEGER NOT NULL DEFAULT 1, wa_key TEXT, forwardable INTEGER,
-          starred INTEGER NOT NULL DEFAULT 0, reactions TEXT NOT NULL DEFAULT '{}',
+          starred INTEGER NOT NULL DEFAULT 0, reactions TEXT NOT NULL DEFAULT '{}', hd_image_parent TEXT,
           PRIMARY KEY(owner, chat_jid, id)
         );
         CREATE INDEX IF NOT EXISTS chat_messages_page ON chat_messages(owner, chat_jid, timestamp DESC, id DESC);
@@ -225,6 +234,14 @@ export class ChatService {
       ]) {
         if (!messageColumns.some(column => column.name === name)) this.db.exec(`ALTER TABLE chat_messages ADD COLUMN ${name} ${definition}`)
       }
+      this.transaction(() => {
+        if (!messageColumns.some(column => column.name === 'hd_image_parent')) {
+          this.db.exec('ALTER TABLE chat_messages ADD COLUMN hd_image_parent TEXT')
+          this.backfillHdImages()
+        }
+        this.db.exec(`CREATE INDEX IF NOT EXISTS chat_messages_hd_image
+          ON chat_messages(owner, chat_jid, hd_image_parent) WHERE hd_image_parent IS NOT NULL`)
+      })
       const sendColumns = this.db.prepare('PRAGMA table_info(chat_sends)').all() as Row[]
       if (!sendColumns.some(column => column.name === 'text_hash')) {
         this.db.exec('ALTER TABLE chat_sends ADD COLUMN text_hash TEXT')
@@ -249,6 +266,21 @@ export class ChatService {
       this.lock?.close()
       if (this.temporaryMedia) rmSync(this.temporaryMedia, { recursive: true, force: true })
       throw error
+    }
+  }
+
+  private backfillHdImages() {
+    const images = this.db.prepare(`SELECT owner,chat_jid,id,is_read,raw FROM chat_messages
+      WHERE type='image' AND json_valid(raw)
+        AND json_type(raw,'$.messageContextInfo.messageAssociation')='object'`)
+    const link = this.db.prepare('UPDATE chat_messages SET hd_image_parent=?, is_read=1 WHERE owner=? AND chat_jid=? AND id=?')
+    const adjustUnread = this.db.prepare('UPDATE chat_conversations SET unread=MAX(unread-1,0) WHERE owner=? AND jid=?')
+    for (const row of images.all() as Row[]) {
+      const parent = hdImageParent(JSON.parse(row.raw), row.id)
+      if (!parent) continue
+      link.run(parent, row.owner, row.chat_jid, row.id)
+      if (!row.is_read) adjustUnread.run(row.owner, row.chat_jid)
+      this.refreshConversationPreview(row.owner, row.chat_jid)
     }
   }
 
@@ -435,6 +467,9 @@ export class ChatService {
     const forwardable = isForwardable(message.message)
     const raw = parsed.media || forwardable ? JSON.stringify(message.message, BufferJSON.replacer) : null
     const starred = Object.hasOwn(message, 'starred') && typeof message.starred === 'boolean' ? Number(message.starred) : null
+    const hdParent = parsed.type === 'image' ? hdImageParent(message.message, String(key.id)) : null
+    if (hdParent && this.db.prepare('SELECT deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+      .get(owner, chatJid, hdParent)?.deleted) return null
     if (existing) {
       if (existing.deleted) return null
       const nextStatus = Math.max(Number(existing.status), status)
@@ -451,12 +486,13 @@ export class ChatService {
     const kind: ChatKind = chatJid.endsWith('@g.us') ? 'group' : 'person'
     const mediaStatus = parsed.media ? 'pending' : null
     this.db.prepare(`INSERT INTO chat_messages
-      (owner,chat_jid,id,from_me,sender,sender_name,timestamp,type,text,status,quoted_id,quoted_text,media_mime,media_name,media_status,raw,is_read,wa_key,forwardable,starred)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      (owner,chat_jid,id,from_me,sender,sender_name,timestamp,type,text,status,quoted_id,quoted_text,media_mime,media_name,media_status,raw,is_read,wa_key,forwardable,starred,hd_image_parent)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(owner, chatJid, String(key.id), fromMe ? 1 : 0, sender || null, senderName,
         timestamp, parsed.type, parsed.text, status, quotedId, quotedText,
-        parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, source === 'live' && !fromMe ? 0 : 1,
-        JSON.stringify(key), Number(forwardable), starred ?? 0)
+        parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, source === 'live' && !fromMe && !hdParent ? 0 : 1,
+        JSON.stringify(key), Number(forwardable), starred ?? 0, hdParent)
+    if (hdParent) return { jid: chatJid, id: hdParent }
     if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
     const existingConv = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, chatJid) as Row | undefined
     const fallbackName = kind === 'group'
@@ -488,7 +524,8 @@ export class ChatService {
   }
 
   private refreshConversationPreview(owner: string, jid: string) {
-    const latest = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND deleted!=? ORDER BY timestamp DESC,id DESC LIMIT 1')
+    const latest = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND deleted!=?
+      AND hd_image_parent IS NULL ORDER BY timestamp DESC,id DESC LIMIT 1`)
       .get(owner, jid, deletedForMe) as Row | undefined
     this.db.prepare('UPDATE chat_conversations SET last_at=?,last_text=?,last_type=?,last_from_me=? WHERE owner=? AND jid=?')
       .run(latest?.timestamp ?? 0, !latest || latest.deleted ? '' : latest.text, latest?.type ?? 'text', latest?.from_me ?? 0, owner, jid)
@@ -498,11 +535,15 @@ export class ChatService {
     const row = this.db.prepare('SELECT is_read FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
       .get(owner, jid, id)
     if (!row) return
+    const variants = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=? AND hd_image_parent=?')
+      .all(owner, jid, id)
     this.db.prepare(`UPDATE chat_messages SET deleted=MAX(deleted,?), text='', quoted_text=NULL, media_status='gone',
-      raw=NULL, media_mime=NULL, media_name=NULL, starred=0, reactions='{}', is_read=1 WHERE owner=? AND chat_jid=? AND id=?`)
-      .run(forMe ? deletedForMe : 1, owner, jid, id)
+      raw=NULL, media_mime=NULL, media_name=NULL, starred=0, reactions='{}', is_read=1
+      WHERE owner=? AND chat_jid=? AND (id=? OR hd_image_parent=?)`)
+      .run(forMe ? deletedForMe : 1, owner, jid, id, id)
     if (!row.is_read) this.db.prepare('UPDATE chat_conversations SET unread=MAX(unread-1,0) WHERE owner=? AND jid=?').run(owner, jid)
     this.removeMediaFile(owner, jid, id)
+    for (const variant of variants) this.removeMediaFile(owner, jid, String(variant.id))
     this.refreshConversationPreview(owner, jid)
   }
 
@@ -729,7 +770,7 @@ export class ChatService {
           // Baileys also maps a paused chat state to available. Only presence stanzas carry lastSeen.
           const status = presence.lastKnownPresence === 'available' && !Object.hasOwn(presence, 'lastSeen')
             ? 'paused' : presence.lastKnownPresence
-          this.emit({ type: 'presence', jid, composing, status, lastSeen: lastSeen > 0 && lastSeen < 1e11 ? lastSeen * 1000 : null })
+          this.emit({ type: 'presence', jid, composing, status, lastSeen: lastSeen > 0 && lastSeen < 1e11 ? lastSeen * 1000 : null, ...(data.snapshot ? { snapshot: true } : {}) })
         }
       }
       return
@@ -821,7 +862,7 @@ export class ChatService {
   async profile(owner: string, jidValue: string) {
     const jid = this.profileJid(owner, jidValue)
     const last = this.db.prepare(`SELECT timestamp FROM chat_messages
-      WHERE owner=? AND chat_jid=? AND deleted=0 ORDER BY timestamp DESC,id DESC LIMIT 1`).get(owner, jid)
+      WHERE owner=? AND chat_jid=? AND deleted=0 AND hd_image_parent IS NULL ORDER BY timestamp DESC,id DESC LIMIT 1`).get(owner, jid)
     const info = !jid.endsWith('@g.us') && this.wa.getStatus().status === 'connected'
       ? await this.wa.chatContactInfo(owner, jid)
       : { about: '', business: null }
@@ -831,7 +872,10 @@ export class ChatService {
   async subscribePresence(owner: string, jidValue: string) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid) || !this.conversation(owner, jid)) throw new ApiError(404, 'Conversa indisponível.')
-    await this.wa.subscribeChatPresence(owner, jid)
+    const alias = jid.endsWith('@s.whatsapp.net')
+      ? this.db.prepare("SELECT jid FROM chat_aliases WHERE owner=? AND canonical=? AND jid LIKE '%@lid' LIMIT 1").get(owner, jid)
+      : undefined
+    await this.wa.subscribeChatPresence(owner, alias ? String(alias.jid) : jid, jid)
   }
 
   messages(owner: string, jidValue: string, before?: string, limit = 50, filter?: string) {
@@ -851,9 +895,9 @@ export class ChatService {
     if (filter !== undefined && !Object.hasOwn(historyFilters, filter)) throw new ApiError(400, 'Filtro inválido.')
     const where = filter === undefined ? '' : ' AND deleted=0 AND ' + historyFilters[filter as keyof typeof historyFilters]
     const rows = cursorTime === null
-      ? this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?${where} ORDER BY timestamp DESC,id DESC LIMIT ?`)
+      ? this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND hd_image_parent IS NULL${where} ORDER BY timestamp DESC,id DESC LIMIT ?`)
         .all(owner, jid, size + 1) as Row[]
-      : this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?${where}
+      : this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND hd_image_parent IS NULL${where}
           AND (timestamp<? OR (timestamp=? AND id<?)) ORDER BY timestamp DESC,id DESC LIMIT ?`)
         .all(owner, jid, cursorTime, cursorTime, cursorId, size + 1) as Row[]
     const hasMore = rows.length > size
@@ -1096,8 +1140,28 @@ export class ChatService {
 
   async media(owner: string, jidValue: string, id: string) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
-    const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
-    if (!row || row.deleted || !row.media_status) throw new ApiError(404, 'Multimédia indisponível.')
+    const find = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+    const row = find.get(owner, jid, id) as Row | undefined
+    if (!row || row.deleted || !row.media_status || row.hd_image_parent) throw new ApiError(404, 'Multimédia indisponível.')
+    if (row.type === 'image') {
+      const variant = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?
+        AND hd_image_parent=? AND deleted=0 AND from_me=? ORDER BY timestamp DESC,id DESC LIMIT 1`)
+        .get(owner, jid, id, row.from_me) as Row | undefined
+      if (variant && this.resolveJid(owner, variant.sender) === this.resolveJid(owner, row.sender)) {
+        const preferred = await this.readMedia(owner, jid, variant).catch(error => {
+          if (error instanceof ApiError && error.statusCode === 409) throw error
+          return null
+        })
+        const current = find.get(owner, jid, id)
+        if (!current || current.deleted) throw new ApiError(404, 'Multimédia indisponível.')
+        if (preferred) return preferred
+      }
+    }
+    return this.readMedia(owner, jid, row)
+  }
+
+  private async readMedia(owner: string, jid: string, row: Row) {
+    const id = String(row.id)
     const file = join(this.mediaDir, this.mediaKey(owner, jid, id))
     const mime = typeof row.media_mime === 'string' ? row.media_mime : 'application/octet-stream'
     const name = typeof row.media_name === 'string' ? row.media_name : 'multimedia'
@@ -1106,7 +1170,7 @@ export class ChatService {
       this.db.prepare('UPDATE chat_messages SET media_status=\'gone\' WHERE owner=? AND chat_jid=? AND id=?').run(owner, jid, id)
       throw new ApiError(404, 'Multimédia indisponível.')
     }
-    const cacheKey = this.mediaKey(owner, jid, id)
+    const cacheKey = file
     let pending = this.downloading.get(cacheKey)
     if (!pending) {
       pending = (async () => {

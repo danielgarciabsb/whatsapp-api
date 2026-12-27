@@ -116,8 +116,19 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   // Responder com citação.
   await page.locator('[data-id="m1"] .chat-message-toggle').click()
   await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).click()
-  await page.waitForSelector('.chat-quote-preview:not([hidden])')
-  await page.fill('.chat-composer textarea', 'Resposta de teste')
+  const preview = page.locator('.chat-quote-preview')
+  const cancelReply = preview.getByRole('button', { name: 'Cancelar resposta' })
+  await cancelReply.locator('svg').waitFor()
+  assert.equal(await cancelReply.locator('use').getAttribute('href'), '#x')
+  const composer = page.locator('.chat-composer textarea')
+  await composer.fill('Resposta de teste')
+  await cancelReply.click()
+  await preview.waitFor({ state: 'hidden' })
+  assert.equal(await composer.inputValue(), 'Resposta de teste')
+  assert.equal(await composer.evaluate(node => node === document.activeElement), true)
+  await page.locator('[data-id="m1"] .chat-message-toggle').click()
+  await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).click()
+  await preview.waitFor()
   await page.press('.chat-composer textarea', 'Enter')
   await page.waitForSelector('.chat-message.is-me')
   assert.equal(sent.length, 1)
@@ -202,8 +213,11 @@ test('Conversas • menu da mensagem permite consultar, copiar, reagir, favorita
   assert.equal(await info.locator('dd').first().innerText(), 'Maria')
   assert.equal(await info.locator('dd').last().innerText(), 'Recebida')
   await info.getByRole('button', { name: 'Fechar' }).click()
+  const hint = page.locator('.chat-composer-hint')
+  assert.equal(await hint.evaluate(node => node.offsetHeight + parseFloat(getComputedStyle(node).marginTop)), 0)
   await choose('Copiar')
   await page.waitForFunction(() => document.querySelector('.chat-composer-hint')?.textContent === 'Mensagem copiada.')
+  await hint.waitFor({ state: 'visible' })
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '*Olá*, mensagem para copiar.')
 
   const bubble = message.locator('.chat-message-bubble')
@@ -300,6 +314,22 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   await page.waitForSelector('[data-id="audio"] .chat-media-button')
   const documentLink = page.locator('[data-id="document"] .chat-media-link')
   await documentLink.waitFor()
+  const imageTrigger = page.locator('[data-id="image"]').getByRole('button', { name: 'Ampliar imagem' })
+  const thumbnail = imageTrigger.locator('img')
+  const imageDialog = page.getByRole('dialog', { name: 'Imagem' })
+  await thumbnail.click()
+  const expanded = imageDialog.getByRole('img', { name: 'Imagem' })
+  await expanded.waitFor()
+  assert.equal(await expanded.getAttribute('src'), await thumbnail.getAttribute('src'))
+  assert.ok((await expanded.boundingBox()).width > (await thumbnail.boundingBox()).width)
+  await imageDialog.getByRole('button', { name: 'Fechar' }).click()
+  await imageDialog.waitFor({ state: 'hidden' })
+  await imageTrigger.and(page.locator(':focus')).waitFor()
+  await imageTrigger.press('Enter')
+  await imageDialog.waitFor()
+  await page.keyboard.press('Escape')
+  await imageDialog.waitFor({ state: 'hidden' })
+  await imageTrigger.and(page.locator(':focus')).waitFor()
   assert.deepEqual(requests.sort(), ['document', 'image', 'sticker', 'video'])
   const download = page.waitForEvent('download')
   await documentLink.click()
@@ -471,7 +501,13 @@ test('Conversas • mostra presença, recado, dados comerciais e atalhos do hist
   await openChat()
   const socket = sockets.at(-1)
   const subscriptions = []
-  socket.presenceSubscribe = async jid => { subscriptions.push(jid) }
+  const sessionPresence = []
+  const lidJid = '987654321@lid'
+  socket.sendPresenceUpdate = async value => { sessionPresence.push(value) }
+  socket.presenceSubscribe = async jid => {
+    assert.deepEqual(sessionPresence, ['available'])
+    subscriptions.push(jid)
+  }
   socket.fetchStatus = async jid => [{ id: jid, status: { status: 'Atendimento por mensagem' } }]
   socket.getBusinessProfile = async () => ({
     description: 'Loja da Maria', category: 'Comércio', website: ['https://example.com'],
@@ -487,17 +523,25 @@ test('Conversas • mostra presença, recado, dados comerciais e atalhos do hist
   receive('Mensagem importante', 'profile-favorite')
   const conversation = page.locator('.chat-conversation-item').filter({ hasText: 'Maria' })
   const subscribed = page.waitForResponse(response => response.url().endsWith('/presence') && response.status() === 204)
+  socket.ev.emit('lid-mapping.update', { lid: lidJid, pn: phoneJid })
   await conversation.click()
   await subscribed
-  assert.ok(subscriptions.includes(phoneJid))
+  assert.ok(subscriptions.length > 0)
+  assert.ok(subscriptions.every(jid => jid === lidJid))
 
   const status = page.locator('.chat-conversation-subtitle')
   const presence = (lastKnownPresence, extra = {}) => socket.ev.emit('presence.update', {
-    id: phoneJid, presences: { [phoneJid]: { lastKnownPresence, ...extra } }
+    id: lidJid, presences: { [lidJid]: { lastKnownPresence, ...extra } }
   })
   const waitForStatus = text => status.filter({ hasText: text }).waitFor()
   presence('available', { lastSeen: undefined })
   await waitForStatus('Online')
+  receive('Outra conversa', 'presence-other', { key: { remoteJid: '351913456780@s.whatsapp.net' }, pushName: 'Joana' })
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Joana' }).click()
+  await waitForStatus('Conversa')
+  await conversation.click()
+  await waitForStatus('Online')
+
   presence('recording')
   await waitForStatus('a gravar áudio')
   presence('available')

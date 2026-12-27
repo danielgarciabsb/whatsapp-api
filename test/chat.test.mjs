@@ -369,6 +369,45 @@ test('primeira abertura ativa histórico, reconecta uma vez e importa grupos, co
   assert.equal(wa.getStatus().sessionId, (await request('/api/chat/status')).json().sessionId)
 })
 
+test('uma foto e a sua versão HD aparecem como uma única mensagem', async t => {
+  const { sockets, request, tick, read } = await setup(t)
+  const socket = sockets[0]
+  const downloads = []
+  socket.downloadMediaMessage = async ({ key }) => {
+    downloads.push(key.id)
+    if (key.id === 'unavailable-hd') throw new Error('Expirou')
+    return Buffer.from(key.id)
+  }
+  const photo = { imageMessage: { caption: 'Foto', mimetype: 'image/jpeg' } }
+  const image = (id, body = photo) => message({ key: { id }, message: body })
+  const variant = (id, parentId, type) => image(id, {
+    associatedChildMessage: { message: photo },
+    messageContextInfo: { messageAssociation: { associationType: type, parentMessageKey: { id: parentId } } }
+  })
+  const hd = variant('photo-hd', 'photo', 'HD_IMAGE_DUAL_UPLOAD')
+  const unavailable = variant('unavailable-hd', 'resend', proto.MessageAssociation.AssociationType.HD_IMAGE_DUAL_UPLOAD)
+  const receive = (...messages) => socket.ev.emit('messages.upsert', { type: 'notify', messages })
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const media = id => request('/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=' + id)
+  receive(hd)
+  await tick()
+  assert.deepEqual((await request('/api/chat/conversations')).json(), [])
+
+  receive(image('photo'), hd, image('resend'), unavailable)
+  socket.ev.emit('messaging-history.set', { messages: [hd, unavailable, image('photo')] })
+  await tick()
+  for (const filter of ['', '?filter=photos']) {
+    const page = (await request(path + '/messages' + filter)).json()
+    assert.deepEqual(page.messages.map(item => [item.id, item.text]), [['photo', 'Foto'], ['resend', 'Foto']])
+    assert.equal(page.conversation.unread, 2)
+  }
+  assert.equal((await media('photo')).body, 'photo-hd')
+  assert.equal((await media('resend')).body, 'resend')
+  assert.deepEqual(downloads, ['photo-hd', 'unavailable-hd', 'resend'])
+  assert.equal((await request(path + '/read', { method: 'POST', payload: {} })).json().read, 2)
+  assert.deepEqual(read.flat().map(key => key.id).sort(), ['photo', 'resend'])
+})
+
 test('multimédia é descarregada apenas a pedido e fica em cache local', async t => {
   const { sockets, request, tick, setMedia, wa } = await setup(t)
   setMedia(Buffer.from('PNGDATA'))
