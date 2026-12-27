@@ -159,9 +159,19 @@ test('recebe, guarda sem duplicar, marca como lida e responde com idempotência'
   const sentMedia = await request('/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=' + imageResult.json().id)
   assert.equal(sentMedia.statusCode, 200)
   assert.deepEqual(sentMedia.rawPayload, png)
+  // Uma imagem real acima do limite normal de JSON (32 KiB) também é aceite.
+  const largePng = await sharp(randomBytes(480 * 480 * 3), { raw: { width: 480, height: 480, channels: 3 } }).png().toBuffer()
+  assert.ok(largePng.length > 32 * 1024)
+  const largePayload = { text: '', key: 'chave-de-teste-0007', image: 'data:image/png;base64,' + largePng.toString('base64') }
+  const largeResult = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: largePayload })
+  assert.equal(largeResult.statusCode, 201)
+  assert.equal(largeResult.json().type, 'image')
+  assert.equal(sent.length, 4)
+  assert.deepEqual(sent[3].content.image, largePng)
+
   const invalidImage = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: { text: '', key: 'chave-de-teste-0006', image: 'data:image/png;base64,AAAA' } })
   assert.equal(invalidImage.statusCode, 400)
-  assert.equal(sent.length, 3)
+  assert.equal(sent.length, 4)
 
   // Uma falha depois de iniciar o envio é incerta: a mesma chave não submete outra vez.
   const socket = sockets[0]
