@@ -1265,7 +1265,49 @@ test('Conversas • nova conversa por número abre chat vazio e permite enviar a
   assert.deepEqual(errors, [])
 })
 
-test('Conversas • cancela a consulta de contactos ao fechar Nova conversa', async t => {
+test('Conversas • Nova conversa ignora cliques repetidos e Enter até poder tentar novamente', async t => {
+  const { page, openChat } = await setup(t)
+  await openChat()
+  await page.route('**/api/contacts', route => route.fulfill({ json: [{ phone, name: 'Contacto de teste' }] }))
+  let posts = 0
+  let failFirst
+  const firstResponse = new Promise(resolve => { failFirst = resolve })
+  let canRetry = false
+  await page.route('**/api/chat/conversations', async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    posts++
+    if (!canRetry) {
+      await firstResponse
+      return route.fulfill({ status: 503, json: {} })
+    }
+    await route.fallback()
+  })
+  const isPost = request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/chat/conversations'
+  await page.getByRole('button', { name: 'Nova conversa', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Nova conversa' })
+  const option = dialog.getByRole('option', { name: /Contacto de teste/ })
+  const search = dialog.getByRole('searchbox')
+  await option.waitFor()
+  const firstPost = page.waitForRequest(isPost)
+  // Dispatch both clicks in the same browser task, while the first response is held.
+  await option.evaluate(button => { button.focus(); button.click(); button.click() })
+  await firstPost
+  const searchFocused = await search.evaluate(input => document.activeElement === input)
+  await search.press('Enter')
+  const disabled = await option.isDisabled()
+  failFirst()
+  await dialog.locator('.chat-new-hint.is-error').waitFor()
+  assert.equal(posts, 1)
+  assert.equal(disabled, true)
+  assert.equal(searchFocused, true)
+  assert.ok(await option.isEnabled())
+  canRetry = true
+  await search.press('Enter')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(posts, 2)
+})
+
+test('Conversas • cancelar Nova conversa interrompe a consulta e a abertura', async t => {
   const { page, openChat } = await setup(t)
   await openChat()
   let delayed
@@ -1284,7 +1326,22 @@ test('Conversas • cancela a consulta de contactos ao fechar Nova conversa', as
   await page.getByRole('dialog', { name: 'Nova conversa' }).getByRole('button', { name: 'Fechar' }).click()
   await cancelled
   await open.click()
-  await page.getByRole('option', { name: /Contacto atual/ }).waitFor()
+  const option = page.getByRole('option', { name: /Contacto atual/ })
+  const { promise: postStarted, resolve: holdPost } = Promise.withResolvers()
+  let firstPost = true
+  await page.route('**/api/chat/conversations', async route => {
+    if (route.request().method() !== 'POST' || !firstPost) return route.fallback()
+    firstPost = false
+    holdPost(route.request())
+  })
+  await option.click()
+  const post = await postStarted
+  const postCancelled = page.waitForEvent('requestfailed', { predicate: failed => failed === post, timeout: 3000 })
+  await page.getByRole('dialog', { name: 'Nova conversa' }).getByRole('button', { name: 'Fechar' }).click()
+  await postCancelled
+  await open.click()
+  await option.click()
+  await page.locator('.chat-history-empty').waitFor()
 })
 
 test('Conversas • atualiza o bloqueio em tempo real e preserva o rascunho', async t => {

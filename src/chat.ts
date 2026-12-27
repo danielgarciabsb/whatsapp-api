@@ -556,9 +556,10 @@ export class ChatService {
     if (hdParent) return { jid: chatJid, id: hdParent }
     if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
     const existingConv = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, chatJid) as Row | undefined
-    const fallbackName = kind === 'group'
-      ? (existingConv?.name || ('Grupo ' + chatJid.replace(/@.*$/, '')))
-      : (this.nameOf(owner, chatJid) || (pushName && !fromMe ? pushName : null) || existingConv?.name || displayFallbackName(chatJid))
+    const knownName = this.nameOf(owner, chatJid)
+    const name = kind === 'group'
+      ? (existingConv?.name || knownName || ('Grupo ' + chatJid.replace(/@.*$/, '')))
+      : (knownName || (pushName && !fromMe ? pushName : null) || existingConv?.name || displayFallbackName(chatJid))
     let lastAt = Number(existingConv?.last_at ?? 0)
     let lastText = String(existingConv?.last_text ?? '')
     let lastType = String(existingConv?.last_type ?? 'text')
@@ -574,7 +575,7 @@ export class ChatService {
         ON CONFLICT(owner,jid) DO UPDATE SET name=CASE WHEN excluded.name!='' THEN excluded.name ELSE name END,
           last_at=excluded.last_at,last_text=excluded.last_text,last_type=excluded.last_type,
           last_from_me=excluded.last_from_me`)
-        .run(owner, chatJid, kind, fallbackName, lastAt, lastText, lastType, lastFromMe, Number(kind === 'group'))
+        .run(owner, chatJid, kind, name, lastAt, lastText, lastType, lastFromMe, Number(kind === 'group' && !knownName))
     }
     return { jid: chatJid, id: String(key.id), newMessage: true }
   }
@@ -626,12 +627,12 @@ export class ChatService {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     const name = typeof nameValue === 'string' ? nameValue.trim() : ''
     if (!jid || !name || ignoredJid(jid)) return
-    if (group && !jid.endsWith('@g.us')) return
-    if (!group && !isOneToOne(jid)) return
-    const existing = this.db.prepare('SELECT kind FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
-    if (existing) {
-      this.db.prepare('UPDATE chat_conversations SET name=?,name_is_fallback=0 WHERE owner=? AND jid=?').run(name, owner, jid)
+    if (group ? !jid.endsWith('@g.us') : !isOneToOne(jid)) return
+    if (group) {
+      this.db.prepare('INSERT INTO chat_names(owner,jid,name) VALUES (?,?,?) ON CONFLICT(owner,jid) DO UPDATE SET name=excluded.name')
+        .run(owner, jid, name)
     }
+    this.db.prepare('UPDATE chat_conversations SET name=?,name_is_fallback=0 WHERE owner=? AND jid=?').run(name, owner, jid)
   }
 
   private async receive({ owner, event, data }: { owner: string, event: string, data: any }) {
@@ -862,8 +863,10 @@ export class ChatService {
       }
       return
     }
-    if (event === 'groups.update') {
-      for (const group of data ?? []) if (group.id && group.subject) this.setConversationName(owner, group.id, group.subject, true)
+    if (event === 'groups.upsert' || event === 'groups.update') {
+      this.transaction(() => {
+        for (const group of data ?? []) this.setConversationName(owner, group.id, group.subject, true)
+      })
       this.emit({ type: 'conversation' })
     }
   }

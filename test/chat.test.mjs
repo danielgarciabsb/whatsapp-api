@@ -95,6 +95,42 @@ test('conversas exigem token e não entram no OpenAPI existente', async t => {
   assert.equal(wa.getStatus().sessionId, (await request('/api/chat/status')).json().sessionId)
 })
 
+test('grupos usam o assunto recebido antes da primeira mensagem e atualizam o nome', async t => {
+  const { sockets, request } = await setup(t)
+  const { ev } = sockets[0]
+  const unnamed = '120363012345678902@g.us'
+  const newGroup = '120363012345678903@g.us'
+  const list = async query => {
+    const response = await request('/api/chat/conversations' + (query ?? ''))
+    assert.equal(response.statusCode, 200)
+    return new Map(response.json().map(conversation => [conversation.jid, conversation]))
+  }
+
+  ev.emit('groups.update', [{ id: groupId, subject: 'Projeto Lisboa' }])
+  ev.emit('groups.upsert', [{ id: newGroup, subject: 'Projeto Porto' }])
+  assert.equal((await list()).size, 0)
+  ev.emit('messages.upsert', {
+    type: 'notify', messages: [groupId, unnamed, newGroup].map((jid, index) => message({
+      key: { remoteJid: jid, participant: phoneJid, id: 'group-' + index }
+    }))
+  })
+
+  const initial = await list()
+  assert.equal(initial.get(groupId).name, 'Projeto Lisboa')
+  assert.equal(initial.get(groupId).fallbackName, undefined)
+  assert.equal(initial.get(newGroup).name, 'Projeto Porto')
+  assert.equal(initial.get(newGroup).fallbackName, undefined)
+  assert.equal(initial.get(unnamed).fallbackName, true)
+  assert.deepEqual([...(await list('?q=Group&locale=en')).keys()], [unnamed])
+
+  ev.emit('groups.update', [{ id: groupId, subject: 'Projeto Coimbra' }, { id: unnamed, subject: 'Equipa' }])
+  const updated = await list()
+  assert.equal(updated.get(groupId).name, 'Projeto Coimbra')
+  assert.equal(updated.get(groupId).fallbackName, undefined)
+  assert.equal(updated.get(unnamed).name, 'Equipa')
+  assert.equal(updated.get(unnamed).fallbackName, undefined)
+})
+
 test('ações das mensagens usam a chave original e sincronizam reações, favoritos e exclusão', async t => {
   const { app, sockets, sent, modified, request, tick } = await setup(t)
   const group = '/api/chat/conversations/' + encodeURIComponent(groupId) + '/messages'

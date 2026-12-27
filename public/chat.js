@@ -107,7 +107,7 @@
   let presenceRenewTimer
   let followBottom = true
   let attachment = null, emojiOpen = false, newTargets = null, newLoading = false, newError = ''
-  let newConversationRequest
+  let newConversationRequest, newStarting = false
   let emoticonReplacement = null
   let autoLoadMedia = false
   const pendingMessageActions = new Set()
@@ -594,6 +594,7 @@
     if (sessionId) headers['X-WhatsApp-Session'] = sessionId
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
+    signal?.throwIfAborted()
     if (response.status === 401) { location.replace('/'); throw Object.assign(new Error(t('offline')), { status: 401 }) }
     if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); throw Object.assign(new Error(t('offline')), { status: 409 }) }
     const data = await response.json().catch(() => ({}))
@@ -748,6 +749,7 @@
     newTargets = null
     newError = ''
     newLoading = false
+    newStarting = false
     if (restoreFocus) newBtn?.focus()
   }
 
@@ -788,12 +790,12 @@
       newResults.replaceChildren()
       return
     }
-    if (newError) {
-      newHint.textContent = newError; newHint.classList.add('is-error')
+    newHint.textContent = newStarting ? t('loadingContacts') : newError
+    newHint.classList.toggle('is-error', !!newError)
+    if (newError && !newTargets) {
       newResults.replaceChildren()
       return
     }
-    newHint.textContent = ''; newHint.classList.remove('is-error')
     const raw = newSearch.value.trim()
     const term = raw.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
     let digits = raw.replace(/\D/g, '')
@@ -804,19 +806,21 @@
     for (const target of items) {
       const button = el('button', 'chat-new-item')
       button.type = 'button'
+      button.disabled = newStarting
       button.setAttribute('role', 'option')
       const avatar = el('span', 'chat-avatar' + (target.kind === 'group' ? ' is-group' : ''), initials(target.name))
       if (target.kind !== 'group') avatar.style.background = colorFor(target.id)
       const info = el('span', 'chat-new-info')
       info.append(el('strong', '', target.name), el('small', '', target.detail))
       button.append(avatar, info)
-      button.onclick = () => void startNewConversation(target.kind === 'group' ? target.id : target.id)
+      button.onclick = () => void startNewConversation(target.id)
       fragment.append(button)
     }
     const exists = (newTargets || []).some(target => target.kind === 'person' && target.id === digits)
     if (digits.length >= 8 && digits.length <= 15 && digits[0] !== '0' && !exists) {
       const manual = el('button', 'chat-new-item is-manual')
       manual.type = 'button'
+      manual.disabled = newStarting
       manual.setAttribute('role', 'option')
       const avatar = el('span', 'chat-avatar', '＋')
       avatar.style.background = colorFor(digits)
@@ -832,8 +836,11 @@
 
   async function startNewConversation(to) {
     const signal = newConversationRequest?.signal
-    if (!signal || signal.aborted) return
-    newHint.textContent = t('loadingContacts'); newHint.classList.remove('is-error')
+    if (!signal || signal.aborted || newStarting) return
+    newStarting = true
+    newError = ''
+    newSearch.focus()
+    renderNewResults()
     try {
       const conversation = await request('/api/chat/conversations', { method: 'POST', body: { to }, signal })
       if (signal.aborted) return
@@ -842,8 +849,9 @@
       await selectConversation(conversation)
     } catch (error) {
       if (signal.aborted) return
-      newHint.textContent = error.message || t('failed')
-      newHint.classList.add('is-error')
+      newStarting = false
+      newError = error.message || t('failed')
+      renderNewResults()
     }
   }
 

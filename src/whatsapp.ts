@@ -178,7 +178,7 @@ export class WhatsApp {
     const owner = () => this.socket === socket && socket.user?.id && jidNormalizedUser(socket.user.id)
     for (const event of ['messages.upsert', 'messaging-history.set', 'messaging-history.status',
       'messages.update', 'messages.reaction', 'message-receipt.update', 'messages.delete', 'chats.upsert', 'chats.update',
-      'contacts.upsert', 'contacts.update', 'lid-mapping.update', 'presence.update', 'groups.update']) {
+      'contacts.upsert', 'contacts.update', 'lid-mapping.update', 'presence.update', 'groups.upsert', 'groups.update']) {
       socket.ev.on(event as any, (data: any) => {
         if (this.socket !== socket) return
         const account = owner()
