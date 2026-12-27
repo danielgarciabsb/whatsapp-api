@@ -33,6 +33,8 @@ async function setup(t) {
       get user() { return options.auth.creds.me },
       async connect() {}, async destroy() {}, async logout() {},
       async fetchAccountReachoutTimelock() { return { isActive: false } },
+      async onWhatsApp(to) { return to === phone ? [{ exists: true, jid: to + '@s.whatsapp.net' }] : [{ exists: false, jid: to + '@s.whatsapp.net' }] },
+      async groupMetadata(jid) { return { id: jid, subject: 'Equipa', participants: [], announce: false, isCommunity: false } },
       async sendMessage(jid, content, opts) {
         sent.push({ jid, content, opts })
         return { key: { id: 'out-' + sent.length, remoteJid: jid, fromMe: true }, message: { conversation: content.text } }
@@ -265,4 +267,34 @@ test('edição e revogação atualizam a mensagem local e limpar remove apenas d
   const db = new DatabaseSync(join(dir, 'chat.sqlite'))
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM chat_messages').get().n, 0)
   db.close()
+})
+
+test('nova conversa por número ou grupo e envios da modalidade Envio aparecem em Conversas', async t => {
+  const { sockets, request, tick, sent } = await setup(t)
+  const created = await request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })
+  assert.equal(created.statusCode, 201)
+  assert.equal(created.json().jid, phoneJid)
+  assert.equal(created.json().kind, 'person')
+  const again = await request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })
+  assert.equal(again.statusCode, 201)
+  assert.equal((await request('/api/chat/conversations')).json().length, 1)
+  const group = await request('/api/chat/conversations', { method: 'POST', payload: { to: groupId } })
+  assert.equal(group.statusCode, 201)
+  assert.equal(group.json().kind, 'group')
+  assert.equal(group.json().name, 'Equipa')
+  assert.equal((await request('/api/chat/conversations', { method: 'POST', payload: { to: '123' } })).statusCode, 400)
+  assert.equal((await request('/api/chat/conversations', { method: 'POST', payload: { to: '351900000000' } })).statusCode, 404)
+
+  // Um envio normal da API/modal Envio é espelhado na conversa correspondente.
+  const normalSend = await request('/api/messages/send', { method: 'POST', payload: { to: phone, message: 'Mensagem do Envio' } })
+  assert.equal(normalSend.statusCode, 202)
+  await tick()
+  const conversations = (await request('/api/chat/conversations')).json()
+  const direct = conversations.find(item => item.jid === phoneJid)
+  assert.equal(direct.lastText, 'Mensagem do Envio')
+  assert.equal(direct.lastFromMe, true)
+  const page = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json()
+  assert.equal(page.messages.at(-1).text, 'Mensagem do Envio')
+  assert.equal(sent.length, 1)
+  assert.equal(sockets.length, 1)
 })

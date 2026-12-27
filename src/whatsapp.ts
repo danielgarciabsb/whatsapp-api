@@ -375,6 +375,29 @@ export class WhatsApp {
     return true
   }
 
+  async chatTarget(to: string) {
+    const socket = this.connected()
+    const account = this.account()
+    const stale = () => account.signal.aborted || this.socket !== socket || this.account().owner !== account.owner
+    try {
+      if (/^[0-9-]+@g\.us$/.test(to)) {
+        const group = await bounded(() => socket.groupMetadata(to), this.timeout, account.signal)
+        if (stale()) throw new ApiError(409, 'A conta mudou.')
+        if (!group?.id) throw new ApiError(404, 'Grupo não encontrado.')
+        return { jid: group.id, name: group.subject || '', kind: 'group' as const }
+      }
+      if (!/^[1-9][0-9]{7,14}$/.test(to)) throw new ApiError(400, 'Número inválido. Use o indicativo internacional.')
+      const matches = await bounded(() => socket.onWhatsApp(to), this.timeout, account.signal)
+      if (stale()) throw new ApiError(409, 'A conta mudou.')
+      const match = matches?.find(item => item.exists && (item.jid === to + '@s.whatsapp.net' || item.jid?.startsWith(to + '@')))
+      if (!match?.jid) throw new ApiError(404, 'Número não registado no WhatsApp.')
+      return { jid: match.jid, name: '', kind: 'person' as const }
+    } catch (error) {
+      if (error instanceof ApiError) throw error
+      throw new ApiError(502, 'Não foi possível consultar o WhatsApp.')
+    }
+  }
+
   private chatAccount() {
     const socket = this.connected()
     const account = this.account()
@@ -492,6 +515,7 @@ export class WhatsApp {
         throw error
       })
       if (!result?.key.id) throw new ApiError(502, 'Envio sem identificador. Verifique a conversa.')
+      this.chatEvents.emit('event', { owner: account.owner, event: 'messages.sent', data: { jid, result, content } })
       return { key: result.key, id: result.key.id }
     }
     const submit = async (text = message, images: SendImage[] = [], deadline = Infinity) => {

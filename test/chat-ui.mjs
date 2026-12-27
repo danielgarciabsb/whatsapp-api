@@ -28,6 +28,9 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
       get user() { return options.auth.creds.me },
       async connect() {}, async destroy() {}, async logout() {},
       async fetchAccountReachoutTimelock() { return { isActive: false } },
+      async onWhatsApp(to) { return to === phone ? [{ exists: true, jid: to + '@s.whatsapp.net' }] : [{ exists: false, jid: to + '@s.whatsapp.net' }] },
+      async groupMetadata(jid) { return { id: jid, subject: 'Equipa', participants: [], announce: false, isCommunity: false } },
+      async groupFetchAllParticipating() { return {} },
       async sendMessage(jid, content, opts) {
         sent.push({ jid, content, opts })
         return { key: { id: 'out-' + sent.length, remoteJid: jid, fromMe: true }, message: { conversation: content.text } }
@@ -246,5 +249,29 @@ test('Conversas • scroll funciona com muitas mensagens e multimédia sem escon
   await page.waitForTimeout(200)
   state = await metrics()
   assert.equal(state.atBottom, true)
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • nova conversa por número abre chat vazio e permite enviar a primeira mensagem', async t => {
+  const { page, sent, openChat, errors } = await setup(t)
+  await openChat()
+  await page.click('.chat-new')
+  await page.waitForSelector('.chat-new-backdrop:not([hidden])')
+  await page.fill('.chat-new-search input', '+' + phone)
+  await page.waitForSelector('.chat-new-item.is-manual')
+  await page.click('.chat-new-item.is-manual')
+  await page.waitForSelector('.chat-history-empty')
+  assert.match(await page.locator('.chat-history-empty').innerText(), /Sem mensagens nesta conversa/)
+  assert.match(await page.locator('.chat-conversation-title h2').innerText(), /351912345678/)
+  assert.equal(await page.locator('.chat-conversation-item[aria-current="true"]').count(), 1)
+  await page.fill('.chat-composer textarea', 'Primeira mensagem')
+  await page.click('.chat-send')
+  for (let i = 0; i < 100 && sent.length < 1; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  await page.waitForSelector('.chat-message.is-me')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].jid, phoneJid)
+  assert.equal(sent[0].content.text, 'Primeira mensagem')
+  assert.match(await page.locator('.chat-message.is-me').innerText(), /Primeira mensagem/)
+  assert.equal(await page.locator('.chat-new-backdrop').isVisible(), false)
   assert.deepEqual(errors, [])
 })

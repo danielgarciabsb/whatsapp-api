@@ -863,6 +863,12 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       const owner = chat.owner()
       return owner ? chat.conversations(owner, typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '') : []
     })
+    protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', hiddenRoute, async (req, reply) => {
+      const owner = chatOwner()
+      const to = req.body && typeof req.body === 'object' && typeof req.body.to === 'string' ? req.body.to : ''
+      const conversation = await write(() => chat.start(owner, to))
+      return reply.code(201).send(conversation)
+    })
     protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
       async req => chat.messages(chatOwner(), req.params.jid, typeof req.query.before === 'string' ? req.query.before : undefined,
         Number(req.query.limit) || 50))

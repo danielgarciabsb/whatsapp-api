@@ -419,8 +419,9 @@ export class ChatService {
     let lastFromMe = Number(existingConv?.last_from_me ?? 0)
     let unread = Number(existingConv?.unread ?? 0)
     if (source === 'live' && !fromMe) unread += 1
-    if (!existingConv || timestamp >= lastAt) {
-      lastAt = timestamp
+    const hasPreview = !!existingConv && (lastText !== '' || lastType !== 'text' || lastFromMe !== 0 || unread !== 0)
+    if (!existingConv || timestamp >= lastAt || !hasPreview) {
+      lastAt = Math.max(lastAt, timestamp)
       lastText = parsed.text
       lastType = parsed.type
       lastFromMe = fromMe ? 1 : 0
@@ -459,6 +460,27 @@ export class ChatService {
 
   private async receive({ owner, event, data }: { owner: string, event: string, data: any }) {
     if (this.owner() && this.owner() !== owner) return
+    if (event === 'messages.sent') {
+      const target = typeof data?.jid === 'string' ? normalizeJid(data.jid) : ''
+      const result = data?.result
+      const content = data?.content
+      if (!target || !result?.key?.id) return
+      let body = result.message
+      if (!body && content && typeof content.text === 'string') body = { conversation: content.text }
+      else if (!body && content?.image) body = { imageMessage: { mimetype: content.mimetype, ...(content.caption ? { caption: content.caption } : {}) } }
+      if (!body) return
+      const message = {
+        ...result,
+        key: { ...result.key, remoteJid: target, id: String(result.key.id), fromMe: true },
+        message: body,
+        messageTimestamp: result.messageTimestamp ?? Math.floor(Date.now() / 1000),
+        status: Number(result.status ?? proto.WebMessageInfo.Status.SERVER_ACK)
+      } as WAMessage
+      const jid = this.resolveJid(owner, target)
+      this.transaction(() => { this.upsertMessage(owner, message, 'self') })
+      this.emit({ type: 'message', jid, sent: true })
+      return
+    }
     if (event === 'messages.upsert') {
       const messages: WAMessage[] = Array.isArray(data?.messages) ? data.messages : []
       if (!messages.length) return
@@ -702,6 +724,31 @@ export class ChatService {
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     await this.wa.chatPresence?.(jid, value ? 'composing' : 'paused')
     return { ok: true }
+  }
+
+  async start(owner: string, to: string) {
+    const value = typeof to === 'string' ? to.trim() : ''
+    if (!/^(?:[1-9][0-9]{7,14}|[0-9-]+@g\.us)$/.test(value)) {
+      throw new ApiError(400, 'Número ou grupo inválido.')
+    }
+    const target = await this.wa.chatTarget?.(value)
+    if (!target) throw new ApiError(503, 'Serviço temporariamente indisponível.')
+    if (this.owner() !== owner) throw new ApiError(409, 'A conta mudou.')
+    const jid = this.resolveJid(owner, normalizeJid(target.jid))
+    if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
+    const kind: ChatKind = target.kind === 'group' || jid.endsWith('@g.us') ? 'group' : 'person'
+    const existing = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
+    if (!existing) {
+      const fallback = target.name.trim() || this.nameOf(owner, jid) || displayFallbackName(jid)
+      this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me,unread)
+        VALUES (?,?,?,?,?,?,?,0,0)`).run(owner, jid, kind, fallback, Date.now(), '', 'text')
+    } else if (target.name.trim() && target.name.trim() !== existing.name) {
+      this.db.prepare('UPDATE chat_conversations SET name=? WHERE owner=? AND jid=?').run(target.name.trim(), owner, jid)
+    }
+    const conversation = this.conversation(owner, jid)
+    this.emit({ type: 'conversation', jid })
+    if (!conversation) throw new ApiError(503, 'Serviço temporariamente indisponível.')
+    return conversation
   }
 
   async send(owner: string, sessionId: string, jidValue: string, rawText: string, requestKey: string, replyTo?: string, image?: SendImage) {

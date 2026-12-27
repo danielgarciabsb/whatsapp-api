@@ -12,7 +12,7 @@
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'A enviar', failedStatus: 'Falhou',
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
-      invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta a enviar', caption: 'Escreva uma legenda ou mensagem'
+      invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta a enviar', caption: 'Escreva uma legenda ou mensagem', newConversation: 'Nova conversa', refresh: 'Atualizar conversas', searchNew: 'Pesquisar contacto, grupo ou número', loadingContacts: 'A carregar contactos…', noResults: 'Nenhum contacto ou grupo encontrado.', openWith: 'Abrir conversa com +', close: 'Fechar', noMessages: 'Sem mensagens nesta conversa. Escreva a primeira.'
     },
     'pt-BR': {
       title: 'Conversas', search: 'Pesquisar conversas', emptyList: 'Nenhuma conversa para mostrar. As mensagens recebidas aparecem aqui.',
@@ -25,7 +25,7 @@
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'Enviando', failedStatus: 'Falhou',
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
-      invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta para enviar', caption: 'Escreva uma legenda ou mensagem'
+      invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta para enviar', caption: 'Escreva uma legenda ou mensagem', newConversation: 'Nova conversa', refresh: 'Atualizar conversas', searchNew: 'Pesquisar contato, grupo ou número', loadingContacts: 'Carregando contatos…', noResults: 'Nenhum contato ou grupo encontrado.', openWith: 'Abrir conversa com +', close: 'Fechar', noMessages: 'Sem mensagens nesta conversa. Escreva a primeira.'
     },
     en: {
       title: 'Chats', search: 'Search chats', emptyList: 'No conversations to show. Incoming messages appear here.',
@@ -38,7 +38,7 @@
       invalid: 'Write a visible message with up to 4096 characters.', failed: 'Could not send the message.', read: 'Read', delivered: 'Delivered', sent: 'Sent', pending: 'Sending', failedStatus: 'Failed',
       image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact',
       emoji: 'Emojis', searchEmojis: 'Search emojis', noEmojis: 'No emoji found.', attach: 'Attach image', removeImage: 'Remove image',
-      invalidImage: 'Choose a JPEG, PNG or WebP image.', imageTooLarge: 'The image exceeds 5 MiB.', imageReady: 'Image ready to send', caption: 'Write a caption or message'
+      invalidImage: 'Choose a JPEG, PNG or WebP image.', imageTooLarge: 'The image exceeds 5 MiB.', imageReady: 'Image ready to send', caption: 'Write a caption or message', newConversation: 'New chat', refresh: 'Refresh chats', searchNew: 'Search contact, group or number', loadingContacts: 'Loading contacts…', noResults: 'No contact or group found.', openWith: 'Open chat with +', close: 'Close', noMessages: 'No messages in this chat. Write the first one.'
     },
     es: {
       title: 'Conversaciones', search: 'Buscar conversaciones', emptyList: 'No hay conversaciones. Los mensajes recibidos aparecen aquí.',
@@ -51,7 +51,7 @@
       invalid: 'Escribe un mensaje visible de hasta 4096 caracteres.', failed: 'No se pudo enviar el mensaje.', read: 'Leído', delivered: 'Entregado', sent: 'Enviado', pending: 'Enviando', failedStatus: 'Falló',
       image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Buscar emojis', noEmojis: 'No se encontró ningún emoji.', attach: 'Adjuntar imagen', removeImage: 'Quitar imagen',
-      invalidImage: 'Elige una imagen JPEG, PNG o WebP.', imageTooLarge: 'La imagen supera 5 MiB.', imageReady: 'Imagen lista para enviar', caption: 'Escribe un texto o mensaje'
+      invalidImage: 'Elige una imagen JPEG, PNG o WebP.', imageTooLarge: 'La imagen supera 5 MiB.', imageReady: 'Imagen lista para enviar', caption: 'Escribe un texto o mensaje', newConversation: 'Nueva conversación', refresh: 'Actualizar conversaciones', searchNew: 'Buscar contacto, grupo o número', loadingContacts: 'Cargando contactos…', noResults: 'No se encontró ningún contacto o grupo.', openWith: 'Abrir conversación con +', close: 'Cerrar', noMessages: 'No hay mensajes en esta conversación. Escribe el primero.'
     }
   }
   function t(key) {
@@ -119,6 +119,7 @@
 
   let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
   let emojiBtn, emojiPanel, emojiSearch, emojiTabs, emojiList, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
+  let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
   let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
   let conversations = [], currentJid = null, messages = [], nextCursor = null
   let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
@@ -126,7 +127,7 @@
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
   let remoteTyping = false, remoteTypingTimer = null
   let followBottom = true
-  let attachment = null, emojiOpen = false, emojiCategory = ''
+  let attachment = null, emojiOpen = false, emojiCategory = '', newTargets = null, newLoading = false, newError = ''
   const mediaUrls = new Map()
   const mediaLoading = new Set()
 
@@ -134,7 +135,14 @@
     root.innerHTML = `
       <div class="chat-shell" data-mobile-view="list">
         <aside class="chat-sidebar" aria-label="Conversas">
-          <div class="chat-sidebar-head"><h1></h1><span class="chat-status" role="status"></span></div>
+          <div class="chat-sidebar-head">
+            <h1></h1>
+            <div class="chat-sidebar-actions">
+              <span class="chat-status" role="status"></span>
+              <button type="button" class="chat-icon-button chat-refresh"></button>
+              <button type="button" class="chat-icon-button chat-new"></button>
+            </div>
+          </div>
           <div class="chat-search"><input type="search" autocomplete="off" maxlength="200"></div>
           <div class="chat-list" role="list"></div>
         </aside>
@@ -172,6 +180,14 @@
             <p class="chat-composer-hint"></p>
           </div>
         </section>
+        <div class="chat-new-backdrop" hidden>
+          <section class="chat-new-dialog" role="dialog" aria-modal="true">
+            <header><h2></h2><button type="button" class="chat-new-close"></button></header>
+            <div class="chat-new-search"><input type="search" autocomplete="off" maxlength="120"></div>
+            <div class="chat-new-results" role="listbox"></div>
+            <p class="chat-new-hint" role="status"></p>
+          </section>
+        </div>
       </div>`
     shell = root.querySelector('.chat-shell')
     statusEl = root.querySelector('.chat-status')
@@ -192,6 +208,14 @@
     quoteEl = root.querySelector('.chat-quote-preview')
     quoteText = quoteEl.querySelector('span')
     backBtn = root.querySelector('.chat-back')
+    newBtn = root.querySelector('.chat-new')
+    refreshBtn = root.querySelector('.chat-refresh')
+    newBackdrop = root.querySelector('.chat-new-backdrop')
+    newDialog = root.querySelector('.chat-new-dialog')
+    newClose = root.querySelector('.chat-new-close')
+    newSearch = root.querySelector('.chat-new-search input')
+    newResults = root.querySelector('.chat-new-results')
+    newHint = root.querySelector('.chat-new-hint')
     emojiBtn = root.querySelector('.chat-emoji-toggle')
     emojiPanel = root.querySelector('.chat-emoji-panel')
     emojiSearch = emojiPanel.querySelector('.chat-emoji-search input')
@@ -209,6 +233,15 @@
     searchEl.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (opened) void loadConversations() }, 150) })
     backBtn.addEventListener('click', () => { shell.dataset.mobileView = 'list'; closeEmojiPicker(); stopTyping() })
     sendBtn.addEventListener('click', () => void sendMessage())
+    newBtn.addEventListener('click', openNewConversation)
+    newClose.addEventListener('click', closeNewConversation)
+    refreshBtn.addEventListener('click', () => { void refreshAll(); refreshBtn.classList.add('is-spinning'); setTimeout(() => refreshBtn.classList.remove('is-spinning'), 700) })
+    newSearch.addEventListener('input', () => renderNewResults())
+    newSearch.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); newResults.querySelector('button')?.click() }
+      if (event.key === 'Escape') closeNewConversation()
+    })
+    newBackdrop.addEventListener('pointerdown', event => { if (event.target === newBackdrop) closeNewConversation() })
     emojiBtn.addEventListener('click', toggleEmojiPicker)
     attachBtn.addEventListener('click', () => fileInput.click())
     fileInput.addEventListener('change', () => void handleFileSelected())
@@ -244,6 +277,12 @@
     if (backBtn) backBtn.setAttribute('aria-label', t('back'))
     if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
     if (sendBtn) sendBtn.setAttribute('aria-label', t('send'))
+    if (newBtn) { newBtn.setAttribute('aria-label', t('newConversation')); newBtn.title = t('newConversation') }
+    if (refreshBtn) { refreshBtn.setAttribute('aria-label', t('refresh')); refreshBtn.title = t('refresh') }
+    if (newClose) newClose.setAttribute('aria-label', t('close'))
+    if (newDialog) newDialog.setAttribute('aria-label', t('newConversation'))
+    if (newSearch) { newSearch.placeholder = t('searchNew'); newSearch.setAttribute('aria-label', t('searchNew')) }
+    if (newDialog && !newBackdrop.hidden) renderNewResults()
     if (emojiBtn) { emojiBtn.setAttribute('aria-label', t('emoji')); emojiBtn.title = t('emoji') }
     if (attachBtn) { attachBtn.setAttribute('aria-label', t('attach')); attachBtn.title = t('attach') }
     if (removeAttachmentBtn) removeAttachmentBtn.setAttribute('aria-label', t('removeImage'))
@@ -396,6 +435,102 @@
     listEl.replaceChildren(fragment)
   }
 
+  function closeNewConversation() {
+    if (!newBackdrop) return
+    newBackdrop.hidden = true
+    newTargets = null
+    newError = ''
+    newLoading = false
+    newBtn?.focus()
+  }
+
+  async function openNewConversation() {
+    if (!newBackdrop) return
+    newBackdrop.hidden = false
+    newSearch.value = ''
+    newHint.textContent = ''
+    newHint.classList.remove('is-error')
+    newSearch.focus()
+    newLoading = true; newError = ''; newTargets = null
+    renderNewResults()
+    try {
+      const [contacts, groups] = await Promise.all([request('/api/contacts'), request('/api/groups')])
+      newTargets = [
+        ...(Array.isArray(contacts) ? contacts : []).map(person => ({ kind: 'person', id: String(person.phone || ''), name: String(person.name || ''), detail: '+' + String(person.phone || '') })),
+        ...(Array.isArray(groups) ? groups : []).map(group => ({ kind: 'group', id: String(group.id || ''), name: String(group.name || group.id || ''), detail: t('group') }))
+      ].filter(target => target.id)
+    } catch (error) {
+      newError = error.message || t('offline')
+    } finally {
+      newLoading = false
+      if (opened && !newBackdrop.hidden) renderNewResults()
+    }
+  }
+
+  function renderNewResults() {
+    if (!newResults) return
+    const fragment = document.createDocumentFragment()
+    if (newLoading) {
+      newHint.textContent = t('loadingContacts'); newHint.classList.remove('is-error')
+      newResults.replaceChildren()
+      return
+    }
+    if (newError) {
+      newHint.textContent = newError; newHint.classList.add('is-error')
+      newResults.replaceChildren()
+      return
+    }
+    newHint.textContent = ''; newHint.classList.remove('is-error')
+    const raw = newSearch.value.trim()
+    const term = raw.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    let digits = raw.replace(/\D/g, '')
+    if (digits.startsWith('00')) digits = digits.slice(2)
+    const items = (newTargets || []).filter(target =>
+      !term || (target.name + ' ' + target.id).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term) ||
+      (digits && target.kind === 'person' && target.id.includes(digits)))
+    for (const target of items) {
+      const button = el('button', 'chat-new-item')
+      button.type = 'button'
+      button.setAttribute('role', 'option')
+      const avatar = el('span', 'chat-avatar' + (target.kind === 'group' ? ' is-group' : ''), initials(target.name))
+      if (target.kind !== 'group') avatar.style.background = colorFor(target.id)
+      const info = el('span', 'chat-new-info')
+      info.append(el('strong', '', target.name), el('small', '', target.detail))
+      button.append(avatar, info)
+      button.onclick = () => void startNewConversation(target.kind === 'group' ? target.id : target.id)
+      fragment.append(button)
+    }
+    const exists = (newTargets || []).some(target => target.kind === 'person' && target.id === digits)
+    if (digits.length >= 8 && digits.length <= 15 && digits[0] !== '0' && !exists) {
+      const manual = el('button', 'chat-new-item is-manual')
+      manual.type = 'button'
+      manual.setAttribute('role', 'option')
+      const avatar = el('span', 'chat-avatar', '＋')
+      avatar.style.background = colorFor(digits)
+      const info = el('span', 'chat-new-info')
+      info.append(el('strong', '', t('openWith') + digits), el('small', '', '+' + digits))
+      manual.append(avatar, info)
+      manual.onclick = () => void startNewConversation(digits)
+      fragment.append(manual)
+    }
+    if (!fragment.childNodes.length) fragment.append(el('p', 'chat-new-empty', t('noResults')))
+    newResults.replaceChildren(fragment)
+  }
+
+  async function startNewConversation(to) {
+    newHint.textContent = t('loadingContacts'); newHint.classList.remove('is-error')
+    try {
+      const conversation = await request('/api/chat/conversations', { method: 'POST', body: { to } })
+      newBackdrop.hidden = true
+      newTargets = null
+      mergeConversation(conversation)
+      await selectConversation(conversation.jid)
+    } catch (error) {
+      newHint.textContent = error.message || t('failed')
+      newHint.classList.add('is-error')
+    }
+  }
+
   async function selectConversation(jid) {
     if (!jid || sending) return
     if (currentJid !== jid) {
@@ -501,7 +636,7 @@
       fragment.append(older)
     }
     if (!messages.length) {
-      const empty = el('div', 'chat-history-empty', t('emptyChat'))
+      const empty = el('div', 'chat-history-empty', t('noMessages'))
       fragment.append(empty)
     }
     let previousDay = ''
@@ -963,6 +1098,8 @@
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(remoteTypingTimer); clearTimeout(pollTimer)
     streamAbort?.abort(); streamAbort = null
     closeEmojiPicker()
+    if (newBackdrop) newBackdrop.hidden = true
+    newTargets = null
     if (attachment) { try { URL.revokeObjectURL(attachment.previewUrl) } catch {} }
     attachment = null
     clearMedia()
