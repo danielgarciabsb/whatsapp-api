@@ -21,22 +21,31 @@ const groupId = '120363012345678901@g.us'
 const me = { id: '123456789:3@s.whatsapp.net', lid: '778899:3@lid' }
 const settingsForChat = () => ({ ...settings(), sendWindow: { ...settings().sendWindow, enabled: false } })
 
-async function setup(t) {
+async function setup(t, { wireReceipts = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-test-'))
   const sockets = []
   const sent = []
   const modified = []
   const read = []
   const presence = []
+  const nativeBlocks = new Set()
+  const blockCalls = []
   let media = Buffer.from('imagem')
   const wa = new WhatsApp(join(dir, 'session.sqlite'), options => {
     const socket = {
       options, ev: new EventEmitter(),
+      ...(wireReceipts ? { ws: new EventEmitter() } : {}),
       get user() { return options.auth.creds.me },
       async connect() {}, async destroy() {}, async logout() {},
       async fetchAccountReachoutTimelock() { return { isActive: false } },
       async onWhatsApp(to) { return to === phone ? [{ exists: true, jid: to + '@s.whatsapp.net' }] : [{ exists: false, jid: to + '@s.whatsapp.net' }] },
       async groupMetadata(jid) { return { id: jid, subject: 'Equipa', participants: [], announce: false, isCommunity: false } },
+      async fetchBlocklist() { return [...nativeBlocks] },
+      async updateBlockStatus(jid, action) {
+        blockCalls.push({ jid, action })
+        if (action === 'block') nativeBlocks.add(jid)
+        else nativeBlocks.delete(jid)
+      },
       async sendMessage(jid, content, opts) {
         sent.push({ jid, content, opts })
         const message = content.forward?.message || (content.react ? { reactionMessage: content.react } : { conversation: content.text })
@@ -68,7 +77,7 @@ async function setup(t) {
   const request = (path, { method = 'GET', payload, session = wa.account().sessionId, headers = {} } = {}) =>
     app.inject({ method, url: path, headers: { ...auth, ...(session ? { 'x-whatsapp-session': session } : {}), ...headers }, ...(payload !== undefined ? { payload } : {}) })
   const tick = () => setImmediate()
-  return { dir, wa, app, sockets, sent, modified, read, presence, request, tick, url, setMedia(value) { media = value } }
+  return { dir, wa, app, sockets, sent, modified, read, presence, nativeBlocks, blockCalls, request, tick, url, setMedia(value) { media = value } }
 }
 
 function message(overrides = {}) {
@@ -82,6 +91,96 @@ function message(overrides = {}) {
     ...(overrides.key ? { key: { remoteJid: phoneJid, id: 'm1', fromMe: false, ...overrides.key } } : {})
   }
 }
+
+test('bloqueio nativo reconhece telefone e LID, preserva o histórico e valida a sessão', async t => {
+  const { wa, sockets, request, nativeBlocks, blockCalls } = await setup(t)
+  const socket = sockets[0]
+  const lid = '987654321@lid'
+  const base = jid => '/api/chat/conversations/' + encodeURIComponent(jid)
+  const block = jid => base(jid) + '/block'
+  socket.signalRepository = { lidMapping: { async getPNsForLIDs(lids) {
+    return lids.includes(lid) ? [{ lid, pn: phoneJid }] : []
+  } } }
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [message()] })
+  nativeBlocks.add(lid)
+  assert.deepEqual((await request(block(phoneJid))).json(), { blocked: true })
+  assert.deepEqual((await request(block(lid), { method: 'PUT', payload: { blocked: false } })).json(), { blocked: false })
+  assert.deepEqual((await request(block(phoneJid), { method: 'PUT', payload: { blocked: true } })).json(), { blocked: true })
+  assert.deepEqual((await request(block(lid))).json(), { blocked: true })
+  assert.deepEqual(blockCalls, [{ jid: lid, action: 'unblock' }, { jid: phoneJid, action: 'block' }])
+  assert.equal((await request(base(phoneJid) + '/messages')).json().messages[0].id, 'm1')
+  assert.deepEqual((await request('/api/blocks')).json(), [])
+  assert.equal((await request(block(groupId))).statusCode, 400)
+  assert.equal((await request(block(phoneJid), { method: 'PUT', payload: { blocked: 'true' } })).statusCode, 400)
+  const update = socket.updateBlockStatus
+  socket.updateBlockStatus = async () => { throw new Error('Rede indisponível') }
+  assert.equal((await request(block(phoneJid), { method: 'PUT', payload: { blocked: false } })).statusCode, 502)
+  assert.deepEqual((await request(block(phoneJid))).json(), { blocked: true })
+
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  socket.updateBlockStatus = async (...args) => { entered.resolve(); await resume.promise; await update(...args) }
+  const previous = wa.account().sessionId
+  const pending = request(block(phoneJid), { method: 'PUT', payload: { blocked: false } })
+  await entered.promise
+  try {
+    await wa.logout()
+    sockets.at(-1).open()
+    assert.notEqual(wa.account().sessionId, previous)
+    const changed = await pending
+    assert.equal(changed.statusCode, 409)
+    assert.equal(changed.headers['x-session-changed'], '1')
+    assert.equal((await request(block(phoneJid), { session: previous })).statusCode, 409)
+  } finally { resume.resolve() }
+})
+
+test('recibos persistem por mensagem e destinatário com o primeiro horário válido de cada estado', async t => {
+  const { app, dir, sockets, request, tick, wa } = await setup(t, { wireReceipts: true })
+  const { ev, ws } = sockets[0]
+  const lid = '987654321@lid'
+  const other = '351922345678@s.whatsapp.net'
+  const direct = message({ key: { id: 'direct', remoteJid: lid, fromMe: true }, status: 4 })
+  const group = message({ key: { id: 'group', remoteJid: groupId, fromMe: true }, status: 2,
+    message: { audioMessage: { mimetype: 'audio/ogg' } } })
+  const legacy = message({ key: { id: 'legacy', fromMe: true }, status: 4 })
+  const path = (jid, id) => '/api/chat/conversations/' + encodeURIComponent(jid) + '/messages/' + id + '/receipts'
+  const receipt = (key, userJid, fields) => ({ key, receipt: { userJid, ...fields } })
+  ev.emit('message-receipt.update', [receipt(direct.key, lid, { readTimestamp: 1700000030 })])
+  ev.emit('messaging-history.set', { messages: [
+    { ...direct, userReceipt: [{ userJid: lid, receiptTimestamp: 1700000010, readTimestamp: 1700000020 }] },
+    legacy,
+    { ...group, userReceipt: [{ userJid: other, receiptTimestamp: 1700000008 }, { userJid: lid, receiptTimestamp: 1700000011 }] }
+  ] })
+  ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  ev.emit('message-receipt.update', [
+    receipt(direct.key, phoneJid, { readTimestamp: 1700000025, receiptTimestamp: 0 }),
+    receipt(direct.key, phoneJid, { receiptTimestamp: 1700000009 })
+  ])
+  for (const [participant, type, t] of [[phoneJid, 'played', 1700000041], [lid, 'played', 1700000040], [other, 'read', 1700000022]]) {
+    ws.emit('CB:receipt', { tag: 'receipt', attrs: { from: groupId, id: group.key.id, participant, type, t: String(t) } })
+  }
+  ws.emit('CB:receipt', { tag: 'receipt', attrs: { from: groupId, id: group.key.id, participant: other, type: 'played' } })
+  await tick()
+  const directPath = path(phoneJid, direct.key.id)
+  const groupPath = path(groupId, group.key.id)
+  const directData = (await request(directPath)).json()
+  const groupData = (await request(groupPath)).json()
+  assert.equal(directData.status, 4)
+  assert.deepEqual(directData.delivered.map(({ timestamp }) => timestamp), [1700000009000])
+  assert.deepEqual(directData.read.map(({ jid, timestamp }) => [jid, timestamp]), [[phoneJid, 1700000020000]])
+  assert.equal(groupData.status, 5)
+  assert.deepEqual(groupData.delivered.map(({ jid, timestamp }) => [jid, timestamp]), [[other, 1700000008000], [phoneJid, 1700000011000]])
+  assert.deepEqual(groupData.read.map(({ jid }) => jid), [other])
+  assert.deepEqual(groupData.played.map(({ jid, timestamp }) => [jid, timestamp]), [[phoneJid, 1700000040000], [other, null]])
+  assert.deepEqual((await request(path(phoneJid, legacy.key.id))).json(), { status: 4, delivered: [], read: [], played: [] })
+
+  await app.close()
+  const restored = await buildApp(wa, token, join(dir, 'channels.sqlite'), settingsForChat(), false, join(dir, 'chat.sqlite'))
+  try {
+    assert.deepEqual((await restored.inject({ url: directPath, headers: auth })).json(), directData)
+    assert.deepEqual((await restored.inject({ url: groupPath, headers: auth })).json(), groupData)
+  } finally { await restored.close() }
+})
 
 test('conversas exigem token e não entram no OpenAPI existente', async t => {
   const { app, request, wa } = await setup(t)

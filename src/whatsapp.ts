@@ -6,8 +6,8 @@ import { rmSync, existsSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
 import {
-  DisconnectReason, jidNormalizedUser, makeWASocket, useSqliteAuthState,
-  type AnyMessageContent, type BaileysEventMap, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, type WAMessageKey, BufferJSON, proto
+  DisconnectReason, getBinaryNodeChildren, getStatusFromReceiptType, isJidGroup, jidNormalizedUser, makeWASocket, useSqliteAuthState,
+  type AnyMessageContent, type BaileysEventMap, type BinaryNode, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, type WAMessageKey, BufferJSON, proto
 } from '@whiskeysockets/baileys'
 import { pino } from 'pino'
 import QRCode from 'qrcode'
@@ -184,9 +184,32 @@ export class WhatsApp {
         const account = owner()
         if (!account) return
         if (event === 'presence.update') this.rememberChatPresence(data)
+        if (event === 'message-receipt.update' && socket.ws) {
+          data = data.filter((item: BaileysEventMap['message-receipt.update'][number]) => !isJidGroup(item.key.remoteJid ?? undefined))
+          if (!data.length) return
+        }
         this.chatEvents.emit('event', { owner: account, event, data })
       })
     }
+    // Baileys 7.3 emits played group receipts as readTimestamp. Preserve the receipt type from the group stanza.
+    socket.ws?.on('CB:receipt', (node: BinaryNode) => {
+      const account = owner()
+      const { from, participant, recipient, id, type, t } = node.attrs
+      if (!account || !isJidGroup(from) || !participant || recipient || !id || type === 'read-self') return
+      const status = getStatusFromReceiptType(type)
+      const { DELIVERY_ACK, READ, PLAYED } = proto.WebMessageInfo.Status
+      const field = status === DELIVERY_ACK ? 'receiptTimestamp' : status === READ ? 'readTimestamp' : status === PLAYED ? 'playedTimestamp' : null
+      const timestamp = Number(t)
+      if (!field) return
+      const list = Array.isArray(node.content) ? node.content[0] : undefined
+      const ids = [id, ...getBinaryNodeChildren(list, 'item').map(item => item.attrs.id)].filter(Boolean)
+      const data = ids.map(id => ({
+        key: { remoteJid: from, fromMe: true, id, participant },
+        receipt: { userJid: participant, [field]: timestamp },
+        status
+      }))
+      this.chatEvents.emit('event', { owner: account, event: 'message-receipt.update', data })
+    })
     const save = (work: (account: string) => void) => {
       const account = owner()
       if (!account) return
@@ -407,6 +430,35 @@ export class WhatsApp {
     const socket = this.connected()
     const account = this.account()
     return { socket, account }
+  }
+
+  async chatBlocklist(owner: string, sessionId: string) {
+    return this.chatBlockRequest(owner, sessionId, socket => socket.fetchBlocklist())
+  }
+
+  async updateChatBlock(owner: string, sessionId: string, jid: string, blocked: boolean) {
+    await this.chatBlockRequest(owner, sessionId, socket => socket.updateBlockStatus(jid, blocked ? 'block' : 'unblock'))
+  }
+
+  private async chatBlockRequest<T>(owner: string, sessionId: string, work: (socket: WASocket) => Promise<T>) {
+    const { socket, account } = this.chatAccount()
+    const assertSession = () => {
+      if (account.signal.aborted || this.socket !== socket || this.getStatus().sessionId !== sessionId || account.owner !== owner) {
+        const error = new ApiError(409, 'A sessão mudou.')
+        error.sessionChanged = true
+        throw error
+      }
+    }
+    assertSession()
+    try {
+      const result = await bounded(() => work(socket), this.timeout, account.signal)
+      assertSession()
+      return result
+    } catch (error) {
+      assertSession()
+      if (error instanceof ApiError) throw error
+      throw new ApiError(502, 'Não foi possível consultar ou alterar o bloqueio no WhatsApp.')
+    }
   }
 
   async sendChat(jid: string, content: AnyMessageContent, quoted?: WAMessage) {

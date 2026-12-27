@@ -15,6 +15,8 @@ const phone = '351912345678'
 const phoneJid = phone + '@s.whatsapp.net'
 const me = { id: '123456789:3@s.whatsapp.net' }
 const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#00aa55' } }).png().toBuffer()
+const wav = Buffer.alloc(80044, 128)
+Buffer.from('52494646a438010057415645666d74201000000001000100401f0000401f0000010008006461746180380100', 'hex').copy(wav)
 
 async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-ui-'))
@@ -22,6 +24,7 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
   const sent = []
   const modified = []
   const reads = []
+  const nativeBlocks = new Set()
   const token = randomBytes(32).toString('hex')
   const wa = new WhatsApp(join(dir, 'session.sqlite'), options => {
     const socket = {
@@ -32,6 +35,11 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
       async onWhatsApp(to) { return to === phone ? [{ exists: true, jid: to + '@s.whatsapp.net' }] : [{ exists: false, jid: to + '@s.whatsapp.net' }] },
       async groupMetadata(jid) { return { id: jid, subject: 'Equipa', participants: [], announce: false, isCommunity: false } },
       async groupFetchAllParticipating() { return {} },
+      async fetchBlocklist() { return [...nativeBlocks] },
+      async updateBlockStatus(jid, action) {
+        if (action === 'block') nativeBlocks.add(jid)
+        else nativeBlocks.delete(jid)
+      },
       async sendMessage(jid, content, opts) {
         sent.push({ jid, content, opts })
         const message = content.forward?.message || (content.react ? { reactionMessage: content.react } : { conversation: content.text })
@@ -41,7 +49,7 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
       async readMessages(keys) { reads.push(keys) },
       async sendPresenceUpdate() {},
       async presenceSubscribe() {},
-      async downloadMediaMessage() { return png },
+      async downloadMediaMessage({ message }) { return message.audioMessage?.mimetype === 'audio/wav' ? wav : png },
       update(data) { this.ev.emit('connection.update', data) },
       open() {
         options.auth.creds.me = me
@@ -87,7 +95,10 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
     assert.ok(sockets.length >= 2, 'a primeira abertura deve reconectar para ativar o histórico')
     sockets.at(-1).open()
     sockets.at(-1).ev.emit('messaging-history.status', { status: 'complete', syncType: 3 })
-    await page.waitForFunction(() => document.querySelector('#status.connected')?.textContent === tr('connected'))
+    await page.waitForFunction(() => {
+      const state = document.querySelector('#chat-view')._chatStatus
+      return state?.status === 'connected' && state.historyRequested && !state.syncing
+    })
   }
   const receive = (text, id = 'm' + Date.now(), extra = {}) => sockets.at(-1).ev.emit('messages.upsert', {
     type: 'notify', messages: [{
@@ -98,6 +109,125 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
   })
   return { page, url, token, sockets, sent, modified, reads, receive, openChat, errors }
 }
+
+test('Conversas • abre uma conversa privada pelo perfil do remetente de um grupo', async t => {
+  const { page, receive, openChat, sent } = await setup(t, { mobile: true })
+  await openChat()
+  receive('Olá, grupo', 'group-sender', {
+    key: { remoteJid: '120363012345678901@g.us', participant: phoneJid }
+  })
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('[data-id="group-sender"]').getByRole('button', { name: 'Maria' }).click()
+  await page.getByRole('button', { name: 'Conversar', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('.chat-conversation-item[aria-current="true"] .chat-conversation-name')?.textContent === 'Maria')
+  assert.equal(await page.locator('#chat-contact-profile').isHidden(), true)
+  assert.equal(await page.locator('[data-id="group-sender"]').count(), 0)
+  assert.equal(sent.length, 0)
+})
+
+test('Conversas • confirma a exclusão local e ignora a reimportação das mensagens antigas', async t => {
+  const { page, receive, openChat, sockets, modified, sent } = await setup(t)
+  await openChat()
+  const socket = sockets.at(-1)
+  receive('Conversa a manter', 'other-message', { key: { remoteJid: '351922345678@s.whatsapp.net' }, pushName: 'Ana' })
+  receive('Conversa a excluir', 'deleted-local-message')
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Maria' }).click()
+  const options = page.getByRole('button', { name: 'Opções da conversa' })
+  const menu = page.locator('#chat-conversation-menu')
+  const remove = menu.getByRole('button', { name: 'Apagar conversa', exact: true })
+  const dialog = page.locator('.chat-delete-dialog')
+  await options.press('Enter')
+  await remove.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  await options.and(page.locator(':focus')).waitFor()
+  await options.press('Enter')
+  await remove.click()
+  await dialog.getByRole('button', { name: 'Fechar' }).click()
+  await options.and(page.locator(':focus')).waitFor()
+  await page.locator('[data-id="deleted-local-message"]').waitFor()
+  await options.click()
+  await remove.click()
+  const deleted = page.waitForResponse(response => response.request().method() === 'DELETE' && response.ok())
+  await dialog.getByRole('button', { name: 'Apagar conversa' }).click()
+  await deleted
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Maria' }).waitFor({ state: 'detached' })
+  socket.ev.emit('messaging-history.set', { messages: [{
+    key: { remoteJid: phoneJid, id: 'deleted-local-message' },
+    message: { conversation: 'Conversa a excluir' }, messageTimestamp: Math.floor(Date.now() / 1000) - 5
+  }] })
+  receive('Repetição da mensagem eliminada', 'deleted-local-message')
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Ana' }).click()
+  await page.locator('[data-id="other-message"]').waitFor()
+  assert.equal(await page.locator('.chat-conversation-item').count(), 1)
+  assert.deepEqual(modified, [])
+  assert.deepEqual(sent, [])
+  receive('Mensagem nova', 'new-local-message')
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Maria' }).click()
+  await page.locator('[data-id="new-local-message"]').waitFor()
+  assert.equal(await page.locator('[data-id="deleted-local-message"]').count(), 0)
+})
+
+test('Conversas • menu tátil exige duas confirmações para bloquear e omite a ação em grupos', async t => {
+  const { page, receive, openChat, sockets, errors } = await setup(t, { mobile: true })
+  await openChat()
+  receive('Mensagem privada', 'private')
+  receive('Mensagem do grupo', 'group', { key: { remoteJid: '120363012345678901@g.us' } })
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Mensagem privada' }).tap()
+  const options = page.getByRole('button', { name: 'Opções da conversa' })
+  const menu = page.locator('#chat-conversation-menu')
+  const block = menu.getByRole('button', { name: 'Bloquear contacto', exact: true })
+  const unblock = menu.getByRole('button', { name: 'Desbloquear contacto', exact: true })
+  const dialog = page.locator('.chat-block-dialog')
+  const cancel = dialog.getByRole('button', { name: 'Cancelar' })
+  const proceed = dialog.getByRole('button', { name: 'Continuar' })
+  const confirm = dialog.getByRole('button', { name: 'Bloquear contacto' })
+  const blockChanges = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && request.url().endsWith('/block')) blockChanges.push(request.postDataJSON().blocked)
+  })
+  await options.tap()
+  await block.waitFor()
+  await page.locator('[data-id="private"] .chat-message-text').tap()
+  await menu.waitFor({ state: 'hidden' })
+  await options.and(page.locator(':focus')).waitFor()
+  await options.tap()
+  await block.tap()
+  await proceed.waitFor()
+  await cancel.tap()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(blockChanges, [])
+  await block.tap()
+  await proceed.tap()
+  await confirm.waitFor()
+  assert.deepEqual(blockChanges, [])
+  const confirmBox = await confirm.boundingBox()
+  const cancelBox = await cancel.boundingBox()
+  assert.ok(confirmBox.x + confirmBox.width <= cancelBox.x)
+  assert.equal(confirmBox.y, cancelBox.y)
+  await cancel.tap()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(blockChanges, [])
+  await block.tap()
+  await proceed.tap()
+  await confirm.tap()
+  await unblock.waitFor()
+  assert.deepEqual(blockChanges, [true])
+  await unblock.tap()
+  await block.waitFor()
+  assert.deepEqual(blockChanges, [true, false])
+  sockets.at(-1).updateBlockStatus = async () => { throw new Error('Rede indisponível') }
+  await block.tap()
+  await proceed.tap()
+  await confirm.tap()
+  await menu.locator('[role=status].is-error').waitFor()
+  await block.waitFor()
+  await page.locator('.chat-back').tap()
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Mensagem do grupo' }).tap()
+  await options.tap()
+  assert.deepEqual(await menu.getByRole('button').allTextContents(), ['Apagar conversa'])
+  assert.deepEqual(errors, [])
+})
 
 test('Conversas • traduz a navegação, o compositor e os erros da API', async t => {
   const { page, receive, openChat, errors, sockets } = await setup(t, { locale: 'fr-FR' })
@@ -457,7 +587,7 @@ test('Conversas • menu da mensagem permite consultar, copiar, reagir, favorita
   assert.deepEqual(errors, [])
 })
 
-test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e documentos automaticamente', async t => {
+test('Conversas • opção persistente carrega figurinhas, imagens, vídeos, áudios e documentos automaticamente', async t => {
   const { page, token, receive, openChat, errors } = await setup(t)
   await page.waitForSelector('#new-message:enabled')
   await page.click('#settings')
@@ -481,7 +611,7 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   receive('', 'image', { message: { imageMessage: { mimetype: 'image/png', contextInfo: { forwardingScore: 1 } } } })
   receive('', 'sticker', { message: { stickerMessage: { mimetype: 'image/webp' } } })
   receive('', 'video', { message: { videoMessage: { mimetype: 'video/mp4' } } })
-  receive('', 'audio', { message: { audioMessage: { mimetype: 'audio/ogg' } } })
+  receive('', 'audio', { message: { audioMessage: { mimetype: 'audio/wav' } } })
   receive('', 'document', { message: { documentMessage: { mimetype: 'application/pdf', fileName: 'teste.pdf' } } })
   await page.waitForSelector('.chat-conversation-item')
   assert.deepEqual(requests, [])
@@ -489,7 +619,9 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   await page.waitForSelector('[data-id="image"] .chat-media-image')
   await page.waitForSelector('[data-id="sticker"] .chat-media-sticker')
   await page.waitForSelector('[data-id="video"] .chat-media-video')
-  await page.waitForSelector('[data-id="audio"] .chat-media-button')
+  const audio = page.locator('[data-id="audio"] .chat-audio')
+  await audio.waitFor()
+  assert.ok(await audio.evaluate(player => player.paused && !player.autoplay))
   const documentLink = page.locator('[data-id="document"] .chat-media-link')
   await documentLink.waitFor()
   const imageLabel = page.locator('[data-id="image"] .chat-message-forwarded')
@@ -512,10 +644,16 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   await page.keyboard.press('Escape')
   await imageDialog.waitFor({ state: 'hidden' })
   await imageTrigger.and(page.locator(':focus')).waitFor()
-  assert.deepEqual(requests.sort(), ['document', 'image', 'sticker', 'video'])
+  assert.deepEqual(requests.sort(), ['audio', 'document', 'image', 'sticker', 'video'])
   const download = page.waitForEvent('download')
   await documentLink.click()
   assert.equal((await download).suggestedFilename(), 'teste.pdf')
+  const player = await audio.elementHandle()
+  await player.evaluate(element => element.play())
+  receive('Nova mensagem enquanto o áudio está em reprodução', 'during-audio')
+  await page.locator('[data-id="during-audio"]').waitFor()
+  assert.ok(await player.evaluate(element => element.isConnected && !element.paused))
+  await player.evaluate(element => element.pause())
 
   await page.click('#send-link')
   await page.click('#settings')
@@ -523,12 +661,22 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   await page.click('#settings-back')
   await page.click('#chat-link')
   await page.click('.chat-conversation-item')
+  const openAudio = page.locator('[data-id="audio"]').getByRole('button', { name: 'Abrir áudio' })
+  await openAudio.waitFor()
+  assert.equal(await audio.count(), 0)
+  await page.route(/\/api\/chat\/media\?.*\bid=audio\b/, route => route.fulfill({ status: 503 }), { times: 1 })
+  await openAudio.click()
+  await page.locator('[data-id="audio"] .chat-media-button').filter({ hasText: /Tentar novamente/i }).click()
+  await audio.waitFor()
+  assert.ok(await audio.evaluate(player => player.paused && !player.autoplay))
+  await audio.evaluate(player => player.play())
+  assert.equal(await audio.evaluate(player => player.paused), false)
   await page.waitForSelector('[data-id="document"] .chat-media-button:enabled')
   const request = page.waitForRequest(request => new URL(request.url()).searchParams.get('id') === 'document')
   await page.click('[data-id="document"] .chat-media-button')
   await request
   await documentLink.waitFor()
-  assert.deepEqual(requests, ['document', 'image', 'sticker', 'video', 'document'])
+  assert.deepEqual(requests, ['audio', 'document', 'image', 'sticker', 'video', 'audio', 'audio', 'document'])
   assert.deepEqual(errors, [])
 })
 
@@ -649,6 +797,10 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   receive('Mensagem de grupo', 'avatar-group', {
     key: { remoteJid: groupJid, participant: participantJid }, pushName: 'Joana'
   })
+  receive('Sem foto de perfil', 'avatar-group-missing', {
+    key: { remoteJid: groupJid, participant: '351914567890@s.whatsapp.net' }, pushName: 'Rui'
+  })
+  receive('Mensagem enviada', 'avatar-group-self', { key: { remoteJid: groupJid, fromMe: true } })
   sockets.at(-1).ev.emit('groups.update', [{ id: groupJid, subject: 'Equipa de Teste' }])
 
   const person = page.locator('.chat-conversation-item').filter({ hasText: 'Olá' })
@@ -656,6 +808,7 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   await person.click()
   const headerPhoto = page.locator('.chat-conversation-head .chat-avatar-image')
   await headerPhoto.waitFor()
+  assert.equal(await page.locator('[data-id="avatar-person"] .chat-message-avatar').count(), 0)
   assert.deepEqual(lookups.filter(({ jid }) => jid === phoneJid), [{ jid: phoneJid, type: 'preview' }])
   await page.locator('#chat-contact-name').click()
   const profile = page.getByRole('region', { name: 'Perfil' })
@@ -717,6 +870,18 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   await unavailable
   await group.click()
   await profile.waitFor({ state: 'hidden' })
+  const groupMessage = page.locator('[data-id="avatar-group"]')
+  const messageAvatar = groupMessage.locator('.chat-message-avatar')
+  const messagePhoto = messageAvatar.locator('.chat-avatar-image')
+  await messagePhoto.waitFor()
+  const alignedAvatar = () => groupMessage.evaluate(node => {
+    const avatar = node.querySelector('.chat-message-avatar').getBoundingClientRect()
+    const bubble = node.querySelector('.chat-message-bubble').getBoundingClientRect()
+    return avatar.right < bubble.left && avatar.top === bubble.top
+  })
+  assert.ok(await alignedAvatar())
+  assert.equal(await page.locator('[data-id="avatar-group-missing"] .chat-message-avatar').innerText(), 'RU')
+  assert.equal(await page.locator('[data-id="avatar-group-self"] .chat-message-avatar').count(), 0)
   const trigger = page.getByRole('button', { name: 'Equipa de Teste', exact: true })
   assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
   assert.equal(await trigger.locator('.chat-avatar.is-group').innerText(), 'ET')
@@ -750,8 +915,8 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   assert.equal(await sender.getAttribute('aria-expanded'), 'true')
   assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
   assert.deepEqual(lookups.filter(({ jid }) => jid === participantJid), [
-    { jid: participantJid, type: 'image' },
-    { jid: participantJid, type: 'preview' }
+    { jid: participantJid, type: 'preview' },
+    { jid: participantJid, type: 'image' }
   ])
   assert.equal(await enlargedPhoto.evaluate(image => image.naturalWidth), 2)
   assert.equal(await page.locator('.chat-conversation-item').count(), 2)
@@ -764,6 +929,7 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   await profile.getByRole('heading', { name: 'Equipa de Teste' }).waitFor()
   await profile.getByRole('button', { name: 'Fechar' }).click()
   await page.setViewportSize({ width: 375, height: 720 })
+  assert.ok(await alignedAvatar())
   await sender.click()
   await profile.getByRole('heading', { name: 'Joana' }).waitFor()
   assert.deepEqual(errors, [])
@@ -1004,7 +1170,10 @@ test('Conversas • navegação móvel em coluna única e acesso direto por /cha
   const menuBox = await menu.boundingBox()
   assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= 360)
   await menu.getByRole('button', { name: 'Dados da mensagem' }).tap()
-  await page.getByRole('dialog', { name: 'Dados da mensagem' }).getByRole('button', { name: 'Fechar' }).tap()
+  const info = page.getByRole('dialog', { name: 'Dados da mensagem' })
+  assert.equal(await page.locator('.chat-conversation').isVisible(), false)
+  assert.equal(await info.evaluate(panel => panel.offsetWidth), await page.locator('.chat-shell').evaluate(shell => shell.clientWidth))
+  await info.getByRole('button', { name: 'Fechar' }).tap()
   const trigger = page.getByRole('button', { name: 'Maria', exact: true })
   const profile = page.getByRole('region', { name: 'Perfil' })
   const conversationBox = await page.locator('.chat-conversation').boundingBox()
@@ -1496,7 +1665,7 @@ test('Conversas • confirma 501 mensagens não lidas em dois pedidos', async t 
   assert.deepEqual(errors, [])
 })
 
-test('Conversas • indica que o recibo de grupo foi confirmado por pelo menos um participante', async t => {
+test('Conversas • mostra participantes e atualiza os recibos de áudio no painel aberto', async t => {
   const { page, openChat, receive, sockets, errors } = await setup(t)
   const groupJid = '120363012345678901@g.us'
   await openChat()
@@ -1505,10 +1674,58 @@ test('Conversas • indica que o recibo de grupo foi confirmado por pelo menos u
   await page.locator('.chat-conversation-item').click()
   const message = page.locator('[data-id="group-receipt"]')
   await message.getByRole('img', { name: 'Lida (pelo menos um participante)', exact: true }).waitFor()
+  await message.getByRole('button', { name: 'Opções da mensagem' }).click()
+  await page.getByRole('button', { name: 'Dados da mensagem' }).click()
+  const info = page.getByRole('dialog', { name: 'Dados da mensagem' })
+  const read = info.locator('section').filter({ has: page.getByRole('heading', { name: 'Lida', exact: true }) })
+  await read.getByText('Horário indisponível').waitFor()
+  const timestamp = Math.floor(Date.now() / 1000)
   sockets.at(-1).ev.emit('message-receipt.update', [{
-    key, receipt: { userJid: '987654321@lid', playedTimestamp: Math.floor(Date.now() / 1000) }
+    key, receipt: { userJid: '987654321@lid', readTimestamp: timestamp - 1, playedTimestamp: timestamp }
+  }, {
+    key, receipt: { userJid: phoneJid, readTimestamp: timestamp }
   }])
+  await read.getByText('+987654321', { exact: true }).waitFor()
+  await read.getByText('+' + phone, { exact: true }).waitFor()
+  const played = info.locator('section').filter({ has: page.getByRole('heading', { name: 'Reproduzida', exact: true }) })
+  assert.equal(await played.locator('time').getAttribute('datetime'), new Date(timestamp * 1000).toISOString())
+  const historyBounds = await page.locator('.chat-conversation').boundingBox()
+  const panelBounds = await info.boundingBox()
+  assert.ok(panelBounds.x >= historyBounds.x + historyBounds.width - 1)
   await message.getByRole('img', { name: 'Reproduzida (pelo menos um participante)', exact: true }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • atualiza o horário de leitura de uma mensagem de uma página anterior', async t => {
+  const { page, openChat, sockets, errors } = await setup(t)
+  await openChat()
+  const timestamp = Math.floor(Date.now() / 1000)
+  const key = { remoteJid: phoneJid, id: 'old-receipt', fromMe: true }
+  sockets.at(-1).ev.emit('messaging-history.set', { messages: [
+    { key, messageTimestamp: timestamp - 60, status: 4, message: { conversation: 'Envio antigo' } },
+    ...Array.from({ length: 51 }, (_, i) => ({
+      key: { remoteJid: phoneJid, id: 'later-' + i, fromMe: true },
+      messageTimestamp: timestamp - 51 + i, message: { conversation: 'Envio ' + i }
+    }))
+  ] })
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('.chat-older').click()
+  const trigger = page.locator('[data-id="old-receipt"]').getByRole('button', { name: 'Opções da mensagem' })
+  await trigger.click()
+  await page.getByRole('button', { name: 'Dados da mensagem' }).click()
+  const info = page.getByRole('dialog', { name: 'Dados da mensagem' })
+  await info.getByText('Envio antigo', { exact: true }).waitFor()
+  const read = info.locator('section').filter({ has: page.getByRole('heading', { name: 'Lida', exact: true }) })
+  await read.getByText('Horário indisponível').waitFor()
+  sockets.at(-1).ev.emit('message-receipt.update', [{ key, receipt: { userJid: phoneJid, readTimestamp: timestamp } }])
+  const time = read.locator('time')
+  await time.waitFor()
+  assert.equal(await time.getAttribute('datetime'), new Date(timestamp * 1000).toISOString())
+  assert.equal(await time.innerText(), await page.evaluate(ts =>
+    new Intl.DateTimeFormat('pt-PT', { dateStyle: 'medium', timeStyle: 'short' }).format(ts * 1000), timestamp))
+  await page.keyboard.press('Escape')
+  await info.waitFor({ state: 'hidden' })
+  await trigger.and(page.locator(':focus')).waitFor()
   assert.deepEqual(errors, [])
 })
 

@@ -90,6 +90,9 @@
   let root, shell, listEl, searchEl, conversationHead, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
   let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail, profilePresence, sendBlockedNotice
   let photoDialog, profileFields, profileShortcuts, profileHistoryDialog
+  let profileChatButton, profileChatStatus, deleteConversationDialog, blockContactDialog
+  let conversationMenu, conversationMenuButton, conversationMenuState
+  let messageDataPanel, messageDataTarget
   let photoTrigger
   let profileRequest, profileData, profileHistoryRequest
   let messageMenu, messageMenuTrigger, messageDialog, messageDialogTarget
@@ -98,7 +101,7 @@
   let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
   let conversations = [], currentJid = null, currentConversation = null, messages = [], nextCursor = null
   let profileParticipant = null
-  let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
+  let pollTimer = null, pollBusy = false, pollAgain = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let latestPageStart = null, latestLoad, olderLoad, reading
   let oldestPage, historyImported = false
@@ -263,6 +266,7 @@
                 <span class="chat-conversation-title"><span id="chat-contact-name" dir="auto"></span><span class="chat-conversation-subtitle" aria-live="polite"></span></span>
               </button>
             </h2>
+            <button type="button" class="chat-icon-button chat-conversation-menu-toggle" aria-expanded="false" aria-controls="chat-conversation-menu"><svg aria-hidden="true"><use href="#chat-more"/></svg></button>
           </header>
           <div class="chat-history" role="log" aria-live="polite" tabindex="0"></div>
           <div class="chat-empty"></div>
@@ -308,6 +312,10 @@
                 <p class="chat-profile-presence" hidden></p>
               </div>
             </div>
+            <div class="chat-profile-action" hidden>
+              <button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-5 2 1.6-5A9 9 0 1 1 21 11ZM8 10h8m-8 4h5"/></svg><span></span></button>
+              <p role="status"></p>
+            </div>
             <div class="chat-profile-shortcuts" hidden>
               <button type="button" data-filter="photos"><svg aria-hidden="true"><use href="#chat-photos"/></svg><span></span></button>
               <button type="button" data-filter="files"><svg aria-hidden="true"><use href="#chat-files"/></svg><span></span></button>
@@ -316,6 +324,18 @@
             <div class="chat-profile-fields"></div>
           </div>
         </section>
+        <section class="chat-message-data" role="dialog" aria-labelledby="chat-message-data-title" hidden>
+          <header class="chat-message-data-head">
+            <h2 id="chat-message-data-title"></h2>
+            <button type="button" class="chat-message-data-close"><svg aria-hidden="true"><use href="#x"/></svg></button>
+          </header>
+          <div class="chat-message-data-content">
+            <div class="chat-message-data-preview"></div>
+            <div class="chat-message-receipts"></div>
+            <p class="chat-message-dialog-status" role="status"></p>
+          </div>
+        </section>
+        <div class="chat-message-menu chat-conversation-menu" id="chat-conversation-menu" role="group" popover="manual"></div>
         <dialog class="chat-photo-dialog">
           <button type="button" class="chat-photo-close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
           <img alt="">
@@ -336,6 +356,28 @@
           <header><h2 id="chat-message-dialog-title"></h2><button type="button" class="chat-message-dialog-close"></button></header>
           <div class="chat-message-dialog-body"></div>
           <p class="chat-message-dialog-status" role="status"></p>
+        </dialog>
+        <dialog class="chat-message-dialog chat-delete-dialog" aria-labelledby="chat-delete-dialog-title" aria-describedby="chat-delete-dialog-text">
+          <header><h2 id="chat-delete-dialog-title"></h2><button type="button" class="chat-message-dialog-close" autofocus></button></header>
+          <div class="chat-message-dialog-body">
+            <p id="chat-delete-dialog-text"></p>
+            <div class="chat-message-dialog-actions"><button type="button" class="chat-message-confirm is-danger"></button></div>
+          </div>
+          <p class="chat-message-dialog-status is-error" role="status"></p>
+        </dialog>
+        <dialog class="chat-message-dialog chat-block-dialog" aria-labelledby="chat-block-dialog-title" aria-describedby="chat-block-dialog-contact chat-block-dialog-help">
+          <header>
+            <span class="chat-block-dialog-icon" aria-hidden="true"><svg><use href="#blocked-icon"/></svg></span>
+            <div>
+              <h2 id="chat-block-dialog-title"></h2>
+              <p id="chat-block-dialog-contact"><bdi></bdi></p>
+            </div>
+          </header>
+          <p id="chat-block-dialog-help" hidden></p>
+          <form method="dialog" class="chat-message-dialog-actions">
+            <button value="cancel" dir="auto" autofocus></button>
+            <button value="confirm" dir="auto"></button>
+          </form>
         </dialog>
         <div class="chat-new-backdrop" hidden>
           <section class="chat-new-dialog" role="dialog" aria-modal="true">
@@ -361,6 +403,29 @@
     profileDetail = profileEl.querySelector('bdi')
     profilePresence = profileEl.querySelector('.chat-profile-presence')
     profileFields = profileEl.querySelector('.chat-profile-fields')
+    profileChatButton = profileEl.querySelector('.chat-profile-action button')
+    profileChatStatus = profileEl.querySelector('.chat-profile-action p')
+    profileChatButton.onclick = openProfileConversation
+    conversationMenuButton = conversationHead.querySelector('.chat-conversation-menu-toggle')
+    conversationMenu = root.querySelector('#chat-conversation-menu')
+    conversationMenuButton.onclick = toggleConversationMenu
+    conversationMenu.addEventListener('keydown', event => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+      const buttons = [...conversationMenu.querySelectorAll('button:not([hidden])')]
+      const index = buttons.indexOf(document.activeElement)
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+        : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+      event.preventDefault()
+      buttons[next]?.focus({ preventScroll: true })
+    })
+    messageDataPanel = root.querySelector('.chat-message-data')
+    messageDataPanel.querySelector('button').onclick = () => closeMessageData(true)
+    deleteConversationDialog = root.querySelector('.chat-delete-dialog')
+    deleteConversationDialog.querySelector('.chat-message-dialog-close').onclick = () => deleteConversationDialog.close()
+    deleteConversationDialog.querySelector('.chat-message-confirm').onclick = deleteConversation
+    closeDialogOnBackdropClick(deleteConversationDialog)
+    blockContactDialog = root.querySelector('.chat-block-dialog')
+    closeDialogOnBackdropClick(blockContactDialog)
     profileShortcuts = profileEl.querySelector('.chat-profile-shortcuts')
     for (const button of profileShortcuts.children) {
       button.setAttribute('aria-haspopup', 'dialog')
@@ -464,10 +529,12 @@
     })
     shell.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || event.isComposing || newBackdrop.contains(event.target)) return
-      if (messageDialog.open || photoDialog.open || profileHistoryDialog.open) return
+      if (messageDialog.open || photoDialog.open || profileHistoryDialog.open || deleteConversationDialog.open || blockContactDialog.open) return
+      if (event.defaultPrevented) return
       if (messageMenu.matches(':popover-open')) { event.preventDefault(); closeMessageMenu(true) }
       else if (emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
       else if (!profileEl.hidden) { event.preventDefault(); setProfileOpen(false, true) }
+      else if (messageDataTarget) { event.preventDefault(); closeMessageData(true) }
     })
     textarea.addEventListener('beforeinput', undoEmoticon)
     textarea.addEventListener('input', event => {
@@ -495,6 +562,9 @@
     document.addEventListener('visibilitychange', onVisibility)
     document.addEventListener('localechange', onLocale)
     window.addEventListener('resize', positionMessageMenu)
+    window.addEventListener('resize', positionConversationMenu)
+    document.addEventListener('click', dismissConversationMenu, true)
+    document.addEventListener('keydown', dismissConversationMenu, true)
   }
 
   function updateTexts() {
@@ -508,6 +578,16 @@
     profileClose.setAttribute('aria-label', t('close'))
     profileClose.title = t('close')
     profileAvatar.setAttribute('aria-label', t('expandProfilePhoto'))
+    profileChatButton.querySelector('span').textContent = t('openContactConversation')
+    conversationMenuButton.title = t('conversationActions')
+    conversationMenuButton.setAttribute('aria-label', conversationMenuButton.title)
+    conversationMenu.setAttribute('aria-label', conversationMenuButton.title)
+    messageDataPanel.querySelector('h2').textContent = t('messageData')
+    messageDataPanel.querySelector('button').setAttribute('aria-label', t('close'))
+    deleteConversationDialog.querySelector('h2').textContent = t('deleteConversation')
+    deleteConversationDialog.querySelector('.chat-message-dialog-close').textContent = t('close')
+    deleteConversationDialog.querySelector('.chat-message-confirm').textContent = t('deleteConversation')
+    deleteConversationDialog.querySelector('#chat-delete-dialog-text').textContent = t('deleteConversationPrompt')
     photoDialog.setAttribute('aria-label', t(photoDialog.dataset.label || 'image'))
     photoDialog.querySelector('button').setAttribute('aria-label', t('close'))
     for (const button of profileShortcuts.children) button.querySelector('span').textContent = t(button.dataset.filter)
@@ -590,13 +670,17 @@
   }
 
   async function request(path, { method = 'GET', body, signal } = {}) {
+    const context = generation, session = sessionId
     const headers = { Authorization: 'Bearer ' + token }
-    if (sessionId) headers['X-WhatsApp-Session'] = sessionId
+    if (session) headers['X-WhatsApp-Session'] = session
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
     signal?.throwIfAborted()
     if (response.status === 401) { location.replace('/'); throw Object.assign(new Error(t('offline')), { status: 401 }) }
-    if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); throw Object.assign(new Error(t('offline')), { status: 409 }) }
+    if (response.headers.get('X-Session-Changed')) {
+      if (context === generation && session === sessionId) handleSessionChanged()
+      throw Object.assign(new Error(t('offline')), { status: 409 })
+    }
     const data = await response.json().catch(() => ({}))
     if (!response.ok) {
       const error = new Error(data.errorKey ? i18n.error(data) : tr('couldNotCompleteTheRequest'))
@@ -673,11 +757,13 @@
   }
 
   async function pollStatus(force = false) {
-    if (!opened || pollBusy) return
+    if (!opened) return
+    if (pollBusy) { pollAgain ||= force; return }
+    const context = generation
     pollBusy = true
     try {
       const status = await request('/api/chat/status')
-      if (!opened) return
+      if (!opened || generation !== context) return
       const wasSyncing = !!root._chatStatus?.syncing
       applyStatus(status)
       clearTimeout(pollTimer)
@@ -685,7 +771,15 @@
       else if (force) void refreshAll()
       if (wasSyncing && !status.syncing) void refreshAll()
     } catch {}
-    finally { pollBusy = false }
+    finally {
+      if (generation === context) {
+        pollBusy = false
+        if (pollAgain) {
+          pollAgain = false
+          void pollStatus(true)
+        }
+      }
+    }
   }
 
   async function refreshAll() {
@@ -881,7 +975,8 @@
     renderList(); renderConversation()
     subscribePresence()
     await loadMessages(jid)
-    if (opened && currentJid === jid && shell.dataset.mobileView === 'chat' && profileEl.hidden && document.activeElement !== profileToggle) {
+    if (opened && currentJid === jid && shell.dataset.mobileView === 'chat' && profileEl.hidden &&
+        !messageDataTarget && !conversationMenuState && document.activeElement !== profileToggle) {
       textarea.focus()
     }
   }
@@ -1087,6 +1182,7 @@
   function renderProfile() {
     const contact = profileParticipant || currentConversation
     const { name, jid, kind, phone } = contact
+    profileChatButton.parentElement.hidden = jid.endsWith('@g.us')
     const number = formatProfileNumber(phone || /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1])
     const internalId = /^(\d+)@lid$/.exec(jid)?.[1]
     const hasName = name && name !== jid && (!internalId || (name !== internalId && name !== '+' + internalId))
@@ -1097,6 +1193,182 @@
     renderProfilePresence(contactPresenceText())
     setAvatar(profileAvatar, title, jid, kind, '', mentionProfileQuery())
     renderProfileFields(jid)
+  }
+
+  async function openProfileConversation() {
+    if (!currentJid || sending || profileEl.hidden) return
+    const participant = profileParticipant
+    const jid = currentJid, seq = messageSeq, session = sessionId
+    if (!participant) {
+      setProfileOpen(false)
+      textarea.focus()
+      return
+    }
+    const button = profileChatButton
+    const active = () => currentHistory(jid, seq) && sessionId === session && !profileEl.hidden && profileParticipant === participant
+    button.disabled = true
+    profileChatStatus.textContent = ''
+    try {
+      const query = mentionProfileQuery()
+      const endpoint = '/api/chat/conversations/' + encodeURIComponent(participant.jid) + '/open'
+      const conversation = await request(query ? endpoint + '?' + query : endpoint, { method: 'POST' })
+      if (!active()) return
+      setProfileOpen(false)
+      mergeConversation(conversation)
+      await selectConversation(conversation)
+    } catch (error) {
+      if (active()) profileChatStatus.textContent = error.message || t('actionFailed')
+    } finally {
+      if (active()) button.disabled = false
+    }
+  }
+
+  async function deleteConversation() {
+    const dialog = deleteConversationDialog
+    const jid = currentJid, session = sessionId, context = generation
+    const button = dialog.querySelector('.chat-message-confirm')
+    if (!jid || !session || sending || button.disabled) return
+    button.disabled = true
+    try {
+      const { jid: deleted } = await request('/api/chat/conversations/' + encodeURIComponent(jid), { method: 'DELETE' })
+      if (opened && generation === context && sessionId === session) forgetConversation(deleted, jid)
+    } catch (error) {
+      if (dialog.open) dialog.querySelector('[role=status]').textContent = error.message || t('actionFailed')
+    } finally {
+      button.disabled = false
+    }
+  }
+
+  function dismissConversationMenu(event) {
+    if (!conversationMenuState || blockContactDialog.open) return
+    if (event.type === 'keydown') {
+      if (event.key !== 'Escape' || event.isComposing) return
+      event.preventDefault()
+      closeConversationMenu(true)
+    } else if (!conversationMenu.contains(event.target) && !conversationMenuButton.contains(event.target)) {
+      closeConversationMenu(true)
+    }
+  }
+
+  function positionConversationMenu() {
+    if (!conversationMenuState) return
+    const anchor = conversationMenuButton.getBoundingClientRect()
+    const width = conversationMenu.offsetWidth
+    const left = conversationMenuButton.matches(':dir(rtl)') ? anchor.left : anchor.right - width
+    conversationMenu.style.left = Math.max(6, Math.min(left, window.innerWidth - width - 6)) + 'px'
+    conversationMenu.style.top = anchor.bottom + 6 + 'px'
+  }
+
+  function closeConversationMenu(restoreFocus = false) {
+    if (!conversationMenuState) return
+    conversationMenuState = null
+    conversationMenu.hidePopover()
+    conversationMenuButton.setAttribute('aria-expanded', 'false')
+    if (restoreFocus) conversationMenuButton.focus({ preventScroll: true })
+  }
+
+  function toggleConversationMenu() {
+    if (conversationMenuState) { closeConversationMenu(true); return }
+    if (!currentJid || !sessionId || sending) return
+    closeMessageMenu()
+    const state = conversationMenuState = { jid: currentJid, session: sessionId, context: generation }
+    const remove = actionButton(t('deleteConversation'), () => {
+      closeConversationMenu(true)
+      deleteConversationDialog.querySelector('[role=status]').textContent = ''
+      deleteConversationDialog.showModal()
+    }, 'is-danger')
+    remove.prepend(menuIcon('trash'))
+    conversationMenu.replaceChildren(remove)
+    conversationMenuButton.setAttribute('aria-expanded', 'true')
+    conversationMenu.showPopover()
+    positionConversationMenu()
+    remove.focus({ preventScroll: true })
+    if (currentConversation?.kind === 'person') {
+      const block = actionButton('', () => void changeContactBlock(state, block, status))
+      const status = el('p', 'chat-message-dialog-status', t('loading'))
+      status.setAttribute('role', 'status')
+      conversationMenu.append(block, status)
+      block.hidden = true
+      void changeContactBlock(state, block, status)
+    }
+  }
+
+  function menuIcon(name) {
+    const icon = el('span', 'chat-menu-icon')
+    icon.innerHTML = '<svg aria-hidden="true"><use href="#' + name + '"/></svg>'
+    return icon
+  }
+
+  function confirmContactBlock(name, final) {
+    const dialog = blockContactDialog
+    const confirm = dialog.querySelector('[value=confirm]')
+    const cancel = dialog.querySelector('[value=cancel]')
+    const help = dialog.querySelector('#chat-block-dialog-help')
+    dialog.querySelector('h2').textContent = t(final ? 'confirmContactBlock' : 'blockContact')
+    dialog.querySelector('bdi').textContent = name
+    help.textContent = final ? t('contactBlockHelp') : ''
+    help.hidden = !final
+    confirm.textContent = final ? t('blockContact') : tr('continue')
+    cancel.textContent = tr('cancel')
+    dialog.classList.toggle('is-final', final)
+    if (final) cancel.before(confirm)
+    else cancel.after(confirm)
+    dialog.returnValue = 'cancel'
+    dialog.showModal()
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true })
+    })
+  }
+
+  async function changeContactBlock(state, button, status) {
+    const next = state.blocked === undefined ? undefined : !state.blocked
+    const sameConversation = () => opened && generation === state.context && sessionId === state.session && currentJid === state.jid
+    const active = () => sameConversation() && conversationMenuState === state
+    if (button.getAttribute('aria-disabled') === 'true') return
+    button.setAttribute('aria-disabled', 'true')
+    try {
+      if (next === true) {
+        const name = conversationName(currentConversation)
+        if (!await confirmContactBlock(name, false) || !active()) return
+        if (!await confirmContactBlock(name, true) || !active()) return
+      }
+      status.textContent = t('loading')
+      status.classList.remove('is-error')
+      const path = '/api/chat/conversations/' + encodeURIComponent(state.jid) + '/block'
+      const { blocked } = await request(path, next === undefined ? undefined : { method: 'PUT', body: { blocked: next } })
+      if (!active()) return
+      state.blocked = blocked
+      button.replaceChildren(menuIcon(blocked ? 'unlock' : 'blocked-icon'), document.createTextNode(t(blocked ? 'unblockContact' : 'blockContact')))
+      button.classList.toggle('is-danger', !blocked)
+      button.hidden = false
+      status.textContent = ''
+    } catch (error) {
+      if (active()) {
+        status.classList.add('is-error')
+        status.textContent = error.message || t('actionFailed')
+      } else if (next !== undefined && sameConversation()) messageFeedback(error.message || t('actionFailed'), true)
+    } finally { button.removeAttribute('aria-disabled') }
+  }
+
+  function forgetConversation(jid, previousJid = jid) {
+    listSeq++
+    conversations = conversations.filter(item => item.jid !== jid && item.jid !== previousJid)
+    blockedDrafts.delete(jid)
+    blockedDrafts.delete(previousJid)
+    if (currentJid === previousJid || currentJid === jid || currentConversation?.jid === jid) {
+      deleteConversationDialog.close()
+      clearTimeout(typingTimer)
+      typing = false
+      clearAttachment(true)
+      clearQuote()
+      clearMedia()
+      currentJid = null
+      resetHistory()
+      renderConversation()
+      searchEl.focus({ preventScroll: true })
+    }
+    renderList()
+    void loadConversations()
   }
 
   function renderBusinessHours(hours) {
@@ -1320,6 +1592,8 @@
     profileEl.hidden = !show
     profileToggle.setAttribute('aria-expanded', String(show && !participant))
     if (show) {
+      profileChatButton.disabled = false
+      profileChatStatus.textContent = ''
       resetMessageActions()
       closeEmojiPicker()
       participantProfileTrigger(participant)?.setAttribute('aria-expanded', 'true')
@@ -1344,6 +1618,7 @@
   function renderConversation() {
     conversationHead.hidden = profileToggle.disabled = !currentJid
     if (!currentJid) {
+      deleteConversationDialog.close()
       resetMessageActions()
       expandedMessages.clear()
       setProfileOpen(false)
@@ -1372,8 +1647,10 @@
     const focusedPhotoId = focusedMessageId && active.matches('.chat-media-expand') ? focusedMessageId : null
     const focusedParticipant = focusedMessageId && active.matches('button.chat-message-sender, .chat-message-mention')
       ? { messageId: focusedMessageId, mentionStart: active.dataset.mentionStart } : null
+    const audioPlayers = new Map([...historyEl.querySelectorAll('.chat-audio')].map(player => [player.src, player]))
     mediaObserver.disconnect()
     for (const tile of historyEl.querySelectorAll('.chat-quote-thumbnail')) quoteThumbnailObserver.unobserve(tile)
+    for (const avatar of historyEl.querySelectorAll('.chat-message-avatar')) avatarObserver.unobserve(avatar)
     const fragment = document.createDocumentFragment()
     if (nextCursor) {
       const loading = olderLoad?.seq === messageSeq
@@ -1392,10 +1669,12 @@
     for (const message of visibleMessages) {
       const day = dayLabel(message.timestamp)
       if (day !== previousDay) { fragment.append(el('div', 'chat-day', day)); previousDay = day }
-      fragment.append(messageNode(message))
+      const audio = message.type === 'audio' && audioPlayers.get(mediaUrls.get(message.chatJid + '\n' + message.id))
+      fragment.append(messageNode(message, audio))
     }
     historyEl.replaceChildren(fragment)
-    const restoredFocus = participantProfileTrigger(focusedParticipant) || messagePhotoTrigger(focusedPhotoId)
+    const restoredFocus = participantProfileTrigger(focusedParticipant) || messagePhotoTrigger(focusedPhotoId) ||
+      (active?.matches('.chat-audio') && historyEl.contains(active) ? active : null)
     restoredFocus?.focus({ preventScroll: true })
     if (messageMenu.matches(':popover-open')) {
       const trigger = messageTrigger(messageMenuTrigger?.closest('.chat-message')?.dataset.id)
@@ -1473,9 +1752,17 @@
     return text
   }
 
-  function messageNode(message) {
+  function messageNode(message, audio) {
     const article = el('article', 'chat-message' + (message.fromMe ? ' is-me' : '') + (message.deleted ? ' is-deleted' : ''))
     article.dataset.id = message.id
+    const incomingGroupMessage = !message.fromMe && currentConversation?.kind === 'group'
+    const senderJid = message.sender !== message.chatJid ? message.sender : null
+    if (incomingGroupMessage) {
+      const avatar = el('span', 'chat-avatar chat-message-avatar')
+      article.classList.add('has-sender-avatar')
+      setAvatar(avatar, message.senderName || '?', senderJid, 'person')
+      article.append(avatar)
+    }
     const bubble = el('div', 'chat-message-bubble')
     article.append(bubble)
     const actions = el('button', 'chat-message-toggle')
@@ -1486,16 +1773,15 @@
     actions.title = t('messageActions')
     actions.addEventListener('click', () => openMessageMenu(actions, message))
     bubble.append(actions)
-    if (!message.fromMe && currentConversation?.kind === 'group' && message.senderName) {
-      const canOpenProfile = message.sender && message.sender !== message.chatJid
-      const sender = el(canOpenProfile ? 'button' : 'div', 'chat-message-sender', message.senderName)
-      sender.style.setProperty('--chat-sender-hue', String(hueFor(canOpenProfile ? message.sender : message.senderName)))
-      if (canOpenProfile) {
+    if (incomingGroupMessage && message.senderName) {
+      const sender = el(senderJid ? 'button' : 'div', 'chat-message-sender', message.senderName)
+      sender.style.setProperty('--chat-sender-hue', String(hueFor(senderJid || message.senderName)))
+      if (senderJid) {
         sender.type = 'button'
         sender.setAttribute('aria-controls', 'chat-contact-profile')
         sender.setAttribute('aria-expanded', String(profileParticipant?.messageId === message.id && profileParticipant.mentionStart === undefined))
         sender.addEventListener('click', () => setProfileOpen(true, false, {
-          messageId: message.id, name: message.senderName, jid: message.sender, kind: 'person'
+          messageId: message.id, name: message.senderName, jid: senderJid, kind: 'person'
         }))
       }
       bubble.append(sender)
@@ -1519,7 +1805,10 @@
       if (!message.text) bubble.append(el('p', 'chat-message-text', t('unsupported')))
     } else if (['image', 'video', 'audio', 'sticker', 'document'].includes(message.type)) {
       if (message.type === 'image' || message.type === 'sticker') article.classList.add('has-visual-media')
-      const media = el('div', 'chat-media'); bubble.append(media); renderMedia(media, message)
+      const media = el('div', 'chat-media')
+      bubble.append(media)
+      if (audio) media.append(audio)
+      else renderMedia(media, message)
     }
     if (message.text && !message.deleted) bubble.append(messageTextNode(message))
     const meta = el('div', 'chat-message-meta')
@@ -1607,7 +1896,10 @@
   }
 
   function resetMessageActions() {
+    blockContactDialog.close()
+    closeConversationMenu()
     closeMessageMenu()
+    closeMessageData()
     messageDialogTarget = null
     if (messageDialog.open) messageDialog.close()
   }
@@ -1622,8 +1914,9 @@
   function openMessageMenu(trigger, message) {
     if (messageMenuTrigger === trigger && messageMenu.matches(':popover-open')) { closeMessageMenu(true); return }
     closeMessageMenu()
+    closeConversationMenu()
     const options = [
-      [t('messageData'), () => showMessageDialog('messageData', message)]
+      [t('messageData'), () => openMessageData(message)]
     ]
     if (!message.deleted) {
       if (!message.id.startsWith('local-')) options.push([t('reply'), () => startQuote(message)])
@@ -1678,6 +1971,97 @@
     messageFeedback(t(copied ? 'copiedMessage' : 'copyFailed'), !copied)
   }
 
+  function closeMessageData(restoreFocus = false) {
+    if (!messageDataTarget) return
+    const { message, controller } = messageDataTarget
+    controller?.abort()
+    messageDataTarget = null
+    messageDataPanel.hidden = true
+    if (restoreFocus) (messageTrigger(message.id) || historyEl).focus({ preventScroll: true })
+  }
+
+  function openMessageData(message) {
+    closeMessageData()
+    setProfileOpen(false)
+    closeEmojiPicker()
+    const target = messageDataTarget = { message, jid: currentJid }
+    messageDataPanel.hidden = false
+    messageDataPanel.querySelector('.chat-message-data-content').scrollTop = 0
+    messageDataPanel.querySelector('[role=status]').textContent = ''
+    renderMessageData(target)
+    messageDataPanel.querySelector('button').focus({ preventScroll: true })
+    void refreshMessageData()
+  }
+
+  function renderMessageData(target) {
+    const { message, receipts } = target
+    const preview = messageDataPanel.querySelector('.chat-message-data-preview')
+    const text = message.deleted ? t('deleted') : message.displayText || message.text || message.mediaName || mediaLabel(message.type)
+    const quote = el('p', 'chat-message-dialog-quote', text)
+    quote.dir = 'auto'
+    const details = el('dl', 'chat-message-details')
+    const sender = message.fromMe ? t('self') : message.senderName || currentConversation?.name || t('contact')
+    const status = receipts?.status ?? message.status
+    const data = [[t('messageFrom'), sender], [t('messageDate'), formatDateTime(message.timestamp)],
+      [t('messageStatus'), message.deleted ? t('deleted') : message.fromMe ? statusLabel({ ...message, status }) : t('received')]]
+    for (const [label, value] of data) details.append(el('dt', '', label), el('dd', '', value))
+    preview.replaceChildren(quote, details)
+
+    const sections = messageDataPanel.querySelector('.chat-message-receipts')
+    sections.replaceChildren()
+    if (!message.fromMe || message.deleted) return
+    const group = message.chatJid.endsWith('@g.us')
+    const states = [['read', 4], ['delivered', 3]]
+    if (message.type === 'audio' && (status >= 5 || receipts?.played.length)) states.unshift(['played', 5])
+    for (const [key, level] of states) {
+      const section = el('section', 'chat-message-receipt')
+      section.append(el('h3', '', t(key)))
+      const entries = receipts?.[key]
+      if (entries?.length) {
+        const list = el('ul')
+        for (const entry of entries) {
+          const item = el('li')
+          if (group) {
+            const name = el('bdi', '', entry.name)
+            item.append(name)
+          }
+          if (entry.timestamp === null) item.append(el('span', '', t('receiptTimeUnavailable')))
+          else {
+            const time = el('time', '', formatDateTime(entry.timestamp))
+            time.dateTime = new Date(entry.timestamp).toISOString()
+            item.append(time)
+          }
+          list.append(item)
+        }
+        section.append(list)
+      } else {
+        section.append(el('p', '', status >= level ? t('receiptTimeUnavailable') : '—'))
+      }
+      sections.append(section)
+    }
+  }
+
+  async function refreshMessageData() {
+    const target = messageDataTarget
+    if (!target || !target.message.fromMe || target.message.deleted || !sessionId) return
+    target.controller?.abort()
+    const { signal } = target.controller = new AbortController()
+    const status = messageDataPanel.querySelector('[role=status]')
+    try {
+      const path = '/api/chat/conversations/' + encodeURIComponent(target.jid) + '/messages/' + encodeURIComponent(target.message.id) + '/receipts'
+      const receipts = await request(path, { signal })
+      if (signal.aborted || messageDataTarget !== target) return
+      target.receipts = receipts
+      status.textContent = ''
+      renderMessageData(target)
+    } catch (error) {
+      if (!signal.aborted && messageDataTarget === target) {
+        status.classList.add('is-error')
+        status.textContent = error.message || t('actionFailed')
+      }
+    }
+  }
+
   function showMessageDialog(action, message) {
     const body = messageDialog.querySelector('.chat-message-dialog-body')
     const status = messageDialog.querySelector('.chat-message-dialog-status')
@@ -1689,17 +2073,7 @@
     messageDialog.querySelector('h2').textContent = t(action)
     messageDialog.showModal()
 
-    if (action === 'messageData') {
-      if (message.text && !message.deleted) body.append(el('p', 'chat-message-dialog-quote', message.displayText ?? message.text))
-      const details = el('dl', 'chat-message-details')
-      const sender = message.fromMe ? t('self') : message.senderName || currentConversation?.name || t('contact')
-      const date = formatDateTime(message.timestamp)
-      for (const [label, value] of [[t('messageFrom'), sender], [t('messageDate'), date],
-        [t('messageStatus'), message.deleted ? t('deleted') : message.fromMe ? statusLabel(message) : t('received')]]) {
-        details.append(el('dt', '', label), el('dd', '', value))
-      }
-      body.append(details)
-    } else if (action === 'react') {
+    if (action === 'react') {
       const choices = el('div', 'chat-message-emoji')
       const react = text => void applyMessageAction(message, { action: 'react', text }, target)
       const chooseEmoji = emoji => react(message.myReaction === emoji ? '' : emoji)
@@ -1830,7 +2204,8 @@
     const button = el('button', 'chat-media-button')
     button.type = 'button'
     button.innerHTML = '<svg aria-hidden="true"><use href="#chat-download"/></svg>'
-    button.append(el('span', '', error ? t('retry') + ' · ' + mediaLabel(message.type) : t('loadMedia') + mediaLabel(message.type)))
+    const label = message.type === 'audio' ? t('openAudio') : t('loadMedia') + mediaLabel(message.type)
+    button.append(el('span', '', error ? t('retry') + ' · ' + mediaLabel(message.type) : label))
     if (pending) {
       pending.containers.set(container, allowAutoload)
       button.disabled = true
@@ -1841,7 +2216,7 @@
     }
     container.replaceChildren(button)
     if (error) container.prepend(el('p', 'chat-media-note', error))
-    if (!pending && !error && allowAutoload && autoLoadMedia && ['image', 'sticker', 'video', 'document'].includes(message.type)) mediaObserver.observe(button)
+    if (!pending && !error && allowAutoload && autoLoadMedia) mediaObserver.observe(button)
   }
 
   function quoteThumbnail(jid, id) {
@@ -2294,11 +2669,18 @@
   function onLocale() {
     if (!opened) return
     updateTexts(); renderList(); renderConversation()
+    blockContactDialog.close()
+    closeConversationMenu(true)
+    if (messageDataTarget) renderMessageData(messageDataTarget)
     if (!profileEl.hidden) renderProfile()
     if (searchEl.value.trim()) void loadConversations()
   }
 
   function scheduleEventRefresh(event) {
+    if (event?.type === 'conversation-deleted') {
+      forgetConversation(event.jid)
+      return
+    }
     if (event?.type === 'connection') {
       if (event.reset) handleSessionChanged()
       if (event.online === false) {
@@ -2322,7 +2704,10 @@
       if (currentJid) void loadMessages(currentJid)
       return
     }
-    if (event?.type === 'conversation') messageDialogTarget?.refresh?.()
+    if (event?.type === 'conversation') {
+      messageDialogTarget?.refresh?.()
+      void refreshMessageData()
+    }
     if (event?.type === 'presence') {
       if (event.jid === currentJid && online && shell.dataset.mobileView === 'chat' && document.visibilityState === 'visible') {
         if (event.snapshot && remotePresenceKnown) return
@@ -2343,7 +2728,11 @@
       }
       return
     }
-    if (event?.type === 'message' && event.jid === currentJid) {
+    if (event?.type === 'message' && (event.jid === currentJid || event.jid === currentConversation?.jid)) {
+      if (messageDataTarget) {
+        const id = messageDataTarget.message.id
+        if (event.receiptIds ? event.receiptIds.includes(id) : !event.id || event.id === id) void refreshMessageData()
+      }
       if (event.update || !event.history) {
         const message = messages.find(item => item.id === event.id)
         if (message) { if (message.status < 2) message.status = 2; renderMessages() }
@@ -2368,6 +2757,7 @@
         subscribePresence()
         if (root._chatStatus?.historyRequested) void refreshAll()
         messageDialogTarget?.refresh?.()
+        void refreshMessageData()
         attempt = 0
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
@@ -2440,8 +2830,11 @@
     document.removeEventListener('visibilitychange', onVisibility)
     document.removeEventListener('localechange', onLocale)
     window.removeEventListener('resize', positionMessageMenu)
+    window.removeEventListener('resize', positionConversationMenu)
+    document.removeEventListener('click', dismissConversationMenu, true)
+    document.removeEventListener('keydown', dismissConversationMenu, true)
     conversations = []; resetHistory(); currentJid = null; currentConversation = null; sessionId = null; online = false
-    sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; pollBusy = false; activationAsked = false
+    sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; pollBusy = false; pollAgain = false; activationAsked = false
     if (root) root.replaceChildren()
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }
   }

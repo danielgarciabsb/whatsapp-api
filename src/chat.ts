@@ -179,13 +179,8 @@ function hash(value: string) {
   return createHash('sha256').update(value).digest('hex')
 }
 
-function receiptStatus(receipt?: proto.IUserReceipt | null) {
-  const { PLAYED, READ, DELIVERY_ACK } = proto.WebMessageInfo.Status
-  if (Number(receipt?.playedTimestamp) > 0) return PLAYED
-  if (Number(receipt?.readTimestamp) > 0) return READ
-  if (Number(receipt?.receiptTimestamp) > 0) return DELIVERY_ACK
-  return 0
-}
+const { PLAYED, READ, DELIVERY_ACK } = proto.WebMessageInfo.Status
+const receiptFields = [[DELIVERY_ACK, 'receiptTimestamp'], [READ, 'readTimestamp'], [PLAYED, 'playedTimestamp']] as const
 
 function uncertainSend() {
   const error = new ApiError(409, 'Este envio já foi iniciado ou tem resultado incerto. Verifique a conversa antes de tentar novamente.')
@@ -240,11 +235,22 @@ export class ChatService {
         CREATE INDEX IF NOT EXISTS chat_messages_page ON chat_messages(owner, chat_jid, timestamp DESC, id DESC);
         CREATE INDEX IF NOT EXISTS chat_messages_group_sender ON chat_messages(owner, sender)
           WHERE from_me=0 AND chat_jid LIKE '%@g.us';
+        CREATE TABLE IF NOT EXISTS chat_receipts (
+          owner TEXT NOT NULL, chat_jid TEXT NOT NULL, id TEXT NOT NULL, recipient TEXT NOT NULL,
+          state INTEGER NOT NULL, timestamp INTEGER,
+          PRIMARY KEY(owner, chat_jid, id, recipient, state)
+        );
         CREATE TABLE IF NOT EXISTS chat_aliases (
           owner TEXT NOT NULL, jid TEXT NOT NULL, canonical TEXT NOT NULL, PRIMARY KEY(owner, jid)
         );
         CREATE TABLE IF NOT EXISTS chat_names (
           owner TEXT NOT NULL, jid TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(owner, jid)
+        );
+        CREATE TABLE IF NOT EXISTS chat_local_deletions (
+          owner TEXT NOT NULL, jid TEXT NOT NULL, deleted_at INTEGER NOT NULL, PRIMARY KEY(owner, jid)
+        );
+        CREATE TABLE IF NOT EXISTS chat_local_deleted_messages (
+          owner TEXT NOT NULL, jid TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(owner, jid, id)
         );
         CREATE TABLE IF NOT EXISTS chat_sends (
           owner TEXT NOT NULL, key TEXT NOT NULL, chat_jid TEXT NOT NULL,
@@ -411,6 +417,14 @@ export class ChatService {
     return jid
   }
 
+  private resolveMessageJid(owner: string, value: unknown, alternative: unknown) {
+    const jid = normalizeJid(value)
+    const alt = normalizeJid(alternative)
+    if (jid.endsWith('@lid') && alt.endsWith('@s.whatsapp.net')) this.learnAlias(owner, jid, alt)
+    else if (jid.endsWith('@s.whatsapp.net') && alt.endsWith('@lid')) this.learnAlias(owner, alt, jid)
+    return this.resolveJid(owner, jid)
+  }
+
   private learnAlias(owner: string, lidValue: unknown, pnValue: unknown, merge = true) {
     const lid = normalizeJid(lidValue)
     const pn = normalizeJid(pnValue)
@@ -421,6 +435,17 @@ export class ChatService {
   }
 
   private mergeJid(owner: string, oldJid: string, newJid: string) {
+    this.db.prepare(`INSERT INTO chat_local_deletions(owner,jid,deleted_at)
+      SELECT owner,?,deleted_at FROM chat_local_deletions WHERE owner=? AND jid=?
+      ON CONFLICT(owner,jid) DO UPDATE SET deleted_at=MAX(deleted_at,excluded.deleted_at)`).run(newJid, owner, oldJid)
+    this.db.prepare(`INSERT OR IGNORE INTO chat_local_deleted_messages
+      SELECT owner,?,id FROM chat_local_deleted_messages WHERE owner=? AND jid=?`).run(newJid, owner, oldJid)
+    this.db.prepare(`INSERT INTO chat_receipts(owner,chat_jid,id,recipient,state,timestamp)
+      SELECT owner,?,id,?,state,timestamp FROM chat_receipts WHERE owner=? AND chat_jid=?
+      ON CONFLICT(owner,chat_jid,id,recipient,state)
+      DO UPDATE SET timestamp=COALESCE(MIN(timestamp,excluded.timestamp),timestamp,excluded.timestamp)`)
+      .run(newJid, newJid, owner, oldJid)
+    this.db.prepare('DELETE FROM chat_receipts WHERE owner=? AND chat_jid=?').run(owner, oldJid)
     const old = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, oldJid) as Row | undefined
     if (!old) return
     const current = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, newJid) as Row | undefined
@@ -443,6 +468,23 @@ export class ChatService {
     this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=? AND id IN (SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?)')
       .run(owner, oldJid, owner, newJid)
     this.db.prepare('UPDATE chat_aliases SET canonical=? WHERE owner=? AND canonical=?').run(newJid, owner, oldJid)
+  }
+
+  private saveReceipt(owner: string, jid: string, id: string, receipt?: proto.IUserReceipt | null, confirmedState?: number) {
+    const recipient = jid.endsWith('@g.us') ? this.resolveJid(owner, receipt?.userJid) : jid
+    if (!jidPattern.test(recipient) || !isOneToOne(recipient)) return 0
+    const upsert = this.db.prepare(`INSERT INTO chat_receipts VALUES (?,?,?,?,?,?)
+      ON CONFLICT(owner,chat_jid,id,recipient,state)
+      DO UPDATE SET timestamp=COALESCE(MIN(timestamp,excluded.timestamp),timestamp,excluded.timestamp)`)
+    let status = 0
+    for (const [state, field] of receiptFields) {
+      const seconds = Number(receipt?.[field])
+      const timestamp = Number.isSafeInteger(seconds) && seconds > 0 && seconds < 1e12 ? seconds * 1000 : null
+      if (timestamp === null && confirmedState !== state) continue
+      upsert.run(owner, jid, id, recipient, state, timestamp)
+      status = state
+    }
+    return status
   }
 
   private rememberName(owner: string, jidValue: unknown, nameValue: unknown, overwrite = true) {
@@ -468,21 +510,23 @@ export class ChatService {
     return row ? String(row.name) : null
   }
 
-  private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' = 'live', quoted?: WAMessage, locallyForwarded = false) {
+  private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' | 'append' = 'live', quoted?: WAMessage, locallyForwarded = false) {
     const key: any = message.key
     if (!key?.id || !key.remoteJid) return null
     if (message.messageStubType === proto.WebMessageInfo.StubType.GROUP_CHANGE_ICON) return null
-    let chatJid = normalizeJid(key.remoteJid)
+    const chatJid = this.resolveMessageJid(owner, key.remoteJid, key.remoteJidAlt ?? key.senderPn)
     if (ignoredJid(chatJid)) return null
-    const altRemote = normalizeJid(key.remoteJidAlt ?? key.senderPn)
-    if (chatJid.endsWith('@lid') && altRemote.endsWith('@s.whatsapp.net')) {
-      this.learnAlias(owner, chatJid, altRemote)
-      chatJid = altRemote
-    } else {
-      chatJid = this.resolveJid(owner, chatJid)
-    }
     const fromMe = !!key.fromMe
     const timestamp = timestampOf(message)
+    const deletion = this.db.prepare('SELECT deleted_at FROM chat_local_deletions WHERE owner=? AND jid=?').get(owner, chatJid)
+    if (deletion) {
+      const id = String(key.id)
+      if (this.db.prepare('SELECT 1 FROM chat_local_deleted_messages WHERE owner=? AND jid=? AND id=?').get(owner, chatJid, id)) return null
+      const deletedAt = Number(deletion.deleted_at)
+      const since = source === 'history' || source === 'append' ? deletedAt : Math.floor(deletedAt / 1000) * 1000 - 1
+      if (timestampOf(message, 0) <= since &&
+          !this.db.prepare('SELECT 1 FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, chatJid, id)) return null
+    }
     const protocol = protocolOf(message)
     if (protocol) {
       if (protocol.type === proto.Message.ProtocolMessage.Type.REVOKE || protocol.type === 0) {
@@ -521,7 +565,12 @@ export class ChatService {
     const senderName = fromMe ? null : this.nameOf(owner, sender) || pushName || (chatJid.endsWith('@g.us') ? displayFallbackName(sender) : null)
     const existing = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, chatJid, String(key.id)) as Row | undefined
     let status = Number(message.status ?? (fromMe ? 2 : 4))
-    if (fromMe) for (const receipt of message.userReceipt ?? []) status = Math.max(status, receiptStatus(receipt))
+    if (fromMe && !existing?.deleted) {
+      for (const receipt of message.userReceipt ?? []) this.saveReceipt(owner, chatJid, String(key.id), receipt)
+      const saved = this.db.prepare('SELECT MAX(state) AS status FROM chat_receipts WHERE owner=? AND chat_jid=? AND id=?')
+        .get(owner, chatJid, String(key.id))
+      status = Math.max(status, Number(saved?.status ?? 0))
+    }
     const forwardable = isForwardable(message.message)
     const raw = parsed.media || forwardable || parsed.mentions.length ? JSON.stringify(message.message, BufferJSON.replacer) : null
     const starred = Object.hasOwn(message, 'starred') && typeof message.starred === 'boolean' ? Number(message.starred) : null
@@ -551,7 +600,7 @@ export class ChatService {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(owner, chatJid, String(key.id), fromMe ? 1 : 0, sender || null, senderName,
         timestamp, parsed.type, parsed.text, status, quotedId, quotedText,
-        parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, source === 'live' && !fromMe && !hdParent ? 0 : 1,
+        parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, (source === 'live' || source === 'append') && !fromMe && !hdParent ? 0 : 1,
         JSON.stringify(key), Number(forwardable), starred ?? 0, hdParent, Number(forwarded))
     if (hdParent) return { jid: chatJid, id: hdParent }
     if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
@@ -664,7 +713,7 @@ export class ChatService {
       const touched = new Set<string>()
       this.transaction(() => {
         for (const message of messages) {
-          const result = this.upsertMessage(owner, message, 'live')
+          const result = this.upsertMessage(owner, message, data.type === 'append' ? 'append' : 'live')
           if (result) touched.add(result.jid)
         }
       })
@@ -733,10 +782,7 @@ export class ChatService {
       for (const item of data ?? []) {
         const key: any = item?.key
         if (!key?.remoteJid || !key?.id) continue
-        let jid = normalizeJid(key.remoteJid)
-        const alt = normalizeJid(key.remoteJidAlt)
-        if (jid.endsWith('@lid') && alt.endsWith('@s.whatsapp.net')) { this.learnAlias(owner, jid, alt); jid = alt }
-        else jid = this.resolveJid(owner, jid)
+        const jid = this.resolveMessageJid(owner, key.remoteJid, key.remoteJidAlt)
         const status = Number(item.update?.status)
         if (Number.isFinite(status) && status >= 0) {
           const readOnAnotherDevice = key.fromMe !== true && status >= proto.WebMessageInfo.Status.READ
@@ -777,23 +823,28 @@ export class ChatService {
       return
     }
     if (event === 'message-receipt.update') {
-      const update = this.db.prepare(`UPDATE chat_messages SET status=?
-        WHERE owner=? AND chat_jid=? AND id=? AND from_me=1 AND deleted=0 AND status<?`)
-      const touched = new Set<string>()
+      const update = this.db.prepare('UPDATE chat_messages SET status=MAX(status,?) WHERE owner=? AND chat_jid=? AND id=?')
+      const touched = new Map<string, Set<string>>()
       this.transaction(() => {
         for (const item of data ?? []) {
           const key = item?.key
-          const status = receiptStatus(item?.receipt)
-          if (!key?.remoteJid || !key?.id || !status) continue
-          const remote = normalizeJid(key.remoteJid)
-          const alt = normalizeJid(key.remoteJidAlt)
-          const jid = this.resolveJid(owner, remote.endsWith('@lid') && alt.endsWith('@s.whatsapp.net') ? alt : remote)
-          if (update.run(status, owner, jid, String(key.id), status).changes) touched.add(jid)
+          if (!key?.remoteJid || !key?.id || key.fromMe === false) continue
+          const jid = this.resolveMessageJid(owner, key.remoteJid, key.remoteJidAlt)
+          if (!jidPattern.test(jid) || ignoredJid(jid)) continue
+          const id = String(key.id)
+          const message = this.db.prepare('SELECT from_me,deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+            .get(owner, jid, id)
+          if (message ? !message.from_me || message.deleted : key.fromMe !== true ||
+              this.db.prepare('SELECT 1 FROM chat_local_deleted_messages WHERE owner=? AND jid=? AND id=?').get(owner, jid, id)) continue
+          const status = this.saveReceipt(owner, jid, id, item.receipt, item.status)
+          if (!status || !message) continue
+          update.run(status, owner, jid, id)
+          let ids = touched.get(jid)
+          if (!ids) touched.set(jid, ids = new Set())
+          ids.add(id)
         }
       })
-      for (const jid of touched) {
-        this.emit({ type: 'message', jid, update: true })
-      }
+      for (const [jid, ids] of touched) this.emit({ type: 'message', jid, update: true, receiptIds: [...ids] })
       return
     }
     if (event === 'messages.delete') {
@@ -869,6 +920,55 @@ export class ChatService {
       })
       this.emit({ type: 'conversation' })
     }
+  }
+
+  receipts(owner: string, jidValue: string, id: string) {
+    const jid = this.resolveJid(owner, jidValue)
+    const message = this.db.prepare('SELECT from_me,status,deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+      .get(owner, jid, id)
+    if (!message || message.deleted === deletedForMe) throw new ApiError(404, 'Mensagem indisponível.')
+    const recipients = new Map<string, Map<number, number | null>>()
+    if (message.from_me && !message.deleted) {
+      const rows = this.db.prepare('SELECT recipient,state,timestamp FROM chat_receipts WHERE owner=? AND chat_jid=? AND id=?')
+        .all(owner, jid, id)
+      for (const row of rows) {
+        const address = this.resolveJid(owner, row.recipient)
+        const saved = this.wa.chatSavedContact(owner, address)
+        const recipient = saved?.phone ? saved.phone + '@s.whatsapp.net' : address
+        let states = recipients.get(recipient)
+        if (!states) recipients.set(recipient, states = new Map())
+        const state = Number(row.state)
+        const previous = states.get(state) ?? null
+        const timestamp = row.timestamp === null ? null : Number(row.timestamp)
+        states.set(state, previous === null ? timestamp : timestamp === null ? previous : Math.min(previous, timestamp))
+      }
+    }
+    const section = (state: number) => [...recipients].flatMap(([recipient, states]) =>
+      states.has(state) ? [{
+        jid: recipient, name: this.nameOf(owner, recipient) || this.wa.chatSavedContact(owner, recipient)?.name || displayFallbackName(recipient),
+        timestamp: states.get(state) ?? null
+      }] : []).sort((a, b) => (a.timestamp ?? Infinity) - (b.timestamp ?? Infinity))
+    return { status: Number(message.status), delivered: section(DELIVERY_ACK), read: section(READ), played: section(PLAYED) }
+  }
+
+  async contactBlock(owner: string, sessionId: string, jidValue: string, blocked?: boolean) {
+    const jid = this.resolveJid(owner, jidValue)
+    if (!jidPattern.test(jid) || !isOneToOne(jid) || ignoredJid(jid)) throw new ApiError(400, 'Contacto inválido.')
+    const list = (await this.wa.chatBlocklist(owner, sessionId)).map(normalizeJid)
+    const phoneJid = (address: string) => {
+      const phone = this.savedPhone(owner, address)
+      return phone ? phone + '@s.whatsapp.net' : null
+    }
+    const unknownLids = [...new Set([jid, ...list])].filter(address => address.endsWith('@lid') && !phoneJid(address))
+    const mappings = unknownLids.length ? await this.wa.chatPhoneMappings(owner, unknownLids) : []
+    this.assertSession(owner, sessionId)
+    const phones = new Map(mappings.map(({ lid, pn }) => [normalizeJid(lid), normalizeJid(pn)]))
+    const identity = (address: string) => phoneJid(address) || phones.get(address) || this.resolveJid(owner, address)
+    const match = list.find(address => identity(address) === identity(jid))
+    if (blocked === undefined) return { blocked: !!match }
+    if (blocked !== !!match) await this.wa.updateChatBlock(owner, sessionId, match || identity(jid), blocked)
+    this.assertSession(owner, sessionId)
+    return { blocked }
   }
 
   private historyUnreadFor(owner: string) {
@@ -1262,6 +1362,17 @@ export class ChatService {
     const target = await this.wa.chatTarget?.(value)
     if (!target) throw new ApiError(503, 'Serviço temporariamente indisponível.')
     if (this.owner() !== owner) throw new ApiError(409, 'A conta mudou.')
+    return this.openConversation(owner, target)
+  }
+
+  async openContact(owner: string, sessionId: string, jidValue: string, source?: MentionSource) {
+    const jid = source ? await this.mentionedProfileJid(owner, jidValue, source) : this.profileJid(owner, jidValue)
+    this.assertSession(owner, sessionId)
+    if (!isOneToOne(jid) || !jidPattern.test(jid)) throw new ApiError(404, 'Perfil indisponível.')
+    return this.openConversation(owner, { jid, kind: 'person', name: '' })
+  }
+
+  private async openConversation(owner: string, target: { jid: string, kind: ChatKind, name: string }) {
     const jid = this.resolveJid(owner, normalizeJid(target.jid))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     const kind: ChatKind = target.kind === 'group' || jid.endsWith('@g.us') ? 'group' : 'person'
@@ -1566,12 +1677,38 @@ export class ChatService {
     return { buffer: readFileSync(ready.file), mime: ready.mime, name: ready.name }
   }
 
+  deleteConversation(owner: string, jidValue: string) {
+    const jid = this.resolveJid(owner, jidValue)
+    if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
+    if (this.activeSends.has(owner)) throw new ApiError(409, 'Aguarde a conclusão dos envios antes de limpar as conversas.')
+    const messages = this.transaction(() => {
+      if (!this.db.prepare('DELETE FROM chat_conversations WHERE owner=? AND jid=?').run(owner, jid).changes) return null
+      const rows = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?').all(owner, jid)
+      this.db.prepare(`INSERT OR IGNORE INTO chat_local_deleted_messages
+        SELECT owner,chat_jid,id FROM chat_messages WHERE owner=? AND chat_jid=?`).run(owner, jid)
+      this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=?').run(owner, jid)
+      this.db.prepare('DELETE FROM chat_receipts WHERE owner=? AND chat_jid=?').run(owner, jid)
+      this.db.prepare(`INSERT INTO chat_local_deletions VALUES (?,?,?)
+        ON CONFLICT(owner,jid) DO UPDATE SET deleted_at=MAX(deleted_at,excluded.deleted_at)`).run(owner, jid, Date.now())
+      return rows
+    })
+    if (!messages) return { jid }
+    for (const row of messages) this.removeMediaFile(owner, jid, String(row.id))
+    const history = this.historyUnread.get(owner)
+    for (const address of history?.keys() ?? []) {
+      if (this.resolveJid(owner, address) === jid) history?.delete(address)
+    }
+    this.emit({ type: 'conversation-deleted', jid })
+    return { jid }
+  }
+
   clear(owner: string) {
     if (this.activeSends.has(owner)) throw new ApiError(409, 'Aguarde a conclusão dos envios antes de limpar as conversas.')
     const media = this.db.prepare('SELECT chat_jid,id FROM chat_messages WHERE owner=?').all(owner) as Row[]
     const deleted = this.transaction(() => {
       const count = Number((this.db.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE owner=?').get(owner) as Row).n)
       this.db.prepare('DELETE FROM chat_messages WHERE owner=?').run(owner)
+      this.db.prepare('DELETE FROM chat_receipts WHERE owner=?').run(owner)
       this.db.prepare('DELETE FROM chat_conversations WHERE owner=?').run(owner)
       this.db.prepare('DELETE FROM chat_names WHERE owner=?').run(owner)
       this.db.prepare('DELETE FROM chat_aliases WHERE owner=?').run(owner)

@@ -903,6 +903,37 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       })
     const mentionSource = ({ chat, message }: { chat?: string, message?: string }) =>
       typeof chat === 'string' && typeof message === 'string' ? { chat, message } : undefined
+    const chatBlockPath = '/api/chat/conversations/:jid/block'
+    protectedApp.get<{ Params: { jid: string } }>(chatBlockPath, hiddenRoute, async (req, reply) => {
+      const { owner, sessionId } = wa.account()
+      return reply.header('Cache-Control', 'no-store').send(await chat.contactBlock(owner, sessionId, req.params.jid))
+    })
+    protectedApp.put<{ Params: { jid: string }, Body: { blocked?: unknown } }>(chatBlockPath, hiddenRoute, async req => {
+      if (typeof req.body?.blocked !== 'boolean') throw new ApiError(400, 'Indique se o contacto deve ser bloqueado.')
+      const { owner, sessionId } = wa.account()
+      return chat.contactBlock(owner, sessionId, req.params.jid, req.body.blocked)
+    })
+    protectedApp.get<{ Params: { jid: string, id: string } }>(
+      '/api/chat/conversations/:jid/messages/:id/receipts', hiddenRoute, async (req, reply) =>
+        reply.header('Cache-Control', 'no-store').send(chat.receipts(chatOwner(), req.params.jid, req.params.id)))
+    protectedApp.post<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>(
+      '/api/chat/conversations/:jid/open', hiddenRoute, async req => {
+        const { owner, sessionId } = wa.account()
+        return chat.openContact(owner, sessionId, req.params.jid, mentionSource(req.query))
+      })
+    protectedApp.delete<{ Params: { jid: string } }>('/api/chat/conversations/:jid', hiddenRoute, async req => {
+      const owner = chatOwner()
+      const { sessionId } = wa.getStatus()
+      if (!sessionId) throw new ApiError(503, 'Sessão indisponível.')
+      return retryBusy(() => {
+        if (wa.getStatus().sessionId !== sessionId || chat.owner() !== owner) {
+          const error = new ApiError(409, 'A sessão mudou.')
+          error.sessionChanged = true
+          throw error
+        }
+        return chat.deleteConversation(owner, req.params.jid)
+      })
+    })
     protectedApp.get<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>('/api/chat/conversations/:jid/profile', hiddenRoute,
       async (req, reply) => reply.header('Cache-Control', 'no-store')
         .send(await chat.profile(chatOwner(), req.params.jid, mentionSource(req.query))))
