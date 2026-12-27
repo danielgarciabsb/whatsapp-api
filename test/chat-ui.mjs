@@ -323,18 +323,21 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   const { page, url, token, sockets, receive, openChat, errors } = await setup(t)
   await openChat()
   const avatarUrl = 'https://pps.whatsapp.net/test-avatar.png'
+  const fullAvatarUrl = 'https://pps.whatsapp.net/test-avatar-full.png'
+  const fullPng = await sharp({ create: { width: 320, height: 320, channels: 3, background: '#00aa55' } }).png().toBuffer()
   const groupJid = '12345@g.us'
   const participantJid = '351913456789@s.whatsapp.net'
   const lookups = []
   sockets.at(-1).profilePictureUrl = async (jid, type) => {
-    lookups.push(jid)
-    assert.equal(type, 'preview')
+    lookups.push({ jid, type })
+    if (type === 'image') return jid === phoneJid ? fullAvatarUrl : undefined
     return [phoneJid, participantJid].includes(jid) ? avatarUrl : undefined
   }
   const realFetch = globalThis.fetch
   t.mock.method(globalThis, 'fetch', (input, options) => {
-    if (String(input) !== avatarUrl) return realFetch(input, options)
-    return Promise.resolve(new Response(png, { headers: { 'Content-Type': 'image/png' } }))
+    const body = String(input) === fullAvatarUrl ? fullPng : String(input) === avatarUrl ? png : null
+    if (!body) return realFetch(input, options)
+    return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'image/png' } }))
   })
 
   const endpoint = jid => url + '/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar'
@@ -353,20 +356,22 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   await person.click()
   const headerPhoto = page.locator('.chat-conversation-head .chat-avatar-image')
   await headerPhoto.waitFor()
+  assert.deepEqual(lookups.filter(({ jid }) => jid === phoneJid), [{ jid: phoneJid, type: 'preview' }])
   await page.locator('#chat-contact-name').click()
   const profile = page.getByRole('region', { name: 'Perfil' })
   const enlargedPhoto = profile.locator('.chat-avatar-image')
   await enlargedPhoto.waitFor()
-  assert.equal(await enlargedPhoto.getAttribute('src'), await headerPhoto.getAttribute('src'))
+  assert.equal(await enlargedPhoto.evaluate(image => image.naturalWidth), 320)
+  assert.equal(await headerPhoto.evaluate(image => image.naturalWidth), 2)
   assert.ok((await enlargedPhoto.boundingBox()).width > (await headerPhoto.boundingBox()).width)
   assert.equal(await profile.getByRole('heading', { name: 'Maria' }).count(), 1)
   assert.equal(await profile.locator('bdi').innerText(), '+351 912 345 678')
-  assert.equal(lookups.filter(jid => jid === phoneJid).length, 1)
 
   await profile.getByRole('button', { name: 'Fechar' }).click()
   await profile.waitFor({ state: 'hidden' })
   await headerPhoto.click()
-  await profile.waitFor()
+  await enlargedPhoto.waitFor()
+  assert.equal(lookups.filter(({ jid, type }) => jid === phoneJid && type === 'image').length, 1)
 
   const group = page.locator('.chat-conversation-item').filter({ hasText: 'Equipa de Teste' })
   await group.locator('.chat-avatar.is-group').waitFor()
@@ -404,7 +409,11 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   assert.equal(await profile.locator('bdi').innerText(), '+351 913 456 789')
   assert.equal(await sender.getAttribute('aria-expanded'), 'true')
   assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
-  assert.ok(lookups.includes(participantJid))
+  assert.deepEqual(lookups.filter(({ jid }) => jid === participantJid), [
+    { jid: participantJid, type: 'image' },
+    { jid: participantJid, type: 'preview' }
+  ])
+  assert.equal(await enlargedPhoto.evaluate(image => image.naturalWidth), 2)
   assert.equal(await page.locator('.chat-conversation-item').count(), 2)
   await page.keyboard.press('Escape')
   await profile.waitFor({ state: 'hidden' })

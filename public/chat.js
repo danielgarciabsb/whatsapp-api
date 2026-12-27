@@ -212,31 +212,41 @@
     const jid = avatar.dataset.jid
     const { signal } = avatarRequests
     if (!sessionId || !jid) return
-    let entry = avatars.get(jid)
+    const isCurrent = () => !signal.aborted && avatar.isConnected && avatar.dataset.jid === jid
+    let url = avatar === profileAvatar ? await avatarUrl(jid, true, signal) : null
+    if (!isCurrent()) return
+    url ||= await avatarUrl(jid, false, signal)
+    if (!url || !isCurrent()) return
+    const image = el('img', 'chat-avatar-image')
+    image.alt = ''
+    image.onload = () => {
+      if (isCurrent()) avatar.replaceChildren(image)
+    }
+    image.src = url
+  }
+
+  async function avatarUrl(jid, fullSize, signal) {
+    const key = fullSize ? jid + ':full' : jid
+    let entry = avatars.get(key)
     if (!entry || entry.expires <= Date.now()) {
-      if (!online) return
+      if (!online || signal.aborted) return null
       if (entry?.url) URL.revokeObjectURL(entry.url)
       entry = { expires: Infinity, url: null }
-      entry.pending = fetchAvatar(jid, sessionId, signal).then(blob => {
+      entry.pending = fetchAvatar(jid, fullSize, sessionId, signal).then(blob => {
         if (signal.aborted) return
         if (blob) entry.url = URL.createObjectURL(blob)
         entry.expires = Date.now() + (blob ? 300000 : 30000)
       })
-      avatars.set(jid, entry)
+      avatars.set(key, entry)
     }
     await entry.pending
-    if (!entry.url || signal.aborted || !avatar.isConnected || avatar.dataset.jid !== jid) return
-    const image = el('img', 'chat-avatar-image')
-    image.alt = ''
-    image.onload = () => {
-      if (!signal.aborted && avatar.isConnected && avatar.dataset.jid === jid) avatar.replaceChildren(image)
-    }
-    image.src = entry.url
+    return entry.url
   }
 
-  async function fetchAvatar(jid, session, signal) {
+  async function fetchAvatar(jid, fullSize, session, signal) {
     try {
-      const response = await fetch('/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar', {
+      const endpoint = '/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar'
+      const response = await fetch(endpoint + (fullSize ? '?size=full' : ''), {
         headers: { Authorization: 'Bearer ' + token, 'X-WhatsApp-Session': session }, signal
       })
       if (response.ok) return await response.blob()

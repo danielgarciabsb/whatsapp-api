@@ -785,7 +785,7 @@ export class ChatService {
     return row ? this.rowToConversation(row) : null
   }
 
-  avatar(owner: string, jidValue: string) {
+  avatar(owner: string, jidValue: string, type: 'preview' | 'image' = 'preview') {
     const jid = this.resolveJid(owner, jidValue)
     if (!jidPattern.test(jid)) throw new ApiError(404, 'Foto de perfil indisponível.')
     if (!this.conversation(owner, jid)) {
@@ -795,7 +795,7 @@ export class ChatService {
         ) LIMIT 1`).get(owner, jid, owner, jid)
       if (!participant) throw new ApiError(404, 'Foto de perfil indisponível.')
     }
-    return this.wa.chatAvatar(owner, jid)
+    return this.wa.chatAvatar(owner, jid, type)
   }
 
   messages(owner: string, jidValue: string, before?: string, limit = 50) {

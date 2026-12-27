@@ -458,14 +458,15 @@ export class WhatsApp {
     }
   }
 
-  async chatAvatar(owner: string, jid: string) {
+  async chatAvatar(owner: string, jid: string, type: 'preview' | 'image' = 'preview') {
     const { socket, account } = this.chatAccount()
     if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')
     const missing = () => new ApiError(404, 'Foto de perfil indisponível.')
     const timeout = Math.min(this.timeout, 5000)
     const signal = AbortSignal.any([account.signal, AbortSignal.timeout(timeout)])
+    const maxBytes = (type === 'image' ? 2048 : 512) * 1024
     try {
-      const location = await bounded(() => socket.profilePictureUrl(jid, 'preview', timeout), timeout, signal)
+      const location = await bounded(() => socket.profilePictureUrl(jid, type, timeout), timeout, signal)
       if (!location) throw missing()
       const url = new URL(location)
       if (url.protocol !== 'https:' || url.port || url.username || url.password ||
@@ -485,7 +486,7 @@ export class WhatsApp {
         const { done, value } = await reader.read()
         if (done) break
         size += value.byteLength
-        if (size > 512 * 1024) {
+        if (size > maxBytes) {
           await reader.cancel()
           throw missing()
         }
