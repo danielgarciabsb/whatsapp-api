@@ -233,6 +233,8 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   await page.waitForFunction(() => document.querySelector('[data-id="existing-reply"] .chat-quote img')?.naturalWidth === 144)
   assert.equal((await thumbnail.boundingBox()).width, 48)
   assert.equal(await page.locator('[data-id="photo-without-caption"] .chat-media-image').count(), 0)
+  assert.equal(await page.locator('[data-id="photo-without-caption"] .chat-message-bubble')
+    .evaluate(bubble => getComputedStyle(bubble).backgroundColor), 'rgba(0, 0, 0, 0)')
   await page.locator('[data-id="photo-without-caption"] .chat-message-toggle').click()
   await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).click()
   assert.match(await page.locator('.chat-quote-preview').innerText(), /Imagem/)
@@ -249,6 +251,8 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   receive('', 'img1', { message: { imageMessage: { mimetype: 'image/png', caption: 'Foto' } } })
   const media = page.locator('[data-id="img1"] .chat-media-button')
   await media.waitFor()
+  assert.equal(await page.locator('[data-id="img1"] .chat-message-bubble').evaluate(bubble => getComputedStyle(bubble).backgroundColor),
+    await page.locator('[data-id="m1"] .chat-message-bubble').evaluate(bubble => getComputedStyle(bubble).backgroundColor))
   assert.equal(await page.locator('[data-id="unsupported1"]').count(), 0)
   assert.equal(await page.locator('.chat-media-image').count(), 0)
   await media.click()
@@ -564,7 +568,11 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   await enlargedPhoto.waitFor()
   assert.equal(await enlargedPhoto.evaluate(image => image.naturalWidth), 320)
   assert.equal(await headerPhoto.evaluate(image => image.naturalWidth), 2)
-  assert.ok((await enlargedPhoto.boundingBox()).width > (await headerPhoto.boundingBox()).width)
+  await page.waitForFunction(() => {
+    const enlarged = document.querySelector('.chat-profile .chat-avatar-image')
+    const header = document.querySelector('.chat-conversation-head .chat-avatar-image')
+    return enlarged && header && enlarged.getBoundingClientRect().width > header.getBoundingClientRect().width
+  })
   assert.equal(await profile.getByRole('heading', { name: 'Maria' }).count(), 1)
   assert.equal(await profile.locator('bdi').innerText(), '+351 912 345 678')
 
@@ -966,6 +974,8 @@ test('Conversas • tema escuro, emojis e envio de imagem com legenda', async t 
   assert.equal(sent[0].content.caption, 'Legenda da foto')
   assert.ok(Buffer.isBuffer(sent[0].content.image))
   assert.match(await page.locator('.chat-message.is-me').innerText(), /Legenda da foto/)
+  assert.equal(await page.locator('.chat-message.is-me .chat-message-bubble')
+    .evaluate(bubble => getComputedStyle(bubble).backgroundColor), 'rgb(0, 92, 75)')
   assert.equal(await page.locator('.chat-attachment-preview').isVisible(), false)
   assert.equal(await page.locator('.chat-emoji-panel').isVisible(), false)
   assert.deepEqual(errors, [])

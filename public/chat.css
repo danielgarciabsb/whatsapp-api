@@ -143,7 +143,7 @@
 .chat-message.is-me { align-self: flex-end; }
 .chat-message-bubble { position: relative; background: var(--chat-bubble); padding: .45rem 2.45rem .35rem .65rem; border-radius: 12px 12px 12px 3px; box-shadow: 0 1px 1px var(--chat-shadow); }
 .chat-message.is-me .chat-message-bubble { background: var(--chat-me); border-radius: 12px 12px 3px 12px; }
-.chat-message.has-visual-media .chat-message-bubble { background: transparent; box-shadow: none; }
+.chat-message.has-visual-media .chat-message-bubble:not(:has(> .chat-message-text)) { background: transparent; box-shadow: none; }
 .chat-message-toggle { position: absolute; top: .15rem; right: .15rem; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
 .chat-message-toggle::before { content: ''; width: .45rem; height: .45rem; margin-top: -.25rem; transform: rotate(45deg); border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; }
 .chat-message-toggle:is(:hover, [aria-expanded="true"]) { background: var(--chat-hover); }
