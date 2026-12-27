@@ -7,12 +7,14 @@ import { DatabaseSync } from 'node:sqlite'
 import sharp from 'sharp'
 import {
   BufferJSON, getContentType, isJidBroadcast, isJidGroup, isJidNewsletter,
-  jidNormalizedUser, normalizeMessageContent, proto, type AnyMessageContent, type PresenceData, type WAMessage, type WAMessageKey
+  jidNormalizedUser, normalizeMessageContent, proto, type AnyMessageContent, type GroupParticipant,
+  type PresenceData, type WAMessage, type WAMessageKey
 } from '@whiskeysockets/baileys'
 import { ApiError } from './whatsapp.ts'
 import { instanceLock, transaction } from './storage.ts'
 import type { WhatsApp } from './whatsapp.ts'
 import type { SendImage } from './images.ts'
+import { phoneOf } from './contacts.ts'
 
 type Row = Record<string, any>
 const historyFilters = {
@@ -23,12 +25,14 @@ const historyFilters = {
 
 export type ChatKind = 'person' | 'group'
 export type MessageType = 'text' | 'image' | 'video' | 'audio' | 'sticker' | 'document' | 'location' | 'contact' | 'unsupported'
+type ChatMention = { jid: string, label: string, phone: string | null, start: number, end: number }
+type MentionSource = { chat: string, message: string }
 
 export type ChatMessage = {
   id: string, chatJid: string, fromMe: boolean, sender: string | null, senderName: string | null,
-  timestamp: number, type: MessageType, text: string, status: number, quotedId: string | null,
+  timestamp: number, type: MessageType, text: string, displayText: string | null, mentions: ChatMention[], status: number, quotedId: string | null,
   quotedText: string | null, quotedType: MessageType | null, mediaMime: string | null, mediaName: string | null,
-  mediaStatus: string | null, deleted: boolean, hidden: boolean, edited: boolean,
+  mediaStatus: string | null, deleted: boolean, hidden: boolean, edited: boolean, forwarded: boolean,
   starred: boolean, reactions: string[], myReaction: string, canForward: boolean, canModify: boolean, canDeleteForEveryone: boolean
 }
 
@@ -46,6 +50,7 @@ const emojiGraphemes = new Intl.Segmenter()
 const forwardTypes = new Set(['conversation', 'extendedTextMessage', 'imageMessage', 'videoMessage',
   'audioMessage', 'documentMessage', 'stickerMessage', 'locationMessage', 'contactMessage', 'contactsArrayMessage'])
 const visible = /[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/u
+const mentionToken = /(?<![\p{L}\p{N}@])@(\d+)(?![\p{L}\p{N}@])/gu
 
 type Reactions = Record<string, { text: string, timestamp: number }>
 export type MessageAction = { action?: unknown, text?: unknown, starred?: unknown, to?: unknown, key?: unknown, scope?: unknown }
@@ -72,6 +77,11 @@ function isOneToOne(jid: string) {
   return jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid')
 }
 
+function groupParticipantIds(participant: GroupParticipant) {
+  return [participant.id, participant.phoneNumber, participant.lid].map(normalizeJid)
+    .filter(jid => isOneToOne(jid) && jidPattern.test(jid))
+}
+
 function ignoredJid(jid: string) {
   return !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter') || isJidBroadcast(jid) ||
     isJidNewsletter(jid) || jid === '0@s.whatsapp.net' || jid.endsWith('@call')
@@ -81,14 +91,6 @@ function timestampOf(message: WAMessage, fallback = Date.now()) {
   const raw = message.messageTimestamp as any
   const value = typeof raw === 'number' ? raw : typeof raw?.toNumber === 'function' ? raw.toNumber() : Number(raw)
   return Number.isFinite(value) && value > 0 ? (value < 1e12 ? value * 1000 : value) : fallback
-}
-
-function textOf(content: any): string {
-  if (!content) return ''
-  if (typeof content === 'string') return content
-  return typeof content.conversation === 'string' ? content.conversation
-    : typeof content.text === 'string' ? content.text
-    : typeof content.caption === 'string' ? content.caption : ''
 }
 
 function mediaOf(type: MessageType, content: any) {
@@ -108,7 +110,7 @@ function displayFallbackName(jid: string) {
 
 function parseMessageContent(message: Pick<WAMessage, 'message'>, includeQuote = true): {
   type: MessageType, text: string, media: { mime: string | null, name: string | null } | null,
-  quotedId: string | null, quotedText: string
+  quotedId: string | null, quotedText: string, forwarded: boolean, mentions: string[]
 } {
   const normalized = normalizeMessageContent(message.message) ?? message.message ?? undefined
   const contentType = normalized ? getContentType(normalized as proto.IMessage) : undefined
@@ -144,10 +146,13 @@ function parseMessageContent(message: Pick<WAMessage, 'message'>, includeQuote =
     }
     default: break
   }
-  const context = content?.contextInfo ?? content?.message?.contextInfo
+  const context = content?.contextInfo ?? content?.message?.documentMessage?.contextInfo ?? content?.message?.contextInfo
   const quotedText = includeQuote && context?.quotedMessage
     ? parseMessageContent({ message: context.quotedMessage }, false).text : ''
-  return { type, text, media, quotedId: context?.stanzaId ?? null, quotedText }
+  const forwarded = context?.isForwarded === true || Number(context?.forwardingScore) > 0
+  const mentions = Array.isArray(context?.mentionedJid) ? context.mentionedJid.map(normalizeJid)
+    .filter((jid: string) => isOneToOne(jid) && jidPattern.test(jid)) : []
+  return { type, text, media, quotedId: context?.stanzaId ?? null, quotedText, forwarded, mentions }
 }
 
 function protocolOf(message: WAMessage) {
@@ -203,7 +208,7 @@ export class ChatService {
           media_mime TEXT, media_name TEXT, media_status TEXT, raw TEXT,
           deleted INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0,
           is_read INTEGER NOT NULL DEFAULT 1, wa_key TEXT, forwardable INTEGER,
-          starred INTEGER NOT NULL DEFAULT 0, reactions TEXT NOT NULL DEFAULT '{}', hd_image_parent TEXT,
+          starred INTEGER NOT NULL DEFAULT 0, reactions TEXT NOT NULL DEFAULT '{}', hd_image_parent TEXT, forwarded INTEGER,
           PRIMARY KEY(owner, chat_jid, id)
         );
         CREATE INDEX IF NOT EXISTS chat_messages_page ON chat_messages(owner, chat_jid, timestamp DESC, id DESC);
@@ -230,7 +235,7 @@ export class ChatService {
       }
       for (const [name, definition] of [
         ['wa_key', 'TEXT'], ['forwardable', 'INTEGER'], ['starred', 'INTEGER NOT NULL DEFAULT 0'],
-        ['reactions', "TEXT NOT NULL DEFAULT '{}'"]
+        ['reactions', "TEXT NOT NULL DEFAULT '{}'"], ['forwarded', 'INTEGER'], ['edited_mentions', 'TEXT']
       ]) {
         if (!messageColumns.some(column => column.name === name)) this.db.exec(`ALTER TABLE chat_messages ADD COLUMN ${name} ${definition}`)
       }
@@ -412,7 +417,7 @@ export class ChatService {
     return row ? String(row.name) : null
   }
 
-  private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' = 'live', quoted?: WAMessage) {
+  private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' = 'live', quoted?: WAMessage, locallyForwarded = false) {
     const key: any = message.key
     if (!key?.id || !key.remoteJid) return null
     if (message.messageStubType === proto.WebMessageInfo.StubType.GROUP_CHANGE_ICON) return null
@@ -438,10 +443,10 @@ export class ChatService {
       }
       if (protocol.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT) {
         const target = String(protocol.key?.id ?? key.id)
-        const edited = protocol.editedMessage ? textOf(normalizeMessageContent(protocol.editedMessage)) : ''
-        if (edited) {
-          this.db.prepare('UPDATE chat_messages SET text=?, edited=1 WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
-            .run(edited, owner, chatJid, target)
+        const { text, mentions } = parseMessageContent({ message: protocol.editedMessage }, false)
+        if (text) {
+          this.db.prepare('UPDATE chat_messages SET text=?, edited=1, edited_mentions=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+            .run(text, JSON.stringify(mentions), owner, chatJid, target)
           this.refreshConversationPreview(owner, chatJid)
           return { jid: chatJid, id: target, target: true }
         }
@@ -449,6 +454,7 @@ export class ChatService {
       return null
     }
     const parsed = parseMessageContent(message)
+    const forwarded = locallyForwarded || parsed.forwarded
     const quotedId = parsed.quotedId ?? quoted?.key.id ?? null
     const quotedText = parsed.quotedText || (quoted ? parseMessageContent(quoted, false).text : '') || null
     if (parsed.type === 'unsupported' && !parsed.text && !parsed.media) return null
@@ -465,7 +471,7 @@ export class ChatService {
     const existing = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, chatJid, String(key.id)) as Row | undefined
     const status = Number(message.status ?? (fromMe ? 2 : 4))
     const forwardable = isForwardable(message.message)
-    const raw = parsed.media || forwardable ? JSON.stringify(message.message, BufferJSON.replacer) : null
+    const raw = parsed.media || forwardable || parsed.mentions.length ? JSON.stringify(message.message, BufferJSON.replacer) : null
     const starred = Object.hasOwn(message, 'starred') && typeof message.starred === 'boolean' ? Number(message.starred) : null
     const hdParent = parsed.type === 'image' ? hdImageParent(message.message, String(key.id)) : null
     if (hdParent && this.db.prepare('SELECT deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
@@ -476,22 +482,25 @@ export class ChatService {
       const text = !existing.edited && parsed.text ? parsed.text : existing.text
       this.db.prepare(`UPDATE chat_messages SET status=?, text=?, sender_name=COALESCE(?,sender_name),
         starred=COALESCE(?,starred), wa_key=COALESCE(wa_key,?), forwardable=COALESCE(forwardable,?), raw=COALESCE(raw,?),
-        quoted_id=COALESCE(quoted_id,?), quoted_text=COALESCE(NULLIF(quoted_text,''),?)
+        quoted_id=COALESCE(quoted_id,?), quoted_text=COALESCE(NULLIF(quoted_text,''),?), forwarded=COALESCE(?,forwarded)
         WHERE owner=? AND chat_jid=? AND id=?`)
-        .run(nextStatus, text, senderName, starred, JSON.stringify(key), Number(forwardable), raw, quotedId, quotedText, owner, chatJid, String(key.id))
+        .run(nextStatus, text, senderName, starred, JSON.stringify(key), Number(forwardable), raw, quotedId, quotedText,
+          forwarded ? 1 : null, owner, chatJid, String(key.id))
       if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
-      if (nextStatus !== Number(existing.status)) this.emit({ type: 'message', jid: chatJid, id: String(key.id), update: true })
+      if (nextStatus !== Number(existing.status) || (forwarded && existing.forwarded !== 1)) {
+        this.emit({ type: 'message', jid: chatJid, id: String(key.id), update: true })
+      }
       return { jid: chatJid, id: String(key.id) }
     }
     const kind: ChatKind = chatJid.endsWith('@g.us') ? 'group' : 'person'
     const mediaStatus = parsed.media ? 'pending' : null
     this.db.prepare(`INSERT INTO chat_messages
-      (owner,chat_jid,id,from_me,sender,sender_name,timestamp,type,text,status,quoted_id,quoted_text,media_mime,media_name,media_status,raw,is_read,wa_key,forwardable,starred,hd_image_parent)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      (owner,chat_jid,id,from_me,sender,sender_name,timestamp,type,text,status,quoted_id,quoted_text,media_mime,media_name,media_status,raw,is_read,wa_key,forwardable,starred,hd_image_parent,forwarded)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(owner, chatJid, String(key.id), fromMe ? 1 : 0, sender || null, senderName,
         timestamp, parsed.type, parsed.text, status, quotedId, quotedText,
         parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, source === 'live' && !fromMe && !hdParent ? 0 : 1,
-        JSON.stringify(key), Number(forwardable), starred ?? 0, hdParent)
+        JSON.stringify(key), Number(forwardable), starred ?? 0, hdParent, Number(forwarded))
     if (hdParent) return { jid: chatJid, id: hdParent }
     if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
     const existingConv = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, chatJid) as Row | undefined
@@ -538,7 +547,7 @@ export class ChatService {
     const variants = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=? AND hd_image_parent=?')
       .all(owner, jid, id)
     this.db.prepare(`UPDATE chat_messages SET deleted=MAX(deleted,?), text='', quoted_text=NULL, media_status='gone',
-      raw=NULL, media_mime=NULL, media_name=NULL, starred=0, reactions='{}', is_read=1
+      raw=NULL, edited_mentions=NULL, media_mime=NULL, media_name=NULL, starred=0, reactions='{}', is_read=1
       WHERE owner=? AND chat_jid=? AND (id=? OR hd_image_parent=?)`)
       .run(forMe ? deletedForMe : 1, owner, jid, id, id)
     if (!row.is_read) this.db.prepare('UPDATE chat_conversations SET unread=MAX(unread-1,0) WHERE owner=? AND jid=?').run(owner, jid)
@@ -681,8 +690,8 @@ export class ChatService {
         } else if (item.update?.message) {
           const parsed = parseMessageContent({ key, message: item.update.message } as WAMessage)
           if (parsed.text) {
-            this.db.prepare('UPDATE chat_messages SET text=?, edited=1 WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
-              .run(parsed.text, owner, jid, String(key.id))
+            this.db.prepare('UPDATE chat_messages SET text=?, edited=1, edited_mentions=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+              .run(parsed.text, JSON.stringify(parsed.mentions), owner, jid, String(key.id))
             this.refreshConversationPreview(owner, jid)
             touched.add(jid)
           }
@@ -781,19 +790,48 @@ export class ChatService {
     }
   }
 
-  private rowToMessage(row: Row): ChatMessage {
+  private messageMentions(row: Row): string[] {
+    if (row.deleted || String(row.text ?? '').search(mentionToken) < 0) return []
+    if (row.edited_mentions) return JSON.parse(row.edited_mentions) as string[]
+    return row.raw ? parseMessageContent({ message: JSON.parse(row.raw) }, false).mentions : []
+  }
+
+  private resolveMentions(row: Row, ids: string[], phones?: Map<string, string>) {
+    const mentions: ChatMention[] = []
+    if (!ids.length) return { mentions, displayText: null }
+    const identities = new Map(ids.map(jid => {
+      const canonical = phones?.get(jid) || this.resolveJid(row.owner, jid)
+      const contact = this.wa.chatSavedContact(row.owner, canonical)
+        ?? (canonical === jid ? null : this.wa.chatSavedContact(row.owner, jid))
+      const phone = phoneOf(canonical) || contact?.phone || null
+      return [jid.split('@')[0], { jid, label: '@' + (contact?.name || phone || '…'), phone }] as const
+    }))
+    const text = String(row.text ?? '')
+    const display = text.replace(mentionToken, (token, user: string, start: number) => {
+      const identity = identities.get(user)
+      if (!identity) return token
+      mentions.push({ ...identity, start, end: start + token.length })
+      return identity.label
+    })
+    return { mentions, displayText: display === text ? null : display }
+  }
+
+  private rowToMessage(row: Row, ids = this.messageMentions(row), phones?: Map<string, string>): ChatMessage {
     const reactions = JSON.parse(String(row.reactions)) as Reactions
     const original = row.quoted_id && !row.deleted
       ? this.db.prepare('SELECT type, text FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
         .get(row.owner, row.chat_jid, row.quoted_id) as Row | undefined
       : undefined
+    // Older rows can still carry the WhatsApp forwarding metadata in the stored message.
+    const forwarded = !row.deleted && Boolean(row.forwarded ?? (row.raw && parseMessageContent({ message: JSON.parse(row.raw) }, false).forwarded))
+    const text = String(row.text ?? '')
     return {
       id: String(row.id), chatJid: String(row.chat_jid), fromMe: !!row.from_me, sender: row.sender ?? null,
       senderName: row.sender_name ?? null, timestamp: Number(row.timestamp), type: row.type as MessageType,
-      text: String(row.text ?? ''), status: Number(row.status), quotedId: row.quoted_id ?? null,
+      text, ...this.resolveMentions(row, ids, phones), status: Number(row.status), quotedId: row.quoted_id ?? null,
       quotedText: row.quoted_text || original?.text || null, quotedType: original?.type ?? null,
       mediaMime: row.media_mime ?? null, mediaName: row.media_name ?? null,
-      mediaStatus: row.media_status ?? null, deleted: !!row.deleted, hidden: row.deleted === deletedForMe, edited: !!row.edited,
+      mediaStatus: row.media_status ?? null, deleted: !!row.deleted, hidden: row.deleted === deletedForMe, edited: !!row.edited, forwarded,
       starred: !!row.starred, reactions: Object.values(reactions).map(({ text }) => text).filter(Boolean),
       myReaction: reactions.self?.text || '', canForward: this.canForward(row),
       canModify: !row.deleted && this.hasActionKey(row), canDeleteForEveryone: this.canDeleteForEveryone(row)
@@ -820,26 +858,36 @@ export class ChatService {
       Date.now() - row.timestamp <= revokeWindowMs
   }
 
-  private rowToConversation(row: Row): ChatConversation {
+  private conversationPreview(row: Row) {
+    if (String(row.last_text ?? '').search(mentionToken) < 0) return undefined
+    return this.db.prepare(`SELECT owner,text,raw,edited_mentions FROM chat_messages
+      WHERE owner=? AND chat_jid=? AND timestamp=? AND text=? AND deleted=0 AND hd_image_parent IS NULL
+      ORDER BY id DESC LIMIT 1`).get(row.owner, row.jid, row.last_at, row.last_text) as Row | undefined
+  }
+
+  private rowToConversation(row: Row, preview: Row | null | undefined = this.conversationPreview(row), phones?: Map<string, string>): ChatConversation {
+    const display = preview && this.resolveMentions(preview, this.messageMentions(preview), phones).displayText
     return {
       jid: String(row.jid), kind: row.kind as ChatKind, name: String(row.name),
-      lastAt: Number(row.last_at), lastText: String(row.last_text ?? ''), lastType: row.last_type as MessageType,
+      lastAt: Number(row.last_at), lastText: display ?? String(row.last_text ?? ''), lastType: row.last_type as MessageType,
       lastFromMe: !!row.last_from_me, unread: Number(row.unread ?? 0)
     }
   }
 
-  conversations(owner: string, query = '') {
-    let rows = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? ORDER BY last_at DESC LIMIT 500').all(owner) as Row[]
-    const conversations = rows.map(row => this.rowToConversation(row))
+  async conversations(owner: string, query = '') {
+    const rows = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? ORDER BY last_at DESC LIMIT 500').all(owner) as Row[]
+    const previews = rows.map(row => this.conversationPreview(row) ?? null)
+    const phones = await this.mentionPhones(owner, previews.flatMap(row => row ? this.messageMentions(row) : []))
+    const conversations = rows.map((row, index) => this.rowToConversation(row, previews[index], phones))
     const term = query.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
     if (!term) return conversations
     return conversations.filter(item => (item.name + ' ' + item.jid + ' ' + item.lastText)
       .normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term))
   }
 
-  private conversation(owner: string, jid: string) {
+  private conversation(owner: string, jid: string, phones?: Map<string, string>) {
     const row = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
-    return row ? this.rowToConversation(row) : null
+    return row ? this.rowToConversation(row, undefined, phones) : null
   }
 
   private profileJid(owner: string, jidValue: string) {
@@ -855,36 +903,66 @@ export class ChatService {
     return jid
   }
 
-  avatar(owner: string, jidValue: string, type: 'preview' | 'image' = 'preview') {
-    return this.wa.chatAvatar(owner, this.profileJid(owner, jidValue), type)
+  private async mentionedProfileJid(owner: string, jidValue: string, source: MentionSource) {
+    const jid = normalizeJid(jidValue)
+    const chat = this.resolveJid(owner, source.chat)
+    const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+      .get(owner, chat, source.message) as Row | undefined
+    if (!row || !this.messageMentions(row).includes(jid) ||
+        !this.resolveMentions(row, [jid]).mentions.length) throw new ApiError(404, 'Perfil indisponível.')
+    const phones = await this.mentionPhones(owner, [jid], chat)
+    const { mentions: [mention] } = this.resolveMentions(row, [jid], phones)
+    return mention.phone ? mention.phone + '@s.whatsapp.net' : this.resolveJid(owner, jid)
   }
 
-  async profile(owner: string, jidValue: string) {
-    const jid = this.profileJid(owner, jidValue)
+  async avatar(owner: string, jidValue: string, type: 'preview' | 'image' = 'preview', group?: string, source?: MentionSource) {
+    if (source) return this.wa.chatAvatar(owner, await this.mentionedProfileJid(owner, jidValue, source), type)
+    if (group === undefined) return this.wa.chatAvatar(owner, this.profileJid(owner, jidValue), type)
+
+    const groupJid = this.profileJid(owner, group)
+    const jid = this.resolveJid(owner, jidValue)
+    const unavailable = () => new ApiError(404, 'Foto de perfil indisponível.')
+    if (!groupJid.endsWith('@g.us') || !isOneToOne(jid) || !jidPattern.test(jid)) throw unavailable()
+    const participants = await this.wa.chatGroupParticipants(owner, groupJid)
+    const member = participants?.some(participant =>
+      groupParticipantIds(participant).some(id => this.resolveJid(owner, id) === jid))
+    if (!member) throw unavailable()
+    return this.wa.chatAvatar(owner, jid, type)
+  }
+
+  async profile(owner: string, jidValue: string, source?: MentionSource) {
+    const jid = source ? await this.mentionedProfileJid(owner, jidValue, source) : this.profileJid(owner, jidValue)
     const last = this.db.prepare(`SELECT timestamp FROM chat_messages
       WHERE owner=? AND chat_jid=? AND deleted=0 AND hd_image_parent IS NULL ORDER BY timestamp DESC,id DESC LIMIT 1`).get(owner, jid)
     const connected = this.wa.getStatus().status === 'connected'
     const lastMessageAt = last ? Number(last.timestamp) : null
     if (jid.endsWith('@g.us')) {
       const participants = connected ? await this.wa.chatGroupParticipants(owner, jid) : null
+      const contactIds = participants?.length ? this.wa.chatContactIds(owner) : new Set<string>()
       const members = participants?.map(participant => {
-        const ids = [participant.id, participant.phoneNumber, participant.lid].map(normalizeJid).filter(Boolean)
+        const ids = groupParticipantIds(participant)
         const canonical = ids.map(id => this.resolveJid(owner, id))
+        const identities = [...canonical, ...ids]
+        const self = canonical.includes(owner)
         const phone = canonical.map(id => /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(id)?.[1]).find(Boolean) ?? null
-        const name = [...canonical, ...ids].map(id => this.nameOf(owner, id)).find(Boolean)
+        const name = identities.map(id => this.nameOf(owner, id)).find(Boolean)
           || participant.name || participant.notify || participant.verifiedName || participant.username || null
         return {
-          name, phone, self: canonical.includes(owner),
-          admin: participant.admin === 'admin' || participant.admin === 'superadmin'
-            || !!participant.isAdmin || !!participant.isSuperAdmin
+          saved: !self && identities.some(id => contactIds.has(id)),
+          member: {
+            jid: phone ? phone + '@s.whatsapp.net' : canonical[0] ?? null,
+            name, phone, self,
+            admin: participant.admin === 'admin' || participant.admin === 'superadmin'
+              || !!participant.isAdmin || !!participant.isSuperAdmin
+          }
         }
-      }) ?? null
+      }).sort((a, b) => Number(b.saved) - Number(a.saved)).map(({ member }) => member) ?? null
       return { about: '', business: null, lastMessageAt, members }
     }
     const info = connected
       ? await this.wa.chatContactInfo(owner, jid)
       : { about: '', business: null }
-    return { ...info, lastMessageAt }
+    return { ...info, lastMessageAt, ...(source ? { jid } : {}) }
   }
 
   async subscribePresence(owner: string, jidValue: string) {
@@ -896,7 +974,7 @@ export class ChatService {
     await this.wa.subscribeChatPresence(owner, alias ? String(alias.jid) : jid, jid)
   }
 
-  messages(owner: string, jidValue: string, before?: string, limit = 50, filter?: string) {
+  async messages(owner: string, jidValue: string, before?: string, limit = 50, filter?: string) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     const size = Math.max(1, Math.min(100, Number(limit) || 50))
@@ -922,7 +1000,30 @@ export class ChatService {
     const page = rows.slice(0, size).reverse()
     const first = page[0]
     const next = hasMore && first ? Buffer.from(`${first.timestamp}:${first.id}`).toString('base64url') : null
-    return { messages: page.map(row => this.rowToMessage(row)), next, conversation: this.conversation(owner, jid) }
+    const mentions = page.map(row => this.messageMentions(row))
+    const phones = await this.mentionPhones(owner, mentions.flat(), jid)
+    return { messages: page.map((row, index) => this.rowToMessage(row, mentions[index], phones)), next, conversation: this.conversation(owner, jid, phones) }
+  }
+
+  private async mentionPhones(owner: string, ids: string[], chat = '') {
+    const unresolved = [...new Set(ids)].filter(id => id.endsWith('@lid') &&
+      !phoneOf(this.resolveJid(owner, id)) && !this.wa.chatSavedContact(owner, id))
+    const phones = new Map<string, string>()
+    if (unresolved.length) {
+      for (const { lid, pn } of await this.wa.chatPhoneMappings(owner, unresolved)) {
+        if (phoneOf(pn)) phones.set(normalizeJid(lid), normalizeJid(pn))
+      }
+      const missing = new Set(unresolved.filter(id => !phones.has(id)))
+      if (missing.size && chat.endsWith('@g.us') && this.wa.getStatus().status === 'connected') {
+        const participants = await this.wa.chatGroupParticipants(owner, chat)
+        for (const participant of participants ?? []) {
+          const ids = groupParticipantIds(participant)
+          const phone = ids.find(id => phoneOf(id))
+          if (phone) for (const id of ids) if (missing.has(id)) phones.set(id, phone)
+        }
+      }
+    }
+    return phones
   }
 
   async markRead(owner: string, jidValue: string) {
@@ -1044,7 +1145,7 @@ export class ChatService {
       this.transaction(() => {
         this.db.prepare('UPDATE chat_sends SET status=?,message_id=? WHERE owner=? AND key=?')
           .run('sent', String(result.key.id), owner, requestKey)
-        this.upsertMessage(owner, outgoing, 'self', quoted)
+        this.upsertMessage(owner, outgoing, 'self', quoted, 'forward' in content)
       })
       if (image) {
         try {

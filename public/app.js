@@ -444,6 +444,8 @@ async function render() {
   $('#docs-link').hidden = docs
   if (!$('#login').hidden) return loginView()
   const chat = location.pathname === '/chat'
+  const settings = location.pathname === '/settings'
+  $('#settings').hidden = docs || settings
   $('#chat-link').hidden = docs || chat
   $('#send-link').hidden = !chat
   if (chat) {
@@ -451,12 +453,8 @@ async function render() {
     $('#panel').hidden = true
     $('#docs').hidden = true
     $('#chat-view').hidden = false
-    $('#settings').hidden = true
     $('#settings-back').hidden = true
     $('#status').hidden = false
-    $('#chat-link').hidden = true
-    $('#send-link').hidden = false
-    $('#docs-link').hidden = true
     document.title = 'Conversas — WhatsApp API'
     if (!window.WhatsAppChat) return showNotice(new Error(tr('couldNotReachTheServer')))
     window.WhatsAppChat.open({ token, navigate, autoLoadMedia: $('#chat-auto-load-media').checked })
@@ -464,8 +462,6 @@ async function render() {
   }
   $('#chat-view').hidden = true
   window.WhatsAppChat?.close()
-  const settings = location.pathname === '/settings'
-  $('#settings').hidden = docs || settings
   $('#settings-back').hidden = !settings && !libraryTitle()
   $('#settings-description').hidden = !settings
   $('#settings-interval-warning').hidden = !settings || sendControls?.intervalEnabled !== false

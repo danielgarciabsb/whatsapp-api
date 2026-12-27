@@ -101,6 +101,16 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.ok(!JSON.stringify(spec).includes(token))
 })
 
+test('Conversas • o limite de fotos não consome a quota de consultas do painel', async t => {
+  const { get } = await setup(t, { queries: 1 })
+  const avatar = '/api/chat/conversations/' + encodeURIComponent(phone + '@s.whatsapp.net') + '/avatar'
+  assert.equal((await get(avatar)).statusCode, 503)
+  const limited = await get(avatar)
+  assert.equal(limited.statusCode, 429)
+  assert.ok(Number(limited.headers['retry-after']) > 0)
+  assert.equal((await get('/api/status')).statusCode, 200)
+})
+
 test('renova o QR, limpa a imagem ao ligar e recusa envio offline', async t => {
   const { socket, get, send } = await setup(t)
   assert.equal((await send({ to: phone, message })).statusCode, 503)

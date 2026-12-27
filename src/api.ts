@@ -68,6 +68,7 @@ const accepted = (schema: object) => ({
   504: { ...sendFailure, description: 'Prazo esgotado. O resultado pode ser incerto.' }
 })
 const sendRoutes = new Set(['/api/messages/send', '/api/messages/async', '/api/messages/batch', '/api/channels/:id/send'])
+const chatAvatarRoute = '/api/chat/conversations/:jid/avatar'
 function quota(req: FastifyRequest) {
   const path = req.routeOptions.url ?? ''
   if (req.method === 'POST' && sendRoutes.has(path)) return 'ipSends'
@@ -207,7 +208,10 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   })
   await app.register(rateLimit, {
     global: false, max: req => config[quota(req)], timeWindow: '1 minute',
-    keyGenerator: req => quota(req) + ':' + rateLimit.normalizeIP(req.ip),
+    keyGenerator: req => {
+      const bucket = req.routeOptions.url === chatAvatarRoute ? 'avatars' : quota(req)
+      return bucket + ':' + rateLimit.normalizeIP(req.ip)
+    },
     allowList: req => req.routeOptions.config.rateLimit === false
   })
   app.addHook('onRequest', app.rateLimit())
@@ -874,14 +878,19 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string, filter?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
       async req => chat.messages(chatOwner(), req.params.jid, typeof req.query.before === 'string' ? req.query.before : undefined,
         Number(req.query.limit) || 50, req.query.filter))
-    protectedApp.get<{ Params: { jid: string } }>('/api/chat/conversations/:jid/profile', hiddenRoute,
-      async (req, reply) => reply.header('Cache-Control', 'no-store').send(await chat.profile(chatOwner(), req.params.jid)))
+    const mentionSource = ({ chat, message }: { chat?: string, message?: string }) =>
+      typeof chat === 'string' && typeof message === 'string' ? { chat, message } : undefined
+    protectedApp.get<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>('/api/chat/conversations/:jid/profile', hiddenRoute,
+      async (req, reply) => reply.header('Cache-Control', 'no-store')
+        .send(await chat.profile(chatOwner(), req.params.jid, mentionSource(req.query))))
     protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/presence', hiddenRoute, async (req, reply) => {
       await chat.subscribePresence(chatOwner(), req.params.jid)
       return reply.code(204).send()
     })
-    protectedApp.get<{ Params: { jid: string }, Querystring: { size?: string } }>('/api/chat/conversations/:jid/avatar', hiddenRoute, async (req, reply) => {
-      const avatar = await chat.avatar(chatOwner(), req.params.jid, req.query.size === 'full' ? 'image' : 'preview')
+    protectedApp.get<{ Params: { jid: string }, Querystring: { size?: string, group?: string, chat?: string, message?: string } }>(chatAvatarRoute, hiddenRoute, async (req, reply) => {
+      const avatar = await chat.avatar(chatOwner(), req.params.jid, req.query.size === 'full' ? 'image' : 'preview', req.query.group, mentionSource(req.query))
+      reply.header('Vary', 'Authorization, X-WhatsApp-Session')
+      if (req.headers['x-whatsapp-session']) reply.header('Cache-Control', 'private, max-age=3600')
       return reply.type(avatar.mime).send(avatar.buffer)
     })
     protectedApp.post<{ Params: { jid: string }, Body: { text?: unknown, key?: unknown, replyTo?: unknown, image?: unknown } }>('/api/chat/conversations/:jid/messages', {

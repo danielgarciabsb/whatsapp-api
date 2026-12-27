@@ -99,6 +99,91 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
   return { page, url, token, sockets, sent, modified, reads, receive, openChat, errors }
 }
 
+test('Conversas • mostra menções como texto na lista e abre o perfil pela mensagem', async t => {
+  const { page, url, token, sockets, receive, openChat } = await setup(t)
+  await openChat()
+  const socket = sockets.at(-1)
+  const group = '120363012345678901@g.us'
+  const saved = '70000000000001@lid'
+  const unsaved = '70000000000002@lid'
+  const unknown = '70000000000003@lid'
+  const unsavedPhone = '351922345678'
+  const sender = '351933345678@s.whatsapp.net'
+  socket.fetchStatus = async jid => [{ id: jid, status: { status: jid === phoneJid ? 'Recado do Zé' : '' } }]
+  socket.ev.emit('contacts.upsert', [{ id: phoneJid, lid: saved, name: 'Zé Luiz' }])
+  socket.groupMetadata = async jid => ({
+    id: jid, subject: 'Equipa', participants: [{ id: unsaved, phoneNumber: unsavedPhone + '@s.whatsapp.net', notify: 'Nome público' }]
+  })
+  const body = 'Olá @70000000000001 e @70000000000002. @70000000000003 e texto literal @1234.'
+  receive('', 'mentions', {
+    key: { remoteJid: group, participant: sender },
+    message: { extendedTextMessage: { text: body, contextInfo: { mentionedJid: [saved, unsaved, unknown] } } }
+  })
+  const preview = page.locator('.chat-conversation-preview')
+  await preview.waitFor()
+  assert.match(await preview.textContent(), /^Olá @Zé Luiz e /)
+  assert.equal(await preview.getByRole('link').count(), 0)
+  await page.locator('.chat-conversation-item').click()
+  const text = page.locator('[data-id="mentions"] .chat-message-text')
+  await text.waitFor()
+  assert.equal(await text.innerText(), 'Olá @Zé Luiz e @351922345678. @… e texto literal @1234.')
+  const mention = text.getByRole('link', { name: '@Zé Luiz' })
+  await mention.press('Enter')
+  const profile = page.getByRole('region', { name: 'Perfil' })
+  await profile.getByRole('heading', { name: 'Zé Luiz' }).waitFor()
+  await profile.getByText('Recado do Zé').waitFor()
+  assert.equal(await mention.getAttribute('aria-expanded'), 'true')
+  await profile.getByRole('button', { name: 'Fechar' }).click()
+  assert.equal(await mention.evaluate(link => link === document.activeElement), true)
+  const unrelated = await page.request.get(url + '/api/chat/conversations/' + encodeURIComponent(sender) + '/profile?' +
+    new URLSearchParams({ chat: group, message: 'mentions' }), { headers: { Authorization: 'Bearer ' + token } })
+  assert.equal(unrelated.status(), 404)
+
+  socket.ev.emit('contacts.update', [{ id: phoneJid, name: '' }])
+  await page.waitForFunction(() => document.querySelector('[data-id="mentions"] .chat-message-text')
+    ?.textContent.startsWith('Olá @351912345678 '))
+
+  socket.ev.emit('messages.update', [{
+    key: { remoteJid: group, id: 'mentions' },
+    update: { message: { extendedTextMessage: {
+      text: 'Editado: @70000000000002 e @70000000000001.',
+      contextInfo: { mentionedJid: [unsaved] }
+    } } }
+  }])
+  await page.waitForFunction(() => document.querySelector('[data-id="mentions"] .chat-message-text')
+    ?.textContent === 'Editado: @351922345678 e @70000000000001.')
+})
+
+test('Conversas • expande mensagens longas com Ler mais', async t => {
+  const { page, receive, openChat } = await setup(t)
+  await openChat()
+  const lines = Array.from({ length: 32 }, (_, index) => 'Linha ' + (index + 1)).join('\n')
+  const url = 'https://example.com/'
+  receive('*Lista*\n' + lines + '\n' + url, 'long-list')
+  receive('A'.repeat(800), 'long-line')
+  receive('Mensagem curta', 'short')
+  await page.locator('.chat-conversation-item').click()
+
+  const list = page.locator('[data-id="long-list"] .chat-message-text')
+  const readMore = list.getByRole('button', { name: 'Ler mais' })
+  await readMore.waitFor()
+  assert.equal(await list.locator('strong').innerText(), 'Lista')
+  assert.doesNotMatch(await list.innerText(), /Linha 32/)
+  await page.locator('[data-id="long-line"]').getByRole('button', { name: 'Ler mais' }).waitFor()
+  const short = page.locator('[data-id="short"]')
+  await short.waitFor()
+  assert.equal(await short.getByRole('button', { name: 'Ler mais' }).count(), 0)
+
+  await readMore.press('Enter')
+  assert.equal(await readMore.count(), 0)
+  assert.match(await list.innerText(), /Linha 32/)
+  assert.equal(await list.getByRole('link', { name: url }).getAttribute('href'), url)
+
+  receive('Nova mensagem', 'new-message')
+  await page.locator('[data-id="new-message"]').waitFor()
+  assert.match(await list.innerText(), /Linha 32/)
+})
+
 test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem perder sessão', async t => {
   const { page, token, sent, receive, openChat, errors } = await setup(t)
   await openChat()
@@ -300,7 +385,7 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
     const url = new URL(request.url())
     if (url.pathname === '/api/chat/media') requests.push(url.searchParams.get('id'))
   })
-  receive('', 'image', { message: { imageMessage: { mimetype: 'image/png' } } })
+  receive('', 'image', { message: { imageMessage: { mimetype: 'image/png', contextInfo: { forwardingScore: 1 } } } })
   receive('', 'sticker', { message: { stickerMessage: { mimetype: 'image/webp' } } })
   receive('', 'video', { message: { videoMessage: { mimetype: 'video/mp4' } } })
   receive('', 'audio', { message: { audioMessage: { mimetype: 'audio/ogg' } } })
@@ -314,6 +399,10 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   await page.waitForSelector('[data-id="audio"] .chat-media-button')
   const documentLink = page.locator('[data-id="document"] .chat-media-link')
   await documentLink.waitFor()
+  const imageLabel = page.locator('[data-id="image"] .chat-message-forwarded')
+  assert.equal(await imageLabel.innerText(), 'Encaminhada')
+  assert.equal(await imageLabel.evaluate(label => label.nextElementSibling.className), 'chat-media')
+  assert.equal(await page.locator('.chat-message-forwarded').count(), 1)
   const imageTrigger = page.locator('[data-id="image"]').getByRole('button', { name: 'Ampliar imagem' })
   const thumbnail = imageTrigger.locator('img')
   const imageDialog = page.getByRole('dialog', { name: 'Imagem' })
@@ -355,15 +444,31 @@ test('Conversas • lista os membros atuais no perfil do grupo', async t => {
   await openChat()
   const groupJid = '12345@g.us'
   const participantJid = '351913456789@s.whatsapp.net'
+  const savedJid = '351915678901@s.whatsapp.net'
+  const savedLid = '981234567@lid'
+  const memberLid = '971234567@lid'
   const socket = sockets.at(-1)
+  socket.ev.emit('contacts.upsert', [{ id: savedJid, lid: savedLid, name: 'Rita' }])
   socket.groupMetadata = async jid => ({
     id: jid, subject: 'Equipa de Teste', participants: [
       { id: me.id, admin: 'superadmin' },
       { id: '961234567@lid', phoneNumber: participantJid },
       { id: '351914567890@s.whatsapp.net' },
-      { id: '971234567@lid' }
+      { id: savedLid },
+      { id: memberLid }
     ]
   })
+  const avatarUrl = 'https://pps.whatsapp.net/member-avatar.png'
+  let memberPhotoLookups = 0
+  socket.profilePictureUrl = async jid => {
+    if (jid !== memberLid) return undefined
+    memberPhotoLookups++
+    return avatarUrl
+  }
+  const realFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (input, options) => String(input) === avatarUrl
+    ? Promise.resolve(new Response(png, { headers: { 'Content-Type': 'image/png' } }))
+    : realFetch(input, options))
   receive('Olá', 'member-message', {
     key: { remoteJid: groupJid, participant: participantJid }, pushName: 'Joana'
   })
@@ -372,12 +477,41 @@ test('Conversas • lista os membros atuais no perfil do grupo', async t => {
   })
   socket.ev.emit('groups.update', [{ id: groupJid, subject: 'Equipa de Teste' }])
   await page.locator('.chat-conversation-item').filter({ hasText: 'Equipa de Teste' }).click()
+  const photoResponse = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return decodeURIComponent(url.pathname).endsWith('/' + memberLid + '/avatar') && url.searchParams.get('group') === groupJid
+  })
   await page.locator('.chat-profile-toggle').click()
   const profile = page.getByRole('region', { name: 'Perfil' })
-  await profile.getByRole('heading', { name: 'Membros (4)', exact: true }).waitFor()
-  assert.deepEqual(await profile.locator('.chat-group-members li').allTextContents(), [
-    'Eu+123456789Administrador', 'Joana+351 913 456 789', '+351 914 567 890', 'Número indisponível'
+  await profile.getByRole('heading', { name: 'Membros (5)', exact: true }).waitFor()
+  const rows = profile.locator('.chat-group-members li')
+  assert.deepEqual(await rows.locator('.chat-group-member-identity').allTextContents(), [
+    'Rita+351 915 678 901', 'Eu+123456789', 'Joana+351 913 456 789', '+351 914 567 890', 'Número indisponível'
   ])
+  await rows.filter({ hasText: 'Eu' }).getByText('Administrador', { exact: true }).waitFor()
+  const joana = rows.filter({ hasText: 'Joana' })
+  assert.equal(await joana.locator('.chat-avatar').textContent(), 'JO')
+  const nameBox = await joana.getByText('Joana').boundingBox()
+  const phoneBox = await joana.getByText('+351 913 456 789').boundingBox()
+  assert.ok(phoneBox.y >= nameBox.y + nameBox.height)
+  await rows.last().scrollIntoViewIfNeeded()
+  await rows.last().locator('.chat-avatar-image').waitFor()
+  const response = await photoResponse
+  assert.equal(response.status(), 200)
+  assert.equal(response.headers()['cache-control'], 'private, max-age=3600')
+  const headers = await response.request().allHeaders()
+  const cachedStatuses = await page.evaluate(async ({ url, authorization, session }) => {
+    const fetchPhoto = async value => {
+      const photo = await fetch(url, { headers: { authorization, 'X-WhatsApp-Session': value } })
+      await photo.arrayBuffer()
+      return photo.status
+    }
+    return [await fetchPhoto(session), await fetchPhoto('other-session')]
+  }, { url: response.url(), authorization: headers.authorization, session: headers['x-whatsapp-session'] })
+  assert.deepEqual(cachedStatuses, [200, 409])
+  assert.equal(memberPhotoLookups, 1)
+  const formerMemberUrl = response.url().replace(encodeURIComponent(memberLid), encodeURIComponent(phoneJid))
+  assert.equal((await page.request.get(formerMemberUrl, { headers })).status(), 404)
   await profile.getByRole('button', { name: 'Fechar' }).click()
   socket.groupMetadata = async () => { throw new Error('Grupo indisponível') }
   await page.locator('.chat-profile-toggle').click()
@@ -731,6 +865,18 @@ test('Conversas • navegação móvel em coluna única e acesso direto por /cha
   await page.click('#chat-link')
   await page.waitForSelector('.chat-sidebar')
   assert.equal(await profile.isVisible(), false)
+
+  await page.getByRole('link', { name: 'Configurações' }).click()
+  await page.waitForURL('**/settings')
+  await page.locator('#chat-auto-load-media').waitFor()
+  await page.goBack()
+  await page.waitForSelector('.chat-sidebar')
+
+  await page.getByRole('link', { name: 'Documentação' }).click()
+  await page.waitForURL('**/docs')
+  await page.locator('#guide-search').waitFor()
+  await page.goBack()
+  await page.waitForSelector('.chat-sidebar')
   assert.deepEqual(errors, [])
 })
 

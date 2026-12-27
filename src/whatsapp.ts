@@ -546,6 +546,23 @@ export class WhatsApp {
     return group?.id === jid && Array.isArray(group.participants) ? group.participants : null
   }
 
+  chatContactIds(owner: string) {
+    return this.people?.ids(owner) ?? new Set<string>()
+  }
+
+  chatSavedContact(owner: string, jid: string) {
+    return this.people?.byJid(owner, jid) ?? null
+  }
+
+  async chatPhoneMappings(owner: string, lids: string[]) {
+    const socket = this.socket
+    if (!socket?.signalRepository || this.chatOwner() !== owner) return []
+    const signal = this.connection.signal
+    const mappings = await socket.signalRepository.lidMapping.getPNsForLIDs(lids).catch(() => null)
+    if (signal.aborted || this.socket !== socket || this.chatOwner() !== owner) return []
+    return mappings ?? []
+  }
+
   async chatAvatar(owner: string, jid: string, type: 'preview' | 'image' = 'preview') {
     const { socket, account } = this.chatAccount()
     if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')

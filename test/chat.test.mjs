@@ -156,26 +156,38 @@ test('ações das mensagens usam a chave original e sincronizam reações, favor
 })
 
 test('encaminhamento usa o conteúdo original, verifica o destino e impede envios duplicados', async t => {
-  const { sockets, sent, request, tick } = await setup(t)
+  const { dir, sockets, sent, request, tick } = await setup(t)
   const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
   const send = (id, to, key) => request(path + '/' + id + '/actions', { method: 'POST', payload: { action: 'forward', to, key } })
   const image = { imageMessage: { caption: 'Legenda', mimetype: 'image/jpeg', url: 'https://example.test/image' } }
   const socket = sockets[0]
   socket.ev.emit('messages.upsert', { type: 'notify', messages: [
     message({ key: { id: 'photo' }, message: image }),
+    message({ key: { id: 'forwarded-text' }, message: {
+      extendedTextMessage: { text: 'Encaminhada', contextInfo: { isForwarded: true } }
+    } }),
     message({ key: { id: 'once' }, message: { ephemeralMessage: { message: { viewOnceMessageV2: { message: image } } } } }),
     message({ key: { remoteJid: groupId, participant: phoneJid, id: 'group-message' } })
   ] })
   await tick()
   const found = (await request(path)).json().messages
   assert.equal(found.find(item => item.id === 'photo').canForward, true)
+  assert.equal(found.find(item => item.id === 'photo').forwarded, false)
+  assert.equal(found.find(item => item.id === 'forwarded-text').forwarded, true)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  db.prepare('UPDATE chat_messages SET forwarded=NULL WHERE id=?').run('forwarded-text')
+  db.close()
+  assert.equal((await request(path)).json().messages.find(item => item.id === 'forwarded-text').forwarded, true)
   assert.equal(found.find(item => item.id === 'once').canForward, false)
   assert.equal((await send('photo', '10000@g.us', 'missing-destination')).statusCode, 404)
   assert.equal((await send('once', groupId, 'one-off')).statusCode, 409)
   const forwarded = await send('photo', groupId, 'forward-image')
   assert.equal(forwarded.statusCode, 200, forwarded.body)
   assert.equal(forwarded.json().chatJid, groupId)
-  assert.equal((await send('photo', groupId, 'forward-image')).json().id, forwarded.json().id)
+  assert.equal(forwarded.json().forwarded, true)
+  const retried = (await send('photo', groupId, 'forward-image')).json()
+  assert.equal(retried.id, forwarded.json().id)
+  assert.equal(retried.forwarded, true)
   assert.equal(sent.length, 1)
   assert.equal(sent[0].jid, groupId)
   assert.equal(sent[0].content.force, true)

@@ -108,6 +108,23 @@ export class Contacts {
     return row && String(row.name)
   }
 
+  byJid(owner: string, jid: string) {
+    const row = this.db.prepare('SELECT name, phone FROM panel_contacts WHERE owner=? AND (id=? OR lid=? OR phone=?) LIMIT 1')
+      .get(owner, jid, jid, phoneOf(jid) ?? null)
+    return row ? { name: String(row.name), phone: row.phone ? String(row.phone) : null } : null
+  }
+
+  ids(owner: string) {
+    const rows = this.db.prepare('SELECT id, phone, lid FROM panel_contacts WHERE owner=?').all(owner)
+    const ids = new Set<string>()
+    for (const row of rows) {
+      ids.add(String(row.id))
+      if (row.phone) ids.add(row.phone + '@s.whatsapp.net')
+      if (row.lid) ids.add(String(row.lid))
+    }
+    return ids
+  }
+
   list(owner: string) {
     const rows = this.db.prepare(`SELECT name, phone FROM panel_contacts
       WHERE owner = ? AND phone IS NOT NULL AND phone != ?

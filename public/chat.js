@@ -2,6 +2,7 @@
   'use strict'
   const labels = {
     'pt-PT': {
+      readMore: 'Ler mais',
       title: 'Conversas', search: 'Pesquisar conversas', emptyList: 'Sem conversas para mostrar. As mensagens recebidas aparecem aqui.',
       emptyChat: 'Escolha uma conversa para ler e responder.', back: 'Voltar às conversas', composer: 'Escreva uma mensagem', send: 'Enviar',
       hint: 'Enter envia · Shift+Enter muda de linha', offline: 'Ligação indisponível', syncing: 'A sincronizar conversas…',
@@ -17,6 +18,7 @@
       about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Morada', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Por marcação', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Ficheiros', favorites: 'Mensagens favoritas', emptyHistory: 'Sem resultados no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'a gravar áudio…',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
+      forwardedLabel: 'Encaminhada',
       starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
       deleteMessage: 'Apagar', deleteForMe: 'Apagar para mim', deletePrompt: 'A mensagem será apagada nos seus dispositivos.',
       deleteForEveryone: 'Apagar para todos', deleteScope: 'Como quer apagar esta mensagem?',
@@ -25,6 +27,7 @@
       invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta a enviar', caption: 'Escreva uma legenda ou mensagem', newConversation: 'Nova conversa', refresh: 'Atualizar conversas', searchNew: 'Pesquisar contacto, grupo ou número', loadingContacts: 'A carregar contactos…', noResults: 'Nenhum contacto ou grupo encontrado.', openWith: 'Abrir conversa com +', close: 'Fechar', noMessages: 'Sem mensagens nesta conversa. Escreva a primeira.'
     },
     'pt-BR': {
+      readMore: 'Ler mais',
       title: 'Conversas', search: 'Pesquisar conversas', emptyList: 'Nenhuma conversa para mostrar. As mensagens recebidas aparecem aqui.',
       emptyChat: 'Escolha uma conversa para ler e responder.', back: 'Voltar às conversas', composer: 'Escreva uma mensagem', send: 'Enviar',
       hint: 'Enter envia · Shift+Enter quebra a linha', offline: 'Conexão indisponível', syncing: 'Sincronizando conversas…',
@@ -40,6 +43,7 @@
       about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Endereço', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Com agendamento', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Arquivos', favorites: 'Mensagens favoritas', emptyHistory: 'Nenhum resultado no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'gravando áudio…',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
+      forwardedLabel: 'Encaminhada',
       starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
       deleteMessage: 'Apagar', deleteForMe: 'Apagar para mim', deletePrompt: 'A mensagem será apagada nos seus dispositivos.',
       deleteForEveryone: 'Apagar para todos', deleteScope: 'Como você quer apagar esta mensagem?',
@@ -48,6 +52,7 @@
       invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta para enviar', caption: 'Escreva uma legenda ou mensagem', newConversation: 'Nova conversa', refresh: 'Atualizar conversas', searchNew: 'Pesquisar contato, grupo ou número', loadingContacts: 'Carregando contatos…', noResults: 'Nenhum contato ou grupo encontrado.', openWith: 'Abrir conversa com +', close: 'Fechar', noMessages: 'Sem mensagens nesta conversa. Escreva a primeira.'
     },
     en: {
+      readMore: 'Read more',
       title: 'Chats', search: 'Search chats', emptyList: 'No conversations to show. Incoming messages appear here.',
       emptyChat: 'Choose a conversation to read and reply.', back: 'Back to conversations', composer: 'Write a message', send: 'Send',
       hint: 'Enter sends · Shift+Enter adds a line break', offline: 'Connection unavailable', syncing: 'Syncing conversations…',
@@ -63,6 +68,7 @@
       about: 'About', business: 'Business profile', description: 'Description', category: 'Category', website: 'Website', email: 'Email', address: 'Address', hours: 'Hours', allDay: 'Open 24 hours', appointment: 'By appointment', lastMessage: 'Last message', photos: 'Photos', files: 'Files', favorites: 'Starred messages', emptyHistory: 'No results in the chat history.', historyFailed: 'Could not load the chat history.', presenceOnline: 'Online', lastSeen: 'Last seen', recording: 'recording audio…',
       messageActions: 'Message options', messageData: 'Message info', copyMessage: 'Copy', copiedMessage: 'Message copied.',
       react: 'React', removeReaction: 'Remove reaction', forward: 'Forward', forwardTo: 'Destination chat', forwarded: 'Message forwarded.',
+      forwardedLabel: 'Forwarded',
       starMessage: 'Star', unstarMessage: 'Unstar', starredMessage: 'Starred message',
       deleteMessage: 'Delete', deleteForMe: 'Delete for me', deletePrompt: 'The message will be deleted from your devices.',
       deleteForEveryone: 'Delete for everyone', deleteScope: 'How do you want to delete this message?',
@@ -71,6 +77,7 @@
       invalidImage: 'Choose a JPEG, PNG or WebP image.', imageTooLarge: 'The image exceeds 5 MiB.', imageReady: 'Image ready to send', caption: 'Write a caption or message', newConversation: 'New chat', refresh: 'Refresh chats', searchNew: 'Search contact, group or number', loadingContacts: 'Loading contacts…', noResults: 'No contact or group found.', openWith: 'Open chat with +', close: 'Close', noMessages: 'No messages in this chat. Write the first one.'
     },
     es: {
+      readMore: 'Leer más',
       title: 'Conversaciones', search: 'Buscar conversaciones', emptyList: 'No hay conversaciones. Los mensajes recibidos aparecen aquí.',
       emptyChat: 'Elige una conversación para leer y responder.', back: 'Volver a las conversaciones', composer: 'Escribe un mensaje', send: 'Enviar',
       hint: 'Enter envía · Shift+Enter añade una línea', offline: 'Conexión no disponible', syncing: 'Sincronizando conversaciones…',
@@ -86,6 +93,7 @@
       about: 'Información', business: 'Perfil de empresa', description: 'Descripción', category: 'Categoría', website: 'Sitio web', email: 'Correo electrónico', address: 'Dirección', hours: 'Horario', allDay: 'Abierto 24 horas', appointment: 'Con cita previa', lastMessage: 'Último mensaje', photos: 'Fotos', files: 'Archivos', favorites: 'Mensajes destacados', emptyHistory: 'No hay resultados en el historial.', historyFailed: 'No se pudo cargar el historial.', presenceOnline: 'En línea', lastSeen: 'Última vez', recording: 'grabando audio…',
       messageActions: 'Opciones del mensaje', messageData: 'Datos del mensaje', copyMessage: 'Copiar', copiedMessage: 'Mensaje copiado.',
       react: 'Reaccionar', removeReaction: 'Quitar reacción', forward: 'Reenviar', forwardTo: 'Conversación de destino', forwarded: 'Mensaje reenviado.',
+      forwardedLabel: 'Reenviado',
       starMessage: 'Destacar', unstarMessage: 'Quitar de destacados', starredMessage: 'Mensaje destacado',
       deleteMessage: 'Eliminar', deleteForMe: 'Eliminar para mí', deletePrompt: 'El mensaje se eliminará de tus dispositivos.',
       deleteForEveryone: 'Eliminar para todos', deleteScope: '¿Cómo quieres eliminar este mensaje?',
@@ -142,26 +150,43 @@
   function colorFor(text) {
     return `hsl(${hueFor(text)} 42% 38%)`
   }
-  function appendFormatted(container, text) {
+  function appendFormatted(container, text, mentions = [], mentionNode) {
     const source = String(text ?? '')
     const pattern = /```([\s\S]*?)```|(https?:\/\/[^\s<]+)|(\*[^*\n]+\*)|(_[^_\n]+_)|(~[^~\n]+~)/g
+    let mentionIndex = 0
+    function appendText(target, start, end) {
+      while (mentions[mentionIndex]?.start < end) {
+        const mention = mentions[mentionIndex++]
+        if (mention.start < start || mention.end > end) continue
+        target.append(source.slice(start, mention.start), mentionNode(mention))
+        start = mention.end
+      }
+      if (start < end) target.append(source.slice(start, end))
+    }
+
     let last = 0
     let match
     while ((match = pattern.exec(source))) {
-      if (match.index > last) container.append(document.createTextNode(source.slice(last, match.index)))
-      if (match[1] !== undefined) container.append(el('code', '', match[1]))
+      appendText(container, last, match.index)
+      if (match[1] !== undefined) {
+        const code = el('code')
+        appendText(code, match.index + 3, pattern.lastIndex - 3)
+        container.append(code)
+      }
       else if (match[2]) {
         const link = el('a', '', match[2])
         link.href = match[2]
         link.target = '_blank'
         link.rel = 'noopener noreferrer'
         container.append(link)
-      } else if (match[3]) container.append(el('strong', '', match[3].slice(1, -1)))
-      else if (match[4]) container.append(el('em', '', match[4].slice(1, -1)))
-      else if (match[5]) container.append(el('s', '', match[5].slice(1, -1)))
+      } else {
+        const formatted = el(match[3] ? 'strong' : match[4] ? 'em' : 's')
+        appendText(formatted, match.index + 1, pattern.lastIndex - 1)
+        container.append(formatted)
+      }
       last = pattern.lastIndex
     }
-    if (last < source.length) container.append(document.createTextNode(source.slice(last)))
+    appendText(container, last, source.length)
   }
 
   let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
@@ -185,6 +210,7 @@
   let emoticonReplacement = null
   let autoLoadMedia = false
   const pendingMessageActions = new Set()
+  const expandedMessages = new Set()
   const reactionChoices = ['👍', '❤️', '😂', '😮', '😢', '🙌']
   const emoticonBoundary = /(?:[\s([{]|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|[\u{E0020}-\u{E007E}]+\u{E007F})?|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)$/u
   const emoticonShortcuts = Object.entries({
@@ -215,6 +241,9 @@
     }
   })
   const avatars = new Map()
+  const avatarMaxAge = 60 * 60 * 1000
+  const missingAvatarMaxAge = 5 * 60 * 1000
+  let avatarRetryAt = 0
   let avatarRequests = new AbortController()
   const avatarObserver = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) {
@@ -224,7 +253,7 @@
     }
   })
 
-  function setAvatar(avatar, name, jid, kind) {
+  function setAvatar(avatar, name, jid, kind, group = '', mention = '') {
     avatarObserver.unobserve(avatar)
     avatar.textContent = initials(name)
     avatar.setAttribute('aria-hidden', 'true')
@@ -232,17 +261,20 @@
     avatar.classList.toggle('is-group', kind === 'group')
     avatar.style.background = jid && kind !== 'group' ? colorFor(jid) : ''
     avatar.dataset.jid = jid || ''
+    avatar.dataset.group = group
+    avatar.dataset.mention = mention
     if (jid && sessionId) avatarObserver.observe(avatar)
   }
 
   async function showAvatar(avatar) {
-    const jid = avatar.dataset.jid
+    const { jid, group, mention } = avatar.dataset
     const { signal } = avatarRequests
     if (!sessionId || !jid) return
-    const isCurrent = () => !signal.aborted && avatar.isConnected && avatar.dataset.jid === jid
-    let url = avatar === profileAvatar ? await avatarUrl(jid, true, signal) : null
+    const isCurrent = () => !signal.aborted && avatar.isConnected && avatar.dataset.jid === jid &&
+      avatar.dataset.group === group && avatar.dataset.mention === mention
+    let url = avatar === profileAvatar ? await avatarUrl(jid, true, signal, group, mention) : null
     if (!isCurrent()) return
-    url ||= await avatarUrl(jid, false, signal)
+    url ||= await avatarUrl(jid, false, signal, group, mention)
     if (!url || !isCurrent()) return
     const image = el('img', 'chat-avatar-image')
     image.alt = ''
@@ -257,17 +289,20 @@
     image.src = url
   }
 
-  async function avatarUrl(jid, fullSize, signal) {
-    const key = fullSize ? jid + ':full' : jid
+  async function avatarUrl(jid, fullSize, signal, group, mention) {
+    const key = JSON.stringify([jid, fullSize, group, mention])
     let entry = avatars.get(key)
     if (!entry || entry.expires <= Date.now()) {
-      if (!online || signal.aborted) return null
-      if (entry?.url) URL.revokeObjectURL(entry.url)
-      entry = { expires: Infinity, url: null }
-      entry.pending = fetchAvatar(jid, fullSize, sessionId, signal).then(blob => {
+      if (signal.aborted) return null
+      if (!online || Date.now() < avatarRetryAt) return entry?.url ?? null
+      entry = { expires: Infinity, url: entry?.url ?? null }
+      entry.pending = fetchAvatar(jid, fullSize, sessionId, signal, group, mention).then(({ blob, maxAge }) => {
         if (signal.aborted) return
-        if (blob) entry.url = URL.createObjectURL(blob)
-        entry.expires = Date.now() + (blob ? 300000 : 30000)
+        if (blob !== undefined) {
+          if (entry.url) URL.revokeObjectURL(entry.url)
+          entry.url = blob ? URL.createObjectURL(blob) : null
+        }
+        entry.expires = Date.now() + maxAge
       })
       avatars.set(key, entry)
     }
@@ -275,14 +310,29 @@
     return entry.url
   }
 
-  async function fetchAvatar(jid, fullSize, session, signal) {
+  async function fetchAvatar(jid, fullSize, session, signal, group, mention) {
     try {
       const endpoint = '/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar'
-      const response = await fetch(endpoint + (fullSize ? '?size=full' : ''), {
+      const query = new URLSearchParams(mention)
+      if (fullSize) query.set('size', 'full')
+      if (group) query.set('group', group)
+      const response = await fetch(query.size ? endpoint + '?' + query : endpoint, {
         headers: { Authorization: 'Bearer ' + token, 'X-WhatsApp-Session': session }, signal
       })
-      if (response.ok) return await response.blob()
+      if (response.ok) {
+        const age = Number(response.headers.get('Age')) || 0
+        const servedAt = Date.parse(response.headers.get('Date'))
+        const elapsed = Math.max(age * 1000, Date.now() - (Number.isFinite(servedAt) ? servedAt : Date.now()))
+        return { blob: await response.blob(), maxAge: Math.max(0, avatarMaxAge - elapsed) }
+      }
+      if (response.status === 404) return { blob: null, maxAge: missingAvatarMaxAge }
+      if (response.status === 429 && !signal.aborted) {
+        const seconds = Number(response.headers.get('Retry-After'))
+        avatarRetryAt = Math.max(avatarRetryAt, Date.now() + (seconds > 0 ? seconds : 60) * 1000)
+        return { maxAge: avatarRetryAt - Date.now() }
+      }
     } catch {}
+    return { maxAge: 30000 }
   }
 
   function build() {
@@ -651,6 +701,7 @@
     avatarObserver.disconnect()
     avatarRequests.abort()
     avatarRequests = new AbortController()
+    avatarRetryAt = 0
     for (const { url } of avatars.values()) { if (url) URL.revokeObjectURL(url) }
     avatars.clear()
   }
@@ -866,6 +917,7 @@
       resetMessageActions()
       setProfileOpen(false)
       if (currentJid) stopTyping()
+      expandedMessages.clear()
       currentJid = jid; messages = []; nextCursor = null; clearRemotePresence()
       currentConversation = conversation
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
@@ -980,15 +1032,15 @@
   }
 
   function renderProfile() {
-    const { name, jid, kind } = profileParticipant || currentConversation
-    const number = formatProfileNumber(/^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1])
+    const { name, jid, kind, phone } = profileParticipant || currentConversation
+    const number = formatProfileNumber(phone || /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1])
     const internalId = /^(\d+)@lid$/.exec(jid)?.[1]
     const hasName = name && name !== jid && (!internalId || (name !== internalId && name !== '+' + internalId))
     const title = hasName ? name : kind === 'group' ? t('group') : number || t('contact')
     profileName.textContent = title
     profileDetail.textContent = kind === 'group' ? t('group') : number || t('numberUnavailable')
     profileDetail.dir = number ? 'ltr' : 'auto'
-    setAvatar(profileAvatar, title, jid, kind)
+    setAvatar(profileAvatar, title, jid, kind, '', mentionProfileQuery())
     renderProfileFields(jid)
   }
 
@@ -1020,7 +1072,7 @@
     return result
   }
 
-  function renderGroupMembers() {
+  function renderGroupMembers(group) {
     const section = el('section')
     const members = profileData?.members
     const count = members ? ' (' + members.length.toLocaleString(typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT') + ')' : ''
@@ -1035,15 +1087,19 @@
     for (const member of members) {
       const row = el('li')
       const number = formatProfileNumber(member.phone)
-      const name = member.self ? t('self') : member.name
+      const name = member.self ? t('self') : member.name?.trim()
+      const avatar = el('span', 'chat-avatar')
+      setAvatar(avatar, name, member.jid, 'person', group)
+      const identity = el('div', 'chat-group-member-identity')
       const title = el('span', '', name || number || t('numberUnavailable'))
       title.dir = !name && number ? 'ltr' : 'auto'
-      row.append(title)
-      if (name && number) {
-        const detail = el('small', '', number)
-        detail.dir = 'ltr'
-        row.append(detail)
+      identity.append(title)
+      if (name) {
+        const detail = el('small', '', number || t('numberUnavailable'))
+        detail.dir = number ? 'ltr' : 'auto'
+        identity.append(detail)
       }
+      row.append(avatar, identity)
       if (member.admin) row.append(el('small', '', t('groupAdmin')))
       list.append(row)
     }
@@ -1051,9 +1107,10 @@
     return section
   }
 
-  function renderProfileFields(jid) {
+  function renderProfileFields(jid = '') {
+    for (const avatar of profileFields.querySelectorAll('.chat-avatar')) avatarObserver.unobserve(avatar)
     profileFields.replaceChildren()
-    if (jid.endsWith('@g.us')) profileFields.append(renderGroupMembers())
+    if (jid.endsWith('@g.us')) profileFields.append(renderGroupMembers(jid))
     if (!profileData) return
     const { about, business, lastMessageAt } = profileData
     if (about?.trim()) {
@@ -1104,7 +1161,7 @@
         const button = el('button', '', t(filter))
         button.type = 'button'
         button.setAttribute('aria-haspopup', 'dialog')
-        button.onclick = () => openProfileHistory(jid, filter)
+        button.onclick = () => openProfileHistory(profileData.jid ?? jid, filter)
         shortcuts.append(button)
       }
       section.append(shortcuts)
@@ -1112,11 +1169,18 @@
     }
   }
 
+  function mentionProfileQuery() {
+    if (profileParticipant?.mentionStart === undefined) return ''
+    return new URLSearchParams({ chat: currentJid, message: profileParticipant.messageId }).toString()
+  }
+
   async function loadProfile(jid) {
     profileRequest?.abort()
     const { signal } = profileRequest = new AbortController()
     try {
-      const data = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/profile', { signal })
+      const query = mentionProfileQuery()
+      const endpoint = '/api/chat/conversations/' + encodeURIComponent(jid) + '/profile'
+      const data = await request(query ? endpoint + '?' + query : endpoint, { signal })
       if (signal.aborted) return
       profileData = data
       renderProfileFields(jid)
@@ -1150,7 +1214,7 @@
           const entry = el('article')
           entry.append(el('small', '', formatDateTime(message.timestamp)))
           if (message.text || message.mediaName) {
-            const text = el('p', '', message.text || message.mediaName)
+            const text = el('p', '', message.displayText || message.text || message.mediaName)
             text.dir = 'auto'
             entry.append(text)
           }
@@ -1204,7 +1268,7 @@
       setAvatar(profileAvatar, '')
       profileName.textContent = ''
       profileDetail.textContent = ''
-      profileFields.replaceChildren()
+      renderProfileFields()
       if (restoreFocus) (previousSender || profileToggle).focus({ preventScroll: true })
     }
 
@@ -1217,6 +1281,7 @@
     profileToggle.disabled = !currentJid
     if (!currentJid) {
       resetMessageActions()
+      expandedMessages.clear()
       setProfileOpen(false)
       clearRemotePresence()
       shell.dataset.mobileView = 'list'
@@ -1298,6 +1363,41 @@
     return mark
   }
 
+  function messageTextNode(message) {
+    const text = el('p', 'chat-message-text')
+    const render = () => appendFormatted(text, message.text, message.mentions, mention => mentionLink(message, mention))
+    render()
+    if (expandedMessages.has(message.id)) return text
+
+    const fullText = text.textContent
+    const firstLines = fullText.split('\n', 30).slice(0, 29).join('\n')
+    const preview = firstLines.length > 750 ? Array.from(firstLines).slice(0, 750).join('') : firstLines
+    if (preview === fullText) return text
+
+    let remaining = preview.trimEnd().length
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (remaining <= node.length) {
+        const tail = document.createRange()
+        tail.setStart(node, remaining)
+        tail.setEnd(text, text.childNodes.length)
+        tail.deleteContents()
+        break
+      }
+      remaining -= node.length
+    }
+
+    const readMore = actionButton(t('readMore'), () => {
+      expandedMessages.add(message.id)
+      text.replaceChildren()
+      render()
+      text.tabIndex = -1
+      text.focus({ preventScroll: true })
+    }, 'chat-message-read-more')
+    text.append('… ', readMore)
+    return text
+  }
+
   function messageNode(message) {
     const article = el('article', 'chat-message' + (message.fromMe ? ' is-me' : '') + (message.deleted ? ' is-deleted' : ''))
     article.dataset.id = message.id
@@ -1318,12 +1418,18 @@
       if (canOpenProfile) {
         sender.type = 'button'
         sender.setAttribute('aria-controls', 'chat-contact-profile')
-        sender.setAttribute('aria-expanded', String(profileParticipant?.messageId === message.id))
+        sender.setAttribute('aria-expanded', String(profileParticipant?.messageId === message.id && profileParticipant.mentionStart === undefined))
         sender.addEventListener('click', () => setProfileOpen(true, false, {
           messageId: message.id, name: message.senderName, jid: message.sender, kind: 'person'
         }))
       }
       bubble.append(sender)
+    }
+    if (message.forwarded && !message.deleted) {
+      const label = el('div', 'chat-message-forwarded')
+      label.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#forward-icon"/></svg>'
+      label.append(t('forwardedLabel'))
+      bubble.append(label)
     }
     if ((message.quotedId || message.quotedText) && !message.deleted) {
       const fallback = message.quotedType && message.quotedType !== 'text' ? mediaLabel(message.quotedType) : t('quotedMessage')
@@ -1340,9 +1446,7 @@
       if (message.type === 'image' || message.type === 'sticker') article.classList.add('has-visual-media')
       const media = el('div', 'chat-media'); bubble.append(media); renderMedia(media, message)
     }
-    if (message.text && !message.deleted) {
-      const text = el('p', 'chat-message-text'); appendFormatted(text, message.text); bubble.append(text)
-    }
+    if (message.text && !message.deleted) bubble.append(messageTextNode(message))
     const meta = el('div', 'chat-message-meta')
     if (message.edited && !message.deleted) meta.append(el('span', '', 'editada'))
     if (message.starred) {
@@ -1370,7 +1474,26 @@
   }
 
   function participantProfileTrigger(participant) {
-    return participant ? historyEl.querySelector('[data-id="' + CSS.escape(participant.messageId) + '"] button.chat-message-sender') : null
+    if (!participant) return null
+    const message = historyEl.querySelector('[data-id="' + CSS.escape(participant.messageId) + '"]')
+    return message?.querySelector(participant.mentionStart === undefined
+      ? 'button.chat-message-sender' : '[data-mention-start="' + participant.mentionStart + '"]')
+  }
+
+  function mentionLink(message, mention) {
+    const link = el('a', 'chat-message-mention', mention.label)
+    link.href = '#chat-contact-profile'
+    link.dataset.mentionStart = String(mention.start)
+    link.setAttribute('aria-controls', 'chat-contact-profile')
+    link.setAttribute('aria-expanded', String(profileParticipant?.messageId === message.id && profileParticipant.mentionStart === mention.start))
+    link.addEventListener('click', event => {
+      event.preventDefault()
+      setProfileOpen(true, false, {
+        messageId: message.id, mentionStart: mention.start, jid: mention.jid, phone: mention.phone,
+        name: mention.label === '@…' ? '' : mention.label.slice(1), kind: 'person'
+      })
+    })
+    return link
   }
 
   function messageTrigger(id) {
@@ -1426,7 +1549,7 @@
     ]
     if (!message.deleted) {
       if (!message.id.startsWith('local-')) options.push([t('reply'), () => startQuote(message)])
-      if (message.text) options.push([t('copyMessage'), () => void copyMessage(message.text)])
+      if (message.text) options.push([t('copyMessage'), () => void copyMessage(message.displayText ?? message.text)])
       if (message.canModify) options.push([t('react'), () => showMessageDialog('react', message), !online])
       if (message.canForward) options.push([t('forward'), () => showMessageDialog('forward', message), !online])
       if (message.canModify) {
@@ -1489,7 +1612,7 @@
     messageDialog.showModal()
 
     if (action === 'messageData') {
-      if (message.text && !message.deleted) body.append(el('p', 'chat-message-dialog-quote', message.text))
+      if (message.text && !message.deleted) body.append(el('p', 'chat-message-dialog-quote', message.displayText ?? message.text))
       const details = el('dl', 'chat-message-details')
       const sender = message.fromMe ? t('self') : message.senderName || currentConversation?.name || t('contact')
       const date = formatDateTime(message.timestamp)
@@ -1735,7 +1858,7 @@
     if (!message || message.deleted) return
     clearQuote()
     quoteTarget = message
-    quoteText.textContent = message.text || mediaLabel(message.type)
+    quoteText.textContent = message.displayText || message.text || mediaLabel(message.type)
     quoteEl.hidden = false
     if (message.type === 'image') quoteEl.insertBefore(quoteThumbnail(message.chatJid, message.id), quoteEl.lastElementChild)
     textarea.focus()
@@ -2119,6 +2242,7 @@
     clearRemotePresence()
     streamAbort?.abort(); streamAbort = null
     resetMessageActions()
+    expandedMessages.clear()
     setProfileOpen(false)
     closeEmojiPicker()
     if (newBackdrop) newBackdrop.hidden = true
