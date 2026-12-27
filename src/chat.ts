@@ -1188,7 +1188,9 @@ export class ChatService {
         if (row) return this.rowToMessage(row)
       }
       if (existing.status !== 'not_submitted') {
-        throw new ApiError(409, 'Este envio já foi iniciado ou tem resultado incerto. Verifique a conversa antes de tentar novamente.')
+        const error = new ApiError(409, 'Este envio já foi iniciado ou tem resultado incerto. Verifique a conversa antes de tentar novamente.')
+        error.submission = 'unknown'
+        throw error
       }
       this.db.prepare('DELETE FROM chat_sends WHERE owner=? AND key=?').run(owner, requestKey)
     }

@@ -6,6 +6,7 @@ type Catalog = {
   fields: Record<string, { name: string, description: string }>
   greetings: { morning: string, afternoon: string, evening: string }
   ui: Record<string, string>
+  chat: Record<string, string>
   guide: Record<string, string>
 }
 const directory = new URL('../public/locales/', import.meta.url)

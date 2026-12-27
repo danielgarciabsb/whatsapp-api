@@ -320,7 +320,7 @@ function loginView() {
   const docs = location.pathname === '/docs'
   const settings = location.pathname === '/settings'
   const chat = location.pathname === '/chat'
-  $('#access h1').textContent = chat ? 'Conversas' : docs ? tr('documentation') : settings ? tr('settings') : tr('accessTheDashboard')
+  $('#access h1').textContent = chat ? tr('conversations') : docs ? tr('documentation') : settings ? tr('settings') : tr('accessTheDashboard')
   $('#intro').textContent = docs
     ? tr('enterTheApiTokenToViewThe')
     : settings ? tr('enterTheApiTokenToManageYour')
@@ -455,7 +455,7 @@ async function render() {
     $('#chat-view').hidden = false
     $('#settings-back').hidden = true
     $('#status').hidden = false
-    document.title = 'Conversas — WhatsApp API'
+    document.title = tr('conversations') + ' — WhatsApp API'
     if (!window.WhatsAppChat) return showNotice(new Error(tr('couldNotReachTheServer')))
     window.WhatsAppChat.open({ token, navigate, autoLoadMedia: $('#chat-auto-load-media').checked })
     return
@@ -5881,7 +5881,7 @@ document.addEventListener('localechange', () => {
   const settings = location.pathname === '/settings'
   $('#panel h1').textContent = settings ? tr('settings') : tr('connectionDashboard')
   document.title = location.pathname === '/docs' ? tr('documentationWhatsappApi')
-    : location.pathname === '/chat' ? 'Conversas — WhatsApp API'
+    : location.pathname === '/chat' ? tr('conversations') + ' — WhatsApp API'
     : location.pathname === '/compose' ? tr('newMessageWhatsappApi') : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
   if (libraryTitle()) showLibraryPage(true)
   if ($('#editor').open) $('#editor-title').textContent = tr(editing ? 'editChannel' : 'createChannel')

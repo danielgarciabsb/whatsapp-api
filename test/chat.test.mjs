@@ -332,6 +332,7 @@ test('recebe, guarda sem duplicar, marca como lida e responde com idempotência'
   assert.equal(uncertain.statusCode, 502)
   const retry = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: { text: 'Talvez enviada', key: 'chave-de-teste-0004' } })
   assert.equal(retry.statusCode, 409)
+  assert.equal(retry.json().submission, 'unknown')
   socket.sendMessage = originalSend
 })
 

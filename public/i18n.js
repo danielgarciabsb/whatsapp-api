@@ -85,6 +85,7 @@ const i18n = (() => {
   }
   apply()
   return { get locale() { return locale }, text, plural, number, bind, error,
+    chatText: key => current().chat?.[key] ?? base.chat[key] ?? key,
     initLanguage(select) {
       options(select)
       select.value = locale

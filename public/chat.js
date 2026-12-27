@@ -1,111 +1,6 @@
 (() => {
   'use strict'
-  const labels = {
-    'pt-PT': {
-      readMore: 'Ler mais',
-      title: 'Conversas', search: 'Pesquisar conversas', emptyList: 'Sem conversas para mostrar. As mensagens recebidas aparecem aqui.',
-      emptyChat: 'Escolha uma conversa para ler e responder.', back: 'Voltar às conversas', composer: 'Escreva uma mensagem', send: 'Enviar',
-      hint: 'Enter envia · Shift+Enter muda de linha', offline: 'Ligação indisponível', syncing: 'A sincronizar conversas…',
-      activate: 'A preparar o histórico de conversas…', older: 'Mensagens anteriores', deleted: 'Mensagem apagada', unsupported: 'Mensagem não suportada',
-      you: 'Você: ', group: 'Grupo', member: 'Conversa', typing: 'a escrever…', loadMedia: 'Abrir ', unavailable: 'Multimédia indisponível', retry: 'Tentar novamente',
-      reply: 'Responder', cancelReply: 'Cancelar resposta', quoted: 'A responder a', newMessage: 'Nova mensagem', loading: 'A carregar…',
-      uncertain: 'O resultado é incerto. Confirme na conversa antes de tentar novamente; altere o texto para iniciar outra tentativa.',
-      invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'A enviar', failedStatus: 'Falhou',
-      image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto',
-      emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
-      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagem', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
-      groupMembers: 'Membros', groupAdmin: 'Administrador', membersUnavailable: 'Não foi possível carregar os membros.', noMembers: 'Sem membros para mostrar.',
-      about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Morada', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Por marcação', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Ficheiros', favorites: 'Mensagens favoritas', emptyHistory: 'Sem resultados no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'a gravar áudio…',
-      messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
-      react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
-      forwardedLabel: 'Encaminhada',
-      starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
-      deleteMessage: 'Apagar', deleteForMe: 'Apagar para mim', deletePrompt: 'A mensagem será apagada nos seus dispositivos.',
-      deleteForEveryone: 'Apagar para todos', deleteScope: 'Como quer apagar esta mensagem?',
-      messageFrom: 'Remetente', messageDate: 'Data e hora', messageStatus: 'Estado', received: 'Recebida', self: 'Eu',
-      actionFailed: 'Não foi possível concluir a ação.', copyFailed: 'Não foi possível copiar a mensagem.',
-      invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta a enviar', caption: 'Escreva uma legenda ou mensagem', newConversation: 'Nova conversa', refresh: 'Atualizar conversas', searchNew: 'Pesquisar contacto, grupo ou número', loadingContacts: 'A carregar contactos…', noResults: 'Nenhum contacto ou grupo encontrado.', openWith: 'Abrir conversa com +', close: 'Fechar', noMessages: 'Sem mensagens nesta conversa. Escreva a primeira.'
-    },
-    'pt-BR': {
-      readMore: 'Ler mais',
-      title: 'Conversas', search: 'Pesquisar conversas', emptyList: 'Nenhuma conversa para mostrar. As mensagens recebidas aparecem aqui.',
-      emptyChat: 'Escolha uma conversa para ler e responder.', back: 'Voltar às conversas', composer: 'Escreva uma mensagem', send: 'Enviar',
-      hint: 'Enter envia · Shift+Enter quebra a linha', offline: 'Conexão indisponível', syncing: 'Sincronizando conversas…',
-      activate: 'Preparando o histórico de conversas…', older: 'Mensagens anteriores', deleted: 'Mensagem apagada', unsupported: 'Mensagem não suportada',
-      you: 'Você: ', group: 'Grupo', member: 'Conversa', typing: 'digitando…', loadMedia: 'Abrir ', unavailable: 'Mídia indisponível', retry: 'Tentar novamente',
-      reply: 'Responder', cancelReply: 'Cancelar resposta', quoted: 'Respondendo a', newMessage: 'Nova mensagem', loading: 'Carregando…',
-      uncertain: 'O resultado é incerto. Confirme na conversa antes de tentar novamente; altere o texto para iniciar outra tentativa.',
-      invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'Enviando', failedStatus: 'Falhou',
-      image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato',
-      emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
-      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagem', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
-      groupMembers: 'Membros', groupAdmin: 'Administrador', membersUnavailable: 'Não foi possível carregar os membros.', noMembers: 'Nenhum membro para mostrar.',
-      about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Endereço', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Com agendamento', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Arquivos', favorites: 'Mensagens favoritas', emptyHistory: 'Nenhum resultado no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'gravando áudio…',
-      messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
-      react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
-      forwardedLabel: 'Encaminhada',
-      starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
-      deleteMessage: 'Apagar', deleteForMe: 'Apagar para mim', deletePrompt: 'A mensagem será apagada nos seus dispositivos.',
-      deleteForEveryone: 'Apagar para todos', deleteScope: 'Como você quer apagar esta mensagem?',
-      messageFrom: 'Remetente', messageDate: 'Data e hora', messageStatus: 'Status', received: 'Recebida', self: 'Eu',
-      actionFailed: 'Não foi possível concluir a ação.', copyFailed: 'Não foi possível copiar a mensagem.',
-      invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta para enviar', caption: 'Escreva uma legenda ou mensagem', newConversation: 'Nova conversa', refresh: 'Atualizar conversas', searchNew: 'Pesquisar contato, grupo ou número', loadingContacts: 'Carregando contatos…', noResults: 'Nenhum contato ou grupo encontrado.', openWith: 'Abrir conversa com +', close: 'Fechar', noMessages: 'Sem mensagens nesta conversa. Escreva a primeira.'
-    },
-    en: {
-      readMore: 'Read more',
-      title: 'Chats', search: 'Search chats', emptyList: 'No conversations to show. Incoming messages appear here.',
-      emptyChat: 'Choose a conversation to read and reply.', back: 'Back to conversations', composer: 'Write a message', send: 'Send',
-      hint: 'Enter sends · Shift+Enter adds a line break', offline: 'Connection unavailable', syncing: 'Syncing conversations…',
-      activate: 'Preparing conversation history…', older: 'Older messages', deleted: 'Message deleted', unsupported: 'Unsupported message',
-      you: 'You: ', group: 'Group', member: 'Chat', typing: 'typing…', loadMedia: 'Open ', unavailable: 'Media unavailable', retry: 'Try again',
-      reply: 'Reply', cancelReply: 'Cancel reply', quoted: 'Replying to', newMessage: 'New message', loading: 'Loading…',
-      uncertain: 'The result is uncertain. Check the conversation before trying again; change the text to start another attempt.',
-      invalid: 'Write a visible message with up to 4096 characters.', failed: 'Could not send the message.', read: 'Read', delivered: 'Delivered', sent: 'Sent', pending: 'Sending', failedStatus: 'Failed',
-      image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact',
-      emoji: 'Emojis', searchEmojis: 'Search emojis', noEmojis: 'No emoji found.', attach: 'Attach image', removeImage: 'Remove image',
-      profile: 'Profile', profilePhoto: 'Profile photo', expandProfilePhoto: 'Enlarge profile photo', expandImage: 'Enlarge image', numberUnavailable: 'Number unavailable', quotedMessage: 'Quoted message',
-      groupMembers: 'Members', groupAdmin: 'Admin', membersUnavailable: 'Could not load group members.', noMembers: 'No members to show.',
-      about: 'About', business: 'Business profile', description: 'Description', category: 'Category', website: 'Website', email: 'Email', address: 'Address', hours: 'Hours', allDay: 'Open 24 hours', appointment: 'By appointment', lastMessage: 'Last message', photos: 'Photos', files: 'Files', favorites: 'Starred messages', emptyHistory: 'No results in the chat history.', historyFailed: 'Could not load the chat history.', presenceOnline: 'Online', lastSeen: 'Last seen', recording: 'recording audio…',
-      messageActions: 'Message options', messageData: 'Message info', copyMessage: 'Copy', copiedMessage: 'Message copied.',
-      react: 'React', removeReaction: 'Remove reaction', forward: 'Forward', forwardTo: 'Destination chat', forwarded: 'Message forwarded.',
-      forwardedLabel: 'Forwarded',
-      starMessage: 'Star', unstarMessage: 'Unstar', starredMessage: 'Starred message',
-      deleteMessage: 'Delete', deleteForMe: 'Delete for me', deletePrompt: 'The message will be deleted from your devices.',
-      deleteForEveryone: 'Delete for everyone', deleteScope: 'How do you want to delete this message?',
-      messageFrom: 'Sender', messageDate: 'Date and time', messageStatus: 'Status', received: 'Received', self: 'Me',
-      actionFailed: 'Could not complete the action.', copyFailed: 'Could not copy the message.',
-      invalidImage: 'Choose a JPEG, PNG or WebP image.', imageTooLarge: 'The image exceeds 5 MiB.', imageReady: 'Image ready to send', caption: 'Write a caption or message', newConversation: 'New chat', refresh: 'Refresh chats', searchNew: 'Search contact, group or number', loadingContacts: 'Loading contacts…', noResults: 'No contact or group found.', openWith: 'Open chat with +', close: 'Close', noMessages: 'No messages in this chat. Write the first one.'
-    },
-    es: {
-      readMore: 'Leer más',
-      title: 'Conversaciones', search: 'Buscar conversaciones', emptyList: 'No hay conversaciones. Los mensajes recibidos aparecen aquí.',
-      emptyChat: 'Elige una conversación para leer y responder.', back: 'Volver a las conversaciones', composer: 'Escribe un mensaje', send: 'Enviar',
-      hint: 'Enter envía · Shift+Enter añade una línea', offline: 'Conexión no disponible', syncing: 'Sincronizando conversaciones…',
-      activate: 'Preparando el historial de conversaciones…', older: 'Mensajes anteriores', deleted: 'Mensaje eliminado', unsupported: 'Mensaje no compatible',
-      you: 'Tú: ', group: 'Grupo', member: 'Conversación', typing: 'escribiendo…', loadMedia: 'Abrir ', unavailable: 'Contenido no disponible', retry: 'Intentar de nuevo',
-      reply: 'Responder', cancelReply: 'Cancelar respuesta', quoted: 'Respondiendo a', newMessage: 'Nuevo mensaje', loading: 'Cargando…',
-      uncertain: 'El resultado es incierto. Comprueba la conversación antes de intentarlo de nuevo; cambia el texto para iniciar otro intento.',
-      invalid: 'Escribe un mensaje visible de hasta 4096 caracteres.', failed: 'No se pudo enviar el mensaje.', read: 'Leído', delivered: 'Entregado', sent: 'Enviado', pending: 'Enviando', failedStatus: 'Falló',
-      image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto',
-      emoji: 'Emojis', searchEmojis: 'Buscar emojis', noEmojis: 'No se encontró ningún emoji.', attach: 'Adjuntar imagen', removeImage: 'Quitar imagen',
-      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagen', numberUnavailable: 'Número no disponible', quotedMessage: 'Mensaje citado',
-      groupMembers: 'Miembros', groupAdmin: 'Administrador', membersUnavailable: 'No se pudo cargar la lista de miembros.', noMembers: 'No hay miembros para mostrar.',
-      about: 'Información', business: 'Perfil de empresa', description: 'Descripción', category: 'Categoría', website: 'Sitio web', email: 'Correo electrónico', address: 'Dirección', hours: 'Horario', allDay: 'Abierto 24 horas', appointment: 'Con cita previa', lastMessage: 'Último mensaje', photos: 'Fotos', files: 'Archivos', favorites: 'Mensajes destacados', emptyHistory: 'No hay resultados en el historial.', historyFailed: 'No se pudo cargar el historial.', presenceOnline: 'En línea', lastSeen: 'Última vez', recording: 'grabando audio…',
-      messageActions: 'Opciones del mensaje', messageData: 'Datos del mensaje', copyMessage: 'Copiar', copiedMessage: 'Mensaje copiado.',
-      react: 'Reaccionar', removeReaction: 'Quitar reacción', forward: 'Reenviar', forwardTo: 'Conversación de destino', forwarded: 'Mensaje reenviado.',
-      forwardedLabel: 'Reenviado',
-      starMessage: 'Destacar', unstarMessage: 'Quitar de destacados', starredMessage: 'Mensaje destacado',
-      deleteMessage: 'Eliminar', deleteForMe: 'Eliminar para mí', deletePrompt: 'El mensaje se eliminará de tus dispositivos.',
-      deleteForEveryone: 'Eliminar para todos', deleteScope: '¿Cómo quieres eliminar este mensaje?',
-      messageFrom: 'Remitente', messageDate: 'Fecha y hora', messageStatus: 'Estado', received: 'Recibido', self: 'Yo',
-      actionFailed: 'No se pudo completar la acción.', copyFailed: 'No se pudo copiar el mensaje.',
-      invalidImage: 'Elige una imagen JPEG, PNG o WebP.', imageTooLarge: 'La imagen supera 5 MiB.', imageReady: 'Imagen lista para enviar', caption: 'Escribe un texto o mensaje', newConversation: 'Nueva conversación', refresh: 'Actualizar conversaciones', searchNew: 'Buscar contacto, grupo o número', loadingContacts: 'Cargando contactos…', noResults: 'No se encontró ningún contacto o grupo.', openWith: 'Abrir conversación con +', close: 'Cerrar', noMessages: 'No hay mensajes en esta conversación. Escribe el primero.'
-    }
-  }
-  function t(key) {
-    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
-    return labels[locale]?.[key] ?? labels[locale.split('-')[0]]?.[key] ?? labels['pt-PT'][key] ?? key
-  }
+  const t = i18n.chatText
   function el(tag, className, text) {
     const node = document.createElement(tag)
     if (className) node.className = className
@@ -339,9 +234,9 @@
   function build() {
     root.innerHTML = `
       <div class="chat-shell" data-mobile-view="list">
-        <aside class="chat-sidebar" aria-label="Conversas">
+        <aside class="chat-sidebar" aria-labelledby="chat-heading">
           <div class="chat-sidebar-head">
-            <h1></h1>
+            <h1 id="chat-heading"></h1>
             <div class="chat-sidebar-actions">
               <button type="button" class="chat-icon-button chat-refresh"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
               <button type="button" class="chat-icon-button chat-new"><svg aria-hidden="true"><use href="#pencil"/></svg></button>
@@ -353,7 +248,7 @@
           </div>
           <div class="chat-list" role="list"></div>
         </aside>
-        <section class="chat-conversation" aria-label="Conversa">
+        <section class="chat-conversation">
           <header class="chat-conversation-head" hidden>
             <button type="button" class="chat-back"><svg aria-hidden="true"><use href="#chevron-left"/></svg></button>
             <h2 class="chat-conversation-heading">
@@ -597,7 +492,8 @@
   }
 
   function updateTexts() {
-    const h1 = root.querySelector('.chat-sidebar-head h1'); if (h1) h1.textContent = t('title')
+    root.querySelector('#chat-heading').textContent = tr('conversations')
+    root.querySelector('.chat-conversation').setAttribute('aria-label', t('member'))
     searchEl.placeholder = t('search')
     searchEl.setAttribute('aria-label', t('search'))
     if (backBtn) backBtn.setAttribute('aria-label', t('back'))
@@ -618,7 +514,10 @@
     if (newBtn) { newBtn.setAttribute('aria-label', t('newConversation')); newBtn.title = t('newConversation') }
     if (refreshBtn) { refreshBtn.setAttribute('aria-label', t('refresh')); refreshBtn.title = t('refresh') }
     if (newClose) newClose.setAttribute('aria-label', t('close'))
-    if (newDialog) newDialog.setAttribute('aria-label', t('newConversation'))
+    if (newDialog) {
+      newDialog.setAttribute('aria-label', t('newConversation'))
+      newDialog.querySelector('h2').textContent = t('newConversation')
+    }
     if (newSearch) { newSearch.placeholder = t('searchNew'); newSearch.setAttribute('aria-label', t('searchNew')) }
     if (newDialog && !newBackdrop.hidden) renderNewResults()
     if (emojiBtn) { emojiBtn.setAttribute('aria-label', t('emoji')); emojiBtn.title = t('emoji') }
@@ -693,7 +592,7 @@
     if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); throw Object.assign(new Error(t('offline')), { status: 409 }) }
     const data = await response.json().catch(() => ({}))
     if (!response.ok) {
-      const error = new Error(data.error || t('failed'))
+      const error = new Error(data.errorKey ? i18n.error(data) : tr('couldNotCompleteTheRequest'))
       error.status = response.status
       error.errorKey = data.errorKey
       error.submission = data.submission
@@ -1876,7 +1775,7 @@
       if (signal.aborted) return
       if (response.status === 401) { location.replace('/'); return }
       if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return }
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || t('unavailable'))
+      if (!response.ok) throw new Error(t('unavailable'))
       const blob = await response.blob()
       if (signal.aborted) return
       const url = URL.createObjectURL(blob)
@@ -2205,8 +2104,19 @@
         if (error.errorKey === 'recipientBlocked' && error.submission === 'not_submitted') {
           attemptKey = null
           updateCurrentConversation({ ...currentConversation, canSend: false })
-        } else if (error.status === 409 && !/resultado|incerto/i.test(error.message)) { attemptKey = null; hintEl.textContent = error.message; hintEl.classList.remove('is-error') }
-        else { blockedKey = key; hintEl.textContent = error.status && error.status < 500 ? error.message : t('uncertain'); hintEl.classList.add('is-error') }
+        } else if (error.submission === 'unknown') {
+          blockedKey = key
+          hintEl.textContent = t('uncertain')
+          hintEl.classList.add('is-error')
+        } else if (error.submission === 'not_submitted' || error.status === 409) {
+          attemptKey = null
+          hintEl.textContent = error.message
+          hintEl.classList.remove('is-error')
+        } else {
+          blockedKey = key
+          hintEl.textContent = error.status && error.status < 500 ? error.message : t('uncertain')
+          hintEl.classList.add('is-error')
+        }
         void loadMessages(jid, { replace: true })
       } else if (outgoingAttachment) URL.revokeObjectURL(outgoingAttachment.previewUrl)
     } finally {

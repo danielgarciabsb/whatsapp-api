@@ -16,7 +16,7 @@ const phoneJid = phone + '@s.whatsapp.net'
 const me = { id: '123456789:3@s.whatsapp.net' }
 const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#00aa55' } }).png().toBuffer()
 
-async function setup(t, { mobile = false, path = '/' } = {}) {
+async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-ui-'))
   const sockets = []
   const sent = []
@@ -69,7 +69,7 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
   })
   const page = await browser.newPage({
     ...(mobile ? { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true }
-      : { viewport: { width: 1280, height: 800 } }), locale: 'pt-PT'
+      : { viewport: { width: 1280, height: 800 } }), locale
   })
   page.setDefaultTimeout(10000)
   const errors = []
@@ -87,7 +87,7 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
     assert.ok(sockets.length >= 2, 'a primeira abertura deve reconectar para ativar o histórico')
     sockets.at(-1).open()
     sockets.at(-1).ev.emit('messaging-history.status', { status: 'complete', syncType: 3 })
-    await page.waitForFunction(() => document.querySelector('#status.connected')?.textContent === 'Conectado')
+    await page.waitForFunction(() => document.querySelector('#status.connected')?.textContent === tr('connected'))
   }
   const receive = (text, id = 'm' + Date.now(), extra = {}) => sockets.at(-1).ev.emit('messages.upsert', {
     type: 'notify', messages: [{
@@ -98,6 +98,54 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
   })
   return { page, url, token, sockets, sent, modified, reads, receive, openChat, errors }
 }
+
+test('Conversas • traduz a navegação, o compositor e os erros da API', async t => {
+  const { page, receive, openChat, errors } = await setup(t, { locale: 'fr-FR' })
+  const navigation = page.locator('#chat-link')
+  await navigation.waitFor()
+  await openChat()
+  assert.equal(await navigation.getAttribute('aria-label'), 'Discussions')
+  assert.equal(await page.title(), 'Discussions — WhatsApp API')
+  await page.getByRole('heading', { name: 'Discussions' }).waitFor()
+  await page.getByRole('searchbox', { name: 'Rechercher des discussions' }).waitFor()
+  receive('Olá, Maria!', 'locale-message')
+  await page.locator('.chat-conversation-item').click()
+  await page.getByText('Olá, Maria!', { exact: true }).last().waitFor()
+  const composer = page.locator('.chat-composer textarea')
+  assert.equal(await composer.getAttribute('aria-label'), 'Écrivez un message')
+
+  const route = '**/api/chat/conversations/*/messages'
+  await page.route(route, async request => {
+    if (request.request().method() !== 'POST') return request.fallback()
+    await request.fulfill({ status: 409, json: {
+      error: 'Este envio já foi iniciado ou tem resultado incerto. Verifique a conversa antes de tentar novamente.',
+      submission: 'unknown'
+    } })
+  })
+  await composer.fill('Salut !')
+  await composer.press('Enter')
+  await page.getByText('Le résultat est incertain. Vérifiez la discussion avant de réessayer ; modifiez le texte pour lancer une autre tentative.', { exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), 'Salut !')
+  assert.ok(await page.getByRole('button', { name: 'Envoyer', exact: true }).isDisabled())
+  await composer.fill('Bonjour !')
+  await page.unroute(route)
+  await page.route(route, async request => {
+    if (request.request().method() !== 'POST') return request.fallback()
+    await request.fulfill({ status: 409, json: { error: 'A conta mudou.', errorKey: 'theAccountChanged' } })
+  })
+  await composer.press('Enter')
+  const localized = await page.evaluate(() => tr('theAccountChanged'))
+  await page.getByText(localized, { exact: true }).waitFor()
+  assert.ok(await page.getByRole('button', { name: 'Envoyer', exact: true }).isEnabled())
+
+  await page.click('#settings')
+  await page.selectOption('#language', 'ar')
+  await page.getByRole('link', { name: 'المحادثات', exact: true }).click()
+  await page.getByRole('heading', { name: 'المحادثات', exact: true }).waitFor()
+  assert.equal(await page.locator('html').getAttribute('dir'), 'rtl')
+  assert.equal(await page.title(), 'المحادثات — WhatsApp API')
+  assert.deepEqual(errors, [])
+})
 
 test('Conversas • mostra menções como texto na lista e abre o perfil pela mensagem', async t => {
   const { page, url, token, sockets, receive, openChat } = await setup(t)
@@ -996,9 +1044,10 @@ test('Conversas • converte atalhos de emoji e restaura o texto com Backspace',
   assert.equal(await composer.inputValue(), 'Olá :) Maria')
   await composer.press('End')
   await composer.pressSequentially(' ;)')
-  const saved = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/messages') && response.ok())
+  const saved = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/messages'))
   await composer.press('Enter')
-  await saved
+  const response = await saved
+  assert.equal(response.status(), 201, await response.text())
   assert.equal(sent[0].content.text, 'Olá :) Maria 😉')
   assert.deepEqual(errors, [])
 })

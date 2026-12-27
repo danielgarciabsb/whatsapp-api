@@ -13,11 +13,11 @@ const variables = text => text.match(/\{[a-z]+\}/g)?.sort() ?? []
 test('all catalogs share keys and interpolation variables', () => {
   for (const code of ['pt-PT', 'pt-BR', 'en', 'es', 'fr', 'de', 'it', 'nl', 'zh', 'hi', 'ar', 'bn', 'ru', 'ur', 'id']) assert.ok(catalogs[code])
   for (const [locale, catalog] of Object.entries(catalogs)) {
-    for (const section of ['ui', 'guide', 'fields', 'greetings']) {
+    for (const section of ['ui', 'chat', 'guide', 'fields', 'greetings']) {
       assert.deepEqual(Object.keys(catalog[section]).sort(), Object.keys(fallback[section]).sort(), locale)
       for (const [key, value] of Object.entries(catalog[section])) {
         assert.ok(value, locale + key)
-        if (section === 'ui') assert.deepEqual(variables(value), variables(fallback[section][key]), locale + key)
+        if (section === 'ui' || section === 'chat') assert.deepEqual(variables(value), variables(fallback[section][key]), locale + key)
       }
     }
   }
