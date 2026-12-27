@@ -758,9 +758,27 @@ test('Conversas • mostra presença, recado, dados comerciais e atalhos do hist
   presence('available', { lastSeen: undefined })
   await waitForStatus('Online')
   await profilePresence.filter({ hasText: /^Online$/ }).waitFor()
-  presence('unavailable', { lastSeen })
+  for (const indicator of [status, profilePresence]) {
+    assert.ok(await indicator.evaluate(node => {
+      const expected = document.createElement('span')
+      expected.style.color = 'var(--green)'
+      node.append(expected)
+      const isGreen = getComputedStyle(node).color === getComputedStyle(expected).color
+      expected.remove()
+      return isGreen
+    }))
+  }
+  const previousSubscribe = socket.presenceSubscribe
+  socket.presenceSubscribe = async jid => {
+    socket.presenceSubscribe = previousSubscribe
+    await previousSubscribe(jid)
+    presence('unavailable', { lastSeen })
+  }
+  presence('unavailable', { lastSeen: undefined })
   await waitForStatus('Visto por último')
   await profilePresence.filter({ hasText: 'Visto por último' }).waitFor()
+  assert.equal(await status.evaluate(node => node.classList.contains('is-online')), false)
+  assert.equal(await profilePresence.evaluate(node => node.classList.contains('is-online')), false)
   presence('unavailable', { lastSeen: undefined })
   await waitForStatus('Conversa')
   await profilePresence.waitFor({ state: 'hidden' })
@@ -1157,4 +1175,79 @@ test('Conversas • nova conversa por número abre chat vazio e permite enviar a
   assert.match(await page.locator('.chat-message.is-me').innerText(), /Primeira mensagem/)
   assert.equal(await page.locator('.chat-new-backdrop').isVisible(), false)
   assert.deepEqual(errors, [])
+})
+
+test('Conversas • atualiza o bloqueio em tempo real e preserva o rascunho', async t => {
+  const { page, url, token, sent, receive, openChat } = await setup(t)
+  const groupJid = '120363012345678901@g.us'
+  const headers = { Authorization: 'Bearer ' + token }
+  const block = async (recipients, blocked) => {
+    const response = await page.request.put(url + '/api/blocks/batch', { headers, data: { recipients, blocked } })
+    assert.equal(response.status(), 200)
+  }
+  await openChat()
+  receive('Histórico disponível', 'before-block')
+  receive('Destino do encaminhamento', 'destination', { key: { remoteJid: groupJid, participant: phoneJid } })
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Histórico disponível' }).click()
+  const draft = page.locator('.chat-composer textarea')
+  const send = page.getByRole('button', { name: 'Enviar', exact: true })
+  const notice = page.getByText('Envio bloqueado para esta conversa', { exact: true })
+  const trigger = page.locator('[data-id="before-block"]').getByRole('button', { name: 'Opções da mensagem' })
+  const menu = page.locator('#chat-message-menu')
+  const person = { type: 'person', id: phone }
+  const group = { type: 'group', id: groupJid }
+
+  await draft.fill('Rascunho preservado')
+  await trigger.click()
+  await menu.getByRole('button', { name: 'Encaminhar' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Encaminhar' })
+  const groupOption = dialog.locator('option[value="' + groupJid + '"]')
+  await groupOption.waitFor({ state: 'attached' })
+  assert.ok(await groupOption.isEnabled())
+  await dialog.locator('select').selectOption(groupJid)
+  await block([person, group], true)
+  await page.waitForFunction(jid => document.querySelector('#chat-message-dialog option[value="' + jid + '"]')?.disabled, groupJid)
+  assert.ok(await dialog.getByRole('button', { name: 'Encaminhar', exact: true }).isDisabled())
+  await dialog.getByRole('button', { name: 'Fechar' }).click()
+  await notice.waitFor()
+  assert.ok(await send.isDisabled())
+  await draft.press('Enter')
+  assert.equal(await draft.inputValue(), 'Rascunho preservado')
+  await trigger.click()
+  assert.ok(await menu.getByRole('button', { name: 'Reagir' }).isDisabled())
+  await page.keyboard.press('Escape')
+
+  receive('Recebida durante o bloqueio', 'during-block')
+  await page.locator('[data-id="during-block"]').getByText('Recebida durante o bloqueio', { exact: true }).waitFor()
+  assert.ok(await page.locator('[data-id="before-block"]').isVisible())
+  assert.equal(sent.length, 0)
+  const response = await page.request.put(url + '/api/blocks', { headers, data: { ...person, blocked: false } })
+  assert.equal(response.status(), 200)
+  await notice.waitFor({ state: 'hidden' })
+  await page.waitForSelector('.chat-send:enabled')
+  assert.equal(await draft.inputValue(), 'Rascunho preservado')
+  assert.equal(sent.length, 0)
+  await send.click()
+  await page.locator('[data-id="out-1"]').waitFor()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].content.text, 'Rascunho preservado')
+
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Destino do encaminhamento' }).click()
+  await notice.waitFor()
+  await draft.fill('Rascunho do grupo')
+  assert.ok(await send.isDisabled())
+  await draft.press('Enter')
+  assert.equal(await draft.inputValue(), 'Rascunho do grupo')
+  assert.equal(sent.length, 1)
+
+  await page.click('#send-link')
+  await page.click('#blocks-tab')
+  await page.getByRole('button', { name: /Desbloquear envio ·/ }).click()
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#block-count:text("0")')
+  await page.click('#chat-link')
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Destino do encaminhamento' }).click()
+  assert.equal(await draft.inputValue(), 'Rascunho do grupo')
+  assert.ok(await send.isEnabled())
+  assert.equal(sent.length, 1)
 })

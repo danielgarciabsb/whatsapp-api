@@ -498,3 +498,112 @@ test('nova conversa por número ou grupo e envios da modalidade Envio aparecem e
   assert.equal(sent.length, 1)
   assert.equal(sockets.length, 1)
 })
+
+test('bloqueios da conta impedem mensagens e reações nas Conversas', async t => {
+  const { sockets, sent, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const savedLid = '70000000000001@lid'
+  const mappedLid = '70000000000002@lid'
+  const unknownLid = '70000000000003@lid'
+  const allowedLid = '70000000000004@lid'
+  socket.signalRepository = { lidMapping: { async getPNsForLIDs(ids) {
+    return ids.flatMap(lid => lid === mappedLid ? [{ lid, pn: phoneJid }]
+      : lid === allowedLid ? [{ lid, pn: '351922345678@s.whatsapp.net' }] : [])
+  } } }
+  socket.ev.emit('contacts.upsert', [{ id: phoneJid, lid: savedLid, name: 'Maria' }])
+  await tick()
+  const path = jid => '/api/chat/conversations/' + encodeURIComponent(jid) + '/messages'
+  const send = (jid, payload) => request(path(jid), { method: 'POST', payload })
+  const action = (jid, payload) => request(path(jid) + '/m1/actions', { method: 'POST', payload })
+  const change = (route, payload) => request('/api/blocks' + route, { method: 'PUT', payload })
+  const emit = (jid, id = 'm1') => socket.ev.emit('messages.upsert', {
+    type: 'notify', messages: [message({ key: { remoteJid: jid, id, ...(jid === groupId ? { participant: phoneJid } : {}) } })]
+  })
+  for (const jid of [phoneJid, groupId, savedLid, mappedLid, unknownLid, allowedLid]) emit(jid)
+  await tick()
+
+  const original = { text: 'Antes do bloqueio', key: 'before-block' }
+  const receipt = await send(phoneJid, original)
+  assert.equal(receipt.statusCode, 201)
+  const forward = { action: 'forward', to: groupId, key: 'forward-before-block' }
+  const forwarded = await action(allowedLid, forward)
+  assert.equal(forwarded.statusCode, 200)
+  const person = { type: 'person', id: phone }
+  const group = { type: 'group', id: groupId }
+  assert.equal((await change('', { ...person, blocked: true })).statusCode, 200)
+  assert.equal((await change('/batch', { recipients: [person, group], blocked: true })).statusCode, 200)
+
+  const image = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#00aa55' } }).png().toBuffer()
+  const checkBlocked = async response => {
+    const result = await response
+    assert.equal(result.statusCode, 409, result.body)
+    assert.equal(result.json().errorKey, 'recipientBlocked', result.body)
+    assert.equal(result.json().submission, 'not_submitted')
+  }
+  for (const jid of [phoneJid, groupId, savedLid, mappedLid, unknownLid]) {
+    const history = (await request(path(jid))).json()
+    assert.equal(history.conversation.canSend, false, jid)
+    assert.ok(history.messages.some(item => item.id === 'm1'))
+    await checkBlocked(send(jid, { text: 'Bloqueada', key: 'blocked-' + jid }))
+    await checkBlocked(action(jid, { action: 'react', text: '👍' }))
+    await checkBlocked(action(allowedLid, { action: 'forward', to: jid, key: 'forward-' + jid }))
+  }
+  await checkBlocked(send(groupId, { text: '', image: 'data:image/png;base64,' + image.toString('base64'), key: 'image' }))
+  await checkBlocked(send(phoneJid, { text: 'Resposta', replyTo: 'm1', key: 'reply' }))
+  assert.equal((await send(phoneJid, original)).json().id, receipt.json().id)
+  assert.equal((await action(allowedLid, forward)).json().id, forwarded.json().id)
+  assert.equal(sent.length, 2)
+  const conversations = (await request('/api/chat/conversations')).json()
+  assert.equal(conversations.find(item => item.jid === allowedLid).canSend, true)
+  assert.equal(conversations.find(item => item.jid === mappedLid).canSend, false)
+  const started = await request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })
+  assert.equal(started.statusCode, 201)
+  assert.equal(started.json().canSend, false)
+  assert.equal((await action(phoneJid, { action: 'forward', to: allowedLid, key: 'allowed-destination' })).statusCode, 200)
+  assert.equal(sent.at(-1).jid, allowedLid)
+
+  emit(phoneJid, 'received-while-blocked')
+  await tick()
+  assert.ok((await request(path(phoneJid))).json().messages.some(item => item.id === 'received-while-blocked'))
+  socket.ev.emit('lid-mapping.update', { lid: unknownLid, pn: '351933345678@s.whatsapp.net' })
+  await tick()
+  assert.equal((await request(path(unknownLid))).json().conversation.canSend, true)
+  assert.equal((await change('/batch', { recipients: [person, group], blocked: false })).statusCode, 200)
+  assert.equal((await send(phoneJid, { text: 'Resposta', replyTo: 'm1', key: 'reply' })).statusCode, 201)
+  assert.equal(sent.length, 4)
+})
+
+test('recibos de Conversas continuam disponíveis quando um LID passa a ter número', async t => {
+  const { sockets, sent, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000001@lid'
+  const path = jid => '/api/chat/conversations/' + encodeURIComponent(jid) + '/messages'
+  const post = (url, payload) => request(url, { method: 'POST', payload })
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [
+    message({ key: { remoteJid: lid } }),
+    message({ key: { remoteJid: groupId, participant: phoneJid } })
+  ] })
+  await tick()
+  const forward = { action: 'forward', to: groupId, key: 'forward-from-lid' }
+  const forwarded = await post(path(lid) + '/m1/actions', forward)
+  assert.equal(forwarded.statusCode, 200)
+
+  const sendMessage = socket.sendMessage.bind(socket)
+  socket.sendMessage = async (...args) => {
+    const result = await sendMessage(...args)
+    socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+    await tick()
+    return result
+  }
+  const payload = { text: 'Envio antes de saber o número', key: 'send-to-lid' }
+  const delivered = await post(path(lid), payload)
+  assert.equal(delivered.statusCode, 201, delivered.body)
+  assert.equal(delivered.json().chatJid, phoneJid)
+  const change = await request('/api/blocks/batch', { method: 'PUT', payload: {
+    blocked: true, recipients: [{ type: 'person', id: phone }, { type: 'group', id: groupId }]
+  } })
+  assert.equal(change.statusCode, 200)
+  assert.equal((await post(path(phoneJid), payload)).json().id, delivered.json().id)
+  assert.equal((await post(path(phoneJid) + '/m1/actions', forward)).json().id, forwarded.json().id)
+  assert.equal(sent.length, 2)
+})

@@ -132,7 +132,7 @@ body:has(#chat-view:not([hidden])) > main { min-width: 0; min-height: 0; }
 .chat-conversation-title { min-width: 0; line-height: 1.3; }
 .chat-conversation-title > span { display: block; text-align: match-parent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-conversation-subtitle { margin-top: .1rem; color: var(--muted); font-size: .78rem; font-weight: 400; }
-.chat-conversation-subtitle.is-online { font-weight: 600; }
+.chat-conversation-subtitle.is-online, .chat-profile-presence.is-online { color: var(--green); font-weight: 600; }
 .chat-profile { grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--chat-panel); }
 .chat-profile-content, .chat-profile-history-body {
   min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
@@ -371,9 +371,9 @@ button.chat-message-sender:is(:hover, :focus-visible, :active) { text-decoration
 .chat-send:dir(rtl) { transform: scaleX(-1); }
 [data-theme=dark] .chat-send { background: #00a884; color: #071c16; }
 .chat-send:disabled { opacity: .45; cursor: not-allowed; }
-.chat-composer-hint { margin: .35rem 0 0; min-height: 1.1em; font-size: .76rem; color: var(--muted); }
-.chat-composer-hint:empty { margin: 0; min-height: 0; }
-.chat-composer-hint.is-error { color: var(--danger); }
+.chat-composer-hint, .chat-send-blocked { margin: .35rem 0 0; min-height: 1.1em; font-size: .76rem; color: var(--muted); }
+.chat-composer-hint:empty, .chat-send-blocked:empty { margin: 0; min-height: 0; }
+.chat-composer-hint.is-error, .chat-send-blocked { color: var(--danger); }
 .chat-quote-preview { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .25rem; padding: .1rem .35rem; border-inline-start: 3px solid var(--chat-sender); background: var(--chat-quote-bg); border-radius: 6px; font-size: .8rem; }
 .chat-quote-preview > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-quote-preview .chat-quote-thumbnail { flex-basis: 32px; height: 32px; }

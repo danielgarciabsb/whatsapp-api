@@ -3,6 +3,7 @@ import type { Settings } from './config.ts'
 import type { WhatsApp } from './whatsapp.ts'
 
 export class ApiError extends Error {
+  errorKey?: string
   submission?: 'not_submitted' | 'unknown'
   total?: number
   local?: boolean

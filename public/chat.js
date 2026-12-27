@@ -190,7 +190,7 @@
   }
 
   let root, shell, listEl, searchEl, conversationHead, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
-  let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail, profilePresence
+  let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail, profilePresence, sendBlockedNotice
   let photoDialog, profileFields, profileShortcuts, profileHistoryDialog
   let photoTrigger
   let profileRequest, profileData, profileHistoryRequest
@@ -210,6 +210,7 @@
   let emoticonReplacement = null
   let autoLoadMedia = false
   const pendingMessageActions = new Set()
+  const blockedDrafts = new Map()
   const expandedMessages = new Set()
   const reactionChoices = ['👍', '❤️', '😂', '😮', '😢', '🙌']
   const emoticonBoundary = /(?:[\s([{]|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|[\u{E0020}-\u{E007E}]+\u{E007F})?|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)$/u
@@ -388,6 +389,7 @@
               <textarea rows="1" maxlength="4096" aria-label=""></textarea>
               <button type="button" class="chat-send"><svg aria-hidden="true"><use href="#send-icon"/></svg></button>
             </div>
+            <p class="chat-send-blocked" role="status"></p>
             <p class="chat-composer-hint" role="status"></p>
           </div>
         </section>
@@ -513,6 +515,7 @@
     textarea = root.querySelector('.chat-composer textarea')
     sendBtn = root.querySelector('.chat-send')
     hintEl = root.querySelector('.chat-composer-hint')
+    sendBlockedNotice = root.querySelector('.chat-send-blocked')
     quoteEl = root.querySelector('.chat-quote-preview')
     quoteText = quoteEl.querySelector('span span')
     backBtn = root.querySelector('.chat-back')
@@ -648,7 +651,10 @@
 
   function updateComposer() {
     if (!sendBtn) return
-    sendBtn.disabled = !online || !currentJid || sending || !!blockedKey || (!textarea.value.trim() && !attachment)
+    const blocked = currentConversation?.canSend === false
+    const notice = blocked ? i18n.text('chatSendBlocked') : ''
+    if (sendBlockedNotice.textContent !== notice) sendBlockedNotice.textContent = notice
+    sendBtn.disabled = !online || !currentJid || sending || blocked || !!blockedKey || (!textarea.value.trim() && !attachment)
   }
 
   function autoGrow() {
@@ -690,6 +696,7 @@
       const error = new Error(data.error || t('failed'))
       error.status = response.status
       error.errorKey = data.errorKey
+      error.submission = data.submission
       throw error
     }
     return data
@@ -719,6 +726,7 @@
   }
 
   function handleSessionChanged() {
+    blockedDrafts.clear()
     sessionId = null; conversations = []; currentJid = null; messages = []; nextCursor = null; listSeq++; messageSeq++
     activationAsked = false; convLoadedFor = null; clearMedia()
     renderList(); renderConversation(); void pollStatus(true)
@@ -728,6 +736,9 @@
     const changed = status.sessionId !== sessionId
     const wasOnline = online
     if (changed) {
+      for (const [jid, draft] of blockedDrafts) {
+        if (draft.sessionId !== status.sessionId) blockedDrafts.delete(jid)
+      }
       sessionId = status.sessionId || null; currentJid = null; messages = []; nextCursor = null; conversations = []
       activationAsked = false; convLoadedFor = null; messageSeq++; listSeq++; clearMedia()
       renderList(); renderConversation()
@@ -922,6 +933,7 @@
     if (!jid || sending) return
     const changed = currentJid !== jid
     if (changed) {
+      saveBlockedDraft()
       if (photoDialog.open) photoDialog.close()
       resetMessageActions()
       setProfileOpen(false)
@@ -932,6 +944,7 @@
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
       emoticonReplacement = null
       textarea.value = ''; autoGrow(); clearAttachment(true); closeEmojiPicker(); updateComposer()
+      restoreBlockedDraft(jid)
     } else {
       updateCurrentConversation(conversation)
       if (shell.dataset.mobileView === 'list') clearRemotePresence()
@@ -1000,6 +1013,14 @@
   function updateCurrentConversation(conversation) {
     const previous = currentConversation
     currentConversation = conversation
+    if (previous?.canSend !== conversation.canSend) {
+      updateComposer()
+      closeMessageMenu()
+      if (conversation.canSend === false) {
+        stopTyping()
+        if (messageDialogTarget?.action === 'react' && messageDialog.open) messageDialog.close()
+      }
+    }
     if (previous?.name !== conversation.name || previous?.jid !== conversation.jid || previous?.kind !== conversation.kind) {
       renderContactDetails()
       if (!profileEl.hidden) renderProfile()
@@ -1015,6 +1036,7 @@
   function renderProfilePresence(text) {
     profilePresence.textContent = profileParticipant ? '' : text
     profilePresence.hidden = !profilePresence.textContent
+    profilePresence.classList.toggle('is-online', remoteOnline && !profilePresence.hidden)
   }
 
   function renderConversationHeader() {
@@ -1584,7 +1606,7 @@
     if (!message.deleted) {
       if (!message.id.startsWith('local-')) options.push([t('reply'), () => startQuote(message)])
       if (message.text) options.push([t('copyMessage'), () => void copyMessage(message.displayText ?? message.text)])
-      if (message.canModify) options.push([t('react'), () => showMessageDialog('react', message), !online])
+      if (message.canModify) options.push([t('react'), () => showMessageDialog('react', message), !online || currentConversation?.canSend === false])
       if (message.canForward) options.push([t('forward'), () => showMessageDialog('forward', message), !online])
       if (message.canModify) {
         options.push([t(message.starred ? 'unstarMessage' : 'starMessage'),
@@ -1637,7 +1659,7 @@
   function showMessageDialog(action, message) {
     const body = messageDialog.querySelector('.chat-message-dialog-body')
     const status = messageDialog.querySelector('.chat-message-dialog-status')
-    const target = { id: message.id }
+    const target = { id: message.id, action }
     messageDialogTarget = target
     body.replaceChildren()
     status.textContent = ''
@@ -1670,7 +1692,8 @@
       if (message.myReaction) body.append(actionButton(t('removeReaction'), () => react('')))
       picker.refresh()
     } else if (action === 'forward') {
-      void renderForwardTargets(message, target, body, status)
+      target.refresh = () => void renderForwardTargets(message, target, body, status)
+      target.refresh()
     } else if (action === 'deleteMessage') {
       const buttons = el('div', 'chat-message-dialog-actions')
       buttons.append(actionButton(t('deleteForMe'),
@@ -1684,35 +1707,48 @@
   }
 
   async function renderForwardTargets(message, target, body, status) {
+    const load = target.load = (target.load || 0) + 1
+    const selected = body.querySelector('select')?.value
+    const active = () => messageDialogTarget === target && messageDialog.open && target.load === load
+    body.replaceChildren()
     status.textContent = t('loading')
+    status.classList.remove('is-error')
     try {
       const items = await request('/api/chat/conversations')
-      if (messageDialogTarget !== target || !messageDialog.open) return
+      if (!active()) return
       if (!items.length) { status.textContent = t('emptyList'); return }
       status.textContent = ''
       const label = el('label', '', t('forwardTo'))
       const select = el('select')
       select.append(new Option('', ''))
-      for (const { jid, name } of items) select.append(new Option(name || jid, jid))
+      for (const { jid, name, canSend } of items) {
+        const option = new Option(name || jid, jid)
+        option.disabled = canSend === false
+        select.append(option)
+        if (jid === selected && !option.disabled) select.value = jid
+      }
       label.append(select)
-      const keys = new Map()
+      const keys = target.keys ??= new Map()
       const button = actionButton(t('forward'), () => {
         const to = select.value
+        if (!to || select.selectedOptions[0]?.disabled) return
         if (!keys.has(to)) keys.set(to, makeKey())
         void applyMessageAction(message, { action: 'forward', to, key: keys.get(to) }, target)
       }, 'chat-message-confirm')
-      button.disabled = true
-      select.addEventListener('change', () => { button.disabled = !select.value })
+      const update = () => { button.disabled = !select.value || select.selectedOptions[0]?.disabled }
+      update()
+      select.addEventListener('change', update)
       body.append(label, button)
       select.focus()
     } catch (error) {
-      if (messageDialogTarget !== target || !messageDialog.open) return
+      if (!active()) return
       status.textContent = error.message || t('actionFailed')
       status.classList.add('is-error')
     }
   }
 
   async function applyMessageAction(message, body, target = null) {
+    if (body.action === 'react' && currentConversation?.canSend === false) return
     const { id } = message
     const jid = currentJid, session = sessionId, context = generation
     const pending = session + '\n' + jid + '\n' + id
@@ -1741,6 +1777,15 @@
       if (activeDialog()) messageDialog.close()
     } catch (error) {
       if (!activeChat()) return
+      if (error.errorKey === 'recipientBlocked' && error.submission === 'not_submitted') {
+        if (body.action === 'react') {
+          updateCurrentConversation({ ...currentConversation, canSend: false })
+          void loadMessages(jid, { replace: true })
+        } else if (body.action === 'forward' && activeDialog()) {
+          target.refresh()
+        }
+        return
+      }
       if (activeDialog()) {
         const status = messageDialog.querySelector('.chat-message-dialog-status')
         status.textContent = error.message || t('actionFailed')
@@ -1912,6 +1957,30 @@
     }
   }
 
+  function saveBlockedDraft() {
+    if (!currentJid || !sessionId || sending || currentConversation?.canSend !== false || (!textarea.value && !attachment)) return
+    blockedDrafts.set(currentConversation.jid, {
+      sessionId, text: textarea.value, attachment, quote: quoteTarget, blockedKey, attemptKey, hint: hintEl.textContent
+    })
+  }
+
+  function restoreBlockedDraft(jid) {
+    const draft = blockedDrafts.get(jid)
+    if (!draft || draft.sessionId !== sessionId) return
+    blockedDrafts.delete(jid)
+    textarea.value = draft.text
+    if (draft.attachment) {
+      attachment = { ...draft.attachment, previewUrl: URL.createObjectURL(draft.attachment.file) }
+      renderAttachment()
+    }
+    if (draft.quote) startQuote(draft.quote)
+    blockedKey = draft.blockedKey
+    attemptKey = draft.attemptKey
+    hintEl.textContent = draft.hint
+    hintEl.classList.toggle('is-error', !!blockedKey)
+    autoGrow()
+  }
+
   function renderAttachment() {
     if (!attachment) return
     attachmentEl.hidden = false
@@ -2080,7 +2149,7 @@
   async function sendMessage() {
     const text = textarea.value
     const outgoingAttachment = attachment
-    if (sending || blockedKey || !online || !currentJid) return
+    if (sending || blockedKey || !online || !currentJid || currentConversation?.canSend === false) return
     if (!text.trim() && !outgoingAttachment) return
     if (text.length > 4096 || text.includes('\u0000') || (text.trim() && !/[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E]/u.test(text))) {
       hintEl.textContent = t('invalid'); hintEl.classList.add('is-error'); return
@@ -2133,7 +2202,10 @@
         textarea.value = text; autoGrow()
         if (outgoingAttachment) { attachment = outgoingAttachment; renderAttachment() }
         renderMessages()
-        if (error.status === 409 && !/resultado|incerto/i.test(error.message)) { attemptKey = null; hintEl.textContent = error.message; hintEl.classList.remove('is-error') }
+        if (error.errorKey === 'recipientBlocked' && error.submission === 'not_submitted') {
+          attemptKey = null
+          updateCurrentConversation({ ...currentConversation, canSend: false })
+        } else if (error.status === 409 && !/resultado|incerto/i.test(error.message)) { attemptKey = null; hintEl.textContent = error.message; hintEl.classList.remove('is-error') }
         else { blockedKey = key; hintEl.textContent = error.status && error.status < 500 ? error.message : t('uncertain'); hintEl.classList.add('is-error') }
         void loadMessages(jid, { replace: true })
       } else if (outgoingAttachment) URL.revokeObjectURL(outgoingAttachment.previewUrl)
@@ -2156,7 +2228,7 @@
   }
 
   function notifyTyping() {
-    if (!online || !currentJid) return
+    if (!online || !currentJid || currentConversation?.canSend === false) return
     if (!typing) { typing = true; void request('/api/chat/conversations/' + encodeURIComponent(currentJid) + '/typing', { method: 'POST', body: { typing: true } }).catch(() => {}) }
     clearTimeout(typingTimer)
     typingTimer = setTimeout(stopTyping, 2500)
@@ -2194,8 +2266,15 @@
       void pollStatus(true)
       return
     }
-    if (event?.type === 'clear') { messages = []; conversations = []; currentJid = null; nextCursor = null; renderList(); renderConversation(); return }
+    if (event?.type === 'clear') { blockedDrafts.clear(); messages = []; conversations = []; currentJid = null; nextCursor = null; renderList(); renderConversation(); return }
     if (event?.type === 'history-done') { void refreshAll(); return }
+    if (event?.type === 'blocks') {
+      messageDialogTarget?.refresh?.()
+      void loadConversations()
+      if (currentJid) void loadMessages(currentJid, { replace: true })
+      return
+    }
+    if (event?.type === 'conversation') messageDialogTarget?.refresh?.()
     if (event?.type === 'presence') {
       if (event.jid === currentJid && online && shell.dataset.mobileView === 'chat' && document.visibilityState === 'visible') {
         if (event.snapshot && remotePresenceKnown) return
@@ -2205,9 +2284,12 @@
           if (remoteActivity) remoteActivityTimer = setTimeout(() => { remoteActivity = null; renderConversationHeader() }, 8000)
         }
         if (event.status === 'available' || event.status === 'unavailable') {
+          // A transição pode chegar antes de o WhatsApp disponibilizar a hora.
+          const refreshLastSeen = !event.snapshot && remoteOnline && event.status === 'unavailable' && event.lastSeen == null
           remotePresenceKnown = true
           remoteOnline = event.status === 'available'
           remoteLastSeen = remoteOnline ? null : event.lastSeen
+          if (refreshLastSeen) subscribePresence()
         }
         renderConversationHeader()
       }
@@ -2236,6 +2318,8 @@
         const response = await fetch('/api/chat/events', { headers: { Authorization: 'Bearer ' + token }, signal: controller.signal })
         if (!response.ok || !response.body) throw new Error('stream')
         subscribePresence()
+        if (root._chatStatus?.historyRequested) void refreshAll()
+        messageDialogTarget?.refresh?.()
         attempt = 0
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
@@ -2269,6 +2353,7 @@
   async function open(options) {
     if (opened && options.token === token) { if (options.navigate) navigate = options.navigate; return }
     close()
+    if (options.token !== token) blockedDrafts.clear()
     token = options.token || ''
     navigate = options.navigate || (() => {})
     autoLoadMedia = options.autoLoadMedia === true
@@ -2287,6 +2372,7 @@
 
   function close() {
     if (!opened) return
+    saveBlockedDraft()
     opened = false
     emoticonReplacement = null
     continueStream = false

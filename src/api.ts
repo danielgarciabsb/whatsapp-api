@@ -229,7 +229,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.setErrorHandler((error: Error & { statusCode?: number, code?: string }, request, reply) => {
     if (error instanceof ApiError) {
       if (error.retryAfter) reply.header('Retry-After', error.retryAfter)
-      return reply.code(error.statusCode).send({ ...failureDetails(error.message), ...(error.total !== undefined ? { total: error.total } : {}), submission: error.submission })
+      const details = error.errorKey ? { error: error.message, errorKey: error.errorKey } : failureDetails(error.message)
+      return reply.code(error.statusCode).send({ ...details, ...(error.total !== undefined ? { total: error.total } : {}), submission: error.submission })
     }
     if (isStorageError(error)) {
       queue.storageFailures++
@@ -249,7 +250,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.setNotFoundHandler((_, reply) => reply.code(404).send(failureDetails('Rota inexistente.')))
 
   const channels = await retryBusy(() => new Channels(wa, channelsPath, config))
-  const chat = await retryBusy(() => new ChatService(wa, chatPath))
+  const chat = await retryBusy(() => new ChatService(wa, chatPath, channels.queue.blocks))
   // Uma espera pelo SQLite pode atravessar uma mudança de associação.
   const write = async <T>(work: () => T) => {
     const { sessionId } = wa.account()
@@ -457,6 +458,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       body: { ...blockState, oneOf: recipientVariants }, response: responses(blockState)
     } }, async req => write(() => {
       channels.setBlocks([req.body], req.body.blocked)
+      chat.blocksChanged()
       return req.body
     }))
     protectedApp.put<{ Body: { recipients: Recipient[], blocked: boolean } }>('/api/blocks/batch', {
@@ -470,6 +472,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     }, async req => write(() => {
       const { recipients, blocked } = req.body
       channels.setBlocks(recipients, blocked)
+      chat.blocksChanged()
       return { blocked, total: recipients.length }
     }))
     const favoriteState = object({ ...recipientKey, favorite: boolean })

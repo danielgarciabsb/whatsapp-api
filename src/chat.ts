@@ -15,6 +15,7 @@ import { instanceLock, transaction } from './storage.ts'
 import type { WhatsApp } from './whatsapp.ts'
 import type { SendImage } from './images.ts'
 import { phoneOf } from './contacts.ts'
+import { blockedError, type Blocks } from './blocks.ts'
 
 type Row = Record<string, any>
 const historyFilters = {
@@ -186,7 +187,7 @@ export class ChatService {
   private unsub?: () => void
   private downloading = new Map<string, Promise<{ file: string, mime: string, name: string | null }>>()
 
-  constructor(private wa: WhatsApp, path: string, mediaDirectory?: string) {
+  constructor(private wa: WhatsApp, path: string, private blocks: Blocks, mediaDirectory?: string) {
     this.lock = instanceLock(path)
     try {
       this.db = new DatabaseSync(path)
@@ -309,6 +310,10 @@ export class ChatService {
   subscribe(listener: (event: any) => void) {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+
+  blocksChanged() {
+    this.emit({ type: 'blocks' })
   }
 
   owner() {
@@ -865,6 +870,61 @@ export class ChatService {
       ORDER BY id DESC LIMIT 1`).get(row.owner, row.jid, row.last_at, row.last_text) as Row | undefined
   }
 
+  private blockTargets(owner: string) {
+    const entries = this.blocks.list(owner)
+    return {
+      entries: new Map(entries.filter(entry => entry.type !== 'channel').map(entry => [entry.id, entry])),
+      hasPeople: entries.some(entry => entry.type === 'person')
+    }
+  }
+
+  private savedPhone(owner: string, jid: string) {
+    return phoneOf(this.resolveJid(owner, jid)) || this.wa.chatSavedContact(owner, jid)?.phone
+  }
+
+  private async sendPhones(owner: string, jids: string[]) {
+    const phones = new Map<string, string>()
+    const lids = [...new Set(jids.map(normalizeJid).filter(jid => jid.endsWith('@lid')))]
+    if (!lids.length || !this.blockTargets(owner).hasPeople) return phones
+    const unresolved = lids.filter(jid => !this.savedPhone(owner, jid))
+    if (unresolved.length) {
+      const mappings = await this.wa.chatPhoneMappings(owner, unresolved).catch(() => [])
+      for (const { lid, pn } of mappings) {
+        const phone = phoneOf(normalizeJid(pn))
+        if (phone) phones.set(normalizeJid(lid), phone)
+      }
+    }
+    return phones
+  }
+
+  private sendRestriction(owner: string, value: string, targets: ReturnType<ChatService['blockTargets']>, phones: Map<string, string>) {
+    const jid = normalizeJid(value)
+    if (!jid.endsWith('@g.us') && !targets.hasPeople) return
+    const id = jid.endsWith('@g.us') ? jid : this.savedPhone(owner, jid) || phones.get(jid)
+    const entry = id && targets.entries.get(id)
+    if (entry) return blockedError(entry)
+    if (!id && jid.endsWith('@lid') && targets.hasPeople) {
+      const error = new ApiError(409, 'Envio bloqueado para esta conversa.')
+      error.errorKey = 'recipientBlocked'
+      error.submission = 'not_submitted'
+      return error
+    }
+  }
+
+  private assertCanSend(owner: string, sessionId: string, jid: string, phones: Map<string, string>) {
+    this.assertSession(owner, sessionId)
+    const restriction = this.sendRestriction(owner, jid, this.blockTargets(owner), phones)
+    if (restriction) throw restriction
+  }
+
+  private async withSendAvailability(owner: string, conversations: ChatConversation[]) {
+    const phones = await this.sendPhones(owner, conversations.map(conversation => conversation.jid))
+    const targets = this.blockTargets(owner)
+    return conversations.map(conversation => ({
+      ...conversation, canSend: !this.sendRestriction(owner, conversation.jid, targets, phones)
+    }))
+  }
+
   private rowToConversation(row: Row, preview: Row | null | undefined = this.conversationPreview(row), phones?: Map<string, string>): ChatConversation {
     const display = preview && this.resolveMentions(preview, this.messageMentions(preview), phones).displayText
     return {
@@ -880,9 +940,8 @@ export class ChatService {
     const phones = await this.mentionPhones(owner, previews.flatMap(row => row ? this.messageMentions(row) : []))
     const conversations = rows.map((row, index) => this.rowToConversation(row, previews[index], phones))
     const term = query.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-    if (!term) return conversations
-    return conversations.filter(item => (item.name + ' ' + item.jid + ' ' + item.lastText)
-      .normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term))
+    return this.withSendAvailability(owner, term ? conversations.filter(item => (item.name + ' ' + item.jid + ' ' + item.lastText)
+      .normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term)) : conversations)
   }
 
   private conversation(owner: string, jid: string, phones?: Map<string, string>) {
@@ -1002,7 +1061,9 @@ export class ChatService {
     const next = hasMore && first ? Buffer.from(`${first.timestamp}:${first.id}`).toString('base64url') : null
     const mentions = page.map(row => this.messageMentions(row))
     const phones = await this.mentionPhones(owner, mentions.flat(), jid)
-    return { messages: page.map((row, index) => this.rowToMessage(row, mentions[index], phones)), next, conversation: this.conversation(owner, jid, phones) }
+    const conversation = this.conversation(owner, jid, phones)
+    const [available] = conversation ? await this.withSendAvailability(owner, [conversation]) : []
+    return { messages: page.map((row, index) => this.rowToMessage(row, mentions[index], phones)), next, conversation: available ?? null }
   }
 
   private async mentionPhones(owner: string, ids: string[], chat = '') {
@@ -1075,7 +1136,8 @@ export class ChatService {
     const conversation = this.conversation(owner, jid)
     this.emit({ type: 'conversation', jid })
     if (!conversation) throw new ApiError(503, 'Serviço temporariamente indisponível.')
-    return conversation
+    const [available] = await this.withSendAvailability(owner, [conversation])
+    return available
   }
 
   async send(owner: string, sessionId: string, jidValue: string, rawText: string, requestKey: string, replyTo?: string, image?: SendImage) {
@@ -1103,7 +1165,7 @@ export class ChatService {
       ? { image: image.data, mimetype: image.mimetype, ...(text ? { caption: text } : {}) }
       : { text, linkPreview: null }
     const fallback = image ? { imageMessage: { mimetype: image.mimetype, ...(text ? { caption: text } : {}) } } : { conversation: text }
-    return this.submitMessage(owner, sessionId, jid, requestKey, fingerprint, content, fallback, quoted, image)
+    return this.submitMessage(owner, sessionId, jid, requestKey, [fingerprint], content, fallback, quoted, image)
   }
 
   private assertSession(owner: string, sessionId: string) {
@@ -1111,13 +1173,13 @@ export class ChatService {
     if (current.owner !== owner || current.sessionId !== sessionId) throw new ApiError(409, 'A sessão mudou.')
   }
 
-  private async submitMessage(owner: string, sessionId: string, jid: string, requestKey: unknown, fingerprint: string,
+  private async submitMessage(owner: string, sessionId: string, jid: string, requestKey: unknown, fingerprints: string[],
     content: AnyMessageContent, fallback: proto.IMessage, quoted?: WAMessage, image?: SendImage) {
     if (typeof requestKey !== 'string' || !keyPattern.test(requestKey)) throw new ApiError(400, 'Chave de envio inválida.')
     this.assertSession(owner, sessionId)
     const existing = this.db.prepare('SELECT * FROM chat_sends WHERE owner=? AND key=?').get(owner, requestKey) as Row | undefined
     if (existing) {
-      if (existing.chat_jid !== jid || (existing.text_hash && existing.text_hash !== fingerprint)) {
+      if (this.resolveJid(owner, existing.chat_jid) !== jid || (existing.text_hash && !fingerprints.includes(existing.text_hash))) {
         throw new ApiError(409, 'Esta chave de envio já pertence a outra mensagem.')
       }
       if (existing.status === 'sent' && existing.message_id) {
@@ -1131,8 +1193,12 @@ export class ChatService {
       this.db.prepare('DELETE FROM chat_sends WHERE owner=? AND key=?').run(owner, requestKey)
     }
     this.db.prepare('INSERT INTO chat_sends(owner,key,chat_jid,text_hash,status,created_at) VALUES (?,?,?,?,?,?)')
-      .run(owner, requestKey, jid, fingerprint, 'pending', Date.now())
+      .run(owner, requestKey, jid, fingerprints[0], 'pending', Date.now())
+    let submitted = false
     try {
+      const phones = await this.sendPhones(owner, [jid])
+      this.assertCanSend(owner, sessionId, jid, phones)
+      submitted = true
       const result = await this.wa.sendChat(jid, content, quoted)
       this.assertSession(owner, sessionId)
       const outgoing = {
@@ -1142,27 +1208,28 @@ export class ChatService {
         messageTimestamp: result.messageTimestamp ?? Math.floor(Date.now() / 1000),
         status: proto.WebMessageInfo.Status.SERVER_ACK
       } as WAMessage
-      this.transaction(() => {
+      const savedJid = this.transaction(() => {
+        const saved = this.upsertMessage(owner, outgoing, 'self', quoted, 'forward' in content)
         this.db.prepare('UPDATE chat_sends SET status=?,message_id=? WHERE owner=? AND key=?')
           .run('sent', String(result.key.id), owner, requestKey)
-        this.upsertMessage(owner, outgoing, 'self', quoted, 'forward' in content)
+        return saved?.jid ?? this.resolveJid(owner, jid)
       })
       if (image) {
         try {
-          const file = join(this.mediaDir, this.mediaKey(owner, jid, String(result.key.id)))
+          const file = join(this.mediaDir, this.mediaKey(owner, savedJid, String(result.key.id)))
           writeFileSync(file, image.data, { mode: 0o600 })
           const extension = image.mimetype === 'image/png' ? 'png' : image.mimetype === 'image/webp' ? 'webp' : 'jpg'
           this.db.prepare('UPDATE chat_messages SET media_status=\'ready\', media_mime=?, media_name=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
-            .run(image.mimetype, 'imagem.' + extension, owner, jid, String(result.key.id))
+            .run(image.mimetype, 'imagem.' + extension, owner, savedJid, String(result.key.id))
         } catch {}
       }
-      this.emit({ type: 'message', jid, sent: true })
+      this.emit({ type: 'message', jid: savedJid, sent: true })
       const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
-        .get(owner, jid, String(result.key.id)) as Row | undefined
+        .get(owner, savedJid, String(result.key.id)) as Row | undefined
       if (!row) throw new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
       return this.rowToMessage(row)
     } catch (error) {
-      const notSubmitted = error instanceof ApiError && error.statusCode === 503
+      const notSubmitted = !submitted || error instanceof ApiError && (error.submission === 'not_submitted' || error.statusCode === 503)
       this.db.prepare('UPDATE chat_sends SET status=? WHERE owner=? AND key=?').run(notSubmitted ? 'not_submitted' : 'unknown', owner, requestKey)
       if (error instanceof ApiError) throw error
       throw new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
@@ -1189,8 +1256,10 @@ export class ChatService {
       const media = message.imageMessage ?? message.videoMessage ?? message.documentMessage
       if (media && row.edited) media.caption = row.text
       const forward = { key, message } as WAMessage
-      const fingerprint = hash('forward\u0000' + jid + '\u0000' + id)
-      return this.submitMessage(owner, sessionId, to, body.key, fingerprint, { forward, force: true }, message)
+      // O JID original permite reutilizar recibos de antes de o LID ser associado ao número.
+      const sources = [...new Set([jid, normalizeJid(key.remoteJid) || jid])]
+      const fingerprints = sources.map(source => hash('forward\u0000' + source + '\u0000' + id))
+      return this.submitMessage(owner, sessionId, to, body.key, fingerprints, { forward, force: true }, message)
     }
 
     if (!this.hasActionKey(row)) throw new ApiError(409, 'A identificação da mensagem está incompleta.')
@@ -1201,6 +1270,8 @@ export class ChatService {
           (text && (!/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(text) || [...emojiGraphemes.segment(text)].length !== 1))) {
         throw new ApiError(400, 'Escolha um emoji para reagir.')
       }
+      const phones = await this.sendPhones(owner, [address])
+      this.assertCanSend(owner, sessionId, address, phones)
       const sent = await this.wa.sendChat(address, { react: { key, text } })
       this.assertSession(owner, sessionId)
       this.saveReactions(owner, this.resolveJid(owner, jid), id,
