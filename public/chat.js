@@ -12,7 +12,7 @@
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'A enviar', failedStatus: 'Falhou',
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
-      profile: 'Perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
       starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
@@ -33,7 +33,7 @@
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'Enviando', failedStatus: 'Falhou',
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
-      profile: 'Perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
       starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
@@ -54,7 +54,7 @@
       invalid: 'Write a visible message with up to 4096 characters.', failed: 'Could not send the message.', read: 'Read', delivered: 'Delivered', sent: 'Sent', pending: 'Sending', failedStatus: 'Failed',
       image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact',
       emoji: 'Emojis', searchEmojis: 'Search emojis', noEmojis: 'No emoji found.', attach: 'Attach image', removeImage: 'Remove image',
-      profile: 'Profile', numberUnavailable: 'Number unavailable', quotedMessage: 'Quoted message',
+      profile: 'Profile', profilePhoto: 'Profile photo', expandProfilePhoto: 'Enlarge profile photo', numberUnavailable: 'Number unavailable', quotedMessage: 'Quoted message',
       messageActions: 'Message options', messageData: 'Message info', copyMessage: 'Copy', copiedMessage: 'Message copied.',
       react: 'React', removeReaction: 'Remove reaction', forward: 'Forward', forwardTo: 'Destination chat', forwarded: 'Message forwarded.',
       starMessage: 'Star', unstarMessage: 'Unstar', starredMessage: 'Starred message',
@@ -75,7 +75,7 @@
       invalid: 'Escribe un mensaje visible de hasta 4096 caracteres.', failed: 'No se pudo enviar el mensaje.', read: 'Leído', delivered: 'Entregado', sent: 'Enviado', pending: 'Enviando', failedStatus: 'Falló',
       image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Buscar emojis', noEmojis: 'No se encontró ningún emoji.', attach: 'Adjuntar imagen', removeImage: 'Quitar imagen',
-      profile: 'Perfil', numberUnavailable: 'Número no disponible', quotedMessage: 'Mensaje citado',
+      profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número no disponible', quotedMessage: 'Mensaje citado',
       messageActions: 'Opciones del mensaje', messageData: 'Datos del mensaje', copyMessage: 'Copiar', copiedMessage: 'Mensaje copiado.',
       react: 'Reaccionar', removeReaction: 'Quitar reacción', forward: 'Reenviar', forwardTo: 'Conversación de destino', forwarded: 'Mensaje reenviado.',
       starMessage: 'Destacar', unstarMessage: 'Quitar de destacados', starredMessage: 'Mensaje destacado',
@@ -154,6 +154,7 @@
 
   let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
   let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail
+  let profilePhotoDialog
   let messageMenu, messageMenuTrigger, messageDialog, messageDialogTarget
   let emojiBtn, emojiPanel, emojiSearch, emojiTabs, emojiList, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
   let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
@@ -202,6 +203,7 @@
     avatarObserver.unobserve(avatar)
     avatar.textContent = initials(name)
     avatar.setAttribute('aria-hidden', 'true')
+    if (avatar === profileAvatar) avatar.disabled = true
     avatar.classList.toggle('is-group', kind === 'group')
     avatar.style.background = jid && kind !== 'group' ? colorFor(jid) : ''
     avatar.dataset.jid = jid || ''
@@ -220,7 +222,12 @@
     const image = el('img', 'chat-avatar-image')
     image.alt = ''
     image.onload = () => {
-      if (isCurrent()) avatar.replaceChildren(image)
+      if (!isCurrent()) return
+      avatar.replaceChildren(image)
+      if (avatar === profileAvatar) {
+        avatar.disabled = false
+        avatar.removeAttribute('aria-hidden')
+      }
     }
     image.src = url
   }
@@ -312,11 +319,15 @@
             <button type="button" class="chat-profile-close"></button>
           </header>
           <div class="chat-profile-content">
-            <div class="chat-avatar" aria-hidden="true"></div>
+            <button type="button" class="chat-avatar" aria-hidden="true" aria-haspopup="dialog" disabled></button>
             <h3 dir="auto"></h3>
             <p><bdi></bdi></p>
           </div>
         </section>
+        <dialog class="chat-profile-photo-dialog">
+          <button type="button" class="chat-profile-photo-close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+          <img alt="">
+        </dialog>
         <div class="chat-message-menu" id="chat-message-menu" role="group" popover="auto"></div>
         <dialog class="chat-message-dialog" aria-labelledby="chat-message-dialog-title">
           <header><h2 id="chat-message-dialog-title"></h2><button type="button" class="chat-message-dialog-close"></button></header>
@@ -345,6 +356,31 @@
     profileAvatar = profileEl.querySelector('.chat-avatar')
     profileName = profileEl.querySelector('h3')
     profileDetail = profileEl.querySelector('bdi')
+    const photoDialog = root.querySelector('.chat-profile-photo-dialog')
+    const photo = photoDialog.querySelector('img')
+    profilePhotoDialog = photoDialog
+    profileAvatar.addEventListener('click', () => {
+      const avatar = profileAvatar.querySelector('img')
+      if (!avatar || photoDialog.open) return
+      photoDialog.style.setProperty('--chat-photo-ratio', avatar.naturalWidth / avatar.naturalHeight)
+      photo.src = avatar.src
+      profileAvatar.focus({ preventScroll: true })
+      photoDialog.showModal()
+    })
+    photoDialog.querySelector('button').addEventListener('click', () => photoDialog.close())
+    const isOutsidePhotoDialog = event => {
+      if (event.target !== photoDialog) return false
+      const { left, right, top, bottom } = photoDialog.getBoundingClientRect()
+      return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+    }
+    let pressedOutsidePhotoDialog = false
+    photoDialog.addEventListener('pointerdown', event => { pressedOutsidePhotoDialog = isOutsidePhotoDialog(event) })
+    photoDialog.addEventListener('click', event => {
+      if (pressedOutsidePhotoDialog && isOutsidePhotoDialog(event)) photoDialog.close()
+    })
+    photoDialog.addEventListener('close', () => {
+      if (!photoDialog.open) photo.removeAttribute('src')
+    })
     messageMenu = root.querySelector('#chat-message-menu')
     messageDialog = root.querySelector('.chat-message-dialog')
     messageDialog.querySelector('.chat-message-dialog-close').addEventListener('click', () => messageDialog.close())
@@ -423,7 +459,7 @@
     })
     shell.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || event.isComposing || newBackdrop.contains(event.target)) return
-      if (messageDialog.open) return
+      if (messageDialog.open || profilePhotoDialog.open) return
       if (messageMenu.matches(':popover-open')) { event.preventDefault(); closeMessageMenu(true) }
       else if (emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
       else if (!profileEl.hidden) { event.preventDefault(); setProfileOpen(false, true) }
@@ -451,6 +487,9 @@
     profileToggle.title = t('profile')
     profileEl.querySelector('h2').textContent = t('profile')
     profileClose.textContent = t('close')
+    profileAvatar.setAttribute('aria-label', t('expandProfilePhoto'))
+    profilePhotoDialog.setAttribute('aria-label', t('profilePhoto'))
+    profilePhotoDialog.querySelector('button').setAttribute('aria-label', t('close'))
     messageMenu.setAttribute('aria-label', t('messageActions'))
     messageDialog.querySelector('.chat-message-dialog-close').textContent = t('close')
     if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
@@ -825,6 +864,7 @@
     const hasName = name && name !== jid && (!internalId || (name !== internalId && name !== '+' + internalId))
     const title = hasName ? name : kind === 'group' ? t('group') : number || t('contact')
     profileName.textContent = title
+    profilePhotoDialog.querySelector('img').alt = title
     profileDetail.textContent = kind === 'group' ? t('group') : number || t('numberUnavailable')
     profileDetail.dir = number ? 'ltr' : 'auto'
     setAvatar(profileAvatar, title, jid, kind)
@@ -832,6 +872,7 @@
 
   function setProfileOpen(show, restoreFocus = false, participant = null) {
     if (!show && profileEl.hidden) return
+    if (profilePhotoDialog.open) profilePhotoDialog.close()
     const preserveScroll = show || restoreFocus
     const atBottom = preserveScroll && historyEl.scrollHeight - historyEl.clientHeight - historyEl.scrollTop <= 1
     const historyTop = preserveScroll ? historyEl.getBoundingClientRect().top : 0
