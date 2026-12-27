@@ -202,7 +202,7 @@ Para apagar a sessão local e obter um novo QR Code, execute `whatsapp_api -X PO
 
 ### Canais
 
-Ao guardar novos membros num canal, o sistema inclui-os nos agendamentos futuros que usam esse canal, mesmo em pausa ou numa seleção múltipla. Cada destinatário aparece uma única vez por envio. A hora, a mensagem e os anexos mantêm-se. Remover um membro do canal não o retira dos agendamentos já criados.
+Ao guardar novos membros num canal, o sistema inclui-os nos agendamentos futuros que usam esse canal, mesmo em pausa ou numa seleção múltipla. Cada destinatário aparece uma única vez por envio. A hora, a mensagem e os anexos mantêm-se. Remover um membro do canal retira-o de imediato dos envios ainda por recolher que usam esse canal, incluindo agendamentos e envios na fila. Numa seleção múltipla, o destino mantém-se se ainda estiver noutro canal escolhido. As submissões já entregues ao WhatsApp não podem ser retiradas.
 
 O nome exige texto Unicode visível sem NUL. A criação e a edição admitem até 1000 destinatários por omissão (`BATCH_LIMIT`). Pode consultar canais antigos maiores e reduzir a lista para voltar a guardar. O painel verifica se o nome ou a lista mudaram antes de editar ou excluir. Se houver conflito, volte a abrir o canal e reveja os dados. Cada novo envio guarda o nome do canal nesse momento. Os registos antigos sem nome guardado mostram o nome atual.
 

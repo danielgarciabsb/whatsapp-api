@@ -223,7 +223,9 @@ export class Channels {
       for (const to of input.recipients) insert.run(id, to.endsWith('@g.us') ? 'group' : 'person', to)
       if (previous) {
         const added = input.recipients.filter(to => !previous.has(to))
+        const removed = [...previous].filter(to => !input.recipients.includes(to))
         this.queue.addScheduledMembers(this.wa.account().owner, id, added)
+        this.queue.removeScheduledMembers(this.wa.account().owner, id, removed)
       }
       return this.get(id)
     })

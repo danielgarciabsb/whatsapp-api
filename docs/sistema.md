@@ -97,7 +97,7 @@ O nome exige texto Unicode visível sem NUL. A criação e a edição admitem at
 5. Escolha **Enviar mensagem**. Confirme o canal e a quantidade de destinatários antes de enviar. O detalhe atualiza o progresso a cada dois segundos. Fechar a janela permite continuar a usar o painel enquanto o servidor processa o envio.
 6. Abra **Histórico** para consultar as prévias das mensagens. Selecione uma entrada para ler o texto completo, o estado de cada destinatário e o identificador ou erro. Os envios antigos sem texto guardado apresentam uma indicação de indisponibilidade.
 
-Ao guardar novos membros num canal, o sistema inclui-os nos agendamentos futuros que usam esse canal, mesmo em pausa ou numa seleção múltipla. Cada destinatário aparece uma única vez por envio. A hora, a mensagem e os anexos mantêm-se. Remover um membro do canal não o retira dos agendamentos já criados.
+Ao guardar novos membros num canal, o sistema inclui-os nos agendamentos futuros que usam esse canal, mesmo em pausa ou numa seleção múltipla. Cada destinatário aparece uma única vez por envio. A hora, a mensagem e os anexos mantêm-se. Remover um membro do canal retira-o de imediato dos envios ainda por recolher que usam esse canal, incluindo agendamentos e envios na fila. Numa seleção múltipla, o destino mantém-se se ainda estiver noutro canal escolhido. As submissões já entregues ao WhatsApp não podem ser retiradas.
 
 **Excluir** pede confirmação e remove o canal e o respetivo histórico quando já não há envios ativos. **Cancelar** ou Esc conserva os dados. O sistema não consegue retirar mensagens já submetidas ao WhatsApp.
 

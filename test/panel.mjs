@@ -1198,6 +1198,27 @@ test('canal • adicionar contacto atualiza os destinatários do agendamento no 
   assert.deepEqual(sent, [])
 })
 
+test('canal • remover contacto retira-o de imediato do agendamento no painel', async t => {
+  const { page, token, sent } = await setup(t)
+  const headers = { Authorization: 'Bearer ' + token }
+  const post = (path, data) => page.request.post(new URL('/api/channels' + path, page.url()).href, { headers, data })
+  const { id } = await (await post('', { name: 'Equipa', recipients: [phone, '351900000000'] })).json()
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  await post('/' + id + '/send', { scheduledAt, message: 'Amanhã' })
+  await page.click('#channels-tab')
+  await page.click('#channels button:text("Editar")')
+  await page.uncheck('#choices label[data-to="351900000000"] input')
+  await page.click('#save-channel')
+  await page.waitForSelector('#editor', { state: 'hidden' })
+  await page.click('#schedules-tab')
+  assert.match(await page.innerText('#schedule-items .send-recipient small'), /1 destinatário/)
+  await page.click('#schedule-items [data-history-action=edit]')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.locator('#batch-targets li').count(), 1)
+  assert.doesNotMatch(await page.innerText('#batch-targets'), /351900000000/)
+  assert.deepEqual(sent, [])
+})
+
 test('canal • o painel recusa guardar e excluir com revisão desatualizada', async t => {
   const { page, token } = await setup(t)
   const headers = { Authorization: 'Bearer ' + token }

@@ -304,7 +304,7 @@ test('Canal • validação, isolamento, envio misto, edição e exclusão em ca
   assert.equal(response.statusCode, 202)
   const { sendId } = response.json()
   assert.deepEqual(response.json(), { sendId, status: 'pending', total: 3 })
-  assert.equal((await call(app, 'PUT', id, { name: 'Novo', recipients: [phone] })).json().total, 1)
+  assert.equal((await call(app, 'PUT', id, { name: 'Novo', recipients: channel.recipients })).json().total, 3)
   gate.resolve()
   await setImmediate()
   const report = id + '/sends/' + sendId
@@ -894,6 +894,46 @@ test('canal • novos membros entram nos agendamentos futuros, incluindo pausas 
   const origins = db.prepare('SELECT origins FROM tasks WHERE id=? AND recipient=?')
   assert.deepEqual(JSON.parse(origins.get(batch, groupId).origins).sort(), [id, other].sort())
   assert.deepEqual(JSON.parse(origins.get(batch, extra).origins), [id])
+  assert.deepEqual(sent, [])
+})
+
+test('canal • remover um membro retira-o de imediato dos envios ainda por recolher', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const { post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId, '351900000000'] })).json()
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const { sendId } = (await post('channels/' + id + '/send', { message, scheduledAt })).json()
+  const draft = async () => (await get('/api/history/' + sendId + '/schedule')).json()
+  assert.deepEqual((await draft()).recipients, [phone, groupId, '351900000000'])
+  assert.equal((await call(app, 'PUT', '/' + id, { name: 'Equipa', recipients: [groupId, '351900000000'] })).statusCode, 200)
+  assert.deepEqual((await draft()).recipients, [groupId, '351900000000'])
+  const item = (await get('/api/history?status=scheduled')).json().items.find(item => item.sendId === sendId)
+  assert.equal(item.total, 2)
+  assert.equal(item.destinations.length, 2)
+  assert.equal((await get('/api/queue')).json().scheduled, 2)
+  assert.deepEqual(sent, [])
+})
+
+test('canal • remover um membro de uma seleção múltipla conserva as outras origens', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const { post } = blockRequests(app)
+  const create = async (name, to) => (await post('channels', { name, recipients: to })).json().id
+  const id = await create('Equipa', [phone, groupId])
+  const other = await create('Outro', [phone, groupId])
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const selection = { recipients: [], channelIds: [id, other] }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const batch = (await post('messages/batch', { ...selection, version, message, scheduledAt })).json().sendId
+  const draft = async () => (await get('/api/history/' + batch + '/schedule')).json()
+  assert.deepEqual([...(await draft()).recipients].sort(), [phone, groupId].sort())
+  // Remover de um canal mantém o destino pela outra origem.
+  assert.equal((await call(app, 'PUT', '/' + id, { name: 'Equipa', recipients: [groupId] })).statusCode, 200)
+  assert.deepEqual([...(await draft()).recipients].sort(), [phone, groupId].sort())
+  // Remover da última origem retira o destino da seleção.
+  assert.equal((await call(app, 'PUT', '/' + other, { name: 'Outro', recipients: [groupId] })).statusCode, 200)
+  assert.deepEqual((await draft()).recipients, [groupId])
   assert.deepEqual(sent, [])
 })
 

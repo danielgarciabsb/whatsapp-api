@@ -356,6 +356,42 @@ export class SendQueue {
     this.wake()
   }
 
+  // Executado na mesma transação que guarda o canal. Retira o destinatário removido
+  // das tarefas ainda por recolher, sem tocar em submissões já em curso. Numa seleção
+  // múltipla, remove apenas a origem deste canal e mantém os restantes.
+  removeScheduledMembers(owner: string, channel: string, removed: string[]) {
+    if (!removed.length) return
+    const db = this.db
+    const tasks = db.prepare(`SELECT * FROM tasks WHERE owner=? AND recipient=? AND phase='queued'
+      AND EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=?)`)
+    const strip = db.prepare('UPDATE tasks SET origins=? WHERE id=? AND recipient=?')
+    const removeTask = db.prepare('DELETE FROM tasks WHERE id=? AND recipient=?')
+    const removeResult = db.prepare('DELETE FROM channel_send_results WHERE send_id=? AND recipient=?')
+    const shrink = db.prepare('UPDATE channel_sends SET total=total-1 WHERE id=?')
+    const empty = db.prepare(`SELECT s.total, c.is_batch FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE s.id=?`)
+    const wipe = db.prepare('DELETE FROM channel_sends WHERE id=?')
+    const wipeBatch = db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?')
+    for (const to of removed) {
+      for (const task of tasks.all(owner, to, channel) as Task[]) {
+        const ids: string[] = JSON.parse(String(task.origins))
+        const remaining = ids.filter(id => id !== channel)
+        if (remaining.length) {
+          strip.run(JSON.stringify(remaining), task.id, task.recipient)
+          continue
+        }
+        removeTask.run(task.id, task.recipient)
+        removeResult.run(task.id, task.recipient)
+        shrink.run(task.id)
+        const row = empty.get(task.id) as { total: number, is_batch: number } | undefined
+        if (row && Number(row.total) <= 0) {
+          wipe.run(task.id)
+          if (Number(row.is_batch)) wipeBatch.run(task.id)
+        }
+      }
+    }
+    this.wake()
+  }
+
   private pendingSchedule(owner: string, id: string) {
     const row = this.db.prepare(`SELECT message,scheduled_at,status,personalization,image_count,1 AS total,1 AS direct
       FROM direct_sends WHERE owner=? AND id=?

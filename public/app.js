@@ -4306,7 +4306,13 @@ function initChannels() {
       editorConflict = false
       $('#editor').close()
       $('#channel-filter').value = ''
-      if (online) await loadChannels()
+      if (online) {
+        await loadChannels()
+        // Remover membros retira-os de imediato da fila e dos agendamentos.
+        void loadQueues()
+        void loadActivity()
+        if (!$('#schedules').hidden) void loadSchedules(scheduleOffset)
+      }
     } catch (error) {
       if (current === session && chosen === recipients) {
         showError($('#edit-error'), error)
