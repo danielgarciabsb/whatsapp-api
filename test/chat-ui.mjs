@@ -100,7 +100,7 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
 }
 
 test('Conversas • traduz a navegação, o compositor e os erros da API', async t => {
-  const { page, receive, openChat, errors } = await setup(t, { locale: 'fr-FR' })
+  const { page, receive, openChat, errors, sockets } = await setup(t, { locale: 'fr-FR' })
   const navigation = page.locator('#chat-link')
   await navigation.waitFor()
   await openChat()
@@ -110,7 +110,14 @@ test('Conversas • traduz a navegação, o compositor e os erros da API', async
   await page.getByRole('searchbox', { name: 'Rechercher des discussions' }).waitFor()
   receive('Olá, Maria!', 'locale-message')
   await page.locator('.chat-conversation-item').click()
-  await page.getByText('Olá, Maria!', { exact: true }).last().waitFor()
+  const message = page.locator('[data-id="locale-message"]')
+  await message.getByText('Olá, Maria!', { exact: true }).waitFor()
+  sockets.at(-1).ev.emit('messages.update', [{
+    key: { remoteJid: phoneJid, id: 'locale-message' },
+    update: { message: { conversation: 'Olá, Maria Clara!' } }
+  }])
+  await message.getByText('Olá, Maria Clara!', { exact: true }).waitFor()
+  await message.getByText('modifié', { exact: true }).waitFor()
   const composer = page.locator('.chat-composer textarea')
   assert.equal(await composer.getAttribute('aria-label'), 'Écrivez un message')
 
@@ -182,6 +189,9 @@ test('Conversas • mostra menções como texto na lista e abre o perfil pela me
   await profile.getByText('Recado do Zé').waitFor()
   assert.equal(await mention.getAttribute('aria-expanded'), 'true')
   await profile.getByRole('button', { name: 'Fechar' }).click()
+  assert.equal(await mention.evaluate(link => link === document.activeElement), true)
+  receive('Atualização do grupo', 'mentions-refresh', { key: { remoteJid: group, participant: sender } })
+  await page.locator('[data-id="mentions-refresh"]').waitFor()
   assert.equal(await mention.evaluate(link => link === document.activeElement), true)
   const unrelated = await page.request.get(url + '/api/chat/conversations/' + encodeURIComponent(sender) + '/profile?' +
     new URLSearchParams({ chat: group, message: 'mentions' }), { headers: { Authorization: 'Bearer ' + token } })

@@ -1255,8 +1255,10 @@
 
   function renderMessages() {
     const active = document.activeElement
-    const focusedPhotoId = historyEl.contains(active) && active.matches('.chat-media-expand')
-      ? active.closest('.chat-message')?.dataset.id : null
+    const focusedMessageId = historyEl.contains(active) ? active.closest('.chat-message')?.dataset.id : null
+    const focusedPhotoId = focusedMessageId && active.matches('.chat-media-expand') ? focusedMessageId : null
+    const focusedParticipant = focusedMessageId && active.matches('button.chat-message-sender, .chat-message-mention')
+      ? { messageId: focusedMessageId, mentionStart: active.dataset.mentionStart } : null
     mediaObserver.disconnect()
     for (const tile of historyEl.querySelectorAll('.chat-quote-thumbnail')) quoteThumbnailObserver.unobserve(tile)
     const fragment = document.createDocumentFragment()
@@ -1278,7 +1280,8 @@
       fragment.append(messageNode(message))
     }
     historyEl.replaceChildren(fragment)
-    messagePhotoTrigger(focusedPhotoId)?.focus({ preventScroll: true })
+    const restoredFocus = participantProfileTrigger(focusedParticipant) || messagePhotoTrigger(focusedPhotoId)
+    restoredFocus?.focus({ preventScroll: true })
     if (messageMenu.matches(':popover-open')) {
       const trigger = messageTrigger(messageMenuTrigger?.closest('.chat-message')?.dataset.id)
       if (trigger) {
@@ -1400,7 +1403,7 @@
     }
     if (message.text && !message.deleted) bubble.append(messageTextNode(message))
     const meta = el('div', 'chat-message-meta')
-    if (message.edited && !message.deleted) meta.append(el('span', '', 'editada'))
+    if (message.edited && !message.deleted) meta.append(el('span', '', t('edited')))
     if (message.starred) {
       const star = el('span', 'chat-message-star', '★')
       star.setAttribute('role', 'img')

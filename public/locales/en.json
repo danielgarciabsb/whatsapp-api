@@ -695,6 +695,7 @@
     "syncing": "Syncing conversations…",
     "activate": "Preparing conversation history…",
     "older": "Older messages",
+    "edited": "edited",
     "deleted": "Message deleted",
     "unsupported": "Unsupported message",
     "you": "You: ",
