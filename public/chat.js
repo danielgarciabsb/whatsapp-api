@@ -190,7 +190,7 @@
   }
 
   let root, shell, listEl, searchEl, conversationHead, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
-  let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail
+  let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail, profilePresence
   let photoDialog, profileFields, profileShortcuts, profileHistoryDialog
   let photoTrigger
   let profileRequest, profileData, profileHistoryRequest
@@ -402,6 +402,7 @@
               <div>
                 <h3 dir="auto"></h3>
                 <p><bdi></bdi></p>
+                <p class="chat-profile-presence" hidden></p>
               </div>
             </div>
             <div class="chat-profile-shortcuts" hidden>
@@ -455,6 +456,7 @@
     profileAvatar = profileEl.querySelector('.chat-avatar')
     profileName = profileEl.querySelector('h3')
     profileDetail = profileEl.querySelector('bdi')
+    profilePresence = profileEl.querySelector('.chat-profile-presence')
     profileFields = profileEl.querySelector('.chat-profile-fields')
     profileShortcuts = profileEl.querySelector('.chat-profile-shortcuts')
     for (const button of profileShortcuts.children) {
@@ -1004,12 +1006,23 @@
     }
   }
 
+  function contactPresenceText() {
+    if (!currentConversation || currentConversation.kind === 'group') return ''
+    if (remoteOnline) return t('presenceOnline')
+    return remoteLastSeen ? t('lastSeen') + ' · ' + formatDateTime(remoteLastSeen) : ''
+  }
+
+  function renderProfilePresence(text) {
+    profilePresence.textContent = profileParticipant ? '' : text
+    profilePresence.hidden = !profilePresence.textContent
+  }
+
   function renderConversationHeader() {
-    const status = remoteActivity || (remoteOnline ? 'presenceOnline' : null)
-    headSub.classList.toggle('is-online', status === 'presenceOnline')
-    headSub.textContent = status ? t(status)
-      : remoteLastSeen ? t('lastSeen') + ' · ' + formatDateTime(remoteLastSeen)
-      : currentConversation?.kind === 'group' ? t('group') : t('member')
+    const presence = contactPresenceText()
+    headSub.classList.toggle('is-online', !remoteActivity && remoteOnline && !!presence)
+    headSub.textContent = remoteActivity ? t(remoteActivity)
+      : presence || t(currentConversation?.kind === 'group' ? 'group' : 'member')
+    if (!profileEl.hidden) renderProfilePresence(presence)
   }
 
   function clearRemotePresence() {
@@ -1047,6 +1060,7 @@
     profileName.textContent = title
     profileDetail.textContent = kind === 'group' ? t('group') : number || t('numberUnavailable')
     profileDetail.dir = number ? 'ltr' : 'auto'
+    renderProfilePresence(contactPresenceText())
     setAvatar(profileAvatar, title, jid, kind, '', mentionProfileQuery())
     renderProfileFields(jid)
   }
@@ -1283,6 +1297,7 @@
       setAvatar(profileAvatar, '')
       profileName.textContent = ''
       profileDetail.textContent = ''
+      renderProfilePresence('')
       renderProfileFields()
       if (restoreFocus) (previousSender || profileToggle).focus({ preventScroll: true })
     }
