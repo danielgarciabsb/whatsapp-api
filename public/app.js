@@ -319,12 +319,13 @@ function askConfirmation(title, description, action, requiresConnection = false,
 function loginView() {
   const docs = location.pathname === '/docs'
   const settings = location.pathname === '/settings'
-  $('#access h1').textContent = docs ? tr('documentation') : settings ? tr('settings') : tr('accessTheDashboard')
+  const chat = location.pathname === '/chat'
+  $('#access h1').textContent = chat ? 'Conversas' : docs ? tr('documentation') : settings ? tr('settings') : tr('accessTheDashboard')
   $('#intro').textContent = docs
     ? tr('enterTheApiTokenToViewThe')
     : settings ? tr('enterTheApiTokenToManageYour')
     : tr('enterTheApiTokenToManageYourLabel')
-  $('.primary span').textContent = docs ? tr('openDocumentation') : settings ? tr('openSettings') : tr('signIn')
+  $('.primary span').textContent = chat ? 'Abrir conversas' : docs ? tr('openDocumentation') : settings ? tr('openSettings') : tr('signIn')
 }
 
 $('#reveal').onclick = () => {
@@ -396,6 +397,14 @@ function navigate(path, state = null) {
   history.pushState(state, '', path)
   void render()
 }
+$('#chat-link').onclick = event => {
+  event.preventDefault()
+  navigate('/chat')
+}
+$('#send-link').onclick = event => {
+  event.preventDefault()
+  navigate('/')
+}
 $('#docs-link').onclick = event => {
   event.preventDefault()
   navigate('/docs')
@@ -434,6 +443,27 @@ async function render() {
   const compose = location.pathname === '/compose'
   $('#docs-link').hidden = docs
   if (!$('#login').hidden) return loginView()
+  const chat = location.pathname === '/chat'
+  $('#chat-link').hidden = docs || chat
+  $('#send-link').hidden = !chat
+  if (chat) {
+    for (const dialog of document.querySelectorAll('#panel dialog[open]')) dialog.close('cancel')
+    $('#panel').hidden = true
+    $('#docs').hidden = true
+    $('#chat-view').hidden = false
+    $('#settings').hidden = true
+    $('#settings-back').hidden = true
+    $('#status').hidden = false
+    $('#chat-link').hidden = true
+    $('#send-link').hidden = false
+    $('#docs-link').hidden = true
+    document.title = 'Conversas — WhatsApp API'
+    if (!window.WhatsAppChat) return showNotice(new Error(tr('couldNotReachTheServer')))
+    window.WhatsAppChat.open({ token, navigate })
+    return
+  }
+  $('#chat-view').hidden = true
+  window.WhatsAppChat?.close()
   const settings = location.pathname === '/settings'
   $('#settings').hidden = docs || settings
   $('#settings-back').hidden = !settings && !libraryTitle()
@@ -5848,6 +5878,7 @@ document.addEventListener('localechange', () => {
   const settings = location.pathname === '/settings'
   $('#panel h1').textContent = settings ? tr('settings') : tr('connectionDashboard')
   document.title = location.pathname === '/docs' ? tr('documentationWhatsappApi')
+    : location.pathname === '/chat' ? 'Conversas — WhatsApp API'
     : location.pathname === '/compose' ? tr('newMessageWhatsappApi') : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
   if (libraryTitle()) showLibraryPage(true)
   if ($('#editor').open) $('#editor-title').textContent = tr(editing ? 'editChannel' : 'createChannel')

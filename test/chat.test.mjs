@@ -1,0 +1,248 @@
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { setImmediate } from 'node:timers/promises'
+import { settings } from '../dist/config.js'
+import { buildApp } from '../dist/api.js'
+import { WhatsApp } from '../dist/whatsapp.js'
+
+const token = randomBytes(32).toString('hex')
+const auth = { authorization: 'Bearer ' + token }
+const phone = '351912345678'
+const phoneJid = phone + '@s.whatsapp.net'
+const groupId = '120363012345678901@g.us'
+const me = { id: '123456789:3@s.whatsapp.net', lid: '778899:3@lid' }
+const settingsForChat = () => ({ ...settings(), sendWindow: { ...settings().sendWindow, enabled: false } })
+
+async function setup(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-test-'))
+  const sockets = []
+  const sent = []
+  const read = []
+  const presence = []
+  let media = Buffer.from('imagem')
+  const wa = new WhatsApp(join(dir, 'session.sqlite'), options => {
+    const socket = {
+      options, ev: new EventEmitter(),
+      get user() { return options.auth.creds.me },
+      async connect() {}, async destroy() {}, async logout() {},
+      async fetchAccountReachoutTimelock() { return { isActive: false } },
+      async sendMessage(jid, content, opts) {
+        sent.push({ jid, content, opts })
+        return { key: { id: 'out-' + sent.length, remoteJid: jid, fromMe: true }, message: { conversation: content.text } }
+      },
+      async readMessages(keys) { read.push(keys) },
+      async sendPresenceUpdate(type, jid) { presence.push({ type, jid }) },
+      async downloadMediaMessage() { return media },
+      update(data) { this.ev.emit('connection.update', data) },
+      open() {
+        options.auth.creds.me = me
+        this.ev.emit('creds.update', { me })
+        this.update({ connection: 'open' })
+      }
+    }
+    sockets.push(socket)
+    return socket
+  })
+  const app = await buildApp(wa, token, join(dir, 'channels.sqlite'), settingsForChat(), false, join(dir, 'chat.sqlite'))
+  const url = await app.listen({ port: 0, host: '127.0.0.1' })
+  t.after(async () => {
+    await app.close().catch(() => {})
+    await wa.stop().catch(() => {})
+    rmSync(dir, { recursive: true, force: true })
+  })
+  await wa.start()
+  sockets[0].open()
+  const request = (path, { method = 'GET', payload, session = wa.account().sessionId, headers = {} } = {}) =>
+    app.inject({ method, url: path, headers: { ...auth, ...(session ? { 'x-whatsapp-session': session } : {}), ...headers }, ...(payload !== undefined ? { payload } : {}) })
+  const tick = () => setImmediate()
+  return { dir, wa, app, sockets, sent, read, presence, request, tick, url, setMedia(value) { media = value } }
+}
+
+function message(overrides = {}) {
+  return {
+    key: { remoteJid: phoneJid, id: 'm1', fromMe: false, ...(overrides.key || {}) },
+    message: { conversation: 'Olá' },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    pushName: 'Maria',
+    status: 4,
+    ...overrides,
+    ...(overrides.key ? { key: { remoteJid: phoneJid, id: 'm1', fromMe: false, ...overrides.key } } : {})
+  }
+}
+
+test('conversas exigem token e não entram no OpenAPI existente', async t => {
+  const { app, request, wa } = await setup(t)
+  for (const path of ['/api/chat/status', '/api/chat/conversations', '/api/chat/events']) {
+    assert.equal((await app.inject({ url: path })).statusCode, 401, path)
+  }
+  const spec = (await request('/docs/json')).json()
+  assert.equal(Object.keys(spec.paths).length, 43)
+  assert.equal(Object.values(spec.paths).some(path => JSON.stringify(path).includes('/api/chat')), false)
+  assert.equal((await request('/api/chat/status')).json().status, 'connected')
+  assert.equal(wa.getStatus().sessionId, (await request('/api/chat/status')).json().sessionId)
+})
+
+test('recebe, guarda sem duplicar, marca como lida e responde com idempotência', async t => {
+  const { sockets, request, tick, sent, read, presence } = await setup(t)
+  const incoming = message()
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [incoming] })
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [incoming] })
+  await tick()
+  let list = (await request('/api/chat/conversations')).json()
+  assert.equal(list.length, 1)
+  assert.equal(list[0].jid, phoneJid)
+  assert.equal(list[0].name, 'Maria')
+  assert.equal(list[0].unread, 1)
+  assert.equal(list[0].lastText, 'Olá')
+
+  const page = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json()
+  assert.equal(page.messages.length, 1)
+  assert.equal(page.messages[0].text, 'Olá')
+  assert.equal(page.messages[0].fromMe, false)
+
+  const readResult = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/read', { method: 'POST', payload: {} })
+  assert.equal(readResult.statusCode, 200)
+  assert.equal(read.length, 1)
+  assert.equal(read[0][0].id, 'm1')
+  list = (await request('/api/chat/conversations')).json()
+  assert.equal(list[0].unread, 0)
+  const again = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/read', { method: 'POST', payload: {} })
+  assert.equal(again.statusCode, 200)
+  assert.equal(read.length, 1, 'sem não lidas não volta a enviar recibo')
+
+  const payload = { text: 'Resposta', key: 'chave-de-teste-0001' }
+  const first = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload })
+  assert.equal(first.statusCode, 201)
+  assert.equal(first.json().fromMe, true)
+  const duplicate = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload })
+  assert.equal(duplicate.statusCode, 201)
+  assert.equal(duplicate.json().id, first.json().id)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].content.text, 'Resposta')
+
+  const replyPayload = { text: 'Com citação', key: 'chave-de-teste-0002', replyTo: 'm1' }
+  const reply = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: replyPayload })
+  assert.equal(reply.statusCode, 201)
+  assert.equal(sent[1].opts.quoted.key.id, 'm1')
+
+  const typing = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/typing', { method: 'POST', payload: { typing: true } })
+  assert.equal(typing.statusCode, 200)
+  assert.deepEqual(presence.at(-1), { type: 'composing', jid: phoneJid })
+
+  const invalid = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: { text: '   ', key: 'chave-de-teste-0003' } })
+  assert.equal(invalid.statusCode, 400)
+  const conflict = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: { text: 'Outra', key: 'chave-de-teste-0001' } })
+  assert.equal(conflict.statusCode, 409)
+  assert.equal(sent.length, 2)
+
+  // Uma falha depois de iniciar o envio é incerta: a mesma chave não submete outra vez.
+  const socket = sockets[0]
+  const originalSend = socket.sendMessage
+  socket.sendMessage = async () => { throw new Error('rede perdida') }
+  const uncertain = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: { text: 'Talvez enviada', key: 'chave-de-teste-0004' } })
+  assert.equal(uncertain.statusCode, 502)
+  const retry = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: { text: 'Talvez enviada', key: 'chave-de-teste-0004' } })
+  assert.equal(retry.statusCode, 409)
+  socket.sendMessage = originalSend
+})
+
+test('primeira abertura ativa histórico, reconecta uma vez e importa grupos, contactos e LID', async t => {
+  const { sockets, request, tick, wa } = await setup(t)
+  assert.equal(sockets[0].options.syncFullHistory, false)
+  assert.equal(sockets[0].options.shouldSyncHistoryMessage(), false)
+  const activated = await request('/api/chat/activate', { method: 'POST', payload: {} })
+  assert.equal(activated.statusCode, 200)
+  assert.equal(activated.json().reconnecting, true)
+  for (let i = 0; i < 100 && sockets.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(sockets.length, 2)
+  assert.equal(sockets[1].options.syncFullHistory, true)
+  assert.equal(sockets[1].options.shouldSyncHistoryMessage(), true)
+  sockets[1].open()
+  assert.equal((await request('/api/chat/status')).json().historyRequested, true)
+  const oldId = '6000000000000000000'
+  sockets[1].ev.emit('messaging-history.set', {
+    chats: [{ id: groupId, name: 'Equipa <Teste>' }], contacts: [{ id: phoneJid, name: 'Maria Histórica' }],
+    lidPnMappings: [{ lid: '999@lid', pn: phoneJid }], progress: 50,
+    messages: [
+      { key: { remoteJid: groupId, id: 'g1', fromMe: false, participant: '999@lid' }, message: { conversation: 'No grupo' }, messageTimestamp: 1700000001 },
+      { key: { remoteJid: groupId, id: 'g2', fromMe: false, participant: phoneJid }, message: { conversation: 'Outra' }, messageTimestamp: 1700000002 },
+      { key: { remoteJid: '999@lid', id: 'l1', fromMe: false }, message: { conversation: 'Por LID' }, messageTimestamp: 1700000003, pushName: 'Maria' }
+    ]
+  })
+  await tick()
+  const list = (await request('/api/chat/conversations')).json()
+  const jids = list.map(item => item.jid).sort()
+  assert.deepEqual(jids, [phoneJid, groupId].sort())
+  const group = list.find(item => item.jid === groupId)
+  assert.equal(group.name, 'Equipa <Teste>')
+  assert.equal(group.kind, 'group')
+  const direct = list.find(item => item.jid === phoneJid)
+  assert.equal(direct.name, 'Maria Histórica')
+  const page = (await request('/api/chat/conversations/' + encodeURIComponent(groupId) + '/messages')).json()
+  assert.deepEqual(page.messages.map(item => item.id), ['g1', 'g2'])
+  assert.equal(page.messages[0].senderName, 'Maria Histórica')
+  const status = (await request('/api/chat/status')).json()
+  assert.equal(status.syncing, true)
+  assert.equal(status.progress, 50)
+
+  // Uma nova activação não provoca outra reconexão.
+  const second = await request('/api/chat/activate', { method: 'POST', payload: {} })
+  assert.equal(second.json().reconnecting, false)
+  assert.equal(sockets.length, 2)
+  assert.equal(wa.getStatus().sessionId, (await request('/api/chat/status')).json().sessionId)
+})
+
+test('multimédia é descarregada apenas a pedido e fica em cache local', async t => {
+  const { sockets, request, tick, setMedia, wa } = await setup(t)
+  setMedia(Buffer.from('PNGDATA'))
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [message({
+    key: { id: 'img1' }, message: { imageMessage: { mimetype: 'image/png', caption: 'Foto' } }
+  })] })
+  await tick()
+  const media = await request('/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=img1')
+  assert.equal(media.statusCode, 200)
+  assert.equal(media.headers['content-type'], 'image/png')
+  assert.equal(media.body, 'PNGDATA')
+  assert.match(media.headers['content-disposition'], /^inline;/)
+  // Mesmo depois de a conta ficar offline, a cópia local continua disponível.
+  wa.invalidate(false)
+  const cached = await request('/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=img1', { session: null })
+  assert.equal(cached.statusCode, 200)
+  assert.equal(cached.body, 'PNGDATA')
+  assert.equal((await request('/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=nao-existe', { session: null })).statusCode, 404)
+})
+
+test('edição e revogação atualizam a mensagem local e limpar remove apenas dados da conta', async t => {
+  const { sockets, request, tick, dir } = await setup(t)
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [message({ key: { id: 'e1' }, message: { conversation: 'Original' } })] })
+  await tick()
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [{
+    key: { remoteJid: phoneJid, id: 'edit1', fromMe: true },
+    message: { protocolMessage: { type: 14, key: { remoteJid: phoneJid, id: 'e1' }, editedMessage: { conversation: 'Editada' } } },
+    messageTimestamp: Math.floor(Date.now() / 1000)
+  }] })
+  await tick()
+  let page = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json()
+  assert.equal(page.messages.find(item => item.id === 'e1').text, 'Editada')
+  assert.equal(page.messages.find(item => item.id === 'e1').edited, true)
+
+  sockets[0].ev.emit('messages.update', [{ key: { remoteJid: phoneJid, id: 'e1' }, update: { message: null, messageStubType: 1 } }])
+  await tick()
+  page = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json()
+  assert.equal(page.messages.find(item => item.id === 'e1').deleted, true)
+  assert.equal(page.messages.find(item => item.id === 'e1').text, '')
+
+  const cleared = await request('/api/chat', { method: 'DELETE' })
+  assert.equal(cleared.statusCode, 200)
+  assert.ok(cleared.json().deleted >= 1)
+  assert.deepEqual((await request('/api/chat/conversations')).json(), [])
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM chat_messages').get().n, 0)
+  db.close()
+})

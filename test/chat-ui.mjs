@@ -1,0 +1,155 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { chromium } from 'playwright'
+import { settings } from '../dist/config.js'
+import { buildApp } from '../dist/api.js'
+import { WhatsApp } from '../dist/whatsapp.js'
+
+const phone = '351912345678'
+const phoneJid = phone + '@s.whatsapp.net'
+const me = { id: '123456789:3@s.whatsapp.net' }
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nGQAAAAASUVORK5CYII=', 'base64')
+
+async function setup(t, { mobile = false, path = '/' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-ui-'))
+  const sockets = []
+  const sent = []
+  const reads = []
+  const token = randomBytes(32).toString('hex')
+  const wa = new WhatsApp(join(dir, 'session.sqlite'), options => {
+    const socket = {
+      options, ev: new EventEmitter(),
+      get user() { return options.auth.creds.me },
+      async connect() {}, async destroy() {}, async logout() {},
+      async fetchAccountReachoutTimelock() { return { isActive: false } },
+      async sendMessage(jid, content, opts) {
+        sent.push({ jid, content, opts })
+        return { key: { id: 'out-' + sent.length, remoteJid: jid, fromMe: true }, message: { conversation: content.text } }
+      },
+      async readMessages(keys) { reads.push(keys) },
+      async sendPresenceUpdate() {},
+      async downloadMediaMessage() { return png },
+      update(data) { this.ev.emit('connection.update', data) },
+      open() {
+        options.auth.creds.me = me
+        this.ev.emit('creds.update', { me })
+        this.update({ connection: 'open' })
+      }
+    }
+    sockets.push(socket)
+    return socket
+  })
+  const base = settings()
+  const app = await buildApp(wa, token, join(dir, 'channels.sqlite'), {
+    ...base, sendWindow: { ...base.sendWindow, enabled: false }
+  }, false, join(dir, 'chat.sqlite'))
+  const url = await app.listen({ port: 0, host: '127.0.0.1' })
+  await wa.start()
+  sockets[0].open()
+  const browser = await chromium.launch()
+  t.after(async () => {
+    try { await browser.close() } finally {
+      await app.close().catch(() => {})
+      await wa.stop().catch(() => {})
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  const page = await browser.newPage({
+    ...(mobile ? { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true }
+      : { viewport: { width: 1280, height: 800 } }), locale: 'pt-PT'
+  })
+  page.setDefaultTimeout(10000)
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(url + path)
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  async function openChat() {
+    if (!path.endsWith('/chat')) {
+      await page.waitForSelector('#new-message:enabled')
+      await page.click('#chat-link')
+    }
+    await page.waitForSelector('.chat-shell')
+    for (let i = 0; i < 200 && sockets.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.ok(sockets.length >= 2, 'a primeira abertura deve reconectar para ativar o histórico')
+    sockets.at(-1).open()
+    sockets.at(-1).ev.emit('messaging-history.status', { status: 'complete', syncType: 3 })
+    await page.waitForFunction(() => document.querySelector('.chat-status')?.textContent === 'Conectado')
+  }
+  const receive = (text, id = 'm' + Date.now(), extra = {}) => sockets.at(-1).ev.emit('messages.upsert', {
+    type: 'notify', messages: [{
+      key: { remoteJid: phoneJid, id, fromMe: false, ...(extra.key || {}) },
+      message: extra.message || { conversation: text }, messageTimestamp: Math.floor(Date.now() / 1000),
+      pushName: 'Maria', status: 4
+    }]
+  })
+  return { page, url, token, sockets, sent, reads, receive, openChat, errors }
+}
+
+test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem perder sessão', async t => {
+  const { page, token, sent, receive, openChat, errors } = await setup(t)
+  await openChat()
+  receive('Olá <img src=x onerror=alert(1)>', 'm1')
+  await page.waitForSelector('.chat-conversation-item')
+  await page.click('.chat-conversation-item')
+  await page.waitForSelector('.chat-message')
+  assert.match(await page.locator('.chat-message').innerText(), /Olá <img src=x onerror=alert\(1\)>/)
+  assert.equal(await page.locator('.chat-message img').count(), 0)
+
+  // Chegada em tempo real na conversa aberta.
+  receive('Segunda mensagem', 'm2')
+  await page.waitForFunction(() => document.querySelectorAll('.chat-message').length === 2)
+
+  // Responder com citação.
+  await page.click('.chat-message:not(.is-me) .chat-reply-button')
+  await page.waitForSelector('.chat-quote-preview:not([hidden])')
+  await page.fill('.chat-composer textarea', 'Resposta de teste')
+  await page.press('.chat-composer textarea', 'Enter')
+  await page.waitForSelector('.chat-message.is-me')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].content.text, 'Resposta de teste')
+  assert.equal(sent[0].opts.quoted.key.id, 'm1')
+
+  // Multimédia é descarregada apenas quando pedida.
+  receive('', 'img1', { message: { imageMessage: { mimetype: 'image/png', caption: 'Foto' } } })
+  await page.waitForSelector('.chat-media-button')
+  assert.equal(await page.locator('.chat-media-image').count(), 0)
+  await page.click('.chat-media-button')
+  await page.waitForSelector('.chat-media-image')
+
+  // A modalidade Envio continua intacta e o token não foi persistido.
+  assert.equal(await page.locator('#send-link').isVisible(), true)
+  await page.click('#send-link')
+  await page.waitForSelector('#panel:not([hidden])')
+  assert.ok(await page.locator('#new-message').isEnabled())
+  assert.equal(await page.evaluate(() => (JSON.stringify(sessionStorage) + JSON.stringify(localStorage)).includes(document.querySelector('#token')?.value || '\u0000')), false)
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
+  assert.ok(!(await page.content()).includes(token))
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • navegação móvel em coluna única e acesso direto por /chat', async t => {
+  const { page, receive, openChat, errors } = await setup(t, { mobile: true, path: '/chat' })
+  await openChat()
+  receive('Mensagem no telemóvel', 'mobile1')
+  await page.waitForSelector('.chat-conversation-item')
+  assert.ok(await page.locator('.chat-sidebar').isVisible())
+  assert.equal(await page.locator('.chat-conversation').isVisible(), false)
+  await page.click('.chat-conversation-item')
+  await page.waitForSelector('.chat-message')
+  assert.equal(await page.locator('.chat-conversation').isVisible(), true)
+  assert.equal(await page.locator('.chat-sidebar').isVisible(), false)
+  assert.equal(await page.locator('.chat-back').isVisible(), true)
+  assert.equal(await page.locator('#send-link').isVisible(), true)
+  const overflow = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.chat-shell')]
+    .some(element => element.scrollWidth > element.clientWidth))
+  assert.equal(overflow, false)
+  await page.click('.chat-back')
+  assert.equal(await page.locator('.chat-sidebar').isVisible(), true)
+  assert.deepEqual(errors, [])
+})

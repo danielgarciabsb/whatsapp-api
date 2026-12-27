@@ -9,10 +9,12 @@
   <script src="/i18n.js"></script>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/chat.css">
   <script defer src="/timezone.js"></script>
   <script defer src="/datepicker.js"></script>
   <script defer src="/emojis.js"></script>
   <script defer src="/phone-lib.js"></script>
+  <script defer src="/chat.js"></script>
   <script defer src="/app.js"></script>
   <script defer src="/library.js"></script>
 </head>
@@ -73,6 +75,14 @@
       <span>Configurações</span>
     </a>
     <a href="/docs" id="docs-link" aria-label="Documentação"><svg><use href="#book"/></svg><span>Documentação</span></a>
+    <a href="/chat" id="chat-link" class="plain" aria-label="Conversas" title="Conversas" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8l-5 2 1.6-5A9 9 0 1 1 21 11ZM8 11h8m-4-4v8"/></svg>
+      <span>Conversas</span>
+    </a>
+    <a href="/" id="send-link" class="plain" aria-label="Envio" title="Envio" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#send-icon"/></svg>
+      <span>Envio</span>
+    </a>
     <button class="plain" id="exit" aria-label="Sair" title="Sair" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5"/></svg>
       <span>Sair</span>
@@ -99,6 +109,7 @@
       </div>
     </section>
     <section id="panel" hidden></section>
+    <section id="chat-view" hidden></section>
     <section id="docs" hidden>
       <button class="plain" id="back">← Voltar ao painel</button>
       <div class="tabs" role="tablist" aria-label="Documentação">

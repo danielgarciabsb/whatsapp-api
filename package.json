@@ -13,6 +13,7 @@
     "start": "node dist/server.js",
     "test": "npm run build && node --test test/*.test.mjs",
     "test:panel": "npm run build && node --test test/panel.mjs",
+    "test:chat": "npm run build && node --test test/chat-ui.mjs",
     "test:load": "npm run build && node --expose-gc --test test/load.mjs"
   },
   "dependencies": {

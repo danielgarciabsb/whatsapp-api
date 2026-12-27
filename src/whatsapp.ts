@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
 import {
   DisconnectReason, jidNormalizedUser, makeWASocket, useSqliteAuthState,
-  type AnyMessageContent, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket
+  type AnyMessageContent, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, BufferJSON, proto
 } from '@whiskeysockets/baileys'
 import { pino } from 'pino'
 import QRCode from 'qrcode'
@@ -57,6 +57,8 @@ export class WhatsApp {
   readonly session = new EventEmitter()
   private timeout = settings().timeout
   private connection = new AbortController()
+  private chatEvents = new EventEmitter()
+  private syncChatHistory = false
 
   private restrictionCheck?: Promise<void>
   private identity?: { owner: string, sessionId: string }
@@ -162,14 +164,24 @@ export class WhatsApp {
       reconnect,
       logger: pino({ level: 'silent' }),
       markOnlineOnConnect: false,
-      syncFullHistory: false,
-      shouldSyncHistoryMessage: () => false,
+      syncFullHistory: this.syncChatHistory,
+      shouldSyncHistoryMessage: () => this.syncChatHistory,
       defaultQueryTimeoutMs: this.timeout,
       connectTimeoutMs: this.timeout
     })
     this.socket = socket
     const people = this.people = await retryBusy(() => new Contacts(this.dbPath))
     const owner = () => this.socket === socket && socket.user?.id && jidNormalizedUser(socket.user.id)
+    for (const event of ['messages.upsert', 'messaging-history.set', 'messaging-history.status',
+      'messages.update', 'message-receipt.update', 'messages.delete', 'chats.upsert', 'chats.update',
+      'contacts.upsert', 'contacts.update', 'lid-mapping.update', 'presence.update', 'groups.update']) {
+      socket.ev.on(event as any, (data: any) => {
+        if (this.socket !== socket) return
+        const account = owner()
+        if (!account) return
+        this.chatEvents.emit('event', { owner: account, event, data })
+      })
+    }
     const save = (work: (account: string) => void) => {
       const account = owner()
       if (!account) return
@@ -337,6 +349,98 @@ export class WhatsApp {
     return Object.values(groups).map(group => ({
       id: group.id, name: group.subject, canSend: canSend(group, socket.user)
     })).sort((a, b) => a.name.localeCompare(b.name, 'pt'))
+  }
+
+  chatOwner() {
+    const id = this.identity?.owner ?? (this.socket?.user?.id ? jidNormalizedUser(this.socket.user.id) : undefined)
+    return id ?? null
+  }
+
+  onChatEvent(listener: (event: { owner: string, event: string, data: any }) => void) {
+    this.chatEvents.on('event', listener)
+    return () => this.chatEvents.off('event', listener)
+  }
+
+  setChatHistoryRequested(enabled: boolean) {
+    this.syncChatHistory = enabled
+  }
+
+  async enableChatHistory() {
+    if (this.syncChatHistory) return false
+    this.syncChatHistory = true
+    if (this.status === 'connected') {
+      void this.reconnect().catch(() => console.error('Falha ao ativar o histórico das conversas.'))
+      return true
+    }
+    return true
+  }
+
+  private chatAccount() {
+    const socket = this.connected()
+    const account = this.account()
+    return { socket, account }
+  }
+
+  async sendChat(jid: string, content: AnyMessageContent, quoted?: WAMessage) {
+    const { socket, account } = this.chatAccount()
+    try {
+      const result = await bounded(() => socket.sendMessage(jid, content, quoted ? { quoted } : undefined),
+        this.timeout, account.signal)
+      if (account.signal.aborted || this.socket !== socket || this.account().owner !== account.owner) {
+        throw new ApiError(409, 'A conta mudou.')
+      }
+      if (!result?.key?.id) throw new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
+      return result
+    } catch (error) {
+      if (!account.signal.aborted && [429, 463].includes(Number(statusCode(error)))) {
+        this.session.emit('restricted', account.owner)
+      }
+      if (error instanceof ApiError) throw error
+      throw new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
+    }
+  }
+
+  async readChat(keys: { remoteJid: string, id: string, fromMe?: boolean, participant?: string }[]) {
+    const { socket, account } = this.chatAccount()
+    try {
+      await bounded(() => socket.readMessages(keys), this.timeout, account.signal)
+      if (account.signal.aborted || this.socket !== socket || this.account().owner !== account.owner) {
+        throw new ApiError(409, 'A conta mudou.')
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error
+      throw new ApiError(502, 'Não foi possível marcar a conversa como lida.')
+    }
+  }
+
+  async chatPresence(jid: string, value: 'composing' | 'paused') {
+    const { socket, account } = this.chatAccount()
+    try {
+      await bounded(() => socket.sendPresenceUpdate(value, jid), this.timeout, account.signal)
+    } catch {
+      // Presença é opcional e nunca deve impedir uma resposta.
+    }
+  }
+
+  async chatMedia(chatJid: string, id: string, fromMe: boolean, raw: string) {
+    const { socket, account } = this.chatAccount()
+    try {
+      const message = JSON.parse(raw, BufferJSON.reviver) as proto.IMessage
+      const waMessage = { key: { remoteJid: chatJid, id, fromMe }, message } as proto.IWebMessageInfo
+      const buffer = await bounded(() => socket.downloadMediaMessage(waMessage as any, 'buffer', {},
+        { logger: pino({ level: 'silent' }), reuploadRequest: socket.updateMediaMessage }),
+      this.timeout, account.signal) as Buffer
+      if (account.signal.aborted || this.socket !== socket || this.account().owner !== account.owner) {
+        throw new ApiError(409, 'A conta mudou.')
+      }
+      if (!Buffer.isBuffer(buffer) || buffer.length > 25 * 1024 * 1024) {
+        throw new ApiError(413, 'Multimédia demasiado grande.')
+      }
+      return buffer
+    } catch (error) {
+      if (error instanceof ApiError) throw error
+      throw new ApiError(404, 'Multimédia indisponível.')
+    }
   }
 
   async prepare(to: string, message: string, account = this.account()) {

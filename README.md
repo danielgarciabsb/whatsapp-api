@@ -33,6 +33,14 @@ Em **Configurações → Fuso horário**, escolha o fuso usado nas datas, nos ag
 
 No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
 
+### Modalidade Conversas
+
+O cabeçalho tem duas modalidades: **Envio** (o painel e a API de campanhas descritos abaixo) e **Conversas**, uma caixa de entrada semelhante ao WhatsApp Web. Escolha **Conversas** para alternar sem introduzir novamente o token. No telemóvel, a lista e a conversa abrem uma de cada vez.
+
+Na primeira abertura de **Conversas**, a aplicação ativa a importação do histórico e reconecta uma vez a conta WhatsApp. As conversas antigas, grupos, contactos e mensagens recebidas ficam guardados em `data/chat.sqlite`; os ficheiros multimédia são descarregados apenas quando pedidos e ficam em `data/chat-media`. A modalidade Envio mantém o compositor, agendamentos, canais, limites e histórico próprios. As respostas escritas nas conversas são enviadas diretamente, não entram na fila nem nos limites de campanhas.
+
+As mensagens recebidas em tempo real aparecem sem recarregar a página. As não lidas só são marcadas como lidas quando a conversa está aberta e o separador está visível. É possível responder com texto, emojis e citação, consultar estados de envio/leitura e abrir imagens, vídeos, áudios, documentos e stickers recebidos. Se o resultado de uma resposta for incerto, confirme na conversa antes de repetir. **Desconectar** preserva as conversas locais, mas outra conta não vê os dados da anterior.
+
 Escolha **Enviadas hoje**, **Agendadas** ou **Falhas hoje** para abrir o [histórico filtrado](docs/sistema.md#histórico-de-envios). Durante um envio, **Acompanhar** mostra os envios em curso. A capacidade e o estado da fila estão em **Configurações → Diagnóstico**.
 
 **Sair** encerra o acesso ao painel. O token fica na memória da página e terá de ser introduzido ao recarregar. Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
@@ -81,7 +89,7 @@ O painel escolhe o idioma do navegador na primeira visita. Altere o idioma da in
 
 O editor usa sempre o idioma definido em Configurações para preencher datas, horas e saudações. Por exemplo, com inglês e uma mensagem enviada às 14h, `{greeting}, {primeironome}!` produz `Good afternoon, João!`. O texto livre, os nomes e os valores personalizados permanecem iguais. A fila guarda o idioma escolhido ao agendar.
 
-Os idiomas disponíveis são `pt-PT`, `pt-BR`, `en`, `es`, `fr`, `de`, `it`, `nl`, `zh` (chinês simplificado), `hi` (hindi), `ar` (árabe), `bn` (bengali), `ru` (russo), `id` (indonésio) e `ur` (urdu). As traduções são locais. Para acrescentar um idioma, copie `public/locales/pt-PT.json` para um ficheiro com o código BCP 47, traduza os valores e indique `label` e `dir` (`ltr` ou `rtl`). Preserve as chaves, as variáveis e os identificadores em `fields`. Um nome automático deve identificar o mesmo campo em todos os idiomas que o utilizam. Pode acrescentar palavras-chave de emojis em `public/emoji/<código>.json` (dados Unicode CLDR, licença nessa pasta). Reinicie o servidor e execute `npm test` e `npm run test:panel`. As traduções em falta usam português de Portugal.
+Os idiomas disponíveis são `pt-PT`, `pt-BR`, `en`, `es`, `fr`, `de`, `it`, `nl`, `zh` (chinês simplificado), `hi` (hindi), `ar` (árabe), `bn` (bengali), `ru` (russo), `id` (indonésio) e `ur` (urdu). As traduções são locais. Para acrescentar um idioma, copie `public/locales/pt-PT.json` para um ficheiro com o código BCP 47, traduza os valores e indique `label` e `dir` (`ltr` ou `rtl`). Preserve as chaves, as variáveis e os identificadores em `fields`. Um nome automático deve identificar o mesmo campo em todos os idiomas que o utilizam. Pode acrescentar palavras-chave de emojis em `public/emoji/<código>.json` (dados Unicode CLDR, licença nessa pasta). Reinicie o servidor e execute `npm test`, `npm run test:panel` e `npm run test:chat`. As traduções em falta usam português de Portugal.
 
 ### Mensagens predefinidas e placeholders
 

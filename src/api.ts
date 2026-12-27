@@ -4,6 +4,7 @@ import { catalogs, failureDetails, fallback, locales } from './i18n.ts'
 import { automaticFor, automaticReferences, resolveMessage, visibleText } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import type { SendBody } from './queue.ts'
+import { ChatService } from './chat.ts'
 import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery, type ScheduleSelection } from './channels.ts'
 import { decodeImage, maxImages, maxImageUrlLength } from './images.ts'
 import { isUtf8 } from 'node:buffer'
@@ -160,7 +161,7 @@ function parseScheduledAt(value?: string) {
   return ms
 }
 
-export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':memory:', config = settings(), logging = false) {
+export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':memory:', config = settings(), logging = false, chatPath = ':memory:') {
   if (!/^[\w.~-]{32,256}$/.test(token)) {
     throw new Error('API_TOKEN inválido. Configure .env conforme .env.example.')
   }
@@ -193,7 +194,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     reply.header('Cache-Control', 'no-store')
     reply.header('X-Content-Type-Options', 'nosniff')
     reply.header('Referrer-Policy', 'no-referrer')
-    reply.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+    reply.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
   })
   const metrics = new Metrics()
   app.addHook('onResponse', async (req, reply) => {
@@ -244,6 +245,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.setNotFoundHandler((_, reply) => reply.code(404).send(failureDetails('Rota inexistente.')))
 
   const channels = await retryBusy(() => new Channels(wa, channelsPath, config))
+  const chat = await retryBusy(() => new ChatService(wa, chatPath))
   // Uma espera pelo SQLite pode atravessar uma mudança de associação.
   const write = async <T>(work: () => T) => {
     const { sessionId } = wa.account()
@@ -265,7 +267,13 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     if (!ready || !queue.ready()) return reply.code(503).send(failureDetails('Servidor indisponível.'))
     return { ok: true }
   })
-  app.addHook('onClose', async () => channels.close())
+  const streams = new Set<import('node:http').ServerResponse>()
+  app.addHook('onClose', async () => {
+    for (const stream of streams) { try { stream.end() } catch {} }
+    streams.clear()
+    chat.close()
+    channels.close()
+  })
   const login = asset('index.html')
   const panel = asset('panel.html')
   const guide = asset('guide.html')
@@ -280,6 +288,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     ['/i18n.js', js, asset('i18n.js')],
     ['/theme.js', js, asset('theme.js')],
     ['/app.js', js, asset('app.js')],
+    ['/chat.js', js, asset('chat.js')],
+    ['/chat.css', css, asset('chat.css')],
     ['/library.js', js, asset('library.js')],
     ['/temporal.js', js, readFileSync(require.resolve('@js-temporal/polyfill').replace(/index\.cjs$/, 'index.umd.js'))],
     ['/timezone.js', js, asset('timezone.js')],
@@ -300,7 +310,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       app.get('/emoji/' + code + '.json', { schema: hidden }, async (_, reply) => reply.type('application/json').send(keywords))
     }
   }
-  for (const url of ['/', '/settings', '/compose', '/templates', '/placeholders']) {
+  for (const url of ['/', '/settings', '/compose', '/templates', '/placeholders', '/chat']) {
     app.get(url, { schema: hidden }, async (_, reply) => reply.type(html).send(login))
   }
 
@@ -838,6 +848,92 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       schema: { tags, summary: 'Consultar progresso e resultados por destinatário',
         params: object({ id: string, sendId: string }), response: responses(object({ ...report, results })) }
     }, async req => channels.history(req.params.id, req.params.sendId))
+    const hiddenRoute = { schema: { hide: true } }
+    const chatOwner = () => {
+      const owner = chat.owner()
+      if (!owner) throw new ApiError(503, 'Conta indisponível.')
+      return owner
+    }
+    protectedApp.get('/api/chat/status', hiddenRoute, async () => chat.status())
+    protectedApp.post('/api/chat/activate', hiddenRoute, async () => {
+      const owner = chatOwner()
+      return write(() => chat.activate(owner))
+    })
+    protectedApp.get<{ Querystring: { q?: string } }>('/api/chat/conversations', hiddenRoute, async req => {
+      const owner = chat.owner()
+      return owner ? chat.conversations(owner, typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '') : []
+    })
+    protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
+      async req => chat.messages(chatOwner(), req.params.jid, typeof req.query.before === 'string' ? req.query.before : undefined,
+        Number(req.query.limit) || 50))
+    protectedApp.post<{ Params: { jid: string }, Body: { text?: unknown, key?: unknown, replyTo?: unknown } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
+      async (req, reply) => {
+        const body = req.body && typeof req.body === 'object' ? req.body : {}
+        const text = typeof body.text === 'string' ? body.text : ''
+        const key = typeof body.key === 'string' ? body.key : ''
+        const replyTo = typeof body.replyTo === 'string' && body.replyTo ? body.replyTo : undefined
+        const owner = chatOwner()
+        const account = wa.account()
+        const message = await chat.send(owner, account.sessionId, req.params.jid, text, key, replyTo)
+        return reply.code(201).send(message)
+      })
+    protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/read', hiddenRoute, async req => {
+      const owner = chatOwner(); wa.account()
+      return chat.markRead(owner, req.params.jid)
+    })
+    protectedApp.post<{ Params: { jid: string }, Body: { typing?: unknown } }>('/api/chat/conversations/:jid/typing', hiddenRoute, async req => {
+      const owner = chatOwner(); wa.account()
+      return chat.typing(owner, req.params.jid, req.body?.typing)
+    })
+    protectedApp.get<{ Querystring: { jid?: string, id?: string } }>('/api/chat/media', hiddenRoute, async (req, reply) => {
+      const owner = chatOwner()
+      const jid = typeof req.query.jid === 'string' ? req.query.jid : ''
+      const id = typeof req.query.id === 'string' ? req.query.id : ''
+      if (!jid || !id || id.length > 200) throw new ApiError(400, 'Pedido inválido.')
+      const media = await chat.media(owner, jid, id)
+      const safe = (media.name || 'multimedia').replace(/[^\w.,() -]/g, '_').slice(0, 120) || 'multimedia'
+      const mime = /^[\w.+-]+\/[\w.+-]+$/.test(media.mime) ? media.mime : 'application/octet-stream'
+      const inline = /^(image|audio|video)\//i.test(mime)
+      return reply.type(mime)
+        .header('Content-Disposition', (inline ? 'inline' : 'attachment') + '; filename="' + safe + '"')
+        .header('Content-Security-Policy', "default-src 'none'; sandbox")
+        .send(media.buffer)
+    })
+    protectedApp.get('/api/chat/events', hiddenRoute, async (req, reply) => {
+      if (streams.size >= 8) throw new ApiError(429, 'Demasiadas ligações em tempo real.')
+      reply.hijack()
+      const res = reply.raw
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store',
+        'Connection': 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff'
+      })
+      streams.add(res)
+      let closed = false
+      let ping: ReturnType<typeof setInterval> | undefined
+      let unsubscribe = () => {}
+      const cleanup = () => {
+        if (closed) return
+        closed = true
+        if (ping) clearInterval(ping)
+        unsubscribe()
+        streams.delete(res)
+      }
+      const send = (chunk: string) => {
+        if (closed) return
+        try {
+          // Um cliente lento é fechado para não acumular eventos em memória; ao voltar recebe o estado atual.
+          if (!res.write(chunk)) { cleanup(); res.end() }
+        } catch { cleanup() }
+      }
+      send(': connected\n\n')
+      unsubscribe = chat.subscribe(event => send('data: ' + JSON.stringify(event) + '\n\n'))
+      ping = setInterval(() => send(': ping\n\n'), 15000)
+      ping.unref()
+      req.raw.on('close', cleanup)
+      res.on('close', cleanup)
+      res.on('error', cleanup)
+    })
+    protectedApp.delete('/api/chat', hiddenRoute, async () => write(() => chat.clear(chatOwner())))
     protectedApp.post('/api/logout', {
       schema: {
         summary: 'Apagar a sessão local e iniciar um novo vínculo',

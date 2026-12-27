@@ -1,0 +1,735 @@
+(() => {
+  'use strict'
+  const labels = {
+    'pt-PT': {
+      title: 'Conversas', search: 'Pesquisar por nome, número ou mensagem', emptyList: 'Sem conversas para mostrar. As mensagens recebidas aparecem aqui.',
+      emptyChat: 'Escolha uma conversa para ler e responder.', back: 'Voltar às conversas', composer: 'Escreva uma mensagem', send: 'Enviar',
+      hint: 'Enter envia · Shift+Enter muda de linha', offline: 'Ligação indisponível', syncing: 'A sincronizar conversas…',
+      activate: 'A preparar o histórico de conversas…', older: 'Mensagens anteriores', deleted: 'Mensagem apagada', unsupported: 'Mensagem não suportada',
+      you: 'Você: ', group: 'Grupo', member: 'Conversa', typing: 'a escrever…', loadMedia: 'Abrir ', unavailable: 'Multimédia indisponível', retry: 'Tentar novamente',
+      reply: 'Responder', cancelReply: 'Cancelar resposta', quoted: 'A responder a', newMessage: 'Nova mensagem', loading: 'A carregar…',
+      uncertain: 'O resultado é incerto. Confirme na conversa antes de tentar novamente; altere o texto para iniciar outra tentativa.',
+      invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'A enviar', failedStatus: 'Falhou',
+      image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto'
+    },
+    'pt-BR': {
+      title: 'Conversas', search: 'Pesquisar por nome, número ou mensagem', emptyList: 'Nenhuma conversa para mostrar. As mensagens recebidas aparecem aqui.',
+      emptyChat: 'Escolha uma conversa para ler e responder.', back: 'Voltar às conversas', composer: 'Escreva uma mensagem', send: 'Enviar',
+      hint: 'Enter envia · Shift+Enter quebra a linha', offline: 'Conexão indisponível', syncing: 'Sincronizando conversas…',
+      activate: 'Preparando o histórico de conversas…', older: 'Mensagens anteriores', deleted: 'Mensagem apagada', unsupported: 'Mensagem não suportada',
+      you: 'Você: ', group: 'Grupo', member: 'Conversa', typing: 'digitando…', loadMedia: 'Abrir ', unavailable: 'Mídia indisponível', retry: 'Tentar novamente',
+      reply: 'Responder', cancelReply: 'Cancelar resposta', quoted: 'Respondendo a', newMessage: 'Nova mensagem', loading: 'Carregando…',
+      uncertain: 'O resultado é incerto. Confirme na conversa antes de tentar novamente; altere o texto para iniciar outra tentativa.',
+      invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'Enviando', failedStatus: 'Falhou',
+      image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato'
+    },
+    en: {
+      title: 'Chats', search: 'Search by name, number or message', emptyList: 'No conversations to show. Incoming messages appear here.',
+      emptyChat: 'Choose a conversation to read and reply.', back: 'Back to conversations', composer: 'Write a message', send: 'Send',
+      hint: 'Enter sends · Shift+Enter adds a line break', offline: 'Connection unavailable', syncing: 'Syncing conversations…',
+      activate: 'Preparing conversation history…', older: 'Older messages', deleted: 'Message deleted', unsupported: 'Unsupported message',
+      you: 'You: ', group: 'Group', member: 'Chat', typing: 'typing…', loadMedia: 'Open ', unavailable: 'Media unavailable', retry: 'Try again',
+      reply: 'Reply', cancelReply: 'Cancel reply', quoted: 'Replying to', newMessage: 'New message', loading: 'Loading…',
+      uncertain: 'The result is uncertain. Check the conversation before trying again; change the text to start another attempt.',
+      invalid: 'Write a visible message with up to 4096 characters.', failed: 'Could not send the message.', read: 'Read', delivered: 'Delivered', sent: 'Sent', pending: 'Sending', failedStatus: 'Failed',
+      image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact'
+    },
+    es: {
+      title: 'Conversaciones', search: 'Buscar por nombre, número o mensaje', emptyList: 'No hay conversaciones. Los mensajes recibidos aparecen aquí.',
+      emptyChat: 'Elige una conversación para leer y responder.', back: 'Volver a las conversaciones', composer: 'Escribe un mensaje', send: 'Enviar',
+      hint: 'Enter envía · Shift+Enter añade una línea', offline: 'Conexión no disponible', syncing: 'Sincronizando conversaciones…',
+      activate: 'Preparando el historial de conversaciones…', older: 'Mensajes anteriores', deleted: 'Mensaje eliminado', unsupported: 'Mensaje no compatible',
+      you: 'Tú: ', group: 'Grupo', member: 'Conversación', typing: 'escribiendo…', loadMedia: 'Abrir ', unavailable: 'Contenido no disponible', retry: 'Intentar de nuevo',
+      reply: 'Responder', cancelReply: 'Cancelar respuesta', quoted: 'Respondiendo a', newMessage: 'Nuevo mensaje', loading: 'Cargando…',
+      uncertain: 'El resultado es incierto. Comprueba la conversación antes de intentarlo de nuevo; cambia el texto para iniciar otro intento.',
+      invalid: 'Escribe un mensaje visible de hasta 4096 caracteres.', failed: 'No se pudo enviar el mensaje.', read: 'Leído', delivered: 'Entregado', sent: 'Enviado', pending: 'Enviando', failedStatus: 'Falló',
+      image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto'
+    }
+  }
+  function t(key) {
+    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
+    return labels[locale]?.[key] ?? labels[locale.split('-')[0]]?.[key] ?? labels['pt-PT'][key] ?? key
+  }
+  function el(tag, className, text) {
+    const node = document.createElement(tag)
+    if (className) node.className = className
+    if (text !== undefined && text !== null) node.textContent = text
+    return node
+  }
+  function formatTime(ts, withDate = false) {
+    const date = new Date(ts)
+    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
+    try {
+      if (withDate) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date)
+      const now = new Date()
+      if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date)
+      return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' }).format(date)
+    } catch { return date.toLocaleTimeString() }
+  }
+  function dayLabel(ts) {
+    const date = new Date(ts)
+    const now = new Date()
+    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
+    if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(date)
+    return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' }).format(date)
+  }
+  function mediaLabel(type) { return t(type) || t('document') }
+  function previewText(conv) {
+    const body = conv.lastText || (conv.lastType !== 'text' ? mediaLabel(conv.lastType) : '')
+    return (conv.lastFromMe ? t('you') : '') + body
+  }
+  function initials(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
+    return (parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : (parts[0] || '?').slice(0, 2)).toUpperCase()
+  }
+  function colorFor(text) {
+    let sum = 0
+    for (const char of String(text)) sum = (sum * 31 + char.codePointAt(0)) % 360
+    return `hsl(${sum} 42% 38%)`
+  }
+  function appendFormatted(container, text) {
+    const source = String(text ?? '')
+    const pattern = /```([\s\S]*?)```|(https?:\/\/[^\s<]+)|(\*[^*\n]+\*)|(_[^_\n]+_)|(~[^~\n]+~)/g
+    let last = 0
+    let match
+    while ((match = pattern.exec(source))) {
+      if (match.index > last) container.append(document.createTextNode(source.slice(last, match.index)))
+      if (match[1] !== undefined) container.append(el('code', '', match[1]))
+      else if (match[2]) {
+        const link = el('a', '', match[2])
+        link.href = match[2]
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        container.append(link)
+      } else if (match[3]) container.append(el('strong', '', match[3].slice(1, -1)))
+      else if (match[4]) container.append(el('em', '', match[4].slice(1, -1)))
+      else if (match[5]) container.append(el('s', '', match[5].slice(1, -1)))
+      last = pattern.lastIndex
+    }
+    if (last < source.length) container.append(document.createTextNode(source.slice(last)))
+  }
+
+  let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
+  let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
+  let conversations = [], currentJid = null, messages = [], nextCursor = null
+  let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
+  let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
+  let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
+  let remoteTyping = false, remoteTypingTimer = null
+  const mediaUrls = new Map()
+  const mediaLoading = new Set()
+
+  function build() {
+    root.innerHTML = `
+      <div class="chat-shell" data-mobile-view="list">
+        <aside class="chat-sidebar" aria-label="Conversas">
+          <div class="chat-sidebar-head"><h1></h1><span class="chat-status" role="status"></span></div>
+          <div class="chat-search"><input type="search" autocomplete="off" maxlength="200"></div>
+          <div class="chat-list" role="list"></div>
+        </aside>
+        <section class="chat-conversation" aria-label="Conversa">
+          <header class="chat-conversation-head">
+            <button type="button" class="chat-back" aria-label=""></button>
+            <div class="chat-avatar" aria-hidden="true">?</div>
+            <div class="chat-conversation-title"><h2></h2><p></p></div>
+          </header>
+          <div class="chat-history" role="log" aria-live="polite" tabindex="0"></div>
+          <div class="chat-empty"></div>
+          <div class="chat-composer" hidden>
+            <div class="chat-quote-preview" hidden><span></span><button type="button" aria-label=""></button></div>
+            <div class="chat-composer-row">
+              <textarea rows="1" maxlength="4096" aria-label=""></textarea>
+              <button type="button" class="chat-send" aria-label=""></button>
+            </div>
+            <p class="chat-composer-hint"></p>
+          </div>
+        </section>
+      </div>`
+    shell = root.querySelector('.chat-shell')
+    statusEl = root.querySelector('.chat-status')
+    listEl = root.querySelector('.chat-list')
+    searchEl = root.querySelector('.chat-search input')
+    headTitle = root.querySelector('.chat-conversation-title h2')
+    headSub = root.querySelector('.chat-conversation-title p')
+    historyEl = root.querySelector('.chat-history')
+    emptyEl = root.querySelector('.chat-empty')
+    composerEl = root.querySelector('.chat-composer')
+    textarea = root.querySelector('.chat-composer textarea')
+    sendBtn = root.querySelector('.chat-send')
+    hintEl = root.querySelector('.chat-composer-hint')
+    quoteEl = root.querySelector('.chat-quote-preview')
+    quoteText = quoteEl.querySelector('span')
+    backBtn = root.querySelector('.chat-back')
+    backBtn.textContent = '‹'
+    sendBtn.textContent = '➤'
+    searchEl.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (opened) void loadConversations() }, 150) })
+    backBtn.addEventListener('click', () => { shell.dataset.mobileView = 'list'; stopTyping() })
+    sendBtn.addEventListener('click', () => void sendMessage())
+    textarea.addEventListener('input', () => {
+      if (blockedKey) { blockedKey = null; attemptKey = null; hintEl.textContent = ''; hintEl.classList.remove('is-error') }
+      autoGrow()
+      if (!sending) updateComposer()
+      notifyTyping()
+    })
+    textarea.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void sendMessage() }
+    })
+    quoteEl.querySelector('button').addEventListener('click', clearQuote)
+    textarea.addEventListener('blur', () => { if (typing) stopTyping() })
+    document.addEventListener('visibilitychange', onVisibility)
+    document.addEventListener('localechange', onLocale)
+  }
+
+  function updateTexts() {
+    const h1 = root.querySelector('.chat-sidebar-head h1'); if (h1) h1.textContent = t('title')
+    if (searchEl) searchEl.placeholder = t('search')
+    if (backBtn) backBtn.setAttribute('aria-label', t('back'))
+    if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
+    if (sendBtn) sendBtn.setAttribute('aria-label', t('send'))
+    if (emptyEl) emptyEl.textContent = currentJid ? '' : t('emptyChat')
+    if (quoteEl && quoteTarget) quoteText.textContent = t('quoted') + ': ' + (quoteTarget.text || mediaLabel(quoteTarget.type))
+    updateStatus()
+  }
+
+  function updateStatus() {
+    const syncing = root?._chatStatus?.syncing && online
+    const label = !online ? t('offline')
+      : syncing ? t('syncing') : (waStatus === 'connected' ? (typeof i18n !== 'undefined' ? i18n.text('connected') : 'Conectado') : t('offline'))
+    if (statusEl) { statusEl.textContent = label; statusEl.classList.toggle('is-online', online && !syncing) }
+    const header = document.querySelector('#status')
+    if (header && opened) {
+      header.hidden = false
+      header.textContent = label
+      header.classList.toggle('connected', online && !syncing)
+    }
+    updateComposer()
+  }
+
+  function updateComposer() {
+    if (!sendBtn) return
+    sendBtn.disabled = !online || !currentJid || sending || !!blockedKey || !textarea.value.trim()
+  }
+
+  function autoGrow() {
+    textarea.style.height = 'auto'
+    textarea.style.height = Math.min(140, Math.max(42, textarea.scrollHeight)) + 'px'
+  }
+
+  async function request(path, { method = 'GET', body, signal } = {}) {
+    const headers = { Authorization: 'Bearer ' + token }
+    if (sessionId) headers['X-WhatsApp-Session'] = sessionId
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
+    if (response.status === 401) { location.replace('/'); throw Object.assign(new Error(t('offline')), { status: 401 }) }
+    if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); throw Object.assign(new Error(t('offline')), { status: 409 }) }
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const error = new Error(data.error || t('failed'))
+      error.status = response.status
+      error.errorKey = data.errorKey
+      throw error
+    }
+    return data
+  }
+
+  function clearMedia() {
+    for (const url of mediaUrls.values()) { try { URL.revokeObjectURL(url) } catch {} }
+    mediaUrls.clear(); mediaLoading.clear()
+  }
+
+  function conversationVisible() {
+    if (!currentJid || !shell) return false
+    return document.visibilityState === 'visible' &&
+      (!matchMedia('(max-width: 760px)').matches || shell.dataset.mobileView === 'chat')
+  }
+
+  function handleSessionChanged() {
+    sessionId = null; conversations = []; currentJid = null; messages = []; nextCursor = null; listSeq++; messageSeq++
+    activationAsked = false; convLoadedFor = null; clearMedia()
+    renderList(); renderConversation(); void pollStatus(true)
+  }
+
+  function applyStatus(status) {
+    const changed = status.sessionId !== sessionId
+    if (changed) {
+      sessionId = status.sessionId || null; currentJid = null; messages = []; nextCursor = null; conversations = []
+      activationAsked = false; convLoadedFor = null; messageSeq++; listSeq++; clearMedia()
+      renderList(); renderConversation()
+    }
+    waStatus = status.status
+    online = status.status === 'connected'
+    root._chatStatus = status
+    updateStatus()
+    if (online && !status.historyRequested && !activationAsked) { activationAsked = true; void activateHistory() }
+    if (online && status.historyRequested && (changed || convLoadedFor !== sessionId || !status.syncing)) void refreshAll()
+  }
+
+  async function activateHistory() {
+    try { await request('/api/chat/activate', { method: 'POST', body: {} }) } catch { activationAsked = false }
+    await pollStatus(true)
+  }
+
+  async function pollStatus(force = false) {
+    if (!opened || pollBusy) return
+    pollBusy = true
+    try {
+      const status = await request('/api/chat/status')
+      if (!opened) return
+      const wasSyncing = !!root._chatStatus?.syncing
+      applyStatus(status)
+      clearTimeout(pollTimer)
+      if (status.syncing) pollTimer = setTimeout(() => { if (opened) void pollStatus() }, 2000)
+      else if (force) void refreshAll()
+      if (wasSyncing && !status.syncing) void refreshAll()
+    } catch {}
+    finally { pollBusy = false }
+  }
+
+  async function refreshAll() {
+    if (!opened || !online || !sessionId) return
+    convLoadedFor = sessionId
+    await loadConversations()
+    if (currentJid) await loadMessages(currentJid, { replace: true })
+  }
+
+  async function loadConversations() {
+    if (!opened || !sessionId) return
+    const seq = ++listSeq
+    const query = searchEl.value.trim()
+    try {
+      const data = await request('/api/chat/conversations' + (query ? '?q=' + encodeURIComponent(query) : ''))
+      if (seq !== listSeq || !opened) return
+      conversations = Array.isArray(data) ? data : []
+      renderList()
+    } catch {}
+  }
+
+  function renderList() {
+    if (!listEl) return
+    const fragment = document.createDocumentFragment()
+    if (!conversations.length) {
+      const empty = el('p', 'chat-list-empty', online ? t('emptyList') : t('offline'))
+      fragment.append(empty)
+    }
+    for (const conv of conversations) {
+      const item = el('button', 'chat-conversation-item')
+      item.type = 'button'
+      item.setAttribute('role', 'listitem')
+      item.setAttribute('aria-current', String(conv.jid === currentJid))
+      const avatar = el('span', 'chat-avatar', initials(conv.name))
+      if (conv.kind === 'group') avatar.classList.add('is-group')
+      else avatar.style.background = colorFor(conv.jid)
+      const main = el('span', 'chat-conversation-main')
+      main.append(el('span', 'chat-conversation-name', conv.name || conv.jid), el('span', 'chat-conversation-preview', previewText(conv) || t('unsupported')))
+      const side = el('span', 'chat-conversation-side')
+      side.append(el('span', '', conv.lastAt ? formatTime(conv.lastAt) : ''))
+      if (conv.unread > 0) side.append(el('span', 'chat-unread', conv.unread > 999 ? '999+' : String(conv.unread)))
+      item.append(avatar, main, side)
+      item.addEventListener('click', () => void selectConversation(conv.jid))
+      fragment.append(item)
+    }
+    listEl.replaceChildren(fragment)
+  }
+
+  async function selectConversation(jid) {
+    if (!jid || sending) return
+    if (currentJid !== jid) {
+      if (currentJid) stopTyping()
+      currentJid = jid; messages = []; nextCursor = null; remoteTyping = false; clearTimeout(remoteTypingTimer)
+      clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
+      textarea.value = ''; autoGrow(); updateComposer()
+    }
+    shell.dataset.mobileView = 'chat'
+    renderList(); renderConversation()
+    await loadMessages(jid, { replace: true })
+    textarea.focus()
+  }
+
+  async function loadMessages(jid, { before, replace = false } = {}) {
+    if (!jid || !opened) return
+    const seq = ++messageSeq
+    try {
+      const params = new URLSearchParams({ limit: '50' })
+      if (before) params.set('before', before)
+      const data = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages?' + params)
+      if (seq !== messageSeq || !opened || currentJid !== jid) return
+      if (replace) {
+        const incoming = Array.isArray(data.messages) ? data.messages : []
+        const byId = new Map(messages.map(message => [message.id, message]))
+        for (const message of incoming) byId.set(message.id, { ...(byId.get(message.id) || {}), ...message })
+        messages = [...byId.values()].sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
+        nextCursor = data.next ?? null
+        renderConversation()
+        scrollToBottom()
+      } else if (before) {
+        const existing = new Set(messages.map(message => message.id))
+        const older = (data.messages || []).filter(message => !existing.has(message.id))
+        messages = [...older, ...messages].sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
+        nextCursor = data.next ?? null
+        const previousHeight = historyEl.scrollHeight
+        const previousTop = historyEl.scrollTop
+        renderMessages()
+        historyEl.scrollTop = historyEl.scrollHeight - previousHeight + previousTop
+      }
+      if (data.conversation) mergeConversation(data.conversation)
+      if (!before) void markRead()
+    } catch (error) {
+      if (seq === messageSeq && opened && error.status !== 409 && error.status !== 401) {
+        hintEl.textContent = error.message; hintEl.classList.add('is-error')
+      }
+    }
+  }
+
+  function mergeConversation(conv) {
+    if (!conv) return
+    const index = conversations.findIndex(item => item.jid === conv.jid)
+    if (index >= 0) conversations[index] = conv
+    else conversations.unshift(conv)
+    sortConversations()
+    renderList()
+  }
+  function sortConversations() { conversations.sort((a, b) => b.lastAt - a.lastAt) }
+
+  function renderConversationHeader() {
+    const conv = conversations.find(item => item.jid === currentJid)
+    headSub.textContent = remoteTyping ? t('typing') : conv?.kind === 'group' ? t('group') : t('member')
+  }
+
+  function renderConversation() {
+    const conv = conversations.find(item => item.jid === currentJid)
+    if (!currentJid) {
+      emptyEl.hidden = false; emptyEl.textContent = t('emptyChat'); historyEl.hidden = true; composerEl.hidden = true
+      headTitle.textContent = ''; headSub.textContent = ''
+      const avatar = root.querySelector('.chat-conversation-head .chat-avatar'); if (avatar) { avatar.textContent = '?'; avatar.className = 'chat-avatar' }
+      return
+    }
+    emptyEl.hidden = true; historyEl.hidden = false; composerEl.hidden = false
+    const name = conv?.name || currentJid
+    headTitle.textContent = name
+    renderConversationHeader()
+    const avatar = root.querySelector('.chat-conversation-head .chat-avatar')
+    if (avatar) {
+      avatar.textContent = initials(name)
+      avatar.className = 'chat-avatar'
+      if (conv?.kind === 'group') { avatar.classList.add('is-group'); avatar.style.background = '' }
+      else avatar.style.background = colorFor(currentJid)
+    }
+    updateComposer()
+    renderMessages()
+  }
+
+  function scrollToBottom() {
+    requestAnimationFrame(() => { if (historyEl) historyEl.scrollTop = historyEl.scrollHeight })
+  }
+
+  function renderMessages() {
+    const fragment = document.createDocumentFragment()
+    if (nextCursor) {
+      const older = el('button', 'chat-older', t('older'))
+      older.type = 'button'
+      older.onclick = () => { older.disabled = true; older.textContent = t('loading'); void loadMessages(currentJid, { before: nextCursor }) }
+      fragment.append(older)
+    }
+    if (!messages.length) {
+      const empty = el('div', 'chat-history-empty', t('emptyChat'))
+      fragment.append(empty)
+    }
+    let previousDay = ''
+    for (const message of messages) {
+      const day = dayLabel(message.timestamp)
+      if (day !== previousDay) { fragment.append(el('div', 'chat-day', day)); previousDay = day }
+      fragment.append(messageNode(message))
+    }
+    historyEl.replaceChildren(fragment)
+  }
+
+  function statusLabel(status) { return status >= 4 ? t('read') : status >= 3 ? t('delivered') : status >= 2 ? t('sent') : status === 1 ? t('pending') : t('failedStatus') }
+
+  function messageNode(message) {
+    const bubble = el('article', 'chat-message' + (message.fromMe ? ' is-me' : '') + (message.deleted ? ' is-deleted' : ''))
+    bubble.dataset.id = message.id
+    const conv = conversations.find(item => item.jid === message.chatJid)
+    if (!message.fromMe && conv?.kind === 'group' && message.senderName) bubble.append(el('div', 'chat-message-sender', message.senderName))
+    if (message.quotedText && !message.deleted) {
+      const quote = el('div', 'chat-quote', message.quotedText)
+      bubble.append(quote)
+    }
+    if (message.deleted) {
+      bubble.append(el('p', 'chat-message-text', t('deleted')))
+    } else if (message.type !== 'text' && message.type !== 'location' && message.type !== 'contact') {
+      const media = el('div', 'chat-media'); bubble.append(media); renderMedia(media, message)
+    } else if (message.type === 'unsupported' && !message.text) {
+      bubble.append(el('p', 'chat-message-text', t('unsupported')))
+    }
+    if (message.text && !message.deleted) {
+      const text = el('p', 'chat-message-text'); appendFormatted(text, message.text); bubble.append(text)
+    }
+    const meta = el('div', 'chat-message-meta')
+    if (message.edited && !message.deleted) meta.append(el('span', '', 'editada'))
+    meta.append(el('time', '', formatTime(message.timestamp, true)))
+    if (message.fromMe) {
+      const status = el('span', 'chat-status-mark', message.status >= 4 || message.status >= 3 ? '✓✓' : message.status >= 2 ? '✓' : message.status === 1 ? '◷' : '!')
+      status.title = statusLabel(message.status); status.setAttribute('aria-label', statusLabel(message.status))
+      if (message.status >= 4) status.classList.add('is-read')
+      meta.append(status)
+    }
+    if (!message.deleted && !String(message.id).startsWith('local-')) {
+      const reply = el('button', 'chat-reply-button', '↩')
+      reply.type = 'button'; reply.title = t('reply'); reply.setAttribute('aria-label', t('reply'))
+      reply.onclick = () => startQuote(message)
+      meta.prepend(reply)
+    }
+    bubble.append(meta)
+    return bubble
+  }
+
+  function renderMedia(container, message) {
+    const key = message.chatJid + '\n' + message.id
+    const cached = mediaUrls.get(key)
+    if (cached) { renderMediaContent(container, message, cached); return }
+    const button = el('button', 'chat-media-button')
+    button.type = 'button'
+    button.append(el('span', '', '↓'), el('span', '', (t('loadMedia') + mediaLabel(message.type)).trim()))
+    if (mediaLoading.has(key)) button.disabled = true
+    button.onclick = () => void loadMedia(container, message, button)
+    container.replaceChildren(button)
+  }
+
+  async function loadMedia(container, message, button) {
+    const key = message.chatJid + '\n' + message.id
+    const started = generation
+    if (mediaLoading.has(key)) return
+    mediaLoading.add(key); if (button) button.disabled = true
+    try {
+      const headers = { Authorization: 'Bearer ' + token }
+      if (sessionId) headers['X-WhatsApp-Session'] = sessionId
+      const params = new URLSearchParams({ jid: message.chatJid, id: message.id })
+      const response = await fetch('/api/chat/media?' + params, { headers })
+      if (response.status === 401) { location.replace('/'); return }
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || t('unavailable'))
+      const blob = await response.blob()
+      if (!opened || started !== generation) return
+      const url = URL.createObjectURL(blob)
+      mediaUrls.set(key, url)
+      const top = historyEl?.scrollTop ?? 0
+      if (currentJid === message.chatJid) {
+        renderMessages()
+        if (historyEl) historyEl.scrollTop = top
+      }
+    } catch (error) {
+      if (started === generation) container.replaceChildren(el('span', 'chat-media-note', error.message || t('unavailable')))
+    } finally { if (started === generation) mediaLoading.delete(key) }
+  }
+
+  function renderMediaContent(container, message, url) {
+    const mime = message.mediaMime || ''
+    const name = message.mediaName || mediaLabel(message.type)
+    let node
+    if (message.type === 'image' || message.type === 'sticker') {
+      node = el('img', 'chat-media-image'); node.src = url; node.alt = name; node.loading = 'lazy'
+    } else if (message.type === 'video') {
+      node = el('video', 'chat-media-video'); node.src = url; node.controls = true; node.preload = 'metadata'
+    } else if (message.type === 'audio') {
+      node = el('audio', 'chat-audio'); node.src = url; node.controls = true; node.preload = 'metadata'
+    } else if (mime.startsWith('image/')) {
+      node = el('img', 'chat-media-image'); node.src = url; node.alt = name
+    } else {
+      node = el('a', 'chat-media-link', name); node.href = url; node.download = name
+    }
+    container.replaceChildren(node)
+  }
+
+  function startQuote(message) {
+    if (!message || message.deleted) return
+    quoteTarget = message
+    quoteText.textContent = t('quoted') + ': ' + (message.text || mediaLabel(message.type))
+    quoteEl.hidden = false
+    textarea.focus()
+  }
+  function clearQuote() { quoteTarget = null; quoteEl.hidden = true }
+
+  function makeKey() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
+  }
+
+  async function sendMessage() {
+    const text = textarea.value
+    if (sending || blockedKey || !online || !currentJid) return
+    if (!text.trim() || text.length > 4096 || text.includes('\u0000') || !/[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E]/u.test(text)) {
+      hintEl.textContent = t('invalid'); hintEl.classList.add('is-error'); return
+    }
+    const jid = currentJid
+    const key = attemptKey || makeKey()
+    attemptKey = key
+    sending = true
+    hintEl.textContent = ''; hintEl.classList.remove('is-error')
+    stopTyping()
+    updateComposer()
+    const optimistic = { id: 'local-' + key, chatJid: jid, fromMe: true, sender: null, senderName: null, timestamp: Date.now(), type: 'text', text, status: 1, quotedId: quoteTarget?.id ?? null, quotedText: quoteTarget?.text ?? null, mediaMime: null, mediaName: null, mediaStatus: null, deleted: false, edited: false }
+    messages.push(optimistic)
+    renderMessages(); scrollToBottom()
+    textarea.value = ''; autoGrow()
+    try {
+      const saved = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages', { method: 'POST', body: { text, key, ...(quoteTarget ? { replyTo: quoteTarget.id } : {}) } })
+      if (currentJid === jid) {
+        messages = messages.filter(message => message.id !== optimistic.id)
+        const index = messages.findIndex(message => message.id === saved.id)
+        if (index >= 0) messages[index] = saved; else messages.push(saved)
+        messages.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
+        attemptKey = null; blockedKey = null; clearQuote()
+        renderMessages(); scrollToBottom()
+      }
+      void loadConversations()
+    } catch (error) {
+      if (currentJid === jid) {
+        messages = messages.filter(message => message.id !== optimistic.id)
+        textarea.value = text; autoGrow()
+        renderMessages()
+        if (error.status === 409 && !/resultado|incerto/i.test(error.message)) { attemptKey = null; hintEl.textContent = error.message; hintEl.classList.remove('is-error') }
+        else { blockedKey = key; hintEl.textContent = error.status && error.status < 500 ? error.message : t('uncertain'); hintEl.classList.add('is-error') }
+        void loadMessages(jid, { replace: true })
+      }
+    } finally {
+      sending = false
+      if (opened) updateComposer()
+    }
+  }
+
+  async function markRead() {
+    if (!currentJid || !online || !sessionId || !conversationVisible()) return
+    const jid = currentJid
+    const conv = conversations.find(item => item.jid === jid)
+    if (conv && conv.unread === 0) return
+    try {
+      await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/read', { method: 'POST', body: {} })
+      const found = conversations.find(item => item.jid === jid)
+      if (found) { found.unread = 0; renderList() }
+    } catch {}
+  }
+
+  function notifyTyping() {
+    if (!online || !currentJid) return
+    if (!typing) { typing = true; void request('/api/chat/conversations/' + encodeURIComponent(currentJid) + '/typing', { method: 'POST', body: { typing: true } }).catch(() => {}) }
+    clearTimeout(typingTimer)
+    typingTimer = setTimeout(stopTyping, 2500)
+  }
+  function stopTyping() {
+    clearTimeout(typingTimer)
+    if (!typing) return
+    typing = false
+    if (online && currentJid) void request('/api/chat/conversations/' + encodeURIComponent(currentJid) + '/typing', { method: 'POST', body: { typing: false } }).catch(() => {})
+  }
+
+  function onVisibility() {
+    if (document.visibilityState === 'visible' && opened) { void markRead(); void pollStatus() }
+  }
+  function onLocale() {
+    if (!opened) return
+    updateTexts(); renderList(); renderConversation()
+    if (currentJid) renderMessages()
+  }
+
+  function scheduleEventRefresh(event) {
+    if (event?.type === 'connection') {
+      if (event.reset) handleSessionChanged()
+      void pollStatus(true)
+      return
+    }
+    if (event?.type === 'clear') { messages = []; conversations = []; currentJid = null; nextCursor = null; renderList(); renderConversation(); return }
+    if (event?.type === 'history-done') { void refreshAll(); return }
+    if (event?.type === 'presence') {
+      if (event.jid === currentJid) {
+        remoteTyping = !!event.composing
+        clearTimeout(remoteTypingTimer)
+        if (remoteTyping) remoteTypingTimer = setTimeout(() => { remoteTyping = false; if (opened) renderConversationHeader() }, 8000)
+        if (opened) renderConversationHeader()
+      }
+      return
+    }
+    if (event?.type === 'message' && event.jid === currentJid) {
+      if (event.update || !event.history) {
+        const message = messages.find(item => item.id === event.id)
+        if (message) { if (message.status < 2) message.status = 2; renderMessages() }
+      }
+    }
+    clearTimeout(eventTimer)
+    eventTimer = setTimeout(() => {
+      if (!opened) return
+      void loadConversations()
+      if (currentJid) void loadMessages(currentJid, { replace: true })
+    }, 120)
+  }
+
+  async function readStream(streamGeneration) {
+    let attempt = 0
+    while (opened && continueStream && token && streamGeneration === generation) {
+      const controller = new AbortController()
+      streamAbort = controller
+      try {
+        const response = await fetch('/api/chat/events', { headers: { Authorization: 'Bearer ' + token }, signal: controller.signal })
+        if (!response.ok || !response.body) throw new Error('stream')
+        attempt = 0
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        while (opened && continueStream && streamGeneration === generation) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          let boundary
+          while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+            const block = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2)
+            for (const line of block.split('\n')) {
+              if (line.startsWith('data: ')) {
+                try { scheduleEventRefresh(JSON.parse(line.slice(6))) } catch {}
+              }
+            }
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return
+      }
+      if (!opened || !continueStream || streamGeneration !== generation) return
+      attempt++
+      await new Promise(resolve => setTimeout(resolve, Math.min(10000, 1000 * 2 ** Math.min(attempt, 3))))
+      if (!opened || !continueStream || streamGeneration !== generation) return
+    }
+  }
+
+  async function open(options) {
+    if (opened && options.token === token) { if (options.navigate) navigate = options.navigate; return }
+    close()
+    token = options.token || ''
+    navigate = options.navigate || (() => {})
+    opened = true
+    const currentGeneration = ++generation
+    root = document.querySelector('#chat-view')
+    if (!root) return
+    build()
+    updateTexts()
+    renderConversation()
+    continueStream = true
+    activationAsked = false
+    await pollStatus()
+    if (opened && currentGeneration === generation) void readStream(currentGeneration)
+  }
+
+  function close() {
+    if (!opened) return
+    opened = false
+    continueStream = false
+    generation++; listSeq++; messageSeq++
+    clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(remoteTypingTimer); clearTimeout(pollTimer)
+    streamAbort?.abort(); streamAbort = null
+    clearMedia()
+    document.removeEventListener('visibilitychange', onVisibility)
+    document.removeEventListener('localechange', onLocale)
+    conversations = []; messages = []; currentJid = null; nextCursor = null; sessionId = null; online = false
+    sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; remoteTyping = false; pollBusy = false; activationAsked = false
+    if (root) root.replaceChildren()
+    const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }
+  }
+
+  window.WhatsAppChat = { open, close }
+})()

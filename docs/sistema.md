@@ -33,6 +33,7 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 | [Painel](http://localhost:3000/) | Após introduzir o token | Associar a conta, consultar o estado e enviar mensagens. |
 | [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Gerir a conta, o idioma e o histórico. Abra **Diagnóstico** para consultar o estado e a capacidade da fila. |
 | [Documentação](http://localhost:3000/docs) | Cabeçalho do painel | Pesquisar o guia do sistema ou executar pedidos autenticados no Swagger. |
+| [Conversas](http://localhost:3000/chat) | Cabeçalho do painel | Receber mensagens, consultar conversas e responder diretamente. A primeira abertura ativa o histórico e reconecta uma vez. |
 
 ### Pessoas e grupos
 

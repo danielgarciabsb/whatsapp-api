@@ -1,0 +1,837 @@
+import { EventEmitter } from 'node:events'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import {
+  BufferJSON, getContentType, isJidBroadcast, isJidGroup, isJidNewsletter,
+  jidNormalizedUser, normalizeMessageContent, proto, type WAMessage, type WAMessageKey
+} from '@whiskeysockets/baileys'
+import { ApiError } from './whatsapp.ts'
+import { instanceLock, transaction } from './storage.ts'
+import type { WhatsApp } from './whatsapp.ts'
+
+type Row = Record<string, any>
+
+export type ChatKind = 'person' | 'group'
+export type MessageType = 'text' | 'image' | 'video' | 'audio' | 'sticker' | 'document' | 'location' | 'contact' | 'unsupported'
+
+export type ChatMessage = {
+  id: string, chatJid: string, fromMe: boolean, sender: string | null, senderName: string | null,
+  timestamp: number, type: MessageType, text: string, status: number, quotedId: string | null,
+  quotedText: string | null, mediaMime: string | null, mediaName: string | null,
+  mediaStatus: string | null, deleted: boolean, edited: boolean
+}
+
+export type ChatConversation = {
+  jid: string, kind: ChatKind, name: string, lastAt: number, lastText: string,
+  lastType: MessageType, lastFromMe: boolean, unread: number
+}
+
+const jidPattern = /^[0-9-]+@(?:s\.whatsapp\.net|lid|g\.us)$/
+const keyPattern = /^[!-~]{1,128}$/
+const maxText = 4096
+const visible = /[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/u
+
+function normalizeJid(value: unknown) {
+  if (typeof value !== 'string' || !value) return ''
+  try {
+    return jidNormalizedUser(value).replace(/@c\.us$/, '@s.whatsapp.net')
+      .replace(/@hosted$/, '@s.whatsapp.net').replace(/@hosted\.lid$/, '@lid')
+  } catch { return value.replace(/:\d+@/, '@') }
+}
+
+function isOneToOne(jid: string) {
+  return jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid')
+}
+
+function ignoredJid(jid: string) {
+  return !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter') || isJidBroadcast(jid) ||
+    isJidNewsletter(jid) || jid === '0@s.whatsapp.net' || jid.endsWith('@call')
+}
+
+function timestampOf(message: WAMessage, fallback = Date.now()) {
+  const raw = message.messageTimestamp as any
+  const value = typeof raw === 'number' ? raw : typeof raw?.toNumber === 'function' ? raw.toNumber() : Number(raw)
+  return Number.isFinite(value) && value > 0 ? (value < 1e12 ? value * 1000 : value) : fallback
+}
+
+function textOf(content: any): string {
+  if (!content) return ''
+  if (typeof content === 'string') return content
+  return typeof content.conversation === 'string' ? content.conversation
+    : typeof content.text === 'string' ? content.text
+    : typeof content.caption === 'string' ? content.caption : ''
+}
+
+function mediaOf(type: MessageType, content: any) {
+  if (!content) return null
+  if (type === 'image' || type === 'video' || type === 'audio' || type === 'sticker' || type === 'document') {
+    const mime = content.mimetype || (type === 'sticker' ? 'image/webp' : null)
+    return { mime: typeof mime === 'string' ? mime : null, name: typeof content.fileName === 'string' ? content.fileName : null }
+  }
+  return null
+}
+
+function displayFallbackName(jid: string) {
+  if (jid.endsWith('@g.us')) return 'Grupo'
+  const number = jid.replace(/@.*$/, '').replace(/^\+/, '')
+  return number ? '+' + number : jid
+}
+
+function parseMessageContent(message: WAMessage) {
+  const normalized = normalizeMessageContent(message.message) ?? message.message ?? undefined
+  const contentType = normalized ? getContentType(normalized as proto.IMessage) : undefined
+  const content: any = normalized && contentType ? (normalized as any)[contentType] : undefined
+  let type: MessageType = 'unsupported'
+  let text = ''
+  let media: { mime: string | null, name: string | null } | null = null
+  switch (contentType) {
+    case 'conversation': type = 'text'; text = String(normalized?.conversation ?? ''); break
+    case 'extendedTextMessage': type = 'text'; text = String(content?.text ?? ''); break
+    case 'imageMessage': type = 'image'; text = String(content?.caption ?? ''); media = mediaOf('image', content); break
+    case 'videoMessage': type = 'video'; text = String(content?.caption ?? ''); media = mediaOf('video', content); break
+    case 'audioMessage': type = 'audio'; media = mediaOf('audio', content); break
+    case 'stickerMessage': type = 'sticker'; media = mediaOf('sticker', content); break
+    case 'documentMessage': type = 'document'; text = String(content?.caption ?? ''); media = mediaOf('document', content); break
+    case 'documentWithCaptionMessage': {
+      const doc = content?.message?.documentMessage
+      type = 'document'; text = String(doc?.caption ?? ''); media = mediaOf('document', doc)
+      break
+    }
+    case 'locationMessage': {
+      type = 'location'
+      const name = content?.name || content?.address || ''
+      text = name || [content?.degreesLatitude, content?.degreesLongitude].filter(Boolean).join(', ')
+      break
+    }
+    case 'contactMessage': case 'contactsArrayMessage':
+      type = 'contact'; text = String(content?.displayName || content?.contacts?.[0]?.displayName || ''); break
+    case 'buttonsMessage': case 'templateMessage': case 'listMessage': {
+      text = String(content?.contentText || content?.text || content?.description || '')
+      type = text ? 'text' : 'unsupported'
+      break
+    }
+    default: break
+  }
+  const context = content?.contextInfo ?? content?.message?.contextInfo
+  const quotedText = context?.quotedMessage ? textOf(normalizeMessageContent(context.quotedMessage)) : ''
+  return { type, text, media, quotedId: context?.stanzaId ?? null, quotedText: quotedText || '' }
+}
+
+function protocolOf(message: WAMessage) {
+  const normalized: any = normalizeMessageContent(message.message) ?? message.message
+  return normalized?.protocolMessage
+}
+
+function hash(value: string) {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+export class ChatService {
+  private db!: DatabaseSync
+  private lock?: DatabaseSync
+  private mediaDir: string
+  private temporaryMedia?: string
+  private listeners = new Set<(event: any) => void>()
+  private sessionHandler = () => this.emit({ type: 'connection' })
+  private offlineHandler = () => this.emit({ type: 'connection' })
+  private resetHandler = () => this.emit({ type: 'connection', reset: true })
+  private queue = Promise.resolve()
+  private unsub?: () => void
+  private downloading = new Map<string, Promise<{ file: string, mime: string, name: string | null }>>()
+
+  constructor(private wa: WhatsApp, path: string, mediaDirectory?: string) {
+    this.lock = instanceLock(path)
+    try {
+      this.db = new DatabaseSync(path)
+      this.db.exec(`
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS chat_conversations (
+          owner TEXT NOT NULL, jid TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
+          last_at INTEGER NOT NULL DEFAULT 0, last_text TEXT NOT NULL DEFAULT '',
+          last_type TEXT NOT NULL DEFAULT 'text', last_from_me INTEGER NOT NULL DEFAULT 0,
+          unread INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner, jid)
+        );
+        CREATE INDEX IF NOT EXISTS chat_conversations_owner ON chat_conversations(owner, last_at DESC);
+        CREATE TABLE IF NOT EXISTS chat_messages (
+          owner TEXT NOT NULL, chat_jid TEXT NOT NULL, id TEXT NOT NULL,
+          from_me INTEGER NOT NULL DEFAULT 0, sender TEXT, sender_name TEXT,
+          timestamp INTEGER NOT NULL, type TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
+          status INTEGER NOT NULL DEFAULT 0, quoted_id TEXT, quoted_text TEXT,
+          media_mime TEXT, media_name TEXT, media_status TEXT, raw TEXT,
+          deleted INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0,
+          is_read INTEGER NOT NULL DEFAULT 1,
+          PRIMARY KEY(owner, chat_jid, id)
+        );
+        CREATE INDEX IF NOT EXISTS chat_messages_page ON chat_messages(owner, chat_jid, timestamp DESC, id DESC);
+        CREATE TABLE IF NOT EXISTS chat_aliases (
+          owner TEXT NOT NULL, jid TEXT NOT NULL, canonical TEXT NOT NULL, PRIMARY KEY(owner, jid)
+        );
+        CREATE TABLE IF NOT EXISTS chat_names (
+          owner TEXT NOT NULL, jid TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(owner, jid)
+        );
+        CREATE TABLE IF NOT EXISTS chat_sends (
+          owner TEXT NOT NULL, key TEXT NOT NULL, chat_jid TEXT NOT NULL,
+          message_id TEXT, text_hash TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(owner, key)
+        );
+        CREATE TABLE IF NOT EXISTS chat_settings (
+          owner TEXT PRIMARY KEY, history_requested INTEGER NOT NULL DEFAULT 0,
+          syncing INTEGER NOT NULL DEFAULT 0, progress INTEGER NOT NULL DEFAULT 0
+        );
+      `)
+      const messageColumns = this.db.prepare('PRAGMA table_info(chat_messages)').all() as Row[]
+      if (!messageColumns.some(column => column.name === 'is_read')) {
+        this.db.exec('ALTER TABLE chat_messages ADD COLUMN is_read INTEGER NOT NULL DEFAULT 1')
+      }
+      const sendColumns = this.db.prepare('PRAGMA table_info(chat_sends)').all() as Row[]
+      if (!sendColumns.some(column => column.name === 'text_hash')) {
+        this.db.exec('ALTER TABLE chat_sends ADD COLUMN text_hash TEXT')
+      }
+      this.mediaDir = mediaDirectory ?? (path === ':memory:'
+        ? this.temporaryMedia = mkdtempSync(join(tmpdir(), 'whatsapp-chat-media-'))
+        : join(dirname(path), 'chat-media'))
+      mkdirSync(this.mediaDir, { recursive: true, mode: 0o700 })
+      const requested = this.hasHistoryRequested()
+      if (requested) this.wa.setChatHistoryRequested?.(true)
+      this.unsub = this.wa.onChatEvent?.(event => {
+        this.queue = this.queue.then(() => this.receive(event)).catch(error => {
+          console.error('Falha ao atualizar conversas:', error instanceof Error ? error.message : error)
+        })
+      })
+      this.wa.session?.on('online', this.sessionHandler)
+      this.wa.session?.on('offline', this.offlineHandler)
+      this.wa.session?.on('reset', this.resetHandler)
+      this.wa.session?.on('restricted', this.sessionHandler)
+    } catch (error) {
+      this.db?.close()
+      this.lock?.close()
+      if (this.temporaryMedia) rmSync(this.temporaryMedia, { recursive: true, force: true })
+      throw error
+    }
+  }
+
+  close() {
+    this.unsub?.()
+    this.wa.session?.off('online', this.sessionHandler)
+    this.wa.session?.off('offline', this.offlineHandler)
+    this.wa.session?.off('reset', this.resetHandler)
+    this.wa.session?.off('restricted', this.sessionHandler)
+    this.listeners.clear()
+    try { this.db.close() } finally { this.lock?.close() }
+    if (this.temporaryMedia) rmSync(this.temporaryMedia, { recursive: true, force: true })
+  }
+
+  private emit(event: any) {
+    for (const listener of this.listeners) {
+      try { listener(event) } catch {}
+    }
+  }
+
+  subscribe(listener: (event: any) => void) {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  owner() {
+    if (typeof this.wa.chatOwner === 'function') return this.wa.chatOwner()
+    try { return (this.wa as any).account?.().owner ?? null } catch { return null }
+  }
+
+  status() {
+    const connection = this.wa.getStatus()
+    const owner = this.owner()
+    const history = owner ? this.db.prepare('SELECT history_requested,syncing,progress FROM chat_settings WHERE owner=?').get(owner) as Row | undefined : undefined
+    return { ...connection, ownerKnown: !!owner, historyRequested: !!history?.history_requested,
+      syncing: !!history?.syncing, progress: Number(history?.progress ?? 0) }
+  }
+
+  private hasHistoryRequested() {
+    return !!this.db.prepare('SELECT 1 FROM chat_settings WHERE history_requested=1 LIMIT 1').get()
+  }
+
+  async activate(owner: string) {
+    const row = this.db.prepare('SELECT history_requested FROM chat_settings WHERE owner=?').get(owner) as Row | undefined
+    const already = !!row?.history_requested
+    this.db.prepare(`INSERT INTO chat_settings(owner,history_requested,syncing,progress) VALUES (?,?,?,0)
+      ON CONFLICT(owner) DO UPDATE SET history_requested=MAX(history_requested,1), syncing=CASE WHEN history_requested=0 THEN 1 ELSE syncing END`)
+      .run(owner, 1, 1)
+    let reconnecting = false
+    if (!already) reconnecting = await this.wa.enableChatHistory?.() ?? false
+    this.wa.setChatHistoryRequested?.(true)
+    if (!already) setTimeout(() => {
+      try { this.db.prepare('UPDATE chat_settings SET syncing=0 WHERE owner=? AND syncing=1').run(owner) } catch {}
+    }, 30000).unref()
+    return { enabled: true, already, reconnecting }
+  }
+
+  private transaction<T>(work: () => T) {
+    return transaction(this.db, work)
+  }
+
+  private settingRow(owner: string) {
+    this.db.prepare('INSERT OR IGNORE INTO chat_settings(owner) VALUES (?)').run(owner)
+  }
+
+  private resolveJid(owner: string, value: unknown) {
+    let jid = normalizeJid(value)
+    if (!jid || jid.endsWith('@g.us')) return jid
+    const alias = this.db.prepare('SELECT canonical FROM chat_aliases WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
+    if (alias) return String(alias.canonical)
+    return jid
+  }
+
+  private learnAlias(owner: string, lidValue: unknown, pnValue: unknown, merge = true) {
+    const lid = normalizeJid(lidValue)
+    const pn = normalizeJid(pnValue)
+    if (!lid.endsWith('@lid') || !pn.endsWith('@s.whatsapp.net')) return
+    this.db.prepare('INSERT OR REPLACE INTO chat_aliases(owner,jid,canonical) VALUES (?,?,?)').run(owner, lid, pn)
+    this.db.prepare('INSERT OR REPLACE INTO chat_aliases(owner,jid,canonical) VALUES (?,?,?)').run(owner, pn, pn)
+    if (merge && lid !== pn) this.mergeJid(owner, lid, pn)
+  }
+
+  private mergeJid(owner: string, oldJid: string, newJid: string) {
+    const old = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, oldJid) as Row | undefined
+    if (!old) return
+    const current = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, newJid) as Row | undefined
+    if (!current) {
+      this.db.prepare('UPDATE chat_conversations SET jid=? WHERE owner=? AND jid=?').run(newJid, owner, oldJid)
+    } else {
+      const newer = old.last_at > current.last_at ? old : current
+      const unread = Number(old.unread) + Number(current.unread)
+      const name = current.name && current.name !== displayFallbackName(newJid) ? current.name : old.name
+      this.db.prepare(`UPDATE chat_conversations SET name=?, last_at=?, last_text=?, last_type=?, last_from_me=?, unread=?
+        WHERE owner=? AND jid=?`).run(name, newer.last_at, newer.last_text, newer.last_type, newer.last_from_me, unread, owner, newJid)
+      this.db.prepare('DELETE FROM chat_conversations WHERE owner=? AND jid=?').run(owner, oldJid)
+    }
+    const oldMedia = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=? AND media_status IS NOT NULL').all(owner, oldJid) as Row[]
+    for (const row of oldMedia) {
+      const from = join(this.mediaDir, this.mediaKey(owner, oldJid, String(row.id)))
+      const to = join(this.mediaDir, this.mediaKey(owner, newJid, String(row.id)))
+      try { if (existsSync(from)) renameSync(from, to) } catch {}
+    }
+    this.db.prepare('UPDATE OR IGNORE chat_messages SET chat_jid=? WHERE owner=? AND chat_jid=?').run(newJid, owner, oldJid)
+    this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=? AND id IN (SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?)')
+      .run(owner, oldJid, owner, newJid)
+    this.db.prepare('UPDATE chat_aliases SET canonical=? WHERE owner=? AND canonical=?').run(newJid, owner, oldJid)
+  }
+
+  private rememberName(owner: string, jidValue: unknown, nameValue: unknown, overwrite = true) {
+    const jid = normalizeJid(jidValue)
+    const name = typeof nameValue === 'string' ? nameValue.trim() : ''
+    if (!jid || !name || ignoredJid(jid) || jid.endsWith('@g.us')) return
+    if (overwrite) this.db.prepare('INSERT INTO chat_names(owner,jid,name) VALUES (?,?,?) ON CONFLICT(owner,jid) DO UPDATE SET name=excluded.name')
+      .run(owner, jid, name)
+    else this.db.prepare('INSERT OR IGNORE INTO chat_names(owner,jid,name) VALUES (?,?,?)').run(owner, jid, name)
+    if (overwrite) {
+      const canonical = this.resolveJid(owner, jid)
+      const conversation = this.db.prepare('SELECT kind FROM chat_conversations WHERE owner=? AND jid=?').get(owner, canonical) as Row | undefined
+      if (conversation?.kind === 'person') {
+        this.db.prepare('UPDATE chat_conversations SET name=? WHERE owner=? AND jid=?').run(name, owner, canonical)
+      }
+    }
+  }
+
+  private nameOf(owner: string, jidValue: unknown) {
+    const jid = normalizeJid(jidValue)
+    if (!jid) return null
+    const row = this.db.prepare('SELECT name FROM chat_names WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
+    return row ? String(row.name) : null
+  }
+
+  private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' = 'live') {
+    const key: any = message.key
+    if (!key?.id || !key.remoteJid) return null
+    let chatJid = normalizeJid(key.remoteJid)
+    if (ignoredJid(chatJid)) return null
+    const altRemote = normalizeJid(key.remoteJidAlt ?? key.senderPn)
+    if (chatJid.endsWith('@lid') && altRemote.endsWith('@s.whatsapp.net')) {
+      this.learnAlias(owner, chatJid, altRemote)
+      chatJid = altRemote
+    } else {
+      chatJid = this.resolveJid(owner, chatJid)
+    }
+    const fromMe = !!key.fromMe
+    const timestamp = timestampOf(message)
+    const protocol = protocolOf(message)
+    if (protocol) {
+      if (protocol.type === proto.Message.ProtocolMessage.Type.REVOKE || protocol.type === 0) {
+        const target = String(protocol.key?.id ?? '')
+        if (target) {
+          this.db.prepare('UPDATE chat_messages SET deleted=1,text=\'\',quoted_text=NULL,media_status=\'gone\',raw=NULL,media_mime=NULL,media_name=NULL WHERE owner=? AND chat_jid=? AND id=?')
+            .run(owner, chatJid, target)
+          this.removeMediaFile(owner, chatJid, target)
+          this.refreshConversationPreview(owner, chatJid)
+          return { jid: chatJid, id: target, target: true }
+        }
+      }
+      if (protocol.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT) {
+        const target = String(protocol.key?.id ?? key.id)
+        const edited = protocol.editedMessage ? textOf(normalizeMessageContent(protocol.editedMessage)) : ''
+        if (edited) {
+          this.db.prepare('UPDATE chat_messages SET text=?, edited=1 WHERE owner=? AND chat_jid=? AND id=?').run(edited, owner, chatJid, target)
+          this.refreshConversationPreview(owner, chatJid)
+          return { jid: chatJid, id: target, target: true }
+        }
+      }
+      return null
+    }
+    const parsed = parseMessageContent(message)
+    const senderJid = fromMe ? owner : normalizeJid(key.participant || chatJid)
+    let sender = senderJid
+    if (!fromMe && senderJid.endsWith('@lid')) {
+      const pn = normalizeJid(key.participantAlt ?? key.participantPn ?? key.senderPn)
+      if (pn.endsWith('@s.whatsapp.net')) { this.learnAlias(owner, senderJid, pn); sender = pn }
+      else sender = this.resolveJid(owner, senderJid)
+    }
+    const pushName = typeof message.pushName === 'string' ? message.pushName.trim() : ''
+    if (pushName) this.rememberName(owner, senderJid, pushName, false)
+    const senderName = fromMe ? null : this.nameOf(owner, sender) || pushName || (chatJid.endsWith('@g.us') ? displayFallbackName(sender) : null)
+    const existing = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, chatJid, String(key.id)) as Row | undefined
+    const status = Number(message.status ?? (fromMe ? 2 : 4))
+    if (existing) {
+      const nextStatus = Math.max(Number(existing.status), status)
+      const text = !existing.edited && parsed.text ? parsed.text : existing.text
+      this.db.prepare('UPDATE chat_messages SET status=?, text=?, sender_name=COALESCE(?,sender_name) WHERE owner=? AND chat_jid=? AND id=?')
+        .run(nextStatus, text, senderName, owner, chatJid, String(key.id))
+      if (nextStatus !== Number(existing.status)) this.emit({ type: 'message', jid: chatJid, id: String(key.id), update: true })
+      return { jid: chatJid, id: String(key.id) }
+    }
+    const kind: ChatKind = chatJid.endsWith('@g.us') ? 'group' : 'person'
+    const raw = parsed.media ? JSON.stringify(normalizeMessageContent(message.message) ?? message.message ?? {}, BufferJSON.replacer) : null
+    const mediaStatus = parsed.media ? 'pending' : null
+    this.db.prepare(`INSERT INTO chat_messages
+      (owner,chat_jid,id,from_me,sender,sender_name,timestamp,type,text,status,quoted_id,quoted_text,media_mime,media_name,media_status,raw,deleted,edited,is_read)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,?)`)
+      .run(owner, chatJid, String(key.id), fromMe ? 1 : 0, sender || null, senderName,
+        timestamp, parsed.type, parsed.text, status, parsed.quotedId, parsed.quotedText || null,
+        parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, source === 'live' && !fromMe ? 0 : 1)
+    const existingConv = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, chatJid) as Row | undefined
+    const fallbackName = kind === 'group'
+      ? (existingConv?.name || ('Grupo ' + chatJid.replace(/@.*$/, '')))
+      : (this.nameOf(owner, chatJid) || (pushName && !fromMe ? pushName : null) || existingConv?.name || displayFallbackName(chatJid))
+    let lastAt = Number(existingConv?.last_at ?? 0)
+    let lastText = String(existingConv?.last_text ?? '')
+    let lastType = String(existingConv?.last_type ?? 'text')
+    let lastFromMe = Number(existingConv?.last_from_me ?? 0)
+    let unread = Number(existingConv?.unread ?? 0)
+    if (source === 'live' && !fromMe) unread += 1
+    if (!existingConv || timestamp >= lastAt) {
+      lastAt = timestamp
+      lastText = parsed.text
+      lastType = parsed.type
+      lastFromMe = fromMe ? 1 : 0
+      if (source === 'live' && fromMe) unread = 0
+      this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me,unread)
+        VALUES (?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(owner,jid) DO UPDATE SET name=CASE WHEN excluded.name!='' THEN excluded.name ELSE name END,
+          last_at=excluded.last_at,last_text=excluded.last_text,last_type=excluded.last_type,
+          last_from_me=excluded.last_from_me,unread=excluded.unread`)
+        .run(owner, chatJid, kind, fallbackName, lastAt, lastText, lastType, lastFromMe, unread)
+    } else {
+      this.db.prepare('UPDATE chat_conversations SET unread=? WHERE owner=? AND jid=?').run(unread, owner, chatJid)
+    }
+    return { jid: chatJid, id: String(key.id), newMessage: true }
+  }
+
+  private refreshConversationPreview(owner: string, jid: string) {
+    const latest = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? ORDER BY timestamp DESC,id DESC LIMIT 1')
+      .get(owner, jid) as Row | undefined
+    if (!latest) return
+    this.db.prepare('UPDATE chat_conversations SET last_at=?,last_text=?,last_type=?,last_from_me=? WHERE owner=? AND jid=?')
+      .run(latest.timestamp, latest.deleted ? '' : latest.text, latest.type, latest.from_me, owner, jid)
+  }
+
+  private setConversationName(owner: string, jidValue: unknown, nameValue: unknown, group = false) {
+    const jid = this.resolveJid(owner, normalizeJid(jidValue))
+    const name = typeof nameValue === 'string' ? nameValue.trim() : ''
+    if (!jid || !name || ignoredJid(jid)) return
+    if (group && !jid.endsWith('@g.us')) return
+    if (!group && !isOneToOne(jid)) return
+    const existing = this.db.prepare('SELECT kind FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
+    if (existing) {
+      this.db.prepare('UPDATE chat_conversations SET name=? WHERE owner=? AND jid=?').run(name, owner, jid)
+    }
+  }
+
+  private async receive({ owner, event, data }: { owner: string, event: string, data: any }) {
+    if (this.owner() && this.owner() !== owner) return
+    if (event === 'messages.upsert') {
+      const messages: WAMessage[] = Array.isArray(data?.messages) ? data.messages : []
+      if (!messages.length) return
+      const touched = new Set<string>()
+      this.transaction(() => {
+        for (const message of messages) {
+          const result = this.upsertMessage(owner, message, 'live')
+          if (result) touched.add(result.jid)
+        }
+      })
+      for (const jid of touched) this.emit({ type: 'message', jid })
+      return
+    }
+    if (event === 'messaging-history.set') {
+      const touched = new Set<string>()
+      this.transaction(() => {
+        for (const contact of data?.contacts ?? []) {
+          const id = normalizeJid(contact.id)
+          const name = contact.name || contact.notify || contact.verifiedName
+          if (id && name) this.rememberName(owner, id, name)
+          if (id && contact.phoneNumber) this.learnAlias(owner, id, contact.phoneNumber, true)
+        }
+        for (const mapping of data?.lidPnMappings ?? []) this.learnAlias(owner, mapping.lid, mapping.pn, true)
+        const sorted = [...(data?.messages ?? [])].sort((a, b) => timestampOf(a) - timestampOf(b))
+        for (const message of sorted) {
+          const result = this.upsertMessage(owner, message, 'history')
+          if (result) touched.add(result.jid)
+        }
+        for (const chat of data?.chats ?? []) {
+          const jid = normalizeJid(chat.id)
+          if (ignoredJid(jid)) continue
+          const name = chat.name || chat.subject
+          if (name) this.setConversationName(owner, jid, name, jid.endsWith('@g.us'))
+          if (chat.unreadCount && !jid.endsWith('@newsletter')) {
+            this.db.prepare('UPDATE chat_conversations SET unread=MAX(unread,?) WHERE owner=? AND jid=?').run(Number(chat.unreadCount), owner, jid)
+          }
+        }
+        this.settingRow(owner)
+        this.db.prepare('UPDATE chat_settings SET progress=?, syncing=CASE WHEN ? OR progress>=100 THEN 0 ELSE syncing END WHERE owner=?')
+          .run(Math.max(0, Math.min(100, Number(data?.progress ?? 0))), data?.isLatest ? 1 : 0, owner)
+      })
+      this.emit({ type: 'history', progress: Number(data?.progress ?? 0) })
+      for (const jid of touched) this.emit({ type: 'message', jid, history: true })
+      return
+    }
+    if (event === 'messaging-history.status') {
+      if (data?.status === 'complete' || data?.status === 'paused') {
+        this.settingRow(owner)
+        this.db.prepare('UPDATE chat_settings SET syncing=0, progress=CASE WHEN ? THEN 100 ELSE progress END WHERE owner=?')
+          .run(data?.status === 'complete' ? 1 : 0, owner)
+      }
+      this.emit({ type: 'history-done' })
+      return
+    }
+    if (event === 'messages.update') {
+      const touched = new Set<string>()
+      for (const item of data ?? []) {
+        const key: any = item?.key
+        if (!key?.remoteJid || !key?.id) continue
+        let jid = normalizeJid(key.remoteJid)
+        const alt = normalizeJid(key.remoteJidAlt)
+        if (jid.endsWith('@lid') && alt.endsWith('@s.whatsapp.net')) { this.learnAlias(owner, jid, alt); jid = alt }
+        else jid = this.resolveJid(owner, jid)
+        const status = Number(item.update?.status)
+        if (Number.isFinite(status) && status >= 0) {
+          this.db.prepare('UPDATE chat_messages SET status=MAX(status,?) WHERE owner=? AND chat_jid=? AND id=?').run(status, owner, jid, String(key.id))
+          touched.add(jid)
+        }
+        if (item.update?.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
+          this.db.prepare('UPDATE chat_messages SET deleted=1,text=\'\',quoted_text=NULL,media_status=\'gone\',raw=NULL,media_mime=NULL,media_name=NULL WHERE owner=? AND chat_jid=? AND id=?')
+            .run(owner, jid, String(key.id))
+          this.removeMediaFile(owner, jid, String(key.id))
+          this.refreshConversationPreview(owner, jid)
+          touched.add(jid)
+        } else if (item.update?.message) {
+          const parsed = parseMessageContent({ key, message: item.update.message } as WAMessage)
+          if (parsed.text) {
+            this.db.prepare('UPDATE chat_messages SET text=?, edited=1 WHERE owner=? AND chat_jid=? AND id=?')
+              .run(parsed.text, owner, jid, String(key.id))
+            this.refreshConversationPreview(owner, jid)
+            touched.add(jid)
+          }
+        }
+      }
+      for (const jid of touched) this.emit({ type: 'message', jid, update: true })
+      return
+    }
+    if (event === 'message-receipt.update') {
+      for (const item of data ?? []) {
+        const key: any = item?.key
+        const receipt = item?.receipt?.receipt
+        const status = receipt === 'played' || receipt === 'read' ? 4 : receipt === 'read-self' ? 4 : receipt === 'sender' ? 2 : 0
+        if (!key?.remoteJid || !key?.id || !status) continue
+        const jid = this.resolveJid(owner, normalizeJid(key.remoteJid))
+        this.db.prepare('UPDATE chat_messages SET status=MAX(status,?) WHERE owner=? AND chat_jid=? AND id=?').run(status, owner, jid, String(key.id))
+        this.emit({ type: 'message', jid, update: true })
+      }
+      return
+    }
+    if (event === 'messages.delete') {
+      const keys = Array.isArray(data?.keys) ? data.keys : []
+      const touched = new Set<string>()
+      for (const key of keys) {
+        if (!key?.remoteJid || !key?.id) continue
+        const jid = this.resolveJid(owner, normalizeJid(key.remoteJid))
+        this.db.prepare('UPDATE chat_messages SET deleted=1,text=\'\',quoted_text=NULL,media_status=\'gone\',raw=NULL,media_mime=NULL,media_name=NULL WHERE owner=? AND chat_jid=? AND id=?')
+          .run(owner, jid, String(key.id))
+        this.removeMediaFile(owner, jid, String(key.id))
+        this.refreshConversationPreview(owner, jid)
+        touched.add(jid)
+      }
+      for (const jid of touched) this.emit({ type: 'message', jid, update: true })
+      return
+    }
+    if (event === 'chats.upsert' || event === 'chats.update') {
+      for (const chat of data ?? []) {
+        const jid = normalizeJid(chat.id)
+        if (ignoredJid(jid)) continue
+        if (chat.name || chat.subject) this.setConversationName(owner, jid, chat.name || chat.subject, jid.endsWith('@g.us'))
+        if (typeof chat.unreadCount === 'number') {
+          this.db.prepare('UPDATE chat_conversations SET unread=? WHERE owner=? AND jid=?').run(Math.max(0, chat.unreadCount), owner, jid)
+        }
+      }
+      this.emit({ type: 'conversation' })
+      return
+    }
+    if (event === 'contacts.upsert' || event === 'contacts.update') {
+      for (const contact of data ?? []) {
+        const id = normalizeJid(contact.id)
+        if (id && contact.lid) this.learnAlias(owner, contact.lid, id)
+        if (id && contact.phoneNumber) this.learnAlias(owner, id, contact.phoneNumber)
+        const name = contact.name || contact.notify || contact.verifiedName
+        if (id && name) this.rememberName(owner, id, name)
+      }
+      this.emit({ type: 'conversation' })
+      return
+    }
+    if (event === 'lid-mapping.update') {
+      if (data) {
+        this.transaction(() => this.learnAlias(owner, data.lid, data.pn, true))
+        this.emit({ type: 'conversation' })
+      }
+      return
+    }
+    if (event === 'presence.update') {
+      const jid = this.resolveJid(owner, normalizeJid(data?.id))
+      if (jid && !ignoredJid(jid)) {
+        const states = Object.values(data?.presences ?? {}) as any[]
+        const composing = states.some(presence => presence?.lastKnownPresence === 'composing')
+        this.emit({ type: 'presence', jid, composing })
+      }
+      return
+    }
+    if (event === 'groups.update') {
+      for (const group of data ?? []) if (group.id && group.subject) this.setConversationName(owner, group.id, group.subject, true)
+      this.emit({ type: 'conversation' })
+    }
+  }
+
+  private rowToMessage(row: Row): ChatMessage {
+    return {
+      id: String(row.id), chatJid: String(row.chat_jid), fromMe: !!row.from_me, sender: row.sender ?? null,
+      senderName: row.sender_name ?? null, timestamp: Number(row.timestamp), type: row.type as MessageType,
+      text: String(row.text ?? ''), status: Number(row.status), quotedId: row.quoted_id ?? null,
+      quotedText: row.quoted_text ?? null, mediaMime: row.media_mime ?? null, mediaName: row.media_name ?? null,
+      mediaStatus: row.media_status ?? null, deleted: !!row.deleted, edited: !!row.edited
+    }
+  }
+
+  private rowToConversation(row: Row): ChatConversation {
+    return {
+      jid: String(row.jid), kind: row.kind as ChatKind, name: String(row.name),
+      lastAt: Number(row.last_at), lastText: String(row.last_text ?? ''), lastType: row.last_type as MessageType,
+      lastFromMe: !!row.last_from_me, unread: Number(row.unread ?? 0)
+    }
+  }
+
+  conversations(owner: string, query = '') {
+    let rows = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? ORDER BY last_at DESC LIMIT 500').all(owner) as Row[]
+    const conversations = rows.map(row => this.rowToConversation(row))
+    const term = query.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    if (!term) return conversations
+    return conversations.filter(item => (item.name + ' ' + item.jid + ' ' + item.lastText)
+      .normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term))
+  }
+
+  private conversation(owner: string, jid: string) {
+    const row = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
+    return row ? this.rowToConversation(row) : null
+  }
+
+  messages(owner: string, jidValue: string, before?: string, limit = 50) {
+    const jid = this.resolveJid(owner, normalizeJid(jidValue))
+    if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
+    const size = Math.max(1, Math.min(100, Number(limit) || 50))
+    let cursorTime: number | null = null
+    let cursorId: string | null = null
+    if (before) {
+      try {
+        const [time, ...rest] = Buffer.from(before, 'base64url').toString('utf8').split(':')
+        cursorTime = Number(time)
+        cursorId = rest.join(':')
+        if (!Number.isFinite(cursorTime) || !cursorId) throw new Error()
+      } catch { throw new ApiError(400, 'Cursor inválido.') }
+    }
+    const rows = cursorTime === null
+      ? this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? ORDER BY timestamp DESC,id DESC LIMIT ?')
+        .all(owner, jid, size + 1) as Row[]
+      : this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?
+          AND (timestamp<? OR (timestamp=? AND id<?)) ORDER BY timestamp DESC,id DESC LIMIT ?`)
+        .all(owner, jid, cursorTime, cursorTime, cursorId, size + 1) as Row[]
+    const hasMore = rows.length > size
+    const page = rows.slice(0, size).reverse()
+    const first = page[0]
+    const next = hasMore && first ? Buffer.from(`${first.timestamp}:${first.id}`).toString('base64url') : null
+    return { messages: page.map(row => this.rowToMessage(row)), next, conversation: this.conversation(owner, jid) }
+  }
+
+  async markRead(owner: string, jidValue: string) {
+    const jid = this.resolveJid(owner, normalizeJid(jidValue))
+    const rows = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND from_me=0 AND is_read=0 AND deleted=0 ORDER BY timestamp DESC LIMIT 500')
+      .all(owner, jid) as Row[]
+    if (!rows.length) return { read: 0 }
+    await this.wa.readChat?.(rows.map(row => ({
+      remoteJid: jid, id: String(row.id), fromMe: false,
+      participant: jid.endsWith('@g.us') && row.sender ? String(row.sender) : undefined
+    })))
+    const ids = rows.map(row => String(row.id))
+    this.transaction(() => {
+      const mark = this.db.prepare('UPDATE chat_messages SET is_read=1 WHERE owner=? AND chat_jid=? AND id=? AND is_read=0')
+      let changed = 0
+      for (const id of ids) changed += Number(mark.run(owner, jid, id).changes)
+      this.db.prepare('UPDATE chat_conversations SET unread=MAX(0,unread-?) WHERE owner=? AND jid=?').run(changed, owner, jid)
+    })
+    this.emit({ type: 'conversation', jid })
+    return { read: rows.length }
+  }
+
+  async typing(owner: string, jidValue: string, value: unknown) {
+    const jid = this.resolveJid(owner, normalizeJid(jidValue))
+    if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
+    await this.wa.chatPresence?.(jid, value ? 'composing' : 'paused')
+    return { ok: true }
+  }
+
+  async send(owner: string, sessionId: string, jidValue: string, text: string, requestKey: string, replyTo?: string) {
+    const jid = this.resolveJid(owner, normalizeJid(jidValue))
+    if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
+    if (typeof text !== 'string' || text.length > maxText || text.includes('\u0000') ||
+        !visible.test(text)) {
+      throw new ApiError(400, 'Mensagem inválida. Verifique o texto e os limites.')
+    }
+    if (typeof requestKey !== 'string' || !keyPattern.test(requestKey)) {
+      throw new ApiError(400, 'Chave de envio inválida.')
+    }
+    const existing = this.db.prepare('SELECT * FROM chat_sends WHERE owner=? AND key=?').get(owner, requestKey) as Row | undefined
+    const fingerprint = hash(text + '\u0000' + (replyTo || ''))
+    if (existing) {
+      if (existing.chat_jid !== jid || (existing.text_hash && existing.text_hash !== fingerprint)) {
+        throw new ApiError(409, 'Esta chave de envio já pertence a outra mensagem.')
+      }
+      if (existing.status === 'sent' && existing.message_id) {
+        const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+          .get(owner, jid, String(existing.message_id)) as Row | undefined
+        if (row) return this.rowToMessage(row)
+      }
+      if (existing.status !== 'not_submitted') {
+        throw new ApiError(409, 'Este envio já foi iniciado ou tem resultado incerto. Verifique a conversa antes de tentar novamente.')
+      }
+      this.db.prepare('DELETE FROM chat_sends WHERE owner=? AND key=?').run(owner, requestKey)
+    }
+    const current = this.wa.account?.()
+    if (!current || current.owner !== owner || current.sessionId !== sessionId) throw new ApiError(409, 'A sessão mudou.')
+    this.db.prepare('INSERT INTO chat_sends(owner,key,chat_jid,text_hash,status,created_at) VALUES (?,?,?,?,?,?)')
+      .run(owner, requestKey, jid, fingerprint, 'pending', Date.now())
+    let quoted: WAMessage | undefined
+    if (replyTo) {
+      const target = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, replyTo) as Row | undefined
+      if (target) {
+        quoted = {
+          key: { remoteJid: jid, id: String(target.id), fromMe: !!target.from_me, participant: target.sender ?? undefined },
+          message: { conversation: String(target.text || '') }
+        } as WAMessage
+      }
+    }
+    try {
+      const result = await this.wa.sendChat(jid, { text, linkPreview: null }, quoted)
+      if (this.wa.account?.().sessionId !== sessionId || !result?.key?.id) throw new ApiError(409, 'A sessão mudou.')
+      const outgoing = {
+        ...result,
+        key: { ...result.key, remoteJid: jid, id: String(result.key.id), fromMe: true },
+        message: { conversation: text },
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        status: proto.WebMessageInfo.Status.SERVER_ACK
+      } as WAMessage
+      this.transaction(() => {
+        this.db.prepare('UPDATE chat_sends SET status=?,message_id=? WHERE owner=? AND key=?')
+          .run('sent', String(result.key.id), owner, requestKey)
+        this.upsertMessage(owner, outgoing, 'self')
+      })
+      this.emit({ type: 'message', jid, sent: true })
+      const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+        .get(owner, jid, String(result.key.id)) as Row | undefined
+      if (!row) throw new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
+      return this.rowToMessage(row)
+    } catch (error) {
+      const notSubmitted = error instanceof ApiError && error.statusCode === 503
+      this.db.prepare('UPDATE chat_sends SET status=? WHERE owner=? AND key=?').run(notSubmitted ? 'not_submitted' : 'unknown', owner, requestKey)
+      if (error instanceof ApiError) throw error
+      throw new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
+    }
+  }
+
+  private mediaKey(owner: string, jid: string, id: string) {
+    return hash(owner + '\n' + jid + '\n' + id)
+  }
+
+  private removeMediaFile(owner: string, jid: string, id: string) {
+    const file = join(this.mediaDir, this.mediaKey(owner, jid, id))
+    try { rmSync(file, { force: true }) } catch {}
+  }
+
+  async media(owner: string, jidValue: string, id: string) {
+    const jid = this.resolveJid(owner, normalizeJid(jidValue))
+    const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
+    if (!row || row.deleted) throw new ApiError(404, 'Multimédia indisponível.')
+    if (!row.media_mime && row.type === 'text') throw new ApiError(404, 'Multimédia indisponível.')
+    const file = join(this.mediaDir, this.mediaKey(owner, jid, id))
+    const mime = typeof row.media_mime === 'string' ? row.media_mime : 'application/octet-stream'
+    const name = typeof row.media_name === 'string' ? row.media_name : 'multimedia'
+    if (existsSync(file)) return { buffer: readFileSync(file), mime, name }
+    if (row.media_status === 'gone' || !row.raw) {
+      this.db.prepare('UPDATE chat_messages SET media_status=\'gone\' WHERE owner=? AND chat_jid=? AND id=?').run(owner, jid, id)
+      throw new ApiError(404, 'Multimédia indisponível.')
+    }
+    const cacheKey = this.mediaKey(owner, jid, id)
+    let pending = this.downloading.get(cacheKey)
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const buffer = await this.wa.chatMedia!(jid, id, !!row.from_me, String(row.raw))
+          const current = this.db.prepare('SELECT deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
+          if (!current || current.deleted) throw new ApiError(404, 'Multimédia indisponível.')
+          writeFileSync(file, buffer, { mode: 0o600 })
+          this.db.prepare('UPDATE chat_messages SET media_status=\'ready\' WHERE owner=? AND chat_jid=? AND id=? AND deleted=0').run(owner, jid, id)
+          const saved = this.db.prepare('SELECT media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
+          if (saved?.media_status !== 'ready') { rmSync(file, { force: true }); throw new ApiError(404, 'Multimédia indisponível.') }
+          return { file, mime, name }
+        } catch (error) {
+          if (error instanceof ApiError && error.statusCode === 404) {
+            this.db.prepare('UPDATE chat_messages SET media_status=\'gone\' WHERE owner=? AND chat_jid=? AND id=?').run(owner, jid, id)
+          }
+          throw error
+        } finally { this.downloading.delete(cacheKey) }
+      })()
+      this.downloading.set(cacheKey, pending)
+    }
+    const ready = await pending
+    return { buffer: readFileSync(ready.file), mime: ready.mime, name: ready.name }
+  }
+
+  clear(owner: string) {
+    const media = this.db.prepare('SELECT chat_jid,id FROM chat_messages WHERE owner=?').all(owner) as Row[]
+    const deleted = this.transaction(() => {
+      const count = Number((this.db.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE owner=?').get(owner) as Row).n)
+      this.db.prepare('DELETE FROM chat_messages WHERE owner=?').run(owner)
+      this.db.prepare('DELETE FROM chat_conversations WHERE owner=?').run(owner)
+      this.db.prepare('DELETE FROM chat_sends WHERE owner=?').run(owner)
+      this.db.prepare('DELETE FROM chat_names WHERE owner=?').run(owner)
+      this.db.prepare('DELETE FROM chat_aliases WHERE owner=?').run(owner)
+      return count
+    })
+    for (const row of media) this.removeMediaFile(owner, String(row.chat_jid), String(row.id))
+    this.emit({ type: 'clear' })
+    return { deleted }
+  }
+}
