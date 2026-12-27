@@ -717,6 +717,15 @@ test('Conversas • converte atalhos de emoji e restaura o texto com Backspace',
   }
 
   await composer.fill('')
+  await composer.pressSequentially('<3<3<3')
+  assert.equal(await composer.inputValue(), '❤️❤️❤️')
+  await composer.press('Backspace')
+  assert.equal(await composer.inputValue(), '❤️❤️<3')
+  await composer.fill('👍🏽')
+  await composer.pressSequentially(':);)')
+  assert.equal(await composer.inputValue(), '👍🏽🙂😉')
+
+  await composer.fill('')
   await composer.pressSequentially('https://exemplo.test/(y)')
   assert.equal(await composer.inputValue(), 'https://exemplo.test/(y)')
   await composer.fill('Olá  Maria')

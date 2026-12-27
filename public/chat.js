@@ -182,6 +182,7 @@
   let autoLoadMedia = false
   const pendingMessageActions = new Set()
   const reactionChoices = ['👍', '❤️', '😂', '😮', '😢', '🙌']
+  const emoticonBoundary = /(?:[\s([{]|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|[\u{E0020}-\u{E007E}]+\u{E007F})?|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)$/u
   const emoticonShortcuts = Object.entries({
     ':)': '🙂', ':-)': '🙂', ':(': '🙁', ':-(': '🙁',
     ';)': '😉', ';-)': '😉', ':D': '😄', ':-D': '😄', ':-d': '😄',
@@ -600,7 +601,7 @@
     if (end !== selectionEnd || /^[\p{L}\p{N}_]/u.test(value.slice(end, end + 2))) return
     for (const [shortcut, emoji] of emoticonShortcuts) {
       const start = end - shortcut.length
-      if (!value.endsWith(shortcut, end) || (start > 0 && !/[\s([{]/u.test(value[start - 1]))) continue
+      if (!value.endsWith(shortcut, end) || (start > 0 && !emoticonBoundary.test(value.slice(0, start)))) continue
       textarea.setRangeText(emoji, start, end, 'end')
       emoticonReplacement = { shortcut, emoji, start }
       return
