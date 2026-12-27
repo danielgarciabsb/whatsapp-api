@@ -11,6 +11,7 @@ import {
 import { ApiError } from './whatsapp.ts'
 import { instanceLock, transaction } from './storage.ts'
 import type { WhatsApp } from './whatsapp.ts'
+import type { SendImage } from './images.ts'
 
 type Row = Record<string, any>
 
@@ -703,18 +704,21 @@ export class ChatService {
     return { ok: true }
   }
 
-  async send(owner: string, sessionId: string, jidValue: string, text: string, requestKey: string, replyTo?: string) {
+  async send(owner: string, sessionId: string, jidValue: string, rawText: string, requestKey: string, replyTo?: string, image?: SendImage) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
-    if (typeof text !== 'string' || text.length > maxText || text.includes('\u0000') ||
-        !visible.test(text)) {
+    let text = typeof rawText === 'string' ? rawText : ''
+    if (image && !text.trim()) text = ''
+    if (typeof rawText !== 'string' || text.length > maxText || text.includes('\u0000') ||
+        (!image && !visible.test(text))) {
       throw new ApiError(400, 'Mensagem inválida. Verifique o texto e os limites.')
     }
     if (typeof requestKey !== 'string' || !keyPattern.test(requestKey)) {
       throw new ApiError(400, 'Chave de envio inválida.')
     }
     const existing = this.db.prepare('SELECT * FROM chat_sends WHERE owner=? AND key=?').get(owner, requestKey) as Row | undefined
-    const fingerprint = hash(text + '\u0000' + (replyTo || ''))
+    const imageHash = image ? createHash('sha256').update(image.mimetype).update(image.data).digest('hex') : ''
+    const fingerprint = hash(text + '\u0000' + (replyTo || '') + '\u0000' + imageHash)
     if (existing) {
       if (existing.chat_jid !== jid || (existing.text_hash && existing.text_hash !== fingerprint)) {
         throw new ApiError(409, 'Esta chave de envio já pertence a outra mensagem.')
@@ -744,12 +748,17 @@ export class ChatService {
       }
     }
     try {
-      const result = await this.wa.sendChat(jid, { text, linkPreview: null }, quoted)
+      const content = image
+        ? { image: image.data, mimetype: image.mimetype, ...(text ? { caption: text } : {}) }
+        : { text, linkPreview: null }
+      const result = await this.wa.sendChat(jid, content, quoted)
       if (this.wa.account?.().sessionId !== sessionId || !result?.key?.id) throw new ApiError(409, 'A sessão mudou.')
       const outgoing = {
         ...result,
         key: { ...result.key, remoteJid: jid, id: String(result.key.id), fromMe: true },
-        message: { conversation: text },
+        message: image
+          ? { imageMessage: { mimetype: image.mimetype, ...(text ? { caption: text } : {}) } }
+          : { conversation: text },
         messageTimestamp: Math.floor(Date.now() / 1000),
         status: proto.WebMessageInfo.Status.SERVER_ACK
       } as WAMessage
@@ -758,6 +767,15 @@ export class ChatService {
           .run('sent', String(result.key.id), owner, requestKey)
         this.upsertMessage(owner, outgoing, 'self')
       })
+      if (image) {
+        try {
+          const file = join(this.mediaDir, this.mediaKey(owner, jid, String(result.key.id)))
+          writeFileSync(file, image.data, { mode: 0o600 })
+          const extension = image.mimetype === 'image/png' ? 'png' : image.mimetype === 'image/webp' ? 'webp' : 'jpg'
+          this.db.prepare('UPDATE chat_messages SET media_status=\'ready\', raw=NULL, media_mime=?, media_name=? WHERE owner=? AND chat_jid=? AND id=?')
+            .run(image.mimetype, 'imagem.' + extension, owner, jid, String(result.key.id))
+        } catch {}
+      }
       this.emit({ type: 'message', jid, sent: true })
       const row = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
         .get(owner, jid, String(result.key.id)) as Row | undefined

@@ -866,15 +866,20 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
       async req => chat.messages(chatOwner(), req.params.jid, typeof req.query.before === 'string' ? req.query.before : undefined,
         Number(req.query.limit) || 50))
-    protectedApp.post<{ Params: { jid: string }, Body: { text?: unknown, key?: unknown, replyTo?: unknown } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
+    protectedApp.post<{ Params: { jid: string }, Body: { text?: unknown, key?: unknown, replyTo?: unknown, image?: unknown } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
       async (req, reply) => {
         const body = req.body && typeof req.body === 'object' ? req.body : {}
         const text = typeof body.text === 'string' ? body.text : ''
         const key = typeof body.key === 'string' ? body.key : ''
-        const replyTo = typeof body.replyTo === 'string' && body.replyTo ? body.replyTo : undefined
+        const replyTo = typeof body.replyTo === 'string' && body.replyTo.length <= 200 ? body.replyTo : undefined
+        let image
+        if (body.image !== undefined) {
+          if (typeof body.image !== 'string') throw new ApiError(400, 'Imagem inválida. Escolha uma imagem JPEG, PNG ou WebP até 5 MiB.')
+          image = await decodeImage(body.image)
+        }
         const owner = chatOwner()
         const account = wa.account()
-        const message = await chat.send(owner, account.sessionId, req.params.jid, text, key, replyTo)
+        const message = await chat.send(owner, account.sessionId, req.params.jid, text, key, replyTo, image)
         return reply.code(201).send(message)
       })
     protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/read', hiddenRoute, async req => {

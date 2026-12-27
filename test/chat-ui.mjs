@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { chromium } from 'playwright'
+import sharp from 'sharp'
 import { settings } from '../dist/config.js'
 import { buildApp } from '../dist/api.js'
 import { WhatsApp } from '../dist/whatsapp.js'
@@ -13,7 +14,7 @@ import { WhatsApp } from '../dist/whatsapp.js'
 const phone = '351912345678'
 const phoneJid = phone + '@s.whatsapp.net'
 const me = { id: '123456789:3@s.whatsapp.net' }
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nGQAAAAASUVORK5CYII=', 'base64')
+const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#00aa55' } }).png().toBuffer()
 
 async function setup(t, { mobile = false, path = '/' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-ui-'))
@@ -151,5 +152,51 @@ test('Conversas • navegação móvel em coluna única e acesso direto por /cha
   assert.equal(overflow, false)
   await page.click('.chat-back')
   assert.equal(await page.locator('.chat-sidebar').isVisible(), true)
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • tema escuro, emojis e envio de imagem com legenda', async t => {
+  const { page, sent, receive, openChat, errors } = await setup(t)
+  await openChat()
+  receive('Olá', 'm-dark')
+  await page.waitForSelector('.chat-conversation-item')
+  await page.click('.chat-conversation-item')
+  await page.waitForSelector('.chat-message')
+
+  await page.click('#theme-toggle')
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+  await page.waitForTimeout(250)
+  const colors = await page.evaluate(() => ({
+    sidebar: getComputedStyle(document.querySelector('.chat-sidebar')).backgroundColor,
+    conversation: getComputedStyle(document.querySelector('.chat-conversation')).backgroundColor,
+    composer: getComputedStyle(document.querySelector('.chat-composer')).backgroundColor,
+    input: getComputedStyle(document.querySelector('.chat-composer textarea')).backgroundColor
+  }))
+  assert.deepEqual(colors, {
+    sidebar: 'rgb(17, 27, 33)', conversation: 'rgb(11, 20, 26)',
+    composer: 'rgb(22, 36, 40)', input: 'rgb(32, 44, 51)'
+  })
+
+  await page.click('.chat-emoji-toggle')
+  await page.waitForSelector('.chat-emoji-panel:not([hidden])')
+  const firstEmoji = await page.locator('.chat-emoji-list button').first().innerText()
+  await page.locator('.chat-emoji-list button').first().click()
+  assert.equal(await page.inputValue('.chat-composer textarea'), firstEmoji)
+  await page.fill('.chat-composer textarea', '')
+
+  await page.setInputFiles('.chat-file', { name: 'foto.png', mimeType: 'image/png', buffer: png })
+  await page.waitForSelector('.chat-attachment-preview:not([hidden])')
+  assert.match(await page.locator('.chat-attachment-info strong').innerText(), /foto\.png/)
+  await page.fill('.chat-composer textarea', 'Legenda da foto')
+  await page.click('.chat-send')
+  for (let i = 0; i < 100 && sent.length < 1; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  await page.waitForSelector('.chat-message.is-me .chat-media-image')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].content.mimetype, 'image/png')
+  assert.equal(sent[0].content.caption, 'Legenda da foto')
+  assert.ok(Buffer.isBuffer(sent[0].content.image))
+  assert.match(await page.locator('.chat-message.is-me').innerText(), /Legenda da foto/)
+  assert.equal(await page.locator('.chat-attachment-preview').isVisible(), false)
+  assert.equal(await page.locator('.chat-emoji-panel').isVisible(), false)
   assert.deepEqual(errors, [])
 })

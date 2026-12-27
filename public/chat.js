@@ -10,7 +10,9 @@
       reply: 'Responder', cancelReply: 'Cancelar resposta', quoted: 'A responder a', newMessage: 'Nova mensagem', loading: 'A carregar…',
       uncertain: 'O resultado é incerto. Confirme na conversa antes de tentar novamente; altere o texto para iniciar outra tentativa.',
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'A enviar', failedStatus: 'Falhou',
-      image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto'
+      image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto',
+      emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
+      invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta a enviar', caption: 'Escreva uma legenda ou mensagem'
     },
     'pt-BR': {
       title: 'Conversas', search: 'Pesquisar por nome, número ou mensagem', emptyList: 'Nenhuma conversa para mostrar. As mensagens recebidas aparecem aqui.',
@@ -21,7 +23,9 @@
       reply: 'Responder', cancelReply: 'Cancelar resposta', quoted: 'Respondendo a', newMessage: 'Nova mensagem', loading: 'Carregando…',
       uncertain: 'O resultado é incerto. Confirme na conversa antes de tentar novamente; altere o texto para iniciar outra tentativa.',
       invalid: 'Escreva uma mensagem visível com até 4096 caracteres.', failed: 'Não foi possível enviar a mensagem.', read: 'Lida', delivered: 'Entregue', sent: 'Enviada', pending: 'Enviando', failedStatus: 'Falhou',
-      image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato'
+      image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato',
+      emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
+      invalidImage: 'Escolha uma imagem JPEG, PNG ou WebP.', imageTooLarge: 'A imagem excede 5 MiB.', imageReady: 'Imagem pronta para enviar', caption: 'Escreva uma legenda ou mensagem'
     },
     en: {
       title: 'Chats', search: 'Search by name, number or message', emptyList: 'No conversations to show. Incoming messages appear here.',
@@ -32,7 +36,9 @@
       reply: 'Reply', cancelReply: 'Cancel reply', quoted: 'Replying to', newMessage: 'New message', loading: 'Loading…',
       uncertain: 'The result is uncertain. Check the conversation before trying again; change the text to start another attempt.',
       invalid: 'Write a visible message with up to 4096 characters.', failed: 'Could not send the message.', read: 'Read', delivered: 'Delivered', sent: 'Sent', pending: 'Sending', failedStatus: 'Failed',
-      image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact'
+      image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact',
+      emoji: 'Emojis', searchEmojis: 'Search emojis', noEmojis: 'No emoji found.', attach: 'Attach image', removeImage: 'Remove image',
+      invalidImage: 'Choose a JPEG, PNG or WebP image.', imageTooLarge: 'The image exceeds 5 MiB.', imageReady: 'Image ready to send', caption: 'Write a caption or message'
     },
     es: {
       title: 'Conversaciones', search: 'Buscar por nombre, número o mensaje', emptyList: 'No hay conversaciones. Los mensajes recibidos aparecen aquí.',
@@ -43,7 +49,9 @@
       reply: 'Responder', cancelReply: 'Cancelar respuesta', quoted: 'Respondiendo a', newMessage: 'Nuevo mensaje', loading: 'Cargando…',
       uncertain: 'El resultado es incierto. Comprueba la conversación antes de intentarlo de nuevo; cambia el texto para iniciar otro intento.',
       invalid: 'Escribe un mensaje visible de hasta 4096 caracteres.', failed: 'No se pudo enviar el mensaje.', read: 'Leído', delivered: 'Entregado', sent: 'Enviado', pending: 'Enviando', failedStatus: 'Falló',
-      image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto'
+      image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto',
+      emoji: 'Emojis', searchEmojis: 'Buscar emojis', noEmojis: 'No se encontró ningún emoji.', attach: 'Adjuntar imagen', removeImage: 'Quitar imagen',
+      invalidImage: 'Elige una imagen JPEG, PNG o WebP.', imageTooLarge: 'La imagen supera 5 MiB.', imageReady: 'Imagen lista para enviar', caption: 'Escribe un texto o mensaje'
     }
   }
   function t(key) {
@@ -110,12 +118,14 @@
   }
 
   let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
+  let emojiBtn, emojiPanel, emojiSearch, emojiTabs, emojiList, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
   let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
   let conversations = [], currentJid = null, messages = [], nextCursor = null
   let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
   let remoteTyping = false, remoteTypingTimer = null
+  let attachment = null, emojiOpen = false, emojiCategory = ''
   const mediaUrls = new Map()
   const mediaLoading = new Set()
 
@@ -137,7 +147,24 @@
           <div class="chat-empty"></div>
           <div class="chat-composer" hidden>
             <div class="chat-quote-preview" hidden><span></span><button type="button" aria-label=""></button></div>
+            <div class="chat-attachment-preview" hidden>
+              <img alt="">
+              <div class="chat-attachment-info"><strong></strong><small></small></div>
+              <button type="button" class="chat-attachment-remove"></button>
+            </div>
+            <div class="chat-emoji-panel" hidden>
+              <div class="chat-emoji-search"><input type="search" autocomplete="off" maxlength="80"></div>
+              <div class="chat-emoji-tabs" role="tablist"></div>
+              <div class="chat-emoji-list" role="listbox"></div>
+            </div>
             <div class="chat-composer-row">
+              <button type="button" class="chat-tool chat-emoji-toggle" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg>
+              </button>
+              <button type="button" class="chat-tool chat-attach">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 11.5-8.6 8.6a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.9-2.9l8.3-8.3"/></svg>
+              </button>
+              <input type="file" class="chat-file" accept="image/jpeg,image/png,image/webp" hidden>
               <textarea rows="1" maxlength="4096" aria-label=""></textarea>
               <button type="button" class="chat-send" aria-label=""></button>
             </div>
@@ -160,11 +187,37 @@
     quoteEl = root.querySelector('.chat-quote-preview')
     quoteText = quoteEl.querySelector('span')
     backBtn = root.querySelector('.chat-back')
+    emojiBtn = root.querySelector('.chat-emoji-toggle')
+    emojiPanel = root.querySelector('.chat-emoji-panel')
+    emojiSearch = emojiPanel.querySelector('.chat-emoji-search input')
+    emojiTabs = emojiPanel.querySelector('.chat-emoji-tabs')
+    emojiList = emojiPanel.querySelector('.chat-emoji-list')
+    attachBtn = root.querySelector('.chat-attach')
+    fileInput = root.querySelector('.chat-file')
+    attachmentEl = root.querySelector('.chat-attachment-preview')
+    attachmentImg = attachmentEl.querySelector('img')
+    attachmentName = attachmentEl.querySelector('strong')
+    attachmentMeta = attachmentEl.querySelector('small')
+    removeAttachmentBtn = attachmentEl.querySelector('.chat-attachment-remove')
     backBtn.textContent = '‹'
     sendBtn.textContent = '➤'
     searchEl.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (opened) void loadConversations() }, 150) })
-    backBtn.addEventListener('click', () => { shell.dataset.mobileView = 'list'; stopTyping() })
+    backBtn.addEventListener('click', () => { shell.dataset.mobileView = 'list'; closeEmojiPicker(); stopTyping() })
     sendBtn.addEventListener('click', () => void sendMessage())
+    emojiBtn.addEventListener('click', toggleEmojiPicker)
+    attachBtn.addEventListener('click', () => fileInput.click())
+    fileInput.addEventListener('change', () => void handleFileSelected())
+    removeAttachmentBtn.addEventListener('click', () => {
+      if (blockedKey) { blockedKey = null; attemptKey = null; hintEl.textContent = ''; hintEl.classList.remove('is-error') }
+      clearAttachment(true); updateComposer(); textarea.focus()
+    })
+    emojiSearch.addEventListener('input', () => renderEmojiList())
+    shell.addEventListener('pointerdown', event => {
+      if (emojiOpen && !emojiPanel.contains(event.target) && !emojiBtn.contains(event.target)) closeEmojiPicker()
+    })
+    shell.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
+    })
     textarea.addEventListener('input', () => {
       if (blockedKey) { blockedKey = null; attemptKey = null; hintEl.textContent = ''; hintEl.classList.remove('is-error') }
       autoGrow()
@@ -186,8 +239,15 @@
     if (backBtn) backBtn.setAttribute('aria-label', t('back'))
     if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
     if (sendBtn) sendBtn.setAttribute('aria-label', t('send'))
+    if (emojiBtn) { emojiBtn.setAttribute('aria-label', t('emoji')); emojiBtn.title = t('emoji') }
+    if (attachBtn) { attachBtn.setAttribute('aria-label', t('attach')); attachBtn.title = t('attach') }
+    if (removeAttachmentBtn) removeAttachmentBtn.setAttribute('aria-label', t('removeImage'))
+    if (emojiSearch) { emojiSearch.placeholder = t('searchEmojis'); emojiSearch.setAttribute('aria-label', t('searchEmojis')) }
     if (emptyEl) emptyEl.textContent = currentJid ? '' : t('emptyChat')
     if (quoteEl && quoteTarget) quoteText.textContent = t('quoted') + ': ' + (quoteTarget.text || mediaLabel(quoteTarget.type))
+    if (attachment) renderAttachment()
+    else if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
+    if (emojiPanel && !emojiPanel.hidden) { renderEmojiTabs(); renderEmojiList() }
     updateStatus()
   }
 
@@ -207,7 +267,7 @@
 
   function updateComposer() {
     if (!sendBtn) return
-    sendBtn.disabled = !online || !currentJid || sending || !!blockedKey || !textarea.value.trim()
+    sendBtn.disabled = !online || !currentJid || sending || !!blockedKey || (!textarea.value.trim() && !attachment)
   }
 
   function autoGrow() {
@@ -337,7 +397,7 @@
       if (currentJid) stopTyping()
       currentJid = jid; messages = []; nextCursor = null; remoteTyping = false; clearTimeout(remoteTypingTimer)
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
-      textarea.value = ''; autoGrow(); updateComposer()
+      textarea.value = ''; autoGrow(); clearAttachment(true); closeEmojiPicker(); updateComposer()
     }
     shell.dataset.mobileView = 'chat'
     renderList(); renderConversation()
@@ -548,6 +608,151 @@
   }
   function clearQuote() { quoteTarget = null; quoteEl.hidden = true }
 
+  function renderAttachment() {
+    if (!attachment) return
+    attachmentEl.hidden = false
+    attachmentImg.src = attachment.previewUrl
+    attachmentImg.alt = attachment.name
+    attachmentName.textContent = attachment.name
+    const kb = Math.max(1, Math.round(attachment.file.size / 1024))
+    attachmentMeta.textContent = t('imageReady') + ' · ' + kb + ' KB'
+    textarea.placeholder = t('caption')
+    textarea.setAttribute('aria-label', t('caption'))
+  }
+
+  function clearAttachment(revoke = true) {
+    if (revoke && attachment?.previewUrl) {
+      try { URL.revokeObjectURL(attachment.previewUrl) } catch {}
+    }
+    attachment = null
+    if (attachmentEl) {
+      attachmentEl.hidden = true
+      attachmentImg.removeAttribute('src')
+      attachmentImg.alt = ''
+    }
+    if (fileInput) fileInput.value = ''
+    if (textarea) {
+      textarea.placeholder = t('composer')
+      textarea.setAttribute('aria-label', t('composer'))
+    }
+    if (sendBtn) updateComposer()
+  }
+
+  async function handleFileSelected() {
+    const file = fileInput.files?.[0]
+    if (!file) return
+    const jid = currentJid
+    const started = generation
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+      hintEl.textContent = t('invalidImage'); hintEl.classList.add('is-error'); fileInput.value = ''; return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      hintEl.textContent = t('imageTooLarge'); hintEl.classList.add('is-error'); fileInput.value = ''; return
+    }
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error(t('invalidImage')))
+        reader.readAsDataURL(file)
+      })
+      if (!opened || started !== generation || currentJid !== jid) return
+      clearAttachment(true)
+      attachment = { dataUrl, mime: file.type, name: file.name || 'imagem', file, previewUrl: URL.createObjectURL(file) }
+      hintEl.textContent = ''; hintEl.classList.remove('is-error')
+      blockedKey = null; attemptKey = null
+      renderAttachment()
+      updateComposer()
+      textarea.focus()
+    } catch (error) {
+      if (opened && started === generation) { hintEl.textContent = error.message || t('invalidImage'); hintEl.classList.add('is-error') }
+    } finally { if (fileInput) fileInput.value = '' }
+  }
+
+  function emojiGroups() {
+    return Array.isArray(window.WHATSAPP_EMOJIS) ? window.WHATSAPP_EMOJIS : []
+  }
+
+  function normalizeEmojiQuery(value) {
+    return String(value || '').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT')
+  }
+
+  function renderEmojiTabs() {
+    const groups = emojiGroups()
+    if (!groups.length) { emojiTabs.replaceChildren(); return }
+    if (!groups.some(group => group.id === emojiCategory)) emojiCategory = groups[0].id
+    const fragment = document.createDocumentFragment()
+    for (const group of groups) {
+      const button = el('button', '', group.icon)
+      button.type = 'button'
+      button.setAttribute('role', 'tab')
+      button.setAttribute('aria-selected', String(group.id === emojiCategory))
+      button.setAttribute('aria-label', group.name)
+      button.title = group.name
+      button.onclick = () => { emojiCategory = group.id; emojiSearch.value = ''; renderEmojiTabs(); renderEmojiList() }
+      fragment.append(button)
+    }
+    emojiTabs.replaceChildren(fragment)
+  }
+
+  function renderEmojiList() {
+    if (!emojiList) return
+    const groups = emojiGroups()
+    const query = normalizeEmojiQuery(emojiSearch.value.trim())
+    const terms = query.split(/\s+/).filter(Boolean)
+    let items = []
+    if (terms.length) {
+      for (const group of groups) {
+        for (const [emoji, keywords] of group.emojis) {
+          const text = normalizeEmojiQuery(emoji + ' ' + keywords)
+          if (terms.every(term => text.includes(term))) items.push(emoji)
+          if (items.length >= 240) break
+        }
+        if (items.length >= 240) break
+      }
+    } else {
+      const group = groups.find(item => item.id === emojiCategory) || groups[0]
+      if (group) items = group.emojis.map(([emoji]) => emoji)
+    }
+    const fragment = document.createDocumentFragment()
+    if (!items.length) fragment.append(el('p', 'chat-emoji-empty', t('noEmojis')))
+    for (const emoji of items) {
+      const button = el('button', '', emoji)
+      button.type = 'button'
+      button.setAttribute('role', 'option')
+      button.setAttribute('aria-label', emoji)
+      button.onclick = () => insertEmoji(emoji)
+      fragment.append(button)
+    }
+    emojiList.replaceChildren(fragment)
+  }
+
+  function insertEmoji(emoji) {
+    const start = textarea.selectionStart ?? textarea.value.length
+    const end = textarea.selectionEnd ?? start
+    if (textarea.value.length - (end - start) + emoji.length > 4096) return
+    textarea.setRangeText(emoji, start, end, 'end')
+    textarea.focus()
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  function closeEmojiPicker() {
+    if (!emojiPanel) return
+    emojiOpen = false
+    emojiPanel.hidden = true
+    emojiBtn?.setAttribute('aria-expanded', 'false')
+  }
+
+  function toggleEmojiPicker() {
+    if (!emojiPanel) return
+    if (emojiOpen) { closeEmojiPicker(); textarea.focus(); return }
+    emojiOpen = true
+    emojiPanel.hidden = false
+    emojiBtn.setAttribute('aria-expanded', 'true')
+    emojiSearch.value = ''
+    renderEmojiTabs(); renderEmojiList()
+  }
+
   function makeKey() {
     const bytes = crypto.getRandomValues(new Uint8Array(16))
     return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
@@ -555,41 +760,63 @@
 
   async function sendMessage() {
     const text = textarea.value
+    const outgoingAttachment = attachment
     if (sending || blockedKey || !online || !currentJid) return
-    if (!text.trim() || text.length > 4096 || text.includes('\u0000') || !/[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E]/u.test(text)) {
+    if (!text.trim() && !outgoingAttachment) return
+    if (text.length > 4096 || text.includes('\u0000') || (text.trim() && !/[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E]/u.test(text))) {
       hintEl.textContent = t('invalid'); hintEl.classList.add('is-error'); return
     }
     const jid = currentJid
     const key = attemptKey || makeKey()
+    const quoted = quoteTarget
     attemptKey = key
     sending = true
     hintEl.textContent = ''; hintEl.classList.remove('is-error')
-    stopTyping()
+    stopTyping(); closeEmojiPicker()
     updateComposer()
-    const optimistic = { id: 'local-' + key, chatJid: jid, fromMe: true, sender: null, senderName: null, timestamp: Date.now(), type: 'text', text, status: 1, quotedId: quoteTarget?.id ?? null, quotedText: quoteTarget?.text ?? null, mediaMime: null, mediaName: null, mediaStatus: null, deleted: false, edited: false }
+    const optimisticId = 'local-' + key
+    const localMediaKey = jid + '\n' + optimisticId
+    if (outgoingAttachment) mediaUrls.set(localMediaKey, outgoingAttachment.previewUrl)
+    const optimistic = {
+      id: optimisticId, chatJid: jid, fromMe: true, sender: null, senderName: null, timestamp: Date.now(),
+      type: outgoingAttachment ? 'image' : 'text', text, status: 1,
+      quotedId: quoted?.id ?? null, quotedText: quoted?.text ?? null,
+      mediaMime: outgoingAttachment?.mime ?? null, mediaName: outgoingAttachment?.name ?? null,
+      mediaStatus: outgoingAttachment ? 'local' : null, deleted: false, edited: false
+    }
     messages.push(optimistic)
     renderMessages(); scrollToBottom()
-    textarea.value = ''; autoGrow()
+    textarea.value = ''; autoGrow(); clearAttachment(false)
     try {
-      const saved = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages', { method: 'POST', body: { text, key, ...(quoteTarget ? { replyTo: quoteTarget.id } : {}) } })
+      const body = { text, key, ...(quoted ? { replyTo: quoted.id } : {}), ...(outgoingAttachment ? { image: outgoingAttachment.dataUrl } : {}) }
+      const saved = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages', { method: 'POST', body })
       if (currentJid === jid) {
         messages = messages.filter(message => message.id !== optimistic.id)
         const index = messages.findIndex(message => message.id === saved.id)
         if (index >= 0) messages[index] = saved; else messages.push(saved)
         messages.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
+        if (outgoingAttachment) {
+          mediaUrls.delete(localMediaKey)
+          mediaUrls.set(jid + '\n' + saved.id, outgoingAttachment.previewUrl)
+        }
         attemptKey = null; blockedKey = null; clearQuote()
         renderMessages(); scrollToBottom()
+      } else if (outgoingAttachment) {
+        mediaUrls.delete(localMediaKey)
+        URL.revokeObjectURL(outgoingAttachment.previewUrl)
       }
       void loadConversations()
     } catch (error) {
+      mediaUrls.delete(localMediaKey)
       if (currentJid === jid) {
         messages = messages.filter(message => message.id !== optimistic.id)
         textarea.value = text; autoGrow()
+        if (outgoingAttachment) { attachment = outgoingAttachment; renderAttachment() }
         renderMessages()
         if (error.status === 409 && !/resultado|incerto/i.test(error.message)) { attemptKey = null; hintEl.textContent = error.message; hintEl.classList.remove('is-error') }
         else { blockedKey = key; hintEl.textContent = error.status && error.status < 500 ? error.message : t('uncertain'); hintEl.classList.add('is-error') }
         void loadMessages(jid, { replace: true })
-      }
+      } else if (outgoingAttachment) URL.revokeObjectURL(outgoingAttachment.previewUrl)
     } finally {
       sending = false
       if (opened) updateComposer()
@@ -722,6 +949,9 @@
     generation++; listSeq++; messageSeq++
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(remoteTypingTimer); clearTimeout(pollTimer)
     streamAbort?.abort(); streamAbort = null
+    closeEmojiPicker()
+    if (attachment) { try { URL.revokeObjectURL(attachment.previewUrl) } catch {} }
+    attachment = null
     clearMedia()
     document.removeEventListener('visibilitychange', onVisibility)
     document.removeEventListener('localechange', onLocale)

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
+import sharp from 'sharp'
 import { settings } from '../dist/config.js'
 import { buildApp } from '../dist/api.js'
 import { WhatsApp } from '../dist/whatsapp.js'
@@ -140,6 +141,25 @@ test('recebe, guarda sem duplicar, marca como lida e responde com idempotência'
   const conflict = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: { text: 'Outra', key: 'chave-de-teste-0001' } })
   assert.equal(conflict.statusCode, 409)
   assert.equal(sent.length, 2)
+
+  // Imagem com legenda: valida, envia bytes reais e fica disponível no cache local.
+  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#00aa55' } }).png().toBuffer()
+  const imagePayload = { text: 'Foto enviada', key: 'chave-de-teste-0005', image: 'data:image/png;base64,' + png.toString('base64') }
+  const imageResult = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: imagePayload })
+  assert.equal(imageResult.statusCode, 201)
+  assert.equal(imageResult.json().type, 'image')
+  assert.equal(imageResult.json().text, 'Foto enviada')
+  assert.equal(imageResult.json().mediaMime, 'image/png')
+  assert.equal(sent.length, 3)
+  assert.equal(sent[2].content.mimetype, 'image/png')
+  assert.equal(sent[2].content.caption, 'Foto enviada')
+  assert.ok(Buffer.isBuffer(sent[2].content.image))
+  const sentMedia = await request('/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=' + imageResult.json().id)
+  assert.equal(sentMedia.statusCode, 200)
+  assert.deepEqual(sentMedia.rawPayload, png)
+  const invalidImage = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', { method: 'POST', payload: { text: '', key: 'chave-de-teste-0006', image: 'data:image/png;base64,AAAA' } })
+  assert.equal(invalidImage.statusCode, 400)
+  assert.equal(sent.length, 3)
 
   // Uma falha depois de iniciar o envio é incerta: a mesma chave não submete outra vez.
   const socket = sockets[0]
