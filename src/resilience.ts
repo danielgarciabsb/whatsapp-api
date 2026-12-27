@@ -7,6 +7,7 @@ export class ApiError extends Error {
   submission?: 'not_submitted' | 'unknown'
   total?: number
   local?: boolean
+  sessionChanged?: boolean
   constructor(public statusCode: number, message: string, public retryAfter?: number) {
     super(message)
   }

@@ -715,6 +715,8 @@
     "failed": "无法发送消息。",
     "read": "已读",
     "delivered": "已送达",
+    "played": "已播放",
+    "atLeastOneParticipant": "至少一位参与者",
     "sent": "已发送",
     "pending": "正在发送",
     "failedStatus": "失败",

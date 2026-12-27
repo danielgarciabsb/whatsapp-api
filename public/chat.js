@@ -97,6 +97,8 @@
   let profileParticipant = null
   let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
+  let latestPageStart = null, latestLoad, olderLoad, reading
+  let oldestPage, historyImported = false
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
   let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null, remotePresenceKnown = false
   let presenceRenewTimer
@@ -626,7 +628,7 @@
 
   function handleSessionChanged() {
     blockedDrafts.clear()
-    sessionId = null; conversations = []; currentJid = null; messages = []; nextCursor = null; listSeq++; messageSeq++
+    sessionId = null; conversations = []; currentJid = null; resetHistory(); listSeq++
     activationAsked = false; convLoadedFor = null; clearMedia()
     renderList(); renderConversation(); void pollStatus(true)
   }
@@ -638,8 +640,8 @@
       for (const [jid, draft] of blockedDrafts) {
         if (draft.sessionId !== status.sessionId) blockedDrafts.delete(jid)
       }
-      sessionId = status.sessionId || null; currentJid = null; messages = []; nextCursor = null; conversations = []
-      activationAsked = false; convLoadedFor = null; messageSeq++; listSeq++; clearMedia()
+      sessionId = status.sessionId || null; currentJid = null; resetHistory(); conversations = []
+      activationAsked = false; convLoadedFor = null; listSeq++; clearMedia()
       renderList(); renderConversation()
     }
     waStatus = status.status
@@ -683,7 +685,7 @@
     if (!opened || !online || !sessionId) return
     convLoadedFor = sessionId
     await loadConversations()
-    if (currentJid) await loadMessages(currentJid, { replace: true })
+    if (currentJid) await loadMessages(currentJid)
   }
 
   async function loadConversations() {
@@ -838,7 +840,7 @@
       setProfileOpen(false)
       if (currentJid) stopTyping()
       expandedMessages.clear()
-      currentJid = jid; messages = []; nextCursor = null; clearRemotePresence()
+      currentJid = jid; resetHistory(); clearRemotePresence()
       currentConversation = conversation
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
       emoticonReplacement = null
@@ -852,49 +854,131 @@
     followBottom = true
     renderList(); renderConversation()
     subscribePresence()
-    await loadMessages(jid, { replace: true })
+    await loadMessages(jid)
     if (opened && currentJid === jid && shell.dataset.mobileView === 'chat' && profileEl.hidden && document.activeElement !== profileToggle) {
       textarea.focus()
     }
   }
 
-  async function loadMessages(jid, { before, replace = false } = {}) {
-    if (!jid || !opened) return
-    const seq = ++messageSeq
+  function resetHistory() {
+    messages = []; nextCursor = null; latestPageStart = null; messageSeq++
+    oldestPage = undefined; historyImported = false
+  }
+
+  function currentHistory(jid, seq) {
+    return opened && currentJid === jid && messageSeq === seq
+  }
+
+  function messagePage(jid, before, limit = 50) {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (before) params.set('before', before)
+    return request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages?' + params)
+  }
+
+  function compareMessageOrder(a, b) {
+    return a.timestamp - b.timestamp || (a.id < b.id ? -1 : Number(a.id > b.id))
+  }
+
+  function rememberOldestPage(page) {
+    const first = page.messages?.[0]
+    if (page.start && first && (!oldestPage || compareMessageOrder(first, oldestPage.first) < 0)) {
+      oldestPage = { first, cursor: page.start }
+    }
+  }
+
+  async function checkForOlderHistory(jid, seq) {
+    if (!historyImported) return
+    historyImported = false
+    if (nextCursor || !oldestPage) return
+    const boundary = oldestPage
     try {
-      const params = new URLSearchParams({ limit: '50' })
-      if (before) params.set('before', before)
-      const data = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages?' + params)
-      if (seq !== messageSeq || !opened || currentJid !== jid) return
-      if (data.conversation) updateCurrentConversation(data.conversation)
-      if (replace) {
-        const incoming = Array.isArray(data.messages) ? data.messages : []
-        const byId = new Map(messages.map(message => [message.id, message]))
-        for (const message of incoming) byId.set(message.id, { ...(byId.get(message.id) || {}), ...message })
-        messages = [...byId.values()].sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
-        nextCursor = data.next ?? null
-        const stick = followBottom
-        const previousTop = historyEl.scrollTop
-        renderConversation()
-        if (stick) scrollToBottom()
-        else historyEl.scrollTop = previousTop
-      } else if (before) {
+      const { messages } = await messagePage(jid, boundary.cursor, 1)
+      if (currentHistory(jid, seq) && oldestPage === boundary && !nextCursor && messages.length) nextCursor = boundary.cursor
+    } catch {
+      if (currentHistory(jid, seq)) historyImported = true
+    }
+  }
+
+  function mergeMessages(incoming, keepPosition) {
+    const top = historyEl.getBoundingClientRect().top
+    const anchor = keepPosition ? [...historyEl.querySelectorAll('.chat-message')]
+      .find(node => node.getBoundingClientRect().bottom > top)
+      : undefined
+    const offset = anchor?.getBoundingClientRect().top
+    const previousTop = historyEl.scrollTop
+    const byId = new Map(messages.map(message => [message.id, message]))
+    for (const message of incoming) byId.set(message.id, { ...byId.get(message.id), ...message })
+    messages = [...byId.values()].sort(compareMessageOrder)
+    renderConversation()
+    if (!keepPosition) {
+      scrollToBottom()
+      return
+    }
+    const restored = anchor && historyEl.querySelector('.chat-message[data-id="' + CSS.escape(anchor.dataset.id) + '"]')
+    if (restored) historyEl.scrollTop += restored.getBoundingClientRect().top - offset
+    else historyEl.scrollTop = previousTop
+  }
+
+  async function loadMessages(jid, { before } = {}) {
+    const seq = messageSeq
+    if (!jid || !currentHistory(jid, seq)) return
+    if (before && olderLoad?.seq === seq) return
+    if (!before && latestLoad?.seq === seq) {
+      latestLoad.again = true
+      return
+    }
+    const load = { seq, again: false }
+    if (before) olderLoad = load
+    else latestLoad = load
+    try {
+      let data = await messagePage(jid, before)
+      if (!currentHistory(jid, seq)) return
+      let incoming = [...(data.messages ?? [])]
+      if (!before) {
+        const previousStart = latestPageStart
+        let page = data
+        // Os IDs não seguem a ordem de chegada. Incluir todos os empates
+        // no início da página anterior antes de parar.
+        while (previousStart !== null && page.next && page.messages[0]?.timestamp >= previousStart) {
+          page = await messagePage(jid, page.next)
+          if (!currentHistory(jid, seq)) return
+          incoming.unshift(...page.messages.filter(message => message.timestamp >= previousStart))
+        }
+        if (previousStart === null) nextCursor = data.next ?? null
+        latestPageStart = data.messages?.[0]?.timestamp ?? previousStart
+        rememberOldestPage(data)
+        await checkForOlderHistory(jid, seq)
+        if (!currentHistory(jid, seq)) return
+        if (data.conversation) updateCurrentConversation(data.conversation)
+      } else {
         const existing = new Set(messages.map(message => message.id))
-        const older = (data.messages || []).filter(message => !existing.has(message.id))
-        messages = [...older, ...messages].sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
+        while (data.next && data.messages.every(message => existing.has(message.id))) {
+          data = await messagePage(jid, data.next)
+          if (!currentHistory(jid, seq)) return
+        }
         nextCursor = data.next ?? null
-        const previousHeight = historyEl.scrollHeight
-        const previousTop = historyEl.scrollTop
-        renderMessages()
-        historyEl.scrollTop = historyEl.scrollHeight - previousHeight + previousTop
+        rememberOldestPage(data)
+        incoming = data.messages.filter(message => !existing.has(message.id))
       }
-      if (data.conversation && (!searchEl.value.trim() || conversations.some(conv => conv.jid === data.conversation.jid))) {
+      mergeMessages(incoming, !!before || !followBottom)
+      if (!before && data.conversation && (!searchEl.value.trim() || conversations.some(conv => conv.jid === data.conversation.jid))) {
         mergeConversation(data.conversation)
       }
       if (!before) void markRead()
     } catch (error) {
-      if (seq === messageSeq && opened && error.status !== 409 && error.status !== 401) {
+      if (currentHistory(jid, seq) && error.status !== 409 && error.status !== 401) {
         hintEl.textContent = error.message; hintEl.classList.add('is-error')
+      }
+    } finally {
+      if (before && olderLoad === load) {
+        olderLoad = undefined
+        if (currentHistory(jid, seq)) {
+          const button = historyEl.querySelector('.chat-older')
+          if (button) { button.disabled = false; button.textContent = t('older') }
+        }
+      } else if (latestLoad === load) {
+        latestLoad = undefined
+        if (load.again && currentHistory(jid, seq)) void loadMessages(jid)
       }
     }
   }
@@ -1263,8 +1347,10 @@
     for (const tile of historyEl.querySelectorAll('.chat-quote-thumbnail')) quoteThumbnailObserver.unobserve(tile)
     const fragment = document.createDocumentFragment()
     if (nextCursor) {
-      const older = el('button', 'chat-older', t('older'))
+      const loading = olderLoad?.seq === messageSeq
+      const older = el('button', 'chat-older', t(loading ? 'loading' : 'older'))
       older.type = 'button'
+      older.disabled = loading
       older.onclick = () => { older.disabled = true; older.textContent = t('loading'); void loadMessages(currentJid, { before: nextCursor }) }
       fragment.append(older)
     }
@@ -1295,17 +1381,22 @@
   }
 
   function messageStatus(status) {
-    return status >= 4 ? 'read' : status >= 3 ? 'delivered' : status >= 2 ? 'sent' : status === 1 ? 'pending' : 'failedStatus'
+    return status >= 5 ? 'played' : status >= 4 ? 'read' : status >= 3 ? 'delivered' : status >= 2 ? 'sent' : status === 1 ? 'pending' : 'failedStatus'
   }
 
-  function statusMark(status) {
-    const state = messageStatus(status)
-    const symbols = { read: 'delivered-check', delivered: 'delivered-check', sent: 'sent-check', pending: 'clock', failedStatus: 'warning' }
+  function statusLabel(message, state = messageStatus(message.status)) {
+    return message.chatJid.endsWith('@g.us') && message.status >= 3
+      ? t(state) + ' (' + t('atLeastOneParticipant') + ')' : t(state)
+  }
+
+  function statusMark(message) {
+    const state = messageStatus(message.status)
+    const symbols = { played: 'delivered-check', read: 'delivered-check', delivered: 'delivered-check', sent: 'sent-check', pending: 'clock', failedStatus: 'warning' }
     const mark = el('span', 'chat-status-mark')
-    mark.title = t(state)
+    mark.title = statusLabel(message, state)
     mark.setAttribute('role', 'img')
     mark.setAttribute('aria-label', mark.title)
-    if (state === 'read') mark.classList.add('is-read')
+    if (message.status >= 4) mark.classList.add('is-read')
     if (state === 'failedStatus') mark.classList.add('is-failed')
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     const use = document.createElementNS(svg.namespaceURI, 'use')
@@ -1412,7 +1503,7 @@
       meta.append(star)
     }
     meta.append(el('time', '', formatTime(message.timestamp, true)))
-    if (message.fromMe) meta.append(statusMark(message.status))
+    if (message.fromMe) meta.append(statusMark(message))
     if (message.type === 'text' && bubble.children.length === 2 && bubble.lastElementChild.matches('.chat-message-text') &&
         !message.deleted && !message.edited && !message.starred) article.classList.add('is-plain-text')
     bubble.append(meta)
@@ -1575,7 +1666,7 @@
       const sender = message.fromMe ? t('self') : message.senderName || currentConversation?.name || t('contact')
       const date = formatDateTime(message.timestamp)
       for (const [label, value] of [[t('messageFrom'), sender], [t('messageDate'), date],
-        [t('messageStatus'), t(message.deleted ? 'deleted' : message.fromMe ? messageStatus(message.status) : 'received')]]) {
+        [t('messageStatus'), message.deleted ? t('deleted') : message.fromMe ? statusLabel(message) : t('received')]]) {
         details.append(el('dt', '', label), el('dd', '', value))
       }
       body.append(details)
@@ -1682,7 +1773,7 @@
       if (error.errorKey === 'recipientBlocked' && error.submission === 'not_submitted') {
         if (body.action === 'react') {
           updateCurrentConversation({ ...currentConversation, canSend: false })
-          void loadMessages(jid, { replace: true })
+          void loadMessages(jid)
         } else if (body.action === 'forward' && activeDialog()) {
           target.refresh()
         }
@@ -2120,7 +2211,7 @@
           hintEl.textContent = error.status && error.status < 500 ? error.message : t('uncertain')
           hintEl.classList.add('is-error')
         }
-        void loadMessages(jid, { replace: true })
+        void loadMessages(jid)
       } else if (outgoingAttachment) URL.revokeObjectURL(outgoingAttachment.previewUrl)
     } finally {
       sending = false
@@ -2129,15 +2220,24 @@
   }
 
   async function markRead() {
-    if (!currentJid || !online || !sessionId || !conversationVisible()) return
-    const jid = currentJid
-    const conv = conversations.find(item => item.jid === jid)
-    if (conv && conv.unread === 0) return
+    const jid = currentJid, seq = messageSeq, session = sessionId
+    const sameConversation = () => currentHistory(jid, seq) && sessionId === session
+    const canRead = () => sameConversation() && online && session && conversationVisible()
+    if (!canRead() || reading?.seq === seq || currentConversation?.unread === 0) return
+    const batch = { seq }
+    reading = batch
     try {
-      await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/read', { method: 'POST', body: {} })
-      const found = conversations.find(item => item.jid === jid)
-      if (found) { found.unread = 0; renderList() }
-    } catch {}
+      do {
+        const { read, unread } = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/read', { method: 'POST', body: {} })
+        if (!sameConversation()) return
+        if (currentConversation) currentConversation.unread = unread
+        const found = conversations.find(item => item.jid === jid)
+        if (found) { found.unread = unread; renderList() }
+        if (!read || !unread) return
+      } while (canRead())
+    } catch {} finally {
+      if (reading === batch) reading = undefined
+    }
   }
 
   function notifyTyping() {
@@ -2179,12 +2279,17 @@
       void pollStatus(true)
       return
     }
-    if (event?.type === 'clear') { blockedDrafts.clear(); messages = []; conversations = []; currentJid = null; nextCursor = null; renderList(); renderConversation(); return }
+    if (event?.type === 'clear') {
+      blockedDrafts.clear(); resetHistory(); listSeq++; conversations = []; currentJid = null
+      renderList(); renderConversation()
+      return
+    }
+    if (event?.type === 'history') historyImported = true
     if (event?.type === 'history-done') { void refreshAll(); return }
     if (event?.type === 'blocks') {
       messageDialogTarget?.refresh?.()
       void loadConversations()
-      if (currentJid) void loadMessages(currentJid, { replace: true })
+      if (currentJid) void loadMessages(currentJid)
       return
     }
     if (event?.type === 'conversation') messageDialogTarget?.refresh?.()
@@ -2218,7 +2323,7 @@
     eventTimer = setTimeout(() => {
       if (!opened) return
       void loadConversations()
-      if (currentJid) void loadMessages(currentJid, { replace: true })
+      if (currentJid) void loadMessages(currentJid)
     }, 120)
   }
 
@@ -2289,7 +2394,7 @@
     opened = false
     emoticonReplacement = null
     continueStream = false
-    generation++; listSeq++; messageSeq++
+    generation++; listSeq++
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(pollTimer)
     clearTimeout(presenceRenewTimer)
     clearRemotePresence()
@@ -2306,7 +2411,7 @@
     document.removeEventListener('visibilitychange', onVisibility)
     document.removeEventListener('localechange', onLocale)
     window.removeEventListener('resize', positionMessageMenu)
-    conversations = []; messages = []; currentJid = null; currentConversation = null; nextCursor = null; sessionId = null; online = false
+    conversations = []; resetHistory(); currentJid = null; currentConversation = null; sessionId = null; online = false
     sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; pollBusy = false; activationAsked = false
     if (root) root.replaceChildren()
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }

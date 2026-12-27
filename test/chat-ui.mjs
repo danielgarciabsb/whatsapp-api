@@ -1310,3 +1310,149 @@ test('Conversas • atualiza o bloqueio em tempo real e preserva o rascunho', as
   assert.ok(await send.isEnabled())
   assert.equal(sent.length, 1)
 })
+
+test('Conversas • repete a paginação falhada e preserva a leitura quando chegam mais de 50 mensagens', async t => {
+  const { page, openChat, sockets, errors } = await setup(t)
+  const now = Math.floor(Date.now() / 1000)
+  const id = index => 'page-' + String(index).padStart(3, '0')
+  const emit = (start, end) => sockets.at(-1).ev.emit('messages.upsert', {
+    type: 'notify', messages: Array.from({ length: end - start + 1 }, (_, offset) => {
+      const index = start + offset
+      return { key: { remoteJid: phoneJid, id: id(index), fromMe: false }, pushName: 'Maria',
+        messageTimestamp: now - 240 + index, message: { conversation: 'Mensagem ' + index } }
+    })
+  })
+  await openChat()
+  emit(1, 120)
+  await page.locator('.chat-conversation-item').click()
+  const older = page.locator('.chat-older')
+  const history = page.locator('.chat-history')
+  const firstVisible = () => history.evaluate(element => {
+    const top = element.getBoundingClientRect().top
+    const node = [...element.querySelectorAll('.chat-message')].find(item => item.getBoundingClientRect().bottom > top)
+    return { id: node.dataset.id, offset: Math.round(node.getBoundingClientRect().top - top) }
+  })
+  await page.locator('[data-id="page-120"]').waitFor()
+  let failed = false
+  await page.route(/\/api\/chat\/conversations\/[^/]+\/messages\?/, async route => {
+    if (!failed && new URL(route.request().url()).searchParams.has('before')) {
+      failed = true
+      await route.fulfill({ status: 500, json: {} })
+    } else await route.continue()
+  })
+  await older.click()
+  await page.waitForFunction(() => document.querySelector('.chat-older:enabled') && document.querySelector('.chat-composer-hint.is-error'))
+  assert.ok(failed)
+  await older.click()
+  await page.locator('[data-id="page-021"]').waitFor({ state: 'attached' })
+  await history.evaluate(element => {
+    element.scrollTop = 500
+    element.dispatchEvent(new Event('scroll'))
+  })
+  const position = await firstVisible()
+  emit(121, 190)
+  await page.locator('[data-id="page-190"]').waitFor({ state: 'attached' })
+  assert.deepEqual(await firstVisible(), position)
+  const ids = () => history.locator('.chat-message').evaluateAll(nodes => nodes.map(node => node.dataset.id))
+  assert.deepEqual(await ids(), Array.from({ length: 170 }, (_, i) => id(i + 21)))
+  const burst = Array.from({ length: 70 }, (_, i) => 'burst-' + String(i + 1).padStart(3, '0'))
+  sockets.at(-1).ev.emit('messages.upsert', { type: 'notify', messages: burst.map(id => ({
+    key: { remoteJid: phoneJid, id, fromMe: false }, pushName: 'Maria',
+    messageTimestamp: now - 240 + 190, message: { conversation: id }
+  })) })
+  await page.locator('[data-id="burst-001"]').waitFor({ state: 'attached' })
+  assert.deepEqual(await firstVisible(), position)
+  const earlier = page.waitForRequest(request => request.method() === 'GET' && request.url().includes('before='))
+  await older.click()
+  const cursor = new URL((await earlier).url()).searchParams.get('before')
+  assert.match(Buffer.from(cursor, 'base64url').toString('utf8'), /:page-021$/)
+  await page.locator('[data-id="page-001"]').waitFor({ state: 'attached' })
+  assert.deepEqual(await ids(), [...Array.from({ length: 189 }, (_, i) => id(i + 1)), ...burst, id(190)])
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • confirma 501 mensagens não lidas em dois pedidos', async t => {
+  const { page, openChat, sockets, reads, errors } = await setup(t)
+  await openChat()
+  sockets.at(-1).ev.emit('messages.upsert', { type: 'notify', messages: Array.from({ length: 501 }, (_, i) => ({
+    key: { remoteJid: phoneJid, id: 'unread-' + i, fromMe: false },
+    messageTimestamp: Math.floor(Date.now() / 1000) - 501 + i,
+    message: { conversation: 'Mensagem ' + i }, pushName: 'Maria'
+  })) })
+  await page.locator('.chat-unread').getByText('501', { exact: true }).waitFor()
+  const second = page.waitForResponse(response => response.url().endsWith('/read') && response.status() === 200)
+  await page.locator('.chat-conversation-item').click()
+  assert.deepEqual(await (await second).json(), { read: 500, unread: 1 })
+  await page.locator('.chat-unread').waitFor({ state: 'hidden' })
+  assert.deepEqual(reads.map(keys => keys.length), [500, 1])
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • indica que o recibo de grupo foi confirmado por pelo menos um participante', async t => {
+  const { page, openChat, receive, sockets, errors } = await setup(t)
+  const groupJid = '120363012345678901@g.us'
+  await openChat()
+  const key = { remoteJid: groupJid, id: 'group-receipt', fromMe: true }
+  receive('Mensagem de voz', key.id, { key, message: { audioMessage: { mimetype: 'audio/ogg' } } })
+  await page.locator('.chat-conversation-item').click()
+  const message = page.locator('[data-id="group-receipt"]')
+  await message.getByRole('img', { name: 'Lida (pelo menos um participante)', exact: true }).waitFor()
+  sockets.at(-1).ev.emit('message-receipt.update', [{
+    key, receipt: { userJid: '987654321@lid', playedTimestamp: Math.floor(Date.now() / 1000) }
+  }])
+  await message.getByRole('img', { name: 'Reproduzida (pelo menos um participante)', exact: true }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • aguarda a reabertura para ler o próximo lote quando se muda de conversa', async t => {
+  const { page, openChat, receive, sockets, reads, errors } = await setup(t)
+  const groupJid = '120363012345678901@g.us'
+  await openChat()
+  receive('Outra conversa', 'group-message', { key: { remoteJid: groupJid, fromMe: true } })
+  sockets.at(-1).ev.emit('messages.upsert', { type: 'notify', messages: Array.from({ length: 501 }, (_, i) => ({
+    key: { remoteJid: phoneJid, id: 'read-visible-' + i, fromMe: false },
+    messageTimestamp: Math.floor(Date.now() / 1000) - 501 + i,
+    message: { conversation: 'Mensagem ' + i }, pushName: 'Maria'
+  })) })
+  const contact = page.locator('.chat-conversation-item').filter({ hasText: 'Maria' })
+  const group = page.locator('.chat-conversation-item').filter({ hasText: 'Grupo ' + groupJid.split('@')[0] })
+  await contact.locator('.chat-unread').getByText('501', { exact: true }).waitFor()
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const route = '**/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/read'
+  await page.route(route, async request => {
+    const response = await request.fetch()
+    entered.resolve()
+    await resume.promise
+    await request.fulfill({ response })
+  }, { times: 1 })
+  await contact.click()
+  await entered.promise
+  try {
+    await group.click()
+    await page.getByText('Outra conversa', { exact: true }).waitFor()
+  } finally { resume.resolve() }
+  await contact.locator('.chat-unread').getByText('1', { exact: true }).waitFor()
+  assert.deepEqual(reads.map(keys => keys.length), [500])
+  await contact.click()
+  await contact.locator('.chat-unread').waitFor({ state: 'hidden' })
+  assert.deepEqual(reads.map(keys => keys.length), [500, 1])
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • disponibiliza as páginas mais antigas recebidas numa importação tardia', async t => {
+  const { page, openChat, receive, sockets, errors } = await setup(t)
+  await openChat()
+  receive('Mensagem mais recente', 'recent')
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('[data-id="recent"]').waitFor()
+  assert.equal(await page.locator('.chat-older').count(), 0)
+  sockets.at(-1).ev.emit('messaging-history.set', { messages: Array.from({ length: 60 }, (_, i) => ({
+    key: { remoteJid: phoneJid, id: 'import-' + i, fromMe: false },
+    messageTimestamp: 1700000000 + i, message: { conversation: 'Importada ' + i }
+  })) })
+  await page.locator('.chat-older').click()
+  await page.locator('[data-id="import-0"]').waitFor({ state: 'attached' })
+  assert.equal(await page.locator('.chat-message').count(), 61)
+  assert.deepEqual(errors, [])
+})

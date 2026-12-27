@@ -715,6 +715,8 @@
     "failed": "Het bericht kon niet worden verstuurd.",
     "read": "Gelezen",
     "delivered": "Afgeleverd",
+    "played": "Afgespeeld",
+    "atLeastOneParticipant": "minstens één deelnemer",
     "sent": "Verstuurd",
     "pending": "Wordt verstuurd",
     "failedStatus": "Mislukt",

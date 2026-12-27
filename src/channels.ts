@@ -69,10 +69,7 @@ export class Channels {
       this.images = new ImageCache(this.db, directory, config.imageCacheLimit)
       this.queue = new SendQueue(this.db, wa, config, this.images)
     } catch (error) {
-      this.db?.close()
-      this.lock?.close()
-      if (this.temporaryImages) rmSync(this.temporaryImages, { recursive: true, force: true })
-      this.temporaryImages = undefined
+      this.closeStorage()
       throw error
     }
   }
@@ -138,11 +135,16 @@ export class Channels {
   }
 
   close() {
-    this.queue.stop()
-    this.db.close()
-    this.lock?.close()
-    if (this.temporaryImages) rmSync(this.temporaryImages, { recursive: true, force: true })
-    this.temporaryImages = undefined
+    try { this.queue.stop() } finally { this.closeStorage() }
+  }
+
+  private closeStorage() {
+    try { this.db?.close() } finally {
+      try { this.lock?.close() } finally {
+        if (this.temporaryImages) rmSync(this.temporaryImages, { recursive: true, force: true })
+        this.temporaryImages = undefined
+      }
+    }
   }
 
   list() {

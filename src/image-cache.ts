@@ -9,6 +9,8 @@ export type CachedImage = { position: number, mimetype: string }
 const extension: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 
 export class ImageCache {
+  private readonly filePrefix: string
+
   constructor(private db: DatabaseSync, readonly directory: string, private limit: number) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     db.exec(`CREATE TABLE IF NOT EXISTS image_cache (
@@ -21,6 +23,10 @@ export class ImageCache {
       UNIQUE(send_id, position)
     )`)
     db.exec('CREATE INDEX IF NOT EXISTS image_cache_owner ON image_cache(owner, send_id)')
+    db.exec('CREATE TABLE IF NOT EXISTS image_cache_identity (id INTEGER PRIMARY KEY CHECK(id=1), namespace TEXT NOT NULL)')
+    db.prepare('INSERT OR IGNORE INTO image_cache_identity VALUES (1,?)').run(randomUUID())
+    const identity = db.prepare('SELECT namespace FROM image_cache_identity WHERE id=1').get() as { namespace: string }
+    this.filePrefix = identity.namespace + '-'
     this.sweep()
   }
 
@@ -36,7 +42,7 @@ export class ImageCache {
         this.db.prepare('DELETE FROM image_cache WHERE send_id=?').run(sendId)
         const insert = this.db.prepare('INSERT INTO image_cache(owner,send_id,position,mimetype,file) VALUES (?,?,?,?,?)')
         for (const [position, image] of images.entries()) {
-          const file = randomUUID() + '.' + (extension[image.mimetype] ?? 'img')
+          const file = this.filePrefix + randomUUID() + '.' + (extension[image.mimetype] ?? 'img')
           writeFileSync(join(this.directory, file), image.data, { mode: 0o600 })
           written.push(file)
           insert.run(owner, sendId, position, image.mimetype, file)
@@ -89,11 +95,10 @@ export class ImageCache {
   }
 
   private sweep() {
-    let known: Set<string>
     try {
-      known = new Set((this.db.prepare('SELECT file FROM image_cache').all() as { file: string }[]).map(row => row.file))
+      const known = new Set((this.db.prepare('SELECT file FROM image_cache').all() as { file: string }[]).map(row => row.file))
       for (const file of readdirSync(this.directory)) {
-        if (!known.has(file)) this.unlink(file)
+        if (file.startsWith(this.filePrefix) && !known.has(file)) this.unlink(file)
       }
     } catch {}
   }

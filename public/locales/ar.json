@@ -715,6 +715,8 @@
     "failed": "تعذر إرسال الرسالة.",
     "read": "مقروءة",
     "delivered": "تم التسليم",
+    "played": "تم التشغيل",
+    "atLeastOneParticipant": "مشارك واحد على الأقل",
     "sent": "تم الإرسال",
     "pending": "جارٍ الإرسال",
     "failedStatus": "فشل",

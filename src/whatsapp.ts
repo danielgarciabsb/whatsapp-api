@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
 import {
   DisconnectReason, jidNormalizedUser, makeWASocket, useSqliteAuthState,
-  type AnyMessageContent, type BaileysEventMap, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, BufferJSON, proto
+  type AnyMessageContent, type BaileysEventMap, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, type WAMessageKey, BufferJSON, proto
 } from '@whiskeysockets/baileys'
 import { pino } from 'pino'
 import QRCode from 'qrcode'
@@ -428,7 +428,7 @@ export class WhatsApp {
     }
   }
 
-  async readChat(keys: { remoteJid: string, id: string, fromMe?: boolean, participant?: string }[]) {
+  async readChat(keys: WAMessageKey[]) {
     const { socket, account } = this.chatAccount()
     try {
       await bounded(() => socket.readMessages(keys), this.timeout, account.signal)

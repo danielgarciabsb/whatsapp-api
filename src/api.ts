@@ -166,6 +166,18 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   if (!/^[\w.~-]{32,256}$/.test(token)) {
     throw new Error('API_TOKEN inválido. Configure .env conforme .env.example.')
   }
+  const channels = await retryBusy(() => new Channels(wa, channelsPath, config))
+  let chat: ChatService | undefined
+  try {
+    chat = await retryBusy(() => new ChatService(wa, chatPath, channels.queue.blocks))
+    return await configureApp(wa, token, channels, chat, config, logging)
+  } catch (error) {
+    try { chat?.close() } finally { channels.close() }
+    throw error
+  }
+}
+
+async function configureApp(wa: WhatsApp, token: string, channels: Channels, chat: ChatService, config: ReturnType<typeof settings>, logging: boolean) {
   const expected = Buffer.from('Bearer ' + token)
   const app = Fastify({
     logger: logging, logController: new Fastify.LogController({ disableRequestLogging: true }),
@@ -229,6 +241,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.setErrorHandler((error: Error & { statusCode?: number, code?: string }, request, reply) => {
     if (error instanceof ApiError) {
       if (error.retryAfter) reply.header('Retry-After', error.retryAfter)
+      if (error.sessionChanged) reply.header('X-Session-Changed', '1')
       const details = error.errorKey ? { error: error.message, errorKey: error.errorKey } : failureDetails(error.message)
       return reply.code(error.statusCode).send({ ...details, ...(error.total !== undefined ? { total: error.total } : {}), submission: error.submission })
     }
@@ -249,8 +262,6 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   })
   app.setNotFoundHandler((_, reply) => reply.code(404).send(failureDetails('Rota inexistente.')))
 
-  const channels = await retryBusy(() => new Channels(wa, channelsPath, config))
-  const chat = await retryBusy(() => new ChatService(wa, chatPath, channels.queue.blocks))
   // Uma espera pelo SQLite pode atravessar uma mudança de associação.
   const write = async <T>(work: () => T) => {
     const { sessionId } = wa.account()
@@ -278,8 +289,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     streams.clear()
   })
   app.addHook('onClose', async () => {
-    chat.close()
-    channels.close()
+    try { chat.close() } finally { channels.close() }
   })
   const login = asset('index.html')
   const panel = asset('panel.html')
@@ -880,8 +890,14 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       return reply.code(201).send(conversation)
     })
     protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string, filter?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
-      async req => chat.messages(chatOwner(), req.params.jid, typeof req.query.before === 'string' ? req.query.before : undefined,
-        Number(req.query.limit) || 50, req.query.filter))
+      async req => {
+        const { before, limit, filter } = req.query
+        const size = limit === undefined ? 50 : Number(limit)
+        if (limit !== undefined && (typeof limit !== 'string' || /\D/.test(limit) || size < 1 || size > 100)) {
+          throw new ApiError(400, 'Limite inválido. Escolha um inteiro entre 1 e 100.')
+        }
+        return chat.messages(chatOwner(), req.params.jid, typeof before === 'string' ? before : undefined, size, filter)
+      })
     const mentionSource = ({ chat, message }: { chat?: string, message?: string }) =>
       typeof chat === 'string' && typeof message === 'string' ? { chat, message } : undefined
     protectedApp.get<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>('/api/chat/conversations/:jid/profile', hiddenRoute,
@@ -900,18 +916,12 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.post<{ Params: { jid: string }, Body: { text?: unknown, key?: unknown, replyTo?: unknown, image?: unknown } }>('/api/chat/conversations/:jid/messages', {
       schema: { hide: true }, bodyLimit: bodyLimit + maxImageUrlLength + 4096
     }, async (req, reply) => {
+        const { owner, sessionId } = wa.account()
         const body = req.body && typeof req.body === 'object' ? req.body : {}
         const text = typeof body.text === 'string' ? body.text : ''
         const key = typeof body.key === 'string' ? body.key : ''
         const replyTo = typeof body.replyTo === 'string' && body.replyTo.length <= 200 ? body.replyTo : undefined
-        let image
-        if (body.image !== undefined) {
-          if (typeof body.image !== 'string') throw new ApiError(400, 'Imagem inválida. Escolha uma imagem JPEG, PNG ou WebP até 5 MiB.')
-          image = await decodeImage(body.image)
-        }
-        const owner = chatOwner()
-        const account = wa.account()
-        const message = await chat.send(owner, account.sessionId, req.params.jid, text, key, replyTo, image)
+        const message = await chat.send(owner, sessionId, req.params.jid, text, key, replyTo, body.image)
         return reply.code(201).send(message)
       })
     protectedApp.post<{ Params: { jid: string, id: string }, Body: MessageAction }>('/api/chat/conversations/:jid/messages/:id/actions',
@@ -922,8 +932,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         return chat.messageAction(owner, account.sessionId, req.params.jid, req.params.id, body)
       })
     protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/read', hiddenRoute, async req => {
-      const owner = chatOwner(); wa.account()
-      return chat.markRead(owner, req.params.jid)
+      const { owner, sessionId } = wa.account()
+      return chat.markRead(owner, sessionId, req.params.jid)
     })
     protectedApp.post<{ Params: { jid: string }, Body: { typing?: unknown } }>('/api/chat/conversations/:jid/typing', hiddenRoute, async req => {
       const owner = chatOwner(); wa.account()

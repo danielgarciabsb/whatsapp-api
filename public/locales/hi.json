@@ -715,6 +715,8 @@
     "failed": "मैसेज नहीं भेजा जा सका।",
     "read": "पढ़ा गया",
     "delivered": "पहुँच गया",
+    "played": "चलाया गया",
+    "atLeastOneParticipant": "कम से कम एक प्रतिभागी",
     "sent": "भेजा गया",
     "pending": "भेजा जा रहा है",
     "failedStatus": "विफल",

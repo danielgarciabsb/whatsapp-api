@@ -715,6 +715,8 @@
     "failed": "Could not send the message.",
     "read": "Read",
     "delivered": "Delivered",
+    "played": "Played",
+    "atLeastOneParticipant": "at least one participant",
     "sent": "Sent",
     "pending": "Sending",
     "failedStatus": "Failed",

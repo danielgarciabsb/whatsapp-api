@@ -608,3 +608,210 @@ test('recibos de Conversas continuam disponíveis quando um LID passa a ter núm
   assert.equal((await post(path(phoneJid) + '/m1/actions', forward)).json().id, forwarded.json().id)
   assert.equal(sent.length, 2)
 })
+
+test('uma imagem em validação conserva a associação original mesmo sem cabeçalho de sessão', async t => {
+  const { dir, wa, sockets, sent, request } = await setup(t)
+  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#00aa55' } }).png().toBuffer()
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const stats = sharp.prototype.stats
+  t.mock.method(sharp.prototype, 'stats', async function () {
+    entered.resolve()
+    await resume.promise
+    return stats.call(this)
+  })
+  const pending = request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', {
+    method: 'POST', session: null, payload: { image: 'data:image/png;base64,' + png.toString('base64'), key: 'upload-switch' }
+  })
+  await entered.promise
+  const clear = await request('/api/chat', { method: 'DELETE' })
+  const original = wa.account()
+  sockets[0].options.auth.creds.me = { id: '987654321@s.whatsapp.net' }
+  const replacement = wa.account()
+  resume.resolve()
+  const response = await pending
+  assert.notEqual(replacement.sessionId, original.sessionId)
+  assert.equal(response.statusCode, 409, response.body)
+  assert.equal(response.headers['x-session-changed'], '1')
+  assert.equal(clear.statusCode, 409, clear.body)
+  assert.equal(sent.length, 0)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try { assert.equal(db.prepare('SELECT count(*) AS n FROM chat_sends').get().n, 0) }
+  finally { db.close() }
+})
+
+for (const forward of [false, true]) {
+  test('limpar Conversas conserva a chave de ' + (forward ? 'encaminhamento' : 'envio'), async t => {
+    const { sockets, sent, request, tick } = await setup(t)
+    const base = '/api/chat/conversations/'
+    const path = base + encodeURIComponent(phoneJid) + '/messages'
+    const clear = () => request('/api/chat', { method: 'DELETE' })
+    sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [
+      message(), message({ key: { remoteJid: groupId, participant: phoneJid, id: 'group-message' } })
+    ] })
+    await tick()
+    const entered = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    const sendMessage = sockets[0].sendMessage
+    sockets[0].sendMessage = async function (...args) {
+      entered.resolve()
+      await resume.promise
+      return sendMessage.apply(this, args)
+    }
+    const send = () => forward
+      ? request(path + '/m1/actions', { method: 'POST', payload: { action: 'forward', to: groupId, key: 'clear-forward' } })
+      : request(path, { method: 'POST', payload: { text: 'Resposta', key: 'clear-send' } })
+    const pending = send()
+    await entered.promise
+    const blocked = await clear()
+    resume.resolve()
+    const saved = await pending
+    assert.equal(blocked.statusCode, 409, blocked.body)
+    assert.equal(saved.statusCode, forward ? 200 : 201, saved.body)
+    assert.equal((await clear()).statusCode, 200)
+    assert.deepEqual((await request('/api/chat/conversations')).json(), [])
+    const retry = await send()
+    assert.equal(retry.statusCode, 409, retry.body)
+    assert.equal(retry.json().submission, 'unknown')
+    assert.equal(sent.length, 1)
+  })
+}
+
+test('recibos de leitura usam as chaves LID originais e confirmam o estado mais avançado no grupo', async t => {
+  const { sockets, request, read, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '12345678@lid'
+  const direct = { remoteJid: lid, remoteJidAlt: phoneJid, id: 'direct', fromMe: false }
+  const group = { remoteJid: groupId, participant: lid, participantAlt: phoneJid, id: 'group', fromMe: false }
+  const outgoing = { remoteJid: groupId, id: 'outgoing', fromMe: true }
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [
+    message({ key: direct }), message({ key: group }),
+    message({ key: outgoing, status: proto.WebMessageInfo.Status.SERVER_ACK })
+  ] })
+  await tick()
+  const path = jid => '/api/chat/conversations/' + encodeURIComponent(jid)
+  for (const jid of [phoneJid, groupId]) {
+    const result = await request(path(jid) + '/read', { method: 'POST', payload: {} })
+    assert.deepEqual(result.json(), { read: 1, unread: 0 })
+  }
+  assert.deepEqual(read.flat(), [direct, group])
+  const status = async () => (await request(path(groupId) + '/messages')).json().messages.find(item => item.id === outgoing.id).status
+  for (const [userJid, field, expected] of [
+    [lid, 'receiptTimestamp', 3], [lid, 'readTimestamp', 4],
+    ['76543@lid', 'receiptTimestamp', 4], ['76543@lid', 'playedTimestamp', 5]
+  ]) {
+    socket.ev.emit('message-receipt.update', [{ key: outgoing, receipt: { userJid, [field]: 1750000000 } }])
+    await tick()
+    assert.equal(await status(), expected, field)
+  }
+})
+
+test('histórico importado e mensagens locais produzem o total lido em lotes até 500', async t => {
+  const { sockets, request, read, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '12345678@lid'
+  const history = {
+    chats: [{ id: lid, unreadCount: 2 }],
+    lidPnMappings: [{ lid, pn: phoneJid }],
+    messages: [
+      message({ key: { remoteJid: lid, id: 'already-read' }, messageTimestamp: 1700000000 }),
+      message({ key: { remoteJid: lid, id: 'imported-a' }, messageTimestamp: 1700000001 }),
+      message({ key: { remoteJid: lid, id: 'outgoing', fromMe: true }, messageTimestamp: 1700000002 }),
+      message({ key: { remoteJid: lid, id: 'imported-b' }, messageTimestamp: 1700000003 })
+    ]
+  }
+  socket.ev.emit('messaging-history.set', history)
+  await tick()
+  const unread = async () => (await request('/api/chat/conversations')).json()[0].unread
+  assert.equal(await unread(), 2)
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: Array.from({ length: 499 }, (_, i) =>
+    message({ key: { id: 'live-' + i } })) })
+  socket.ev.emit('chats.update', [{ id: phoneJid, unreadCount: 1 }])
+  await tick()
+  assert.equal(await unread(), 501)
+  const mark = async () => (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/read', {
+    method: 'POST', payload: {}
+  })).json()
+  assert.deepEqual(await mark(), { read: 500, unread: 1 })
+  assert.deepEqual(await mark(), { read: 1, unread: 0 })
+  socket.ev.emit('messaging-history.set', history)
+  await tick()
+  assert.equal(await unread(), 0)
+  assert.deepEqual(await mark(), { read: 0, unread: 0 })
+  assert.deepEqual(read.map(keys => keys.length), [500, 1])
+  assert.equal(new Set(read.flat().map(key => key.id)).size, 501)
+  assert.deepEqual(read.flat().filter(key => key.remoteJid === lid).map(key => key.id).sort(), ['imported-a', 'imported-b'])
+})
+
+test('a importação conserva a contagem entre lotes sem consumir a mesma mensagem duas vezes', async t => {
+  const { sockets, request, tick, read } = await setup(t)
+  const socket = sockets[0]
+  const history = (id, offset) => message({ key: { id }, messageTimestamp: 1700000000 + offset })
+  const newest = history('newest', 3)
+  const older = history('older', 2)
+  const unread = async () => (await request('/api/chat/conversations')).json()[0].unread
+  socket.ev.emit('messaging-history.set', { chats: [{ id: phoneJid, unreadCount: 2 }], messages: [newest] })
+  await tick()
+  assert.equal(await unread(), 1)
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/read'
+  assert.deepEqual((await request(path, { method: 'POST' })).json(), { read: 1, unread: 0 })
+  socket.ev.emit('messaging-history.set', { messages: [history('already-read', 1), older, newest] })
+  await tick()
+  assert.equal(await unread(), 1)
+  assert.deepEqual((await request(path, { method: 'POST' })).json(), { read: 1, unread: 0 })
+  assert.deepEqual(read.flat().map(key => key.id), ['newest', 'older'])
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [message({ key: { id: 'live' } })] })
+  await tick()
+  assert.equal(await unread(), 1)
+  socket.ev.emit('chats.update', [{ id: phoneJid, unreadCount: 0 }])
+  await tick()
+  assert.equal(await unread(), 0)
+  const remoteRead = message({ key: { id: 'read-on-phone' } })
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [remoteRead] })
+  await tick()
+  assert.equal(await unread(), 1)
+  socket.ev.emit('messages.update', [{ key: remoteRead.key, update: { status: proto.WebMessageInfo.Status.READ } }])
+  await tick()
+  assert.equal(await unread(), 0)
+})
+
+test('atualizar uma base antiga recupera as não lidas importadas só uma vez', async t => {
+  const { app, dir, sockets, tick, wa } = await setup(t)
+  sockets[0].ev.emit('messaging-history.set', { messages: [
+    message({ key: { id: 'old-1' }, messageTimestamp: 1700000001 }),
+    message({ key: { id: 'old-2' }, messageTimestamp: 1700000002 }),
+    message({ key: { id: 'old-sent', fromMe: true }, messageTimestamp: 1700000003 })
+  ] })
+  await tick()
+  await app.close()
+  const chat = join(dir, 'chat.sqlite')
+  const db = new DatabaseSync(chat)
+  db.exec('PRAGMA user_version=0; UPDATE chat_conversations SET unread=4')
+  db.close()
+  const restart = () => buildApp(wa, token, join(dir, 'channels.sqlite'), settingsForChat(), false, chat)
+  for (const expected of [2, 0]) {
+    const restored = await restart()
+    try {
+      const list = await restored.inject({ url: '/api/chat/conversations', headers: auth })
+      assert.equal(list.json()[0].unread, expected)
+      const read = await restored.inject({ method: 'POST', url: '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/read', headers: auth })
+      assert.deepEqual(read.json(), { read: expected, unread: 0 })
+    } finally { await restored.close() }
+  }
+})
+
+test('a paginação aceita apenas limites inteiros entre 1 e 100 e usa 50 por omissão', async t => {
+  const { sockets, request, tick, wa } = await setup(t)
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: Array.from({ length: 55 }, (_, i) =>
+    message({ key: { id: 'limit-' + i } })) })
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  for (const query of ['0', '-1', '101', '1.5', 'Infinity', 'abc', '', '1%0A', '1&limit=2']) {
+    assert.equal((await request(path + '?limit=' + query)).statusCode, 400, query)
+  }
+  assert.equal((await request(path)).json().messages.length, 50)
+  assert.equal((await request(path + '?limit=1')).json().messages.length, 1)
+  assert.equal((await request(path + '?limit=100')).json().messages.length, 55)
+  await wa.stop()
+  assert.equal((await request(path + '?limit=101', { session: null })).statusCode, 400)
+})

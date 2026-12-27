@@ -715,6 +715,8 @@
     "failed": "پیغام نہیں بھیجا جا سکا۔",
     "read": "پڑھ لیا گیا",
     "delivered": "پہنچ گیا",
+    "played": "چلایا گیا",
+    "atLeastOneParticipant": "کم از کم ایک شریک",
     "sent": "بھیج دیا گیا",
     "pending": "بھیجا جا رہا ہے",
     "failedStatus": "ناکام",

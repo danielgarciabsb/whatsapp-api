@@ -715,6 +715,8 @@
     "failed": "Pesan tidak dapat dikirim.",
     "read": "Dibaca",
     "delivered": "Tersampaikan",
+    "played": "Diputar",
+    "atLeastOneParticipant": "setidaknya satu peserta",
     "sent": "Terkirim",
     "pending": "Mengirim",
     "failedStatus": "Gagal",

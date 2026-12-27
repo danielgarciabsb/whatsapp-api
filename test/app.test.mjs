@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -2820,4 +2820,64 @@ test('agendamentos • uma edição invalida a seleção de pessoa, grupo, canal
   assert.equal((await list()).matches.length, 0)
   assert.equal((await get('/api/channels/' + id)).statusCode, 200)
   assert.deepEqual(sent, [])
+})
+
+test('duas bases partilham a diretoria do cache e preservam anexos antigos registados', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'whatsapp-shared-images-'))
+  const { ImageCache } = await import('../dist/image-cache.js')
+  const a = new DatabaseSync(join(dir, 'a.sqlite'))
+  const b = new DatabaseSync(join(dir, 'b.sqlite'))
+  t.after(() => { a.close(); b.close(); rmSync(dir, { recursive: true, force: true }) })
+  const directory = join(dir, 'images')
+  const image = { data: Buffer.from('imagem'), mimetype: 'image/png' }
+  const first = new ImageCache(a, directory, 2)
+  first.put('owner', 'legacy', [image, image])
+  const rows = a.prepare('SELECT position,file FROM image_cache ORDER BY position').all()
+  for (const { position, file } of rows) {
+    const old = 'legacy-' + position + '.png'
+    renameSync(join(directory, file), join(directory, old))
+    a.prepare('UPDATE image_cache SET file=? WHERE position=?').run(old, position)
+  }
+  new ImageCache(b, directory, 2).put('owner', 'b', [image])
+  assert.deepEqual(first.get('owner', 'legacy', 1)?.data, image.data)
+  const restored = new ImageCache(a, directory, 2)
+  restored.put('owner', 'a', [image])
+  assert.equal(existsSync(join(directory, 'legacy-0.png')), false)
+  assert.deepEqual(restored.get('owner', 'legacy', 1)?.data, image.data)
+  restored.remove('owner', ['legacy'])
+  assert.equal(existsSync(join(directory, 'legacy-1.png')), false)
+  const filename = a.prepare('SELECT file FROM image_cache WHERE send_id=?').get('a').file
+  const orphan = filename.replace(/-[0-9a-f-]{36}\.png$/, '-00000000-0000-4000-8000-000000000001.png')
+  assert.notEqual(orphan, filename)
+  writeFileSync(join(directory, orphan), image.data)
+  const other = new ImageCache(b, directory, 2)
+  assert.equal(existsSync(join(directory, orphan)), true)
+  assert.deepEqual(other.get('owner', 'b', 0)?.data, image.data)
+  assert.deepEqual(new ImageCache(a, directory, 2).get('owner', 'a', 0)?.data, image.data)
+  assert.equal(existsSync(join(directory, orphan)), false)
+  assert.deepEqual(other.get('owner', 'b', 0)?.data, image.data)
+})
+
+test('o arranque falhado liberta a fila e os bloqueios para nova tentativa', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'whatsapp-failed-start-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const wa = new WhatsApp(join(dir, 'session.sqlite'), () => { throw new Error('socket inesperado') })
+  const channels = join(dir, 'channels.sqlite')
+  const chat = join(dir, 'chat.sqlite')
+  const listeners = () => wa.session.eventNames().map(event => [event, wa.session.listenerCount(event)])
+  const before = listeners()
+  const lock = new DatabaseSync(chat + '.instance.sqlite')
+  lock.exec('BEGIN EXCLUSIVE')
+  try {
+    await assert.rejects(buildApp(wa, token, channels, testSettings(), false, chat), /Outra instância/)
+  } finally { lock.close() }
+  assert.deepEqual(listeners(), before)
+  const media = join(dir, 'chat-media')
+  writeFileSync(media, '')
+  await assert.rejects(buildApp(wa, token, channels, testSettings(), false, chat), { code: 'EEXIST' })
+  assert.deepEqual(listeners(), before)
+  rmSync(media)
+  const app = await buildApp(wa, token, channels, testSettings(), false, chat)
+  try { assert.equal((await app.inject('/health/live')).statusCode, 200) }
+  finally { await app.close() }
 })
