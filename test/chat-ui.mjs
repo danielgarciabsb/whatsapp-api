@@ -87,7 +87,7 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
     assert.ok(sockets.length >= 2, 'a primeira abertura deve reconectar para ativar o histórico')
     sockets.at(-1).open()
     sockets.at(-1).ev.emit('messaging-history.status', { status: 'complete', syncType: 3 })
-    await page.waitForFunction(() => document.querySelector('.chat-status')?.textContent === 'Conectado')
+    await page.waitForFunction(() => document.querySelector('#status.connected')?.textContent === 'Conectado')
   }
   const receive = (text, id = 'm' + Date.now(), extra = {}) => sockets.at(-1).ev.emit('messages.upsert', {
     type: 'notify', messages: [{
@@ -313,10 +313,13 @@ test('Conversas • menu da mensagem permite consultar, copiar, reagir, favorita
   const beforeReaction = await bubble.boundingBox()
   await choose('Reagir')
   const reactions = page.getByRole('dialog', { name: 'Reagir' })
-  await reactions.getByRole('button', { name: '👍', exact: true }).click()
+  await reactions.getByRole('searchbox', { name: 'Pesquisar emojis' }).fill('astronauta')
+  await reactions.getByRole('option', { name: '👩‍🚀', exact: true }).click()
   const ownReaction = message.locator('.chat-reaction.is-mine')
   await ownReaction.waitFor()
   assert.equal(sent.at(-1).content.react.key.id, 'actions')
+  assert.equal(sent.at(-1).content.react.text, '👩‍🚀')
+  assert.equal(await ownReaction.innerText(), '👩‍🚀')
   await reactions.waitFor({ state: 'hidden' })
   const afterReaction = await bubble.boundingBox()
   const pill = await ownReaction.boundingBox()
@@ -489,6 +492,10 @@ test('Conversas • lista os membros atuais no perfil do grupo', async t => {
   const profile = page.getByRole('region', { name: 'Perfil' })
   await profile.getByRole('heading', { name: 'Membros (5)', exact: true }).waitFor()
   const rows = profile.locator('.chat-group-members li')
+  const shortcuts = profile.locator('.chat-profile-shortcuts')
+  assert.ok((await shortcuts.boundingBox()).y < (await rows.first().boundingBox()).y)
+  assert.ok(await shortcuts.getByRole('button').evaluateAll(buttons =>
+    buttons.length === 3 && buttons.every(button => button.clientHeight >= 44 && button.scrollWidth <= button.clientWidth)))
   assert.deepEqual(await rows.locator('.chat-group-member-identity').allTextContents(), [
     'Rita+351 915 678 901', 'Eu+123456789', 'Joana+351 913 456 789', '+351 914 567 890', 'Número indisponível'
   ])
@@ -520,6 +527,7 @@ test('Conversas • lista os membros atuais no perfil do grupo', async t => {
   socket.groupMetadata = async () => { throw new Error('Grupo indisponível') }
   await page.locator('.chat-profile-toggle').click()
   await profile.getByText('Não foi possível carregar os membros.').waitFor()
+  assert.equal(await profile.locator('.chat-profile-content').evaluate(node => node.scrollTop), 0)
   await profile.getByRole('heading', { name: 'Última mensagem' }).waitFor()
   assert.deepEqual(errors, [])
 })
@@ -678,6 +686,8 @@ test('Conversas • mostra presença, recado, dados comerciais e atalhos do hist
   const { page, sockets, receive, openChat, errors } = await setup(t)
   await openChat()
   const socket = sockets.at(-1)
+  const portrait = await sharp({ create: { width: 600, height: 1800, channels: 3, background: '#00aa55' } }).png().toBuffer()
+  socket.downloadMediaMessage = async () => portrait
   const subscriptions = []
   const sessionPresence = []
   const lidJid = '987654321@lid'
@@ -753,9 +763,32 @@ test('Conversas • mostra presença, recado, dados comerciais e atalhos do hist
     assert.equal(await dialog.locator('article').count(), 1)
     if (label === 'Fotos') {
       await dialog.getByRole('button', { name: 'Abrir Imagem' }).click()
-      await dialog.locator('img').waitFor()
+      await dialog.locator('.chat-media-expand').click()
+      const viewer = page.getByRole('dialog', { name: 'Imagem' })
+      const image = viewer.getByRole('img')
+      const close = viewer.getByRole('button', { name: 'Fechar' })
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 480 }]) {
+        await page.setViewportSize(viewport)
+        const photo = await image.boundingBox()
+        const button = await close.boundingBox()
+        assert.ok(photo.y + photo.height <= viewport.height)
+        assert.ok(button.y >= 0 && button.y + button.height <= photo.y)
+        assert.ok(Math.abs((button.x + button.width) - (photo.x + photo.width)) < 1)
+        assert.ok(Math.abs(photo.height - 3 * photo.width) < 1)
+        assert.equal(await viewer.evaluate(node => node.scrollHeight - node.clientHeight), 0)
+      }
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await close.click()
+      await viewer.waitFor({ state: 'hidden' })
     }
-    await page.keyboard.press('Escape')
+    if (label === 'Mensagens favoritas') {
+      await page.keyboard.press('Escape')
+    } else {
+      await dialog.getByText(expected).click()
+      assert.equal(await dialog.isVisible(), true)
+      const { x, y, width, height } = await page.locator('.chat-profile-toggle').boundingBox()
+      await page.mouse.click(x + width / 2, y + height / 2)
+    }
     await dialog.waitFor({ state: 'hidden' })
     assert.equal(await profile.isVisible(), true)
   }
@@ -795,6 +828,9 @@ test('Conversas • mantém o perfil disponível durante a pesquisa e ajusta a c
   assert.equal(chatBox.x + chatBox.width, profileBox.x)
   assert.equal(profileBox.y, chatBox.y)
   assert.equal(profileBox.height, chatBox.height)
+  const headers = await page.locator('.chat-sidebar-head, .chat-conversation-head, .chat-profile-head')
+    .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().bottom))
+  assert.equal(new Set(headers).size, 1, 'as barras da lista, da conversa e do perfil devem estar alinhadas')
 
   await page.setViewportSize({ width: 1023, height: 800 })
   assert.ok(await sidebar.isVisible())
@@ -999,10 +1035,14 @@ test('Conversas • scroll funciona com muitas mensagens e multimédia sem escon
     const history = document.querySelector('.chat-history')
     const shell = document.querySelector('.chat-shell').getBoundingClientRect()
     const composer = document.querySelector('.chat-composer').getBoundingClientRect()
+    const send = document.querySelector('.chat-send').getBoundingClientRect()
+    const page = document.scrollingElement
     return {
       top: history.scrollTop, height: history.clientHeight, scrollHeight: history.scrollHeight,
       atBottom: history.scrollTop + history.clientHeight >= history.scrollHeight - 2,
-      composerVisible: composer.top >= shell.top && composer.bottom <= shell.bottom + 1
+      composerVisible: composer.top >= shell.top && composer.bottom <= Math.min(innerHeight, shell.bottom + 1),
+      sendVisible: send.top >= composer.top && send.bottom <= composer.bottom && send.left >= 0 && send.right <= innerWidth,
+      pageFits: page.scrollWidth <= page.clientWidth && page.scrollHeight <= page.clientHeight
     }
   })
   let state = await metrics()
@@ -1036,14 +1076,52 @@ test('Conversas • scroll funciona com muitas mensagens e multimédia sem escon
   await page.waitForTimeout(200)
   state = await metrics()
   assert.equal(state.atBottom, true)
+
+  await page.setViewportSize({ width: 844, height: 390 })
+  state = await metrics()
+  assert.ok(state.composerVisible && state.sendVisible)
+  assert.ok(state.pageFits)
+  const photoActions = page.locator('[data-id="scroll-4"] .chat-message-toggle')
+  await photoActions.press('Enter')
+  await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).click()
+  await page.locator('.chat-quote-preview').waitFor()
+  await page.setInputFiles('.chat-file', { name: 'foto.png', mimeType: 'image/png', buffer: png })
+  await page.locator('.chat-attachment-preview').waitFor()
+  const textarea = page.locator('.chat-composer textarea')
+  await textarea.fill('Uma legenda de várias linhas\n'.repeat(20))
+  assert.ok(await textarea.evaluate(node => node.scrollHeight > node.clientHeight))
+  assert.ok(await page.locator('.chat-send').isEnabled())
+  state = await metrics()
+  assert.ok(state.composerVisible && state.sendVisible, 'o compositor e Enviar devem caber com uma citação e um anexo')
+  assert.ok(state.pageFits, 'a página deve caber no ecrã')
+  assert.ok(state.height > 0 && state.scrollHeight > state.height)
+
+  await page.locator('.chat-emoji-toggle').click()
+  const firstEmoji = page.locator('.chat-emoji-list button').first()
+  const emoji = await firstEmoji.innerText()
+  await firstEmoji.click()
+  assert.ok((await textarea.inputValue()).includes(emoji))
+  await page.locator('.chat-emoji-toggle').click()
+  await page.locator('.chat-emoji-panel').waitFor({ state: 'hidden' })
+
+  const history = page.locator('.chat-history')
+  await history.evaluate(node => { node.scrollTop = 0 })
+  const shortHistory = await history.boundingBox()
+  await page.mouse.move(shortHistory.x + shortHistory.width / 2, shortHistory.y + shortHistory.height / 2)
+  await page.mouse.wheel(0, 6000)
+  await page.waitForFunction(() => {
+    const history = document.querySelector('.chat-history')
+    return history.scrollTop + history.clientHeight >= history.scrollHeight - 2
+  })
+  assert.ok((await metrics()).pageFits)
   assert.deepEqual(errors, [])
 })
 
 test('Conversas • nova conversa por número abre chat vazio e permite enviar a primeira mensagem', async t => {
   const { page, sent, openChat, errors } = await setup(t)
   await openChat()
-  assert.equal(await page.locator('.chat-new').innerText(), '＋')
-  assert.equal(await page.locator('.chat-refresh').innerText(), '↻')
+  await page.getByRole('button', { name: 'Nova conversa', exact: true }).locator('svg').waitFor()
+  await page.getByRole('button', { name: 'Atualizar conversas' }).locator('svg').waitFor()
   await page.click('.chat-new')
   await page.waitForSelector('.chat-new-backdrop:not([hidden])')
   await page.fill('.chat-new-search input', '+' + phone)

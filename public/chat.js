@@ -189,13 +189,13 @@
     appendText(container, last, source.length)
   }
 
-  let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
+  let root, shell, listEl, searchEl, conversationHead, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
   let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail
-  let photoDialog, profileFields, profileHistoryDialog
+  let photoDialog, profileFields, profileShortcuts, profileHistoryDialog
   let photoTrigger
   let profileRequest, profileData, profileHistoryRequest
   let messageMenu, messageMenuTrigger, messageDialog, messageDialogTarget
-  let emojiBtn, emojiPanel, emojiSearch, emojiTabs, emojiList, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
+  let emojiBtn, emojiPanel, composerEmojiPicker, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
   let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
   let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
   let conversations = [], currentJid = null, currentConversation = null, messages = [], nextCursor = null
@@ -206,7 +206,7 @@
   let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null, remotePresenceKnown = false
   let presenceRenewTimer
   let followBottom = true
-  let attachment = null, emojiOpen = false, emojiCategory = '', newTargets = null, newLoading = false, newError = ''
+  let attachment = null, emojiOpen = false, newTargets = null, newLoading = false, newError = ''
   let emoticonReplacement = null
   let autoLoadMedia = false
   const pendingMessageActions = new Set()
@@ -342,17 +342,19 @@
           <div class="chat-sidebar-head">
             <h1></h1>
             <div class="chat-sidebar-actions">
-              <span class="chat-status" role="status"></span>
-              <button type="button" class="chat-icon-button chat-refresh"></button>
-              <button type="button" class="chat-icon-button chat-new"></button>
+              <button type="button" class="chat-icon-button chat-refresh"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+              <button type="button" class="chat-icon-button chat-new"><svg aria-hidden="true"><use href="#pencil"/></svg></button>
             </div>
           </div>
-          <div class="chat-search"><input type="search" autocomplete="off" maxlength="200"></div>
+          <div class="chat-search">
+            <svg aria-hidden="true"><use href="#search"/></svg>
+            <input type="search" autocomplete="off" maxlength="200">
+          </div>
           <div class="chat-list" role="list"></div>
         </aside>
         <section class="chat-conversation" aria-label="Conversa">
-          <header class="chat-conversation-head">
-            <button type="button" class="chat-back" aria-label=""></button>
+          <header class="chat-conversation-head" hidden>
+            <button type="button" class="chat-back"><svg aria-hidden="true"><use href="#chevron-left"/></svg></button>
             <h2 class="chat-conversation-heading">
               <button type="button" class="chat-profile-toggle" aria-expanded="false" aria-controls="chat-contact-profile" aria-labelledby="chat-contact-name" disabled>
                 <span class="chat-avatar" aria-hidden="true">?</span>
@@ -363,21 +365,19 @@
           <div class="chat-history" role="log" aria-live="polite" tabindex="0"></div>
           <div class="chat-empty"></div>
           <div class="chat-composer" hidden>
-            <div class="chat-quote-preview" hidden>
-              <span><strong></strong> <span></span></span>
-              <button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
-            </div>
-            <div class="chat-attachment-preview" hidden>
-              <img alt="">
-              <div class="chat-attachment-info"><strong></strong><small></small></div>
-              <button type="button" class="chat-attachment-remove"></button>
-            </div>
-            <div class="chat-emoji-panel" hidden>
-              <div class="chat-emoji-search"><input type="search" autocomplete="off" maxlength="80"></div>
-              <div class="chat-emoji-tabs" role="tablist"></div>
-              <div class="chat-emoji-list" role="listbox"></div>
+            <div class="chat-composer-previews">
+              <div class="chat-quote-preview" hidden>
+                <span><strong></strong> <span></span></span>
+                <button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+              </div>
+              <div class="chat-attachment-preview" hidden>
+                <img alt="">
+                <div class="chat-attachment-info"><strong></strong><small></small></div>
+                <button type="button" class="chat-attachment-remove"><svg aria-hidden="true"><use href="#x"/></svg></button>
+              </div>
             </div>
             <div class="chat-composer-row">
+              <div class="chat-emoji-panel" hidden></div>
               <button type="button" class="chat-tool chat-emoji-toggle" aria-expanded="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg>
               </button>
@@ -386,7 +386,7 @@
               </button>
               <input type="file" class="chat-file" accept="image/jpeg,image/png,image/webp" hidden>
               <textarea rows="1" maxlength="4096" aria-label=""></textarea>
-              <button type="button" class="chat-send" aria-label=""></button>
+              <button type="button" class="chat-send"><svg aria-hidden="true"><use href="#send-icon"/></svg></button>
             </div>
             <p class="chat-composer-hint" role="status"></p>
           </div>
@@ -396,10 +396,19 @@
             <h2 id="chat-profile-heading"></h2>
             <button type="button" class="chat-profile-close"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
           </header>
-          <div class="chat-profile-content">
-            <button type="button" class="chat-avatar" aria-hidden="true" aria-haspopup="dialog" disabled></button>
-            <h3 dir="auto"></h3>
-            <p><bdi></bdi></p>
+          <div class="chat-profile-content" tabindex="0">
+            <div class="chat-profile-identity">
+              <button type="button" class="chat-avatar" aria-hidden="true" aria-haspopup="dialog" disabled></button>
+              <div>
+                <h3 dir="auto"></h3>
+                <p><bdi></bdi></p>
+              </div>
+            </div>
+            <div class="chat-profile-shortcuts" hidden>
+              <button type="button" data-filter="photos"><svg aria-hidden="true"><use href="#chat-photos"/></svg><span></span></button>
+              <button type="button" data-filter="files"><svg aria-hidden="true"><use href="#chat-files"/></svg><span></span></button>
+              <button type="button" data-filter="favorites"><svg aria-hidden="true"><use href="#star"/></svg><span></span></button>
+            </div>
             <div class="chat-profile-fields"></div>
           </div>
         </section>
@@ -408,10 +417,15 @@
           <img alt="">
         </dialog>
         <dialog class="chat-message-dialog chat-profile-history" aria-labelledby="chat-profile-history-title">
-          <header><h2 id="chat-profile-history-title"></h2><button type="button" class="chat-profile-history-close" autofocus></button></header>
-          <div class="chat-profile-history-results"></div>
-          <p class="chat-message-dialog-status" role="status"></p>
-          <button type="button" class="chat-profile-history-more" hidden></button>
+          <header>
+            <h2 id="chat-profile-history-title"></h2>
+            <button type="button" class="chat-profile-history-close" autofocus><svg aria-hidden="true"><use href="#x"/></svg></button>
+          </header>
+          <div class="chat-profile-history-body" tabindex="0">
+            <div class="chat-profile-history-results"></div>
+            <p class="chat-message-dialog-status" role="status"></p>
+            <button type="button" class="chat-profile-history-more" hidden></button>
+          </div>
         </dialog>
         <div class="chat-message-menu" id="chat-message-menu" role="group" popover="auto"></div>
         <dialog class="chat-message-dialog" id="chat-message-dialog" aria-labelledby="chat-message-dialog-title">
@@ -429,11 +443,11 @@
         </div>
       </div>`
     shell = root.querySelector('.chat-shell')
-    statusEl = root.querySelector('.chat-status')
     listEl = root.querySelector('.chat-list')
     searchEl = root.querySelector('.chat-search input')
     profileToggle = root.querySelector('.chat-profile-toggle')
     headAvatar = profileToggle.querySelector('.chat-avatar')
+    conversationHead = root.querySelector('.chat-conversation-head')
     headTitle = root.querySelector('#chat-contact-name')
     headSub = root.querySelector('.chat-conversation-subtitle')
     profileEl = root.querySelector('#chat-contact-profile')
@@ -442,8 +456,14 @@
     profileName = profileEl.querySelector('h3')
     profileDetail = profileEl.querySelector('bdi')
     profileFields = profileEl.querySelector('.chat-profile-fields')
+    profileShortcuts = profileEl.querySelector('.chat-profile-shortcuts')
+    for (const button of profileShortcuts.children) {
+      button.setAttribute('aria-haspopup', 'dialog')
+      button.onclick = () => openProfileHistory(profileData.jid ?? (profileParticipant || currentConversation).jid, button.dataset.filter)
+    }
     profileHistoryDialog = root.querySelector('.chat-profile-history')
     profileHistoryDialog.querySelector('.chat-profile-history-close').onclick = () => profileHistoryDialog.close()
+    closeDialogOnBackdropClick(profileHistoryDialog)
     profileHistoryDialog.addEventListener('close', () => {
       if (!profileHistoryDialog.open) profileHistoryRequest?.abort()
     })
@@ -457,16 +477,7 @@
       photoDialog.style.setProperty('--chat-photo-ratio', photo.naturalWidth / photo.naturalHeight)
     })
     photoDialog.querySelector('button').addEventListener('click', () => photoDialog.close())
-    const isOutsidePhotoDialog = event => {
-      if (event.target !== photoDialog) return false
-      const { left, right, top, bottom } = photoDialog.getBoundingClientRect()
-      return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
-    }
-    let pressedOutsidePhotoDialog = false
-    photoDialog.addEventListener('pointerdown', event => { pressedOutsidePhotoDialog = isOutsidePhotoDialog(event) })
-    photoDialog.addEventListener('click', event => {
-      if (pressedOutsidePhotoDialog && isOutsidePhotoDialog(event)) photoDialog.close()
-    })
+    closeDialogOnBackdropClick(photoDialog)
     photoDialog.addEventListener('close', () => {
       if (photoDialog.open) return
       photo.removeAttribute('src')
@@ -513,9 +524,7 @@
     newHint = root.querySelector('.chat-new-hint')
     emojiBtn = root.querySelector('.chat-emoji-toggle')
     emojiPanel = root.querySelector('.chat-emoji-panel')
-    emojiSearch = emojiPanel.querySelector('.chat-emoji-search input')
-    emojiTabs = emojiPanel.querySelector('.chat-emoji-tabs')
-    emojiList = emojiPanel.querySelector('.chat-emoji-list')
+    composerEmojiPicker = setupEmojiPicker(emojiPanel, insertEmoji)
     attachBtn = root.querySelector('.chat-attach')
     fileInput = root.querySelector('.chat-file')
     attachmentEl = root.querySelector('.chat-attachment-preview')
@@ -523,10 +532,6 @@
     attachmentName = attachmentEl.querySelector('strong')
     attachmentMeta = attachmentEl.querySelector('small')
     removeAttachmentBtn = attachmentEl.querySelector('.chat-attachment-remove')
-    backBtn.textContent = '‹'
-    sendBtn.textContent = '➤'
-    refreshBtn.textContent = '↻'
-    newBtn.textContent = '＋'
     searchEl.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (opened) void loadConversations() }, 150) })
     backBtn.addEventListener('click', () => { resetMessageActions(); setProfileOpen(false); shell.dataset.mobileView = 'list'; clearTimeout(presenceRenewTimer); closeEmojiPicker(); stopTyping() })
     profileToggle.addEventListener('click', () => setProfileOpen(profileEl.hidden || !!profileParticipant, true))
@@ -548,7 +553,6 @@
       if (blockedKey) { blockedKey = null; attemptKey = null; hintEl.textContent = ''; hintEl.classList.remove('is-error') }
       clearAttachment(true); updateComposer(); textarea.focus()
     })
-    emojiSearch.addEventListener('input', () => renderEmojiList())
     shell.addEventListener('pointerdown', event => {
       if (emojiOpen && !emojiPanel.contains(event.target) && !emojiBtn.contains(event.target)) closeEmojiPicker()
     })
@@ -589,7 +593,8 @@
 
   function updateTexts() {
     const h1 = root.querySelector('.chat-sidebar-head h1'); if (h1) h1.textContent = t('title')
-    if (searchEl) searchEl.placeholder = t('search')
+    searchEl.placeholder = t('search')
+    searchEl.setAttribute('aria-label', t('search'))
     if (backBtn) backBtn.setAttribute('aria-label', t('back'))
     profileToggle.title = t('profile')
     profileEl.querySelector('h2').textContent = t('profile')
@@ -598,7 +603,8 @@
     profileAvatar.setAttribute('aria-label', t('expandProfilePhoto'))
     photoDialog.setAttribute('aria-label', t(photoDialog.dataset.label || 'image'))
     photoDialog.querySelector('button').setAttribute('aria-label', t('close'))
-    profileHistoryDialog.querySelector('.chat-profile-history-close').textContent = t('close')
+    for (const button of profileShortcuts.children) button.querySelector('span').textContent = t(button.dataset.filter)
+    profileHistoryDialog.querySelector('.chat-profile-history-close').setAttribute('aria-label', t('close'))
     profileHistoryDialog.querySelector('.chat-profile-history-more').textContent = t('older')
     messageMenu.setAttribute('aria-label', t('messageActions'))
     messageDialog.querySelector('.chat-message-dialog-close').textContent = t('close')
@@ -613,7 +619,6 @@
     if (emojiBtn) { emojiBtn.setAttribute('aria-label', t('emoji')); emojiBtn.title = t('emoji') }
     if (attachBtn) { attachBtn.setAttribute('aria-label', t('attach')); attachBtn.title = t('attach') }
     if (removeAttachmentBtn) removeAttachmentBtn.setAttribute('aria-label', t('removeImage'))
-    if (emojiSearch) { emojiSearch.placeholder = t('searchEmojis'); emojiSearch.setAttribute('aria-label', t('searchEmojis')) }
     if (emptyEl) emptyEl.textContent = currentJid ? '' : t('emptyChat')
     const cancelReply = quoteEl.querySelector('button')
     cancelReply.setAttribute('aria-label', t('cancelReply'))
@@ -622,7 +627,7 @@
     if (quoteTarget) quoteText.textContent = quoteTarget.text || mediaLabel(quoteTarget.type)
     if (attachment) renderAttachment()
     else if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
-    if (emojiPanel && !emojiPanel.hidden) { renderEmojiTabs(); renderEmojiList() }
+    if (emojiOpen) composerEmojiPicker.refresh()
     updateStatus()
   }
 
@@ -630,7 +635,6 @@
     const syncing = root?._chatStatus?.syncing && online
     const label = !online ? t('offline')
       : syncing ? t('syncing') : (waStatus === 'connected' ? (typeof i18n !== 'undefined' ? i18n.text('connected') : 'Conectado') : t('offline'))
-    if (statusEl) { statusEl.textContent = label; statusEl.classList.toggle('is-online', online && !syncing) }
     const header = document.querySelector('#status')
     if (header && opened) {
       header.hidden = false
@@ -647,7 +651,7 @@
 
   function autoGrow() {
     textarea.style.height = 'auto'
-    textarea.style.height = Math.min(140, Math.max(42, textarea.scrollHeight)) + 'px'
+    textarea.style.height = textarea.scrollHeight + (textarea.offsetHeight - textarea.clientHeight) + 'px'
   }
 
   function replaceEmoticon() {
@@ -800,7 +804,10 @@
       const avatar = el('span', 'chat-avatar')
       setAvatar(avatar, conv.name, conv.jid, conv.kind)
       const main = el('span', 'chat-conversation-main')
-      main.append(el('span', 'chat-conversation-name', conv.name || conv.jid), el('span', 'chat-conversation-preview', previewText(conv) || t('unsupported')))
+      const name = el('span', 'chat-conversation-name', conv.name || conv.jid)
+      const preview = el('span', 'chat-conversation-preview', previewText(conv) || t('unsupported'))
+      name.dir = preview.dir = 'auto'
+      main.append(name, preview)
       const side = el('span', 'chat-conversation-side')
       side.append(el('span', '', conv.lastAt ? formatTime(conv.lastAt) : ''))
       if (conv.unread > 0) side.append(el('span', 'chat-unread', conv.unread > 999 ? '999+' : String(conv.unread)))
@@ -1110,6 +1117,7 @@
   function renderProfileFields(jid = '') {
     for (const avatar of profileFields.querySelectorAll('.chat-avatar')) avatarObserver.unobserve(avatar)
     profileFields.replaceChildren()
+    profileShortcuts.hidden = profileData?.lastMessageAt == null
     if (jid.endsWith('@g.us')) profileFields.append(renderGroupMembers(jid))
     if (!profileData) return
     const { about, business, lastMessageAt } = profileData
@@ -1151,21 +1159,12 @@
         profileFields.append(section)
       }
     }
-    if (lastMessageAt !== null) {
-      const section = el('section')
+    if (lastMessageAt != null) {
+      const section = el('section', 'chat-profile-last')
       const date = el('time', '', formatDateTime(lastMessageAt))
       date.dateTime = new Date(lastMessageAt).toISOString()
       section.append(el('h4', '', t('lastMessage')), date)
-      const shortcuts = el('div', 'chat-profile-shortcuts')
-      for (const filter of ['photos', 'files', 'favorites']) {
-        const button = el('button', '', t(filter))
-        button.type = 'button'
-        button.setAttribute('aria-haspopup', 'dialog')
-        button.onclick = () => openProfileHistory(profileData.jid ?? jid, filter)
-        shortcuts.append(button)
-      }
-      section.append(shortcuts)
-      profileFields.append(section)
+      profileFields.prepend(section)
     }
   }
 
@@ -1191,6 +1190,20 @@
     }
   }
 
+  function closeDialogOnBackdropClick(dialog) {
+    const isBackdrop = event => {
+      if (event.target !== dialog) return false
+      const { left, right, top, bottom } = dialog.getBoundingClientRect()
+      return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+    }
+    let pressedBackdrop = false
+    dialog.addEventListener('pointerdown', event => { pressedBackdrop = isBackdrop(event) })
+    dialog.addEventListener('click', event => {
+      if (pressedBackdrop && isBackdrop(event)) dialog.close()
+      pressedBackdrop = false
+    })
+  }
+
   function openProfileHistory(jid, filter) {
     profileHistoryRequest?.abort()
     const { signal } = profileHistoryRequest = new AbortController()
@@ -1202,6 +1215,7 @@
     results.replaceChildren()
     more.hidden = true
     dialog.showModal()
+    dialog.querySelector('.chat-profile-history-body').scrollTop = 0
     const load = async before => {
       more.disabled = true
       status.textContent = t('loading')
@@ -1262,6 +1276,7 @@
       closeEmojiPicker()
       participantProfileTrigger(participant)?.setAttribute('aria-expanded', 'true')
       renderProfile()
+      profileEl.querySelector('.chat-profile-content').scrollTop = 0
       void loadProfile((participant || currentConversation).jid)
       profileClose.focus({ preventScroll: true })
     } else {
@@ -1278,7 +1293,7 @@
   }
 
   function renderConversation() {
-    profileToggle.disabled = !currentJid
+    conversationHead.hidden = profileToggle.disabled = !currentJid
     if (!currentJid) {
       resetMessageActions()
       expandedMessages.clear()
@@ -1365,6 +1380,7 @@
 
   function messageTextNode(message) {
     const text = el('p', 'chat-message-text')
+    text.dir = 'auto'
     const render = () => appendFormatted(text, message.text, message.mentions, mention => mentionLink(message, mention))
     render()
     if (expandedMessages.has(message.id)) return text
@@ -1458,6 +1474,8 @@
     }
     meta.append(el('time', '', formatTime(message.timestamp, true)))
     if (message.fromMe) meta.append(statusMark(message.status))
+    if (message.type === 'text' && bubble.children.length === 2 && bubble.lastElementChild.matches('.chat-message-text') &&
+        !message.deleted && !message.edited && !message.starred) article.classList.add('is-plain-text')
     bubble.append(meta)
     if (message.reactions?.length) {
       const counts = new Map()
@@ -1515,7 +1533,8 @@
     const above = anchor.top - bounds.top
     const below = bounds.bottom - anchor.bottom
     const top = below >= height + gap || below >= above ? anchor.bottom + gap : anchor.top - height - gap
-    messageMenu.style.left = Math.max(bounds.left + gap, Math.min(anchor.right - width, bounds.right - width - gap)) + 'px'
+    const left = messageMenuTrigger.matches(':dir(rtl)') ? anchor.left : anchor.right - width
+    messageMenu.style.left = Math.max(bounds.left + gap, Math.min(left, bounds.right - width - gap)) + 'px'
     messageMenu.style.top = Math.max(bounds.top + gap, Math.min(top, bounds.bottom - height - gap)) + 'px'
   }
 
@@ -1624,13 +1643,17 @@
     } else if (action === 'react') {
       const choices = el('div', 'chat-message-emoji')
       const react = text => void applyMessageAction(message, { action: 'react', text }, target)
+      const chooseEmoji = emoji => react(message.myReaction === emoji ? '' : emoji)
       for (const emoji of reactionChoices) {
-        const button = actionButton(emoji, () => react(message.myReaction === emoji ? '' : emoji))
+        const button = actionButton(emoji, () => chooseEmoji(emoji))
         button.setAttribute('aria-pressed', String(message.myReaction === emoji))
         choices.append(button)
       }
-      body.append(choices)
+      const panel = el('div', 'chat-emoji-panel chat-reaction-picker')
+      const picker = setupEmojiPicker(panel, chooseEmoji, message.myReaction)
+      body.append(choices, panel)
       if (message.myReaction) body.append(actionButton(t('removeReaction'), () => react('')))
+      picker.refresh()
     } else if (action === 'forward') {
       void renderForwardTargets(message, target, body, status)
     } else if (action === 'deleteMessage') {
@@ -1682,7 +1705,7 @@
     pendingMessageActions.add(pending)
     const activeChat = () => opened && generation === context && currentJid === jid && sessionId === session
     const activeDialog = () => target && messageDialogTarget === target && messageDialog.open
-    const controls = activeDialog() ? [...messageDialog.querySelectorAll('.chat-message-dialog-body :is(button, select):enabled')] : []
+    const controls = activeDialog() ? [...messageDialog.querySelectorAll('.chat-message-dialog-body :is(button, select, input):enabled')] : []
     for (const control of controls) control.disabled = true
     try {
       const changed = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages/' + encodeURIComponent(id) + '/actions', {
@@ -1724,7 +1747,8 @@
     const error = mediaErrors.get(key)
     const button = el('button', 'chat-media-button')
     button.type = 'button'
-    button.append(el('span', '', '↓'), el('span', '', error ? t('retry') + ' · ' + mediaLabel(message.type) : t('loadMedia') + mediaLabel(message.type)))
+    button.innerHTML = '<svg aria-hidden="true"><use href="#chat-download"/></svg>'
+    button.append(el('span', '', error ? t('retry') + ' · ' + mediaLabel(message.type) : t('loadMedia') + mediaLabel(message.type)))
     if (pending) {
       pending.containers.set(container, allowAutoload)
       button.disabled = true
@@ -1934,62 +1958,78 @@
     } finally { if (fileInput) fileInput.value = '' }
   }
 
-  function emojiGroups() {
-    return Array.isArray(window.WHATSAPP_EMOJIS) ? window.WHATSAPP_EMOJIS : []
-  }
-
   function normalizeEmojiQuery(value) {
     return String(value || '').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT')
   }
 
-  function renderEmojiTabs() {
-    const groups = emojiGroups()
-    if (!groups.length) { emojiTabs.replaceChildren(); return }
-    if (!groups.some(group => group.id === emojiCategory)) emojiCategory = groups[0].id
-    const fragment = document.createDocumentFragment()
-    for (const group of groups) {
-      const button = el('button', '', group.icon)
-      button.type = 'button'
-      button.setAttribute('role', 'tab')
-      button.setAttribute('aria-selected', String(group.id === emojiCategory))
-      button.setAttribute('aria-label', group.name)
-      button.title = group.name
-      button.onclick = () => { emojiCategory = group.id; emojiSearch.value = ''; renderEmojiTabs(); renderEmojiList() }
-      fragment.append(button)
-    }
-    emojiTabs.replaceChildren(fragment)
-  }
+  function setupEmojiPicker(panel, onChoose, selected) {
+    panel.innerHTML = `
+      <div class="chat-emoji-search"><input type="search" autocomplete="off" maxlength="80"></div>
+      <div class="chat-emoji-tabs" role="tablist"></div>
+      <div class="chat-emoji-list" role="listbox"></div>`
+    const emojiSearch = panel.querySelector('input')
+    const emojiTabs = panel.querySelector('.chat-emoji-tabs')
+    const emojiList = panel.querySelector('.chat-emoji-list')
+    const groups = Array.isArray(window.WHATSAPP_EMOJIS) ? window.WHATSAPP_EMOJIS : []
+    let emojiCategory = groups[0]?.id
 
-  function renderEmojiList() {
-    if (!emojiList) return
-    const groups = emojiGroups()
-    const query = normalizeEmojiQuery(emojiSearch.value.trim())
-    const terms = query.split(/\s+/).filter(Boolean)
-    let items = []
-    if (terms.length) {
+    emojiSearch.addEventListener('input', renderEmojiList)
+
+    function refresh() {
+      emojiSearch.placeholder = t('searchEmojis')
+      emojiSearch.setAttribute('aria-label', t('searchEmojis'))
+      renderEmojiTabs()
+      renderEmojiList()
+    }
+
+    function renderEmojiTabs() {
+      const fragment = document.createDocumentFragment()
       for (const group of groups) {
-        for (const [emoji, keywords] of group.emojis) {
-          const text = normalizeEmojiQuery(emoji + ' ' + keywords)
-          if (terms.every(term => text.includes(term))) items.push(emoji)
+        const button = el('button', '', group.icon)
+        button.type = 'button'
+        button.setAttribute('role', 'tab')
+        button.setAttribute('aria-selected', String(group.id === emojiCategory))
+        button.setAttribute('aria-label', group.name)
+        button.title = group.name
+        button.onclick = () => { emojiCategory = group.id; emojiSearch.value = ''; renderEmojiTabs(); renderEmojiList() }
+        fragment.append(button)
+      }
+      emojiTabs.replaceChildren(fragment)
+    }
+
+    function renderEmojiList() {
+      const query = normalizeEmojiQuery(emojiSearch.value.trim())
+      const terms = query.split(/\s+/).filter(Boolean)
+      let items = []
+      if (terms.length) {
+        for (const group of groups) {
+          for (const [emoji, keywords] of group.emojis) {
+            const text = normalizeEmojiQuery(emoji + ' ' + keywords)
+            if (terms.every(term => text.includes(term))) items.push(emoji)
+            if (items.length >= 240) break
+          }
           if (items.length >= 240) break
         }
-        if (items.length >= 240) break
+      } else {
+        const group = groups.find(item => item.id === emojiCategory) || groups[0]
+        if (group) items = group.emojis.map(([emoji]) => emoji)
       }
-    } else {
-      const group = groups.find(item => item.id === emojiCategory) || groups[0]
-      if (group) items = group.emojis.map(([emoji]) => emoji)
+      const fragment = document.createDocumentFragment()
+      if (!items.length) fragment.append(el('p', 'chat-emoji-empty', t('noEmojis')))
+      for (const emoji of items) {
+        const button = el('button', '', emoji)
+        button.type = 'button'
+        button.setAttribute('role', 'option')
+        button.setAttribute('aria-label', emoji)
+        if (selected !== undefined) button.setAttribute('aria-selected', String(selected === emoji))
+        button.onclick = () => onChoose(emoji)
+        fragment.append(button)
+      }
+      emojiList.replaceChildren(fragment)
+      emojiList.scrollTop = 0
     }
-    const fragment = document.createDocumentFragment()
-    if (!items.length) fragment.append(el('p', 'chat-emoji-empty', t('noEmojis')))
-    for (const emoji of items) {
-      const button = el('button', '', emoji)
-      button.type = 'button'
-      button.setAttribute('role', 'option')
-      button.setAttribute('aria-label', emoji)
-      button.onclick = () => insertEmoji(emoji)
-      fragment.append(button)
-    }
-    emojiList.replaceChildren(fragment)
+
+    return { refresh, reset() { emojiSearch.value = ''; refresh() } }
   }
 
   function insertEmoji(emoji) {
@@ -2014,8 +2054,7 @@
     emojiOpen = true
     emojiPanel.hidden = false
     emojiBtn.setAttribute('aria-expanded', 'true')
-    emojiSearch.value = ''
-    renderEmojiTabs(); renderEmojiList()
+    composerEmojiPicker.reset()
   }
 
   function makeKey() {
