@@ -1124,7 +1124,7 @@ test('lote • canais abertos avançam e destinatário comum aguarda todas as ja
   assert.deepEqual(sent, [other])
   assert.equal((await request('/api/queues')).json().hourlyUsed, 1)
   await restart()
-  await request('/api/channels/' + a, 'PUT', { ...first, recipients: [other], sendWindow: night })
+  await request('/api/channels/' + a, 'PUT', { ...first, sendWindow: night })
   assert.equal((await request('/api/queues')).json().items[0].state, 'incompatible')
   await request('/api/channels/' + a, 'PUT', { ...first, sendWindow: null })
   await sleep(20)
