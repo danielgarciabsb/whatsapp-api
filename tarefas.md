@@ -14,6 +14,7 @@ Atualizado em: 2026-12-26
 | T8 | Alta | Concluída | Distinguir erros internos de falhas externas do WhatsApp e registar erros inesperados |
 | T9 | Alta | Concluída | Isolar o envio de falhas ou indisponibilidade do armazenamento do separador |
 | T10 | Alta | Concluída | Repor envios pendentes após reinício em vez de os manter em curso |
+| T11 | Média | Concluída | Corrigir teste de carga desatualizado após retirada imediata do destinatário removido do canal |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
 
@@ -166,4 +167,16 @@ Atualizado em: 2026-12-26
   - Testes unitários, de carga e de painel existentes continuam a passar com as novas regressões.
 - **Testes:** `npm run build`; `node --test --test-name-pattern="reinício durante verificação|719 destinos" test/load.mjs` (3/3); `npm test` (90/90); `npm run test:load` (43/43); `npm run test:panel` (180/180) — todos aprovados.
 - **Commit:** `Repõe envios pendentes após reinício durante verificação` (branch `melhoria-continua`).
+- **Impedimentos:** Nenhum.
+
+## T11 — Corrigir teste de carga desatualizado após retirada imediata do destinatário removido do canal
+
+- **Descrição:** `npm run test:load` falha no teste `lote • canais abertos avançam e destinatário comum aguarda todas as janelas após reinício` com `Cannot read properties of undefined (reading 'state')`.
+- **Causa:** O commit anterior (retirada imediata do destinatário removido do canal) introduziu `SendQueue.removeScheduledMembers`, que retira corretamente a origem do canal removido das tarefas em fila. O teste editava o canal com `recipients: [other]`, removendo o destinatário comum `phone` da origem `a`; com o novo comportamento, `phone` fica apenas no canal `b` (janela aberta), é submetido de imediato e a fila fica vazia, tornando `items[0]` indefinido.
+- **Prioridade:** Média.
+- **Impacto:** Suite de carga vermelha; risco de regressões passarem despercebidas.
+- **Solução:** Manter `recipients: [phone]` ao alterar apenas a janela do canal para `night`, de modo que o teste valide exatamente o que o título descreve (incompatibilidade de janelas entre canais) e continue a verificar a recuperação ao repor a janela.
+- **Critérios de aceite:** `npm run test:load` verde; restantes suites inalteradas e verdes.
+- **Testes:** `npm run build`; `npm test` (123/123); `npm run test:load` (50/50); `npm run test:panel` (223/223) — todos aprovados.
+- **Commit:** `Corrige teste de carga desatualizado após retirada imediata do destinatário removido do canal` (branch `melhoria_continua`).
 - **Impedimentos:** Nenhum.
