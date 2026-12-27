@@ -13,6 +13,7 @@
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
       profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagem', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      groupMembers: 'Membros', groupAdmin: 'Administrador', membersUnavailable: 'Não foi possível carregar os membros.', noMembers: 'Sem membros para mostrar.',
       about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Morada', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Por marcação', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Ficheiros', favorites: 'Mensagens favoritas', emptyHistory: 'Sem resultados no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'a gravar áudio…',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
@@ -35,6 +36,7 @@
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
       profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagem', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      groupMembers: 'Membros', groupAdmin: 'Administrador', membersUnavailable: 'Não foi possível carregar os membros.', noMembers: 'Nenhum membro para mostrar.',
       about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Endereço', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Com agendamento', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Arquivos', favorites: 'Mensagens favoritas', emptyHistory: 'Nenhum resultado no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'gravando áudio…',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
@@ -57,6 +59,7 @@
       image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact',
       emoji: 'Emojis', searchEmojis: 'Search emojis', noEmojis: 'No emoji found.', attach: 'Attach image', removeImage: 'Remove image',
       profile: 'Profile', profilePhoto: 'Profile photo', expandProfilePhoto: 'Enlarge profile photo', expandImage: 'Enlarge image', numberUnavailable: 'Number unavailable', quotedMessage: 'Quoted message',
+      groupMembers: 'Members', groupAdmin: 'Admin', membersUnavailable: 'Could not load group members.', noMembers: 'No members to show.',
       about: 'About', business: 'Business profile', description: 'Description', category: 'Category', website: 'Website', email: 'Email', address: 'Address', hours: 'Hours', allDay: 'Open 24 hours', appointment: 'By appointment', lastMessage: 'Last message', photos: 'Photos', files: 'Files', favorites: 'Starred messages', emptyHistory: 'No results in the chat history.', historyFailed: 'Could not load the chat history.', presenceOnline: 'Online', lastSeen: 'Last seen', recording: 'recording audio…',
       messageActions: 'Message options', messageData: 'Message info', copyMessage: 'Copy', copiedMessage: 'Message copied.',
       react: 'React', removeReaction: 'Remove reaction', forward: 'Forward', forwardTo: 'Destination chat', forwarded: 'Message forwarded.',
@@ -79,6 +82,7 @@
       image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Buscar emojis', noEmojis: 'No se encontró ningún emoji.', attach: 'Adjuntar imagen', removeImage: 'Quitar imagen',
       profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', expandImage: 'Ampliar imagen', numberUnavailable: 'Número no disponible', quotedMessage: 'Mensaje citado',
+      groupMembers: 'Miembros', groupAdmin: 'Administrador', membersUnavailable: 'No se pudo cargar la lista de miembros.', noMembers: 'No hay miembros para mostrar.',
       about: 'Información', business: 'Perfil de empresa', description: 'Descripción', category: 'Categoría', website: 'Sitio web', email: 'Correo electrónico', address: 'Dirección', hours: 'Horario', allDay: 'Abierto 24 horas', appointment: 'Con cita previa', lastMessage: 'Último mensaje', photos: 'Fotos', files: 'Archivos', favorites: 'Mensajes destacados', emptyHistory: 'No hay resultados en el historial.', historyFailed: 'No se pudo cargar el historial.', presenceOnline: 'En línea', lastSeen: 'Última vez', recording: 'grabando audio…',
       messageActions: 'Opciones del mensaje', messageData: 'Datos del mensaje', copyMessage: 'Copiar', copiedMessage: 'Mensaje copiado.',
       react: 'Reaccionar', removeReaction: 'Quitar reacción', forward: 'Reenviar', forwardTo: 'Conversación de destino', forwarded: 'Mensaje reenviado.',
@@ -969,11 +973,15 @@
     setAvatar(headAvatar, name || jid, jid, kind)
   }
 
+  function formatProfileNumber(digits) {
+    if (!digits) return ''
+    const phone = globalThis.libphonenumber?.parsePhoneNumberFromString('+' + digits)
+    return phone?.isPossible() ? phone.formatInternational() : '+' + digits
+  }
+
   function renderProfile() {
     const { name, jid, kind } = profileParticipant || currentConversation
-    const digits = /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1]
-    const phone = digits && globalThis.libphonenumber?.parsePhoneNumberFromString('+' + digits)
-    const number = phone?.isPossible() ? phone.formatInternational() : digits && '+' + digits
+    const number = formatProfileNumber(/^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1])
     const internalId = /^(\d+)@lid$/.exec(jid)?.[1]
     const hasName = name && name !== jid && (!internalId || (name !== internalId && name !== '+' + internalId))
     const title = hasName ? name : kind === 'group' ? t('group') : number || t('contact')
@@ -1012,8 +1020,40 @@
     return result
   }
 
+  function renderGroupMembers() {
+    const section = el('section')
+    const members = profileData?.members
+    const count = members ? ' (' + members.length.toLocaleString(typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT') + ')' : ''
+    section.append(el('h4', '', t('groupMembers') + count))
+    if (!members?.length) {
+      const state = profileData === undefined ? 'loading' : members ? 'noMembers' : 'membersUnavailable'
+      section.append(el('p', '', t(state)))
+      return section
+    }
+    const list = el('ul', 'chat-group-members')
+    list.setAttribute('role', 'list')
+    for (const member of members) {
+      const row = el('li')
+      const number = formatProfileNumber(member.phone)
+      const name = member.self ? t('self') : member.name
+      const title = el('span', '', name || number || t('numberUnavailable'))
+      title.dir = !name && number ? 'ltr' : 'auto'
+      row.append(title)
+      if (name && number) {
+        const detail = el('small', '', number)
+        detail.dir = 'ltr'
+        row.append(detail)
+      }
+      if (member.admin) row.append(el('small', '', t('groupAdmin')))
+      list.append(row)
+    }
+    section.append(list)
+    return section
+  }
+
   function renderProfileFields(jid) {
     profileFields.replaceChildren()
+    if (jid.endsWith('@g.us')) profileFields.append(renderGroupMembers())
     if (!profileData) return
     const { about, business, lastMessageAt } = profileData
     if (about?.trim()) {
@@ -1080,7 +1120,11 @@
       if (signal.aborted) return
       profileData = data
       renderProfileFields(jid)
-    } catch {}
+    } catch {
+      if (signal.aborted) return
+      profileData = null
+      renderProfileFields(jid)
+    }
   }
 
   function openProfileHistory(jid, filter) {
@@ -1135,7 +1179,7 @@
     if (profileHistoryDialog.open) profileHistoryDialog.close()
     profileHistoryRequest?.abort()
     profileRequest?.abort()
-    profileData = null
+    profileData = undefined
     const preserveScroll = show || restoreFocus
     const atBottom = preserveScroll && historyEl.scrollHeight - historyEl.clientHeight - historyEl.scrollTop <= 1
     const historyTop = preserveScroll ? historyEl.getBoundingClientRect().top : 0

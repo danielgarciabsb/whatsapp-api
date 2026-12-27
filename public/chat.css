@@ -104,6 +104,9 @@
 .chat-profile-fields :is(p, dd) { white-space: pre-wrap; }
 .chat-profile-fields :is(dl, dd, ul) { margin: 0; }
 .chat-profile-fields ul { list-style: none; padding: 0; }
+.chat-group-members li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .6rem; padding-block: .45rem; }
+.chat-group-members li + li { border-block-start: 1px solid var(--chat-border); }
+.chat-group-members small { color: var(--muted); }
 .chat-profile-fields dt { margin-block-start: .65rem; font-size: .8rem; color: var(--muted); }
 .chat-profile-fields time { color: var(--muted); }
 .chat-profile-shortcuts { display: grid; gap: .35rem; margin-block-start: .8rem; }

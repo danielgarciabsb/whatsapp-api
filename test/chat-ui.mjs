@@ -350,6 +350,42 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   assert.deepEqual(errors, [])
 })
 
+test('Conversas • lista os membros atuais no perfil do grupo', async t => {
+  const { page, sockets, receive, openChat, errors } = await setup(t, { mobile: true })
+  await openChat()
+  const groupJid = '12345@g.us'
+  const participantJid = '351913456789@s.whatsapp.net'
+  const socket = sockets.at(-1)
+  socket.groupMetadata = async jid => ({
+    id: jid, subject: 'Equipa de Teste', participants: [
+      { id: me.id, admin: 'superadmin' },
+      { id: '961234567@lid', phoneNumber: participantJid },
+      { id: '351914567890@s.whatsapp.net' },
+      { id: '971234567@lid' }
+    ]
+  })
+  receive('Olá', 'member-message', {
+    key: { remoteJid: groupJid, participant: participantJid }, pushName: 'Joana'
+  })
+  receive('Até logo', 'former-member-message', {
+    key: { remoteJid: groupJid, participant: phoneJid }, pushName: 'Maria'
+  })
+  socket.ev.emit('groups.update', [{ id: groupJid, subject: 'Equipa de Teste' }])
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Equipa de Teste' }).click()
+  await page.locator('.chat-profile-toggle').click()
+  const profile = page.getByRole('region', { name: 'Perfil' })
+  await profile.getByRole('heading', { name: 'Membros (4)', exact: true }).waitFor()
+  assert.deepEqual(await profile.locator('.chat-group-members li').allTextContents(), [
+    'Eu+123456789Administrador', 'Joana+351 913 456 789', '+351 914 567 890', 'Número indisponível'
+  ])
+  await profile.getByRole('button', { name: 'Fechar' }).click()
+  socket.groupMetadata = async () => { throw new Error('Grupo indisponível') }
+  await page.locator('.chat-profile-toggle').click()
+  await profile.getByText('Não foi possível carregar os membros.').waitFor()
+  await profile.getByRole('heading', { name: 'Última mensagem' }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma mensagem', async t => {
   const { page, url, token, sockets, receive, openChat, errors } = await setup(t)
   await openChat()

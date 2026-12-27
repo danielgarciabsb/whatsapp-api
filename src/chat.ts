@@ -863,10 +863,28 @@ export class ChatService {
     const jid = this.profileJid(owner, jidValue)
     const last = this.db.prepare(`SELECT timestamp FROM chat_messages
       WHERE owner=? AND chat_jid=? AND deleted=0 AND hd_image_parent IS NULL ORDER BY timestamp DESC,id DESC LIMIT 1`).get(owner, jid)
-    const info = !jid.endsWith('@g.us') && this.wa.getStatus().status === 'connected'
+    const connected = this.wa.getStatus().status === 'connected'
+    const lastMessageAt = last ? Number(last.timestamp) : null
+    if (jid.endsWith('@g.us')) {
+      const participants = connected ? await this.wa.chatGroupParticipants(owner, jid) : null
+      const members = participants?.map(participant => {
+        const ids = [participant.id, participant.phoneNumber, participant.lid].map(normalizeJid).filter(Boolean)
+        const canonical = ids.map(id => this.resolveJid(owner, id))
+        const phone = canonical.map(id => /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(id)?.[1]).find(Boolean) ?? null
+        const name = [...canonical, ...ids].map(id => this.nameOf(owner, id)).find(Boolean)
+          || participant.name || participant.notify || participant.verifiedName || participant.username || null
+        return {
+          name, phone, self: canonical.includes(owner),
+          admin: participant.admin === 'admin' || participant.admin === 'superadmin'
+            || !!participant.isAdmin || !!participant.isSuperAdmin
+        }
+      }) ?? null
+      return { about: '', business: null, lastMessageAt, members }
+    }
+    const info = connected
       ? await this.wa.chatContactInfo(owner, jid)
       : { about: '', business: null }
-    return { ...info, lastMessageAt: last ? Number(last.timestamp) : null }
+    return { ...info, lastMessageAt }
   }
 
   async subscribePresence(owner: string, jidValue: string) {

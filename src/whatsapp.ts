@@ -537,6 +537,15 @@ export class WhatsApp {
     }
   }
 
+  async chatGroupParticipants(owner: string, jid: string) {
+    const { socket, account } = this.chatAccount()
+    if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')
+    const group = await bounded(() => socket.groupMetadata(jid), Math.min(this.timeout, 5000), account.signal)
+      .catch(() => undefined)
+    if (account.signal.aborted || this.socket !== socket) throw new ApiError(409, 'A conta mudou.')
+    return group?.id === jid && Array.isArray(group.participants) ? group.participants : null
+  }
+
   async chatAvatar(owner: string, jid: string, type: 'preview' | 'image' = 'preview') {
     const { socket, account } = this.chatAccount()
     if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')
