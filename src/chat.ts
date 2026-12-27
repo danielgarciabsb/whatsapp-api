@@ -193,6 +193,8 @@ export class ChatService {
           PRIMARY KEY(owner, chat_jid, id)
         );
         CREATE INDEX IF NOT EXISTS chat_messages_page ON chat_messages(owner, chat_jid, timestamp DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS chat_messages_group_sender ON chat_messages(owner, sender)
+          WHERE from_me=0 AND chat_jid LIKE '%@g.us';
         CREATE TABLE IF NOT EXISTS chat_aliases (
           owner TEXT NOT NULL, jid TEXT NOT NULL, canonical TEXT NOT NULL, PRIMARY KEY(owner, jid)
         );
@@ -785,7 +787,14 @@ export class ChatService {
 
   avatar(owner: string, jidValue: string) {
     const jid = this.resolveJid(owner, jidValue)
-    if (!jidPattern.test(jid) || !this.conversation(owner, jid)) throw new ApiError(404, 'Foto de perfil indisponível.')
+    if (!jidPattern.test(jid)) throw new ApiError(404, 'Foto de perfil indisponível.')
+    if (!this.conversation(owner, jid)) {
+      const participant = !jid.endsWith('@g.us') && this.db.prepare(`SELECT 1 FROM chat_messages
+        WHERE owner=? AND from_me=0 AND chat_jid LIKE '%@g.us' AND sender IN (
+          SELECT ? UNION SELECT jid FROM chat_aliases WHERE owner=? AND canonical=?
+        ) LIMIT 1`).get(owner, jid, owner, jid)
+      if (!participant) throw new ApiError(404, 'Foto de perfil indisponível.')
+    }
     return this.wa.chatAvatar(owner, jid)
   }
 

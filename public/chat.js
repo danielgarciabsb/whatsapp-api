@@ -156,6 +156,7 @@
   let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
   let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
   let conversations = [], currentJid = null, currentConversation = null, messages = [], nextCursor = null
+  let profileParticipant = null
   let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
@@ -384,7 +385,7 @@
     newBtn.textContent = '＋'
     searchEl.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (opened) void loadConversations() }, 150) })
     backBtn.addEventListener('click', () => { resetMessageActions(); setProfileOpen(false); shell.dataset.mobileView = 'list'; closeEmojiPicker(); stopTyping() })
-    profileToggle.addEventListener('click', () => setProfileOpen(profileEl.hidden, true))
+    profileToggle.addEventListener('click', () => setProfileOpen(profileEl.hidden || !!profileParticipant, true))
     profileClose.addEventListener('click', () => setProfileOpen(false, true))
     sendBtn.addEventListener('click', () => void sendMessage())
     newBtn.addEventListener('click', openNewConversation)
@@ -803,7 +804,7 @@
   }
 
   function renderProfile() {
-    const { name, jid, kind } = currentConversation
+    const { name, jid, kind } = profileParticipant || currentConversation
     const digits = /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1]
     const phone = digits && globalThis.libphonenumber?.parsePhoneNumberFromString('+' + digits)
     const number = phone?.isPossible() ? phone.formatInternational() : digits && '+' + digits
@@ -816,8 +817,8 @@
     setAvatar(profileAvatar, title, jid, kind)
   }
 
-  function setProfileOpen(show, restoreFocus = false) {
-    if (profileEl.hidden === !show) return
+  function setProfileOpen(show, restoreFocus = false, participant = null) {
+    if (!show && profileEl.hidden) return
     const preserveScroll = show || restoreFocus
     const atBottom = preserveScroll && historyEl.scrollHeight - historyEl.clientHeight - historyEl.scrollTop <= 1
     const historyTop = preserveScroll ? historyEl.getBoundingClientRect().top : 0
@@ -826,18 +827,22 @@
       : null
     const offset = anchor?.getBoundingClientRect().top
 
+    const previousSender = participantProfileTrigger(profileParticipant)
+    previousSender?.setAttribute('aria-expanded', 'false')
+    profileParticipant = participant
     profileEl.hidden = !show
-    profileToggle.setAttribute('aria-expanded', String(show))
+    profileToggle.setAttribute('aria-expanded', String(show && !participant))
     if (show) {
       resetMessageActions()
       closeEmojiPicker()
+      participantProfileTrigger(participant)?.setAttribute('aria-expanded', 'true')
       renderProfile()
       profileClose.focus({ preventScroll: true })
     } else {
       setAvatar(profileAvatar, '')
       profileName.textContent = ''
       profileDetail.textContent = ''
-      if (restoreFocus) profileToggle.focus({ preventScroll: true })
+      if (restoreFocus) (previousSender || profileToggle).focus({ preventScroll: true })
     }
 
     // At desktop widths, resizing the chat can wrap messages onto different lines.
@@ -926,8 +931,10 @@
   }
 
   function messageNode(message) {
-    const bubble = el('article', 'chat-message' + (message.fromMe ? ' is-me' : '') + (message.deleted ? ' is-deleted' : ''))
-    bubble.dataset.id = message.id
+    const article = el('article', 'chat-message' + (message.fromMe ? ' is-me' : '') + (message.deleted ? ' is-deleted' : ''))
+    article.dataset.id = message.id
+    const bubble = el('div', 'chat-message-bubble')
+    article.append(bubble)
     const actions = el('button', 'chat-message-toggle')
     actions.type = 'button'
     actions.setAttribute('aria-label', t('messageActions'))
@@ -936,7 +943,19 @@
     actions.title = t('messageActions')
     actions.addEventListener('click', () => openMessageMenu(actions, message))
     bubble.append(actions)
-    if (!message.fromMe && currentConversation?.kind === 'group' && message.senderName) bubble.append(el('div', 'chat-message-sender', message.senderName))
+    if (!message.fromMe && currentConversation?.kind === 'group' && message.senderName) {
+      const canOpenProfile = message.sender && message.sender !== message.chatJid
+      const sender = el(canOpenProfile ? 'button' : 'div', 'chat-message-sender', message.senderName)
+      if (canOpenProfile) {
+        sender.type = 'button'
+        sender.setAttribute('aria-controls', 'chat-contact-profile')
+        sender.setAttribute('aria-expanded', String(profileParticipant?.messageId === message.id))
+        sender.addEventListener('click', () => setProfileOpen(true, false, {
+          messageId: message.id, name: message.senderName, jid: message.sender, kind: 'person'
+        }))
+      }
+      bubble.append(sender)
+    }
     if ((message.quotedId || message.quotedText) && !message.deleted) {
       const fallback = message.quotedType && message.quotedType !== 'text' ? mediaLabel(message.quotedType) : t('quotedMessage')
       const quote = el('div', 'chat-quote')
@@ -975,9 +994,13 @@
         const pill = el('span', 'chat-reaction' + (emoji === message.myReaction ? ' is-mine' : ''), emoji + (count > 1 ? ' ' + count : ''))
         reactions.append(pill)
       }
-      bubble.append(reactions)
+      article.append(reactions)
     }
-    return bubble
+    return article
+  }
+
+  function participantProfileTrigger(participant) {
+    return participant ? historyEl.querySelector('[data-id="' + CSS.escape(participant.messageId) + '"] button.chat-message-sender') : null
   }
 
   function messageTrigger(id) {
@@ -1671,6 +1694,7 @@
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(remoteTypingTimer); clearTimeout(pollTimer)
     streamAbort?.abort(); streamAbort = null
     resetMessageActions()
+    setProfileOpen(false)
     closeEmojiPicker()
     if (newBackdrop) newBackdrop.hidden = true
     newTargets = null

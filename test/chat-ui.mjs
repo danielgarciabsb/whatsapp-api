@@ -205,12 +205,20 @@ test('Conversas • menu da mensagem permite consultar, copiar, reagir, favorita
   await page.waitForFunction(() => document.querySelector('.chat-composer-hint')?.textContent === 'Mensagem copiada.')
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '*Olá*, mensagem para copiar.')
 
+  const bubble = message.locator('.chat-message-bubble')
+  const beforeReaction = await bubble.boundingBox()
   await choose('Reagir')
   const reactions = page.getByRole('dialog', { name: 'Reagir' })
   await reactions.getByRole('button', { name: '👍', exact: true }).click()
-  await message.locator('.chat-reaction.is-mine').waitFor()
+  const ownReaction = message.locator('.chat-reaction.is-mine')
+  await ownReaction.waitFor()
   assert.equal(sent.at(-1).content.react.key.id, 'actions')
   await reactions.waitFor({ state: 'hidden' })
+  const afterReaction = await bubble.boundingBox()
+  const pill = await ownReaction.boundingBox()
+  const bubbleBottom = afterReaction.y + afterReaction.height
+  assert.equal(afterReaction.height, beforeReaction.height)
+  assert.ok(pill.y < bubbleBottom && pill.y + pill.height > bubbleBottom)
   await choose('Reagir')
   await reactions.getByRole('button', { name: 'Remover reação' }).click()
   await message.locator('.chat-reaction').waitFor({ state: 'hidden' })
@@ -311,16 +319,17 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e d
   assert.deepEqual(errors, [])
 })
 
-test('Conversas • reutiliza a foto no perfil e mostra as iniciais e o nome do grupo sem foto', async t => {
+test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma mensagem', async t => {
   const { page, url, token, sockets, receive, openChat, errors } = await setup(t)
   await openChat()
   const avatarUrl = 'https://pps.whatsapp.net/test-avatar.png'
   const groupJid = '12345@g.us'
+  const participantJid = '351913456789@s.whatsapp.net'
   const lookups = []
   sockets.at(-1).profilePictureUrl = async (jid, type) => {
     lookups.push(jid)
     assert.equal(type, 'preview')
-    return jid === phoneJid ? avatarUrl : undefined
+    return [phoneJid, participantJid].includes(jid) ? avatarUrl : undefined
   }
   const realFetch = globalThis.fetch
   t.mock.method(globalThis, 'fetch', (input, options) => {
@@ -333,7 +342,9 @@ test('Conversas • reutiliza a foto no perfil e mostra as iniciais e o nome do 
   assert.equal((await fetch(endpoint(phoneJid), { headers: { Authorization: 'Bearer ' + token } })).status, 404)
   const unavailable = page.waitForResponse(response => response.url() === endpoint(groupJid) && response.status() === 404)
   receive('Olá', 'avatar-person')
-  receive('Mensagem de grupo', 'avatar-group', { key: { remoteJid: groupJid, participant: phoneJid } })
+  receive('Mensagem de grupo', 'avatar-group', {
+    key: { remoteJid: groupJid, participant: participantJid }, pushName: 'Joana'
+  })
   sockets.at(-1).ev.emit('groups.update', [{ id: groupJid, subject: 'Equipa de Teste' }])
 
   const person = page.locator('.chat-conversation-item').filter({ hasText: 'Olá' })
@@ -370,6 +381,23 @@ test('Conversas • reutiliza a foto no perfil e mostra as iniciais e o nome do 
   assert.equal(await profile.locator('bdi').innerText(), 'Grupo')
   assert.equal(await profile.locator('.chat-avatar.is-group').innerText(), 'ET')
   assert.equal(await profile.locator('.chat-avatar-image').count(), 0)
+
+  const sender = page.getByRole('button', { name: 'Joana', exact: true })
+  await sender.click()
+  await profile.getByRole('heading', { name: 'Joana' }).waitFor()
+  await enlargedPhoto.waitFor()
+  assert.equal(await profile.locator('bdi').innerText(), '+351 913 456 789')
+  assert.equal(await sender.getAttribute('aria-expanded'), 'true')
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
+  assert.ok(lookups.includes(participantJid))
+  assert.equal(await page.locator('.chat-conversation-item').count(), 2)
+  await page.keyboard.press('Escape')
+  await profile.waitFor({ state: 'hidden' })
+  assert.equal(await sender.evaluate(button => button === document.activeElement), true)
+  await sender.press('Enter')
+  await profile.getByRole('heading', { name: 'Joana' }).waitFor()
+  await trigger.click()
+  await profile.getByRole('heading', { name: 'Equipa de Teste' }).waitFor()
   assert.deepEqual(errors, [])
 })
 
