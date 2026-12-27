@@ -698,6 +698,42 @@ test('Conversas • navegação móvel em coluna única e acesso direto por /cha
   assert.deepEqual(errors, [])
 })
 
+test('Conversas • converte atalhos de emoji e restaura o texto com Backspace', async t => {
+  const { page, sent, receive, openChat, errors } = await setup(t)
+  await openChat()
+  receive('Olá', 'm-emoticons')
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('[data-id="m-emoticons"]').waitFor()
+
+  const composer = page.locator('.chat-composer textarea')
+  for (const [shortcut, emoji] of [[':)', '🙂'], [':-D', '😄'], [" :'(", ' 😢'], ['<3', '❤️'], ['(Y)', '👍']]) {
+    await composer.fill('')
+    await composer.pressSequentially(shortcut)
+    assert.equal(await composer.inputValue(), emoji)
+    await composer.press('Backspace')
+    assert.equal(await composer.inputValue(), shortcut)
+    await composer.press('Backspace')
+    assert.equal(await composer.inputValue(), shortcut.slice(0, -1))
+  }
+
+  await composer.fill('')
+  await composer.pressSequentially('https://exemplo.test/(y)')
+  assert.equal(await composer.inputValue(), 'https://exemplo.test/(y)')
+  await composer.fill('Olá  Maria')
+  await composer.evaluate(node => node.setSelectionRange(4, 4))
+  await composer.pressSequentially(':)')
+  assert.equal(await composer.inputValue(), 'Olá 🙂 Maria')
+  await composer.press('Backspace')
+  assert.equal(await composer.inputValue(), 'Olá :) Maria')
+  await composer.press('End')
+  await composer.pressSequentially(' ;)')
+  const saved = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/messages') && response.ok())
+  await composer.press('Enter')
+  await saved
+  assert.equal(sent[0].content.text, 'Olá :) Maria 😉')
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • tema escuro, emojis e envio de imagem com legenda', async t => {
   const { page, sent, receive, openChat, errors } = await setup(t)
   await openChat()

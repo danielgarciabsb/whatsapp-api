@@ -178,9 +178,18 @@
   let presenceRenewTimer
   let followBottom = true
   let attachment = null, emojiOpen = false, emojiCategory = '', newTargets = null, newLoading = false, newError = ''
+  let emoticonReplacement = null
   let autoLoadMedia = false
   const pendingMessageActions = new Set()
   const reactionChoices = ['👍', '❤️', '😂', '😮', '😢', '🙌']
+  const emoticonShortcuts = Object.entries({
+    ':)': '🙂', ':-)': '🙂', ':(': '🙁', ':-(': '🙁',
+    ';)': '😉', ';-)': '😉', ':D': '😄', ':-D': '😄', ':-d': '😄',
+    ':P': '😛', ':-P': '😛', ':-p': '😛', ':O': '😮', ':-o': '😮',
+    ':\\': '😕', ':-\\': '😕', ':-*': '😘', ':-|': '😐', ":'(": '😢',
+    '^_^': '😊', '>_<': '😣', '8)': '😎', '<3': '❤️',
+    '(y)': '👍', '(Y)': '👍', '(n)': '👎', '(N)': '👎'
+  })
   let mediaRequests = new AbortController()
   const mediaUrls = new Map()
   const mediaLoading = new Map()
@@ -495,20 +504,29 @@
       else if (emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
       else if (!profileEl.hidden) { event.preventDefault(); setProfileOpen(false, true) }
     })
-    textarea.addEventListener('input', () => {
+    textarea.addEventListener('beforeinput', undoEmoticon)
+    textarea.addEventListener('input', event => {
+      emoticonReplacement = null
+      if (event.inputType === 'insertText' && !event.isComposing) replaceEmoticon()
       if (blockedKey) { blockedKey = null; attemptKey = null; hintEl.textContent = ''; hintEl.classList.remove('is-error') }
       autoGrow()
       if (!sending) updateComposer()
       notifyTyping()
     })
     textarea.addEventListener('keydown', event => {
+      if (/^(Arrow|Home$|End$|Page)/.test(event.key)) emoticonReplacement = null
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void sendMessage() }
     })
+    textarea.addEventListener('pointerdown', () => { emoticonReplacement = null })
+    textarea.addEventListener('compositionstart', () => { emoticonReplacement = null })
     quoteEl.querySelector('button').addEventListener('click', () => {
       clearQuote()
       textarea.focus()
     })
-    textarea.addEventListener('blur', () => { if (typing) stopTyping() })
+    textarea.addEventListener('blur', () => {
+      emoticonReplacement = null
+      if (typing) stopTyping()
+    })
     document.addEventListener('visibilitychange', onVisibility)
     document.addEventListener('localechange', onLocale)
     window.addEventListener('resize', positionMessageMenu)
@@ -575,6 +593,28 @@
   function autoGrow() {
     textarea.style.height = 'auto'
     textarea.style.height = Math.min(140, Math.max(42, textarea.scrollHeight)) + 'px'
+  }
+
+  function replaceEmoticon() {
+    const { value, selectionStart: end, selectionEnd } = textarea
+    if (end !== selectionEnd || /^[\p{L}\p{N}_]/u.test(value.slice(end, end + 2))) return
+    for (const [shortcut, emoji] of emoticonShortcuts) {
+      const start = end - shortcut.length
+      if (!value.endsWith(shortcut, end) || (start > 0 && !/[\s([{]/u.test(value[start - 1]))) continue
+      textarea.setRangeText(emoji, start, end, 'end')
+      emoticonReplacement = { shortcut, emoji, start }
+      return
+    }
+  }
+
+  function undoEmoticon(event) {
+    if (!emoticonReplacement || event.inputType !== 'deleteContentBackward' || !event.cancelable || event.isComposing) return
+    const { shortcut, emoji, start } = emoticonReplacement
+    const end = start + emoji.length
+    if (textarea.selectionStart !== end || textarea.selectionEnd !== end || textarea.value.slice(start, end) !== emoji) return
+    event.preventDefault()
+    textarea.setRangeText(shortcut, start, end, 'end')
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
   async function request(path, { method = 'GET', body, signal } = {}) {
@@ -824,6 +864,7 @@
       currentJid = jid; messages = []; nextCursor = null; clearRemotePresence()
       currentConversation = conversation
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
+      emoticonReplacement = null
       textarea.value = ''; autoGrow(); clearAttachment(true); closeEmojiPicker(); updateComposer()
     } else {
       updateCurrentConversation(conversation)
@@ -1842,6 +1883,7 @@
     }
     messages.push(optimistic)
     renderMessages(); scrollToBottom()
+    emoticonReplacement = null
     textarea.value = ''; autoGrow(); clearAttachment(false)
     try {
       const body = { text, key, ...(quoted ? { replyTo: quoted.id } : {}), ...(outgoingAttachment ? { image: outgoingAttachment.dataUrl } : {}) }
@@ -2024,6 +2066,7 @@
   function close() {
     if (!opened) return
     opened = false
+    emoticonReplacement = null
     continueStream = false
     generation++; listSeq++; messageSeq++
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(pollTimer)
