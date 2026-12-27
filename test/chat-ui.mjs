@@ -154,6 +154,34 @@ test('Conversas • traduz a navegação, o compositor e os erros da API', async
   assert.deepEqual(errors, [])
 })
 
+test('Conversas • traduz o nome provisório do grupo e preserva o nome recebido', async t => {
+  const { page, receive, openChat, sockets } = await setup(t, { locale: 'fr-FR' })
+  await openChat()
+  const id = '120363012345678901'
+  const group = id + '@g.us'
+  receive('Olá, equipa!', 'group-locale', { key: { remoteJid: group, participant: phoneJid } })
+  const name = page.locator('.chat-conversation-name')
+  await name.and(page.getByText('Groupe ' + id, { exact: true })).waitFor()
+  await page.locator('.chat-conversation-item').click()
+  const heading = page.locator('#chat-contact-name')
+  await heading.and(page.getByText('Groupe ' + id, { exact: true })).waitFor()
+  const search = page.getByRole('searchbox', { name: 'Rechercher des discussions' })
+  const searched = page.waitForResponse(response => new URL(response.url()).searchParams.get('q') === 'Groupe ' + id)
+  await search.fill('Groupe ' + id)
+  assert.equal((await (await searched).json())[0]?.jid, group)
+  const cleared = page.waitForResponse(response => new URL(response.url()).pathname === '/api/chat/conversations' &&
+    !new URL(response.url()).searchParams.has('q'))
+  await search.clear()
+  await cleared
+
+  sockets.at(-1).ev.emit('groups.update', [{ id: group, subject: 'Grupo ' + id }])
+  await name.and(page.getByText('Grupo ' + id, { exact: true })).waitFor()
+
+  sockets.at(-1).ev.emit('groups.update', [{ id: group, subject: 'Projeto Lisboa' }])
+  await name.and(page.getByText('Projeto Lisboa', { exact: true })).waitFor()
+  await heading.and(page.getByText('Projeto Lisboa', { exact: true })).waitFor()
+})
+
 test('Conversas • mostra menções como texto na lista e abre o perfil pela mensagem', async t => {
   const { page, url, token, sockets, receive, openChat } = await setup(t)
   await openChat()
@@ -189,10 +217,10 @@ test('Conversas • mostra menções como texto na lista e abre o perfil pela me
   await profile.getByText('Recado do Zé').waitFor()
   assert.equal(await mention.getAttribute('aria-expanded'), 'true')
   await profile.getByRole('button', { name: 'Fechar' }).click()
-  assert.equal(await mention.evaluate(link => link === document.activeElement), true)
+  await page.waitForFunction(() => document.activeElement.matches('[data-id="mentions"] [data-mention-start="4"]'))
   receive('Atualização do grupo', 'mentions-refresh', { key: { remoteJid: group, participant: sender } })
   await page.locator('[data-id="mentions-refresh"]').waitFor()
-  assert.equal(await mention.evaluate(link => link === document.activeElement), true)
+  await page.waitForFunction(() => document.activeElement.matches('[data-id="mentions"] [data-mention-start="4"]'))
   const unrelated = await page.request.get(url + '/api/chat/conversations/' + encodeURIComponent(sender) + '/profile?' +
     new URLSearchParams({ chat: group, message: 'mentions' }), { headers: { Authorization: 'Bearer ' + token } })
   assert.equal(unrelated.status(), 404)
@@ -1224,6 +1252,7 @@ test('Conversas • nova conversa por número abre chat vazio e permite enviar a
   assert.match(await page.locator('.chat-history-empty').innerText(), /Sem mensagens nesta conversa/)
   assert.match(await page.locator('#chat-contact-name').innerText(), /351912345678/)
   assert.equal(await page.locator('.chat-conversation-item[aria-current="true"]').count(), 1)
+  assert.equal(await page.locator('.chat-conversation-preview').textContent(), '')
   await page.fill('.chat-composer textarea', 'Primeira mensagem')
   await page.click('.chat-send')
   for (let i = 0; i < 100 && sent.length < 1; i++) await new Promise(resolve => setTimeout(resolve, 20))
@@ -1234,6 +1263,28 @@ test('Conversas • nova conversa por número abre chat vazio e permite enviar a
   assert.match(await page.locator('.chat-message.is-me').innerText(), /Primeira mensagem/)
   assert.equal(await page.locator('.chat-new-backdrop').isVisible(), false)
   assert.deepEqual(errors, [])
+})
+
+test('Conversas • cancela a consulta de contactos ao fechar Nova conversa', async t => {
+  const { page, openChat } = await setup(t)
+  await openChat()
+  let delayed
+  await page.route('**/api/contacts', async route => {
+    if (!delayed) {
+      delayed = route
+      return
+    }
+    await route.fulfill({ json: [{ phone, name: 'Contacto atual' }] })
+  })
+  const started = page.waitForRequest(request => new URL(request.url()).pathname === '/api/contacts')
+  const open = page.getByRole('button', { name: 'Nova conversa', exact: true })
+  await open.click()
+  const request = await started
+  const cancelled = page.waitForEvent('requestfailed', { predicate: failed => failed === request, timeout: 3000 })
+  await page.getByRole('dialog', { name: 'Nova conversa' }).getByRole('button', { name: 'Fechar' }).click()
+  await cancelled
+  await open.click()
+  await page.getByRole('option', { name: /Contacto atual/ }).waitFor()
 })
 
 test('Conversas • atualiza o bloqueio em tempo real e preserva o rascunho', async t => {

@@ -44,7 +44,7 @@ export type ChatMessage = {
 
 export type ChatConversation = {
   jid: string, kind: ChatKind, name: string, lastAt: number, lastText: string,
-  lastType: MessageType, lastFromMe: boolean, unread: number
+  lastType: MessageType, lastFromMe: boolean, unread: number, fallbackName?: true
 }
 
 const jidPattern = /^[0-9-]+@(?:s\.whatsapp\.net|lid|g\.us)$/
@@ -220,7 +220,7 @@ export class ChatService {
         PRAGMA journal_mode=WAL;
         PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS chat_conversations (
-          owner TEXT NOT NULL, jid TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
+          owner TEXT NOT NULL, jid TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, name_is_fallback INTEGER,
           last_at INTEGER NOT NULL DEFAULT 0, last_text TEXT NOT NULL DEFAULT '',
           last_type TEXT NOT NULL DEFAULT 'text', last_from_me INTEGER NOT NULL DEFAULT 0,
           unread INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner, jid)
@@ -255,6 +255,10 @@ export class ChatService {
           syncing INTEGER NOT NULL DEFAULT 0, progress INTEGER NOT NULL DEFAULT 0
         );
       `)
+      const conversationColumns = this.db.prepare('PRAGMA table_info(chat_conversations)').all() as Row[]
+      if (!conversationColumns.some(column => column.name === 'name_is_fallback')) {
+        this.db.exec('ALTER TABLE chat_conversations ADD COLUMN name_is_fallback INTEGER')
+      }
       const messageColumns = this.db.prepare('PRAGMA table_info(chat_messages)').all() as Row[]
       if (!messageColumns.some(column => column.name === 'is_read')) {
         this.db.exec('ALTER TABLE chat_messages ADD COLUMN is_read INTEGER NOT NULL DEFAULT 1')
@@ -565,12 +569,12 @@ export class ChatService {
       lastText = parsed.text
       lastType = parsed.type
       lastFromMe = fromMe ? 1 : 0
-      this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me)
-        VALUES (?,?,?,?,?,?,?,?)
+      this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me,name_is_fallback)
+        VALUES (?,?,?,?,?,?,?,?,?)
         ON CONFLICT(owner,jid) DO UPDATE SET name=CASE WHEN excluded.name!='' THEN excluded.name ELSE name END,
           last_at=excluded.last_at,last_text=excluded.last_text,last_type=excluded.last_type,
           last_from_me=excluded.last_from_me`)
-        .run(owner, chatJid, kind, fallbackName, lastAt, lastText, lastType, lastFromMe)
+        .run(owner, chatJid, kind, fallbackName, lastAt, lastText, lastType, lastFromMe, Number(kind === 'group'))
     }
     return { jid: chatJid, id: String(key.id), newMessage: true }
   }
@@ -626,7 +630,7 @@ export class ChatService {
     if (!group && !isOneToOne(jid)) return
     const existing = this.db.prepare('SELECT kind FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
     if (existing) {
-      this.db.prepare('UPDATE chat_conversations SET name=? WHERE owner=? AND jid=?').run(name, owner, jid)
+      this.db.prepare('UPDATE chat_conversations SET name=?,name_is_fallback=0 WHERE owner=? AND jid=?').run(name, owner, jid)
     }
   }
 
@@ -1036,21 +1040,27 @@ export class ChatService {
 
   private rowToConversation(row: Row, preview: Row | null | undefined = this.conversationPreview(row), phones?: Map<string, string>): ChatConversation {
     const display = preview && this.resolveMentions(preview, this.messageMentions(preview), phones).displayText
+    // Older rows recorded the generated Portuguese label in the name column.
+    const fallbackName = row.kind === 'group' && (row.name_is_fallback === null
+      ? row.name === 'Grupo' || row.name === 'Grupo ' + String(row.jid).split('@')[0]
+      : row.name_is_fallback === 1)
     return {
       jid: String(row.jid), kind: row.kind as ChatKind, name: String(row.name),
       lastAt: Number(row.last_at), lastText: display ?? String(row.last_text ?? ''), lastType: row.last_type as MessageType,
-      lastFromMe: !!row.last_from_me, unread: Number(row.local_unread)
+      lastFromMe: !!row.last_from_me, unread: Number(row.local_unread), ...(fallbackName ? { fallbackName: true } : {})
     }
   }
 
-  async conversations(owner: string, query = '') {
+  async conversations(owner: string, query = '', groupLabel?: string) {
     const rows = this.db.prepare(conversationsWithUnread + ' WHERE c.owner=? ORDER BY c.last_at DESC LIMIT 500').all(owner) as Row[]
     const previews = rows.map(row => this.conversationPreview(row) ?? null)
     const phones = await this.mentionPhones(owner, previews.flatMap(row => row ? this.messageMentions(row) : []))
     const conversations = rows.map((row, index) => this.rowToConversation(row, previews[index], phones))
     const term = query.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-    return this.withSendAvailability(owner, term ? conversations.filter(item => (item.name + ' ' + item.jid + ' ' + item.lastText)
-      .normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term)) : conversations)
+    return this.withSendAvailability(owner, term ? conversations.filter(item => {
+      const name = groupLabel && item.fallbackName ? groupLabel + ' ' + item.jid.split('@')[0] : item.name
+      return (name + ' ' + item.jid + ' ' + item.lastText).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term)
+    }) : conversations)
   }
 
   private conversation(owner: string, jid: string, phones?: Map<string, string>) {
@@ -1253,12 +1263,13 @@ export class ChatService {
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     const kind: ChatKind = target.kind === 'group' || jid.endsWith('@g.us') ? 'group' : 'person'
     const existing = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
+    const targetName = target.name.trim()
     if (!existing) {
-      const fallback = target.name.trim() || this.nameOf(owner, jid) || displayFallbackName(jid)
-      this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me)
-        VALUES (?,?,?,?,?,?,?,0)`).run(owner, jid, kind, fallback, Date.now(), '', 'text')
-    } else if (target.name.trim() && target.name.trim() !== existing.name) {
-      this.db.prepare('UPDATE chat_conversations SET name=? WHERE owner=? AND jid=?').run(target.name.trim(), owner, jid)
+      const name = targetName || this.nameOf(owner, jid)
+      this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me,name_is_fallback)
+        VALUES (?,?,?,?,?,?,?,0,?)`).run(owner, jid, kind, name || displayFallbackName(jid), Date.now(), '', 'text', Number(kind === 'group' && !name))
+    } else if (targetName && (targetName !== existing.name || existing.name_is_fallback !== 0)) {
+      this.setConversationName(owner, jid, targetName, kind === 'group')
     }
     const conversation = this.conversation(owner, jid)
     this.emit({ type: 'conversation', jid })

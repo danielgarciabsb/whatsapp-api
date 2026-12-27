@@ -1,6 +1,6 @@
 import type { BlockChange, Recipient } from './blocks.ts'
 import type { Limits, ControlAction } from './send-controls.ts'
-import { catalogs, failureDetails, fallback, locales } from './i18n.ts'
+import { catalog, catalogs, failureDetails, fallback, locales } from './i18n.ts'
 import { automaticFor, automaticReferences, resolveMessage, visibleText } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import type { SendBody } from './queue.ts'
@@ -879,9 +879,12 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const owner = chatOwner()
       return write(() => chat.activate(owner))
     })
-    protectedApp.get<{ Querystring: { q?: string } }>('/api/chat/conversations', hiddenRoute, async req => {
+    protectedApp.get<{ Querystring: { q?: string, locale?: string } }>('/api/chat/conversations', hiddenRoute, async req => {
       const owner = chat.owner()
-      return owner ? chat.conversations(owner, typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '') : []
+      if (!owner) return []
+      const { q, locale } = req.query
+      return chat.conversations(owner, typeof q === 'string' ? q.slice(0, 200) : '',
+        typeof locale === 'string' ? catalog(locale).chat.group : undefined)
     })
     protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', hiddenRoute, async (req, reply) => {
       const owner = chatOwner()

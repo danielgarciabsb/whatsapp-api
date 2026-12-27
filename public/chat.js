@@ -29,9 +29,12 @@
     return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
   }
   function mediaLabel(type) { return t(type) || t('document') }
+  function conversationName({ jid, name, fallbackName }) {
+    return fallbackName ? t('group') + ' ' + jid.split('@')[0] : name || jid
+  }
   function previewText(conv) {
     const body = conv.lastText || (conv.lastType !== 'text' ? mediaLabel(conv.lastType) : '')
-    return (conv.lastFromMe ? t('you') : '') + body
+    return body && (conv.lastFromMe ? t('you') : '') + body
   }
   function initials(name) {
     const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
@@ -104,6 +107,7 @@
   let presenceRenewTimer
   let followBottom = true
   let attachment = null, emojiOpen = false, newTargets = null, newLoading = false, newError = ''
+  let newConversationRequest
   let emoticonReplacement = null
   let autoLoadMedia = false
   const pendingMessageActions = new Set()
@@ -440,7 +444,7 @@
     profileClose.addEventListener('click', () => setProfileOpen(false, true))
     sendBtn.addEventListener('click', () => void sendMessage())
     newBtn.addEventListener('click', openNewConversation)
-    newClose.addEventListener('click', closeNewConversation)
+    newClose.addEventListener('click', () => closeNewConversation())
     refreshBtn.addEventListener('click', () => { void refreshAll(); refreshBtn.classList.add('is-spinning'); setTimeout(() => refreshBtn.classList.remove('is-spinning'), 700) })
     newSearch.addEventListener('input', () => renderNewResults())
     newSearch.addEventListener('keydown', event => {
@@ -628,6 +632,7 @@
 
   function handleSessionChanged() {
     blockedDrafts.clear()
+    closeNewConversation()
     sessionId = null; conversations = []; currentJid = null; resetHistory(); listSeq++
     activationAsked = false; convLoadedFor = null; clearMedia()
     renderList(); renderConversation(); void pollStatus(true)
@@ -637,6 +642,7 @@
     const changed = status.sessionId !== sessionId
     const wasOnline = online
     if (changed) {
+      closeNewConversation()
       for (const [jid, draft] of blockedDrafts) {
         if (draft.sessionId !== status.sessionId) blockedDrafts.delete(jid)
       }
@@ -692,8 +698,9 @@
     if (!opened || !sessionId) return
     const seq = ++listSeq
     const query = searchEl.value.trim()
+    const params = query ? '?' + new URLSearchParams({ q: query, locale: i18n.locale }) : ''
     try {
-      const data = await request('/api/chat/conversations' + (query ? '?q=' + encodeURIComponent(query) : ''))
+      const data = await request('/api/chat/conversations' + params)
       if (seq !== listSeq || !opened) return
       conversations = Array.isArray(data) ? data : []
       const selected = conversations.find(conv => conv.jid === currentJid)
@@ -716,10 +723,11 @@
       item.setAttribute('role', 'listitem')
       item.setAttribute('aria-current', String(conv.jid === currentJid))
       const avatar = el('span', 'chat-avatar')
-      setAvatar(avatar, conv.name, conv.jid, conv.kind)
+      const title = conversationName(conv)
+      setAvatar(avatar, title, conv.jid, conv.kind)
       const main = el('span', 'chat-conversation-main')
-      const name = el('span', 'chat-conversation-name', conv.name || conv.jid)
-      const preview = el('span', 'chat-conversation-preview', previewText(conv) || t('unsupported'))
+      const name = el('span', 'chat-conversation-name', title)
+      const preview = el('span', 'chat-conversation-preview', previewText(conv))
       name.dir = preview.dir = 'auto'
       main.append(name, preview)
       const side = el('span', 'chat-conversation-side')
@@ -732,17 +740,21 @@
     listEl.replaceChildren(fragment)
   }
 
-  function closeNewConversation() {
-    if (!newBackdrop) return
+  function closeNewConversation(restoreFocus = true) {
+    if (!newBackdrop || newBackdrop.hidden) return
+    newConversationRequest?.abort()
+    newConversationRequest = null
     newBackdrop.hidden = true
     newTargets = null
     newError = ''
     newLoading = false
-    newBtn?.focus()
+    if (restoreFocus) newBtn?.focus()
   }
 
   async function openNewConversation() {
-    if (!newBackdrop) return
+    if (!newBackdrop || !newBackdrop.hidden) return
+    newConversationRequest = new AbortController()
+    const { signal } = newConversationRequest
     resetMessageActions()
     newBackdrop.hidden = false
     newSearch.value = ''
@@ -752,16 +764,19 @@
     newLoading = true; newError = ''; newTargets = null
     renderNewResults()
     try {
-      const [contacts, groups] = await Promise.all([request('/api/contacts'), request('/api/groups')])
+      const [contacts, groups] = await Promise.all([request('/api/contacts', { signal }), request('/api/groups', { signal })])
+      if (signal.aborted) return
       newTargets = [
         ...(Array.isArray(contacts) ? contacts : []).map(person => ({ kind: 'person', id: String(person.phone || ''), name: String(person.name || ''), detail: '+' + String(person.phone || '') })),
         ...(Array.isArray(groups) ? groups : []).map(group => ({ kind: 'group', id: String(group.id || ''), name: String(group.name || group.id || ''), detail: t('group') }))
       ].filter(target => target.id)
     } catch (error) {
-      newError = error.message || t('offline')
+      if (!signal.aborted) newError = error.message || t('offline')
     } finally {
-      newLoading = false
-      if (opened && !newBackdrop.hidden) renderNewResults()
+      if (!signal.aborted) {
+        newLoading = false
+        renderNewResults()
+      }
     }
   }
 
@@ -816,14 +831,17 @@
   }
 
   async function startNewConversation(to) {
+    const signal = newConversationRequest?.signal
+    if (!signal || signal.aborted) return
     newHint.textContent = t('loadingContacts'); newHint.classList.remove('is-error')
     try {
-      const conversation = await request('/api/chat/conversations', { method: 'POST', body: { to } })
-      newBackdrop.hidden = true
-      newTargets = null
+      const conversation = await request('/api/chat/conversations', { method: 'POST', body: { to }, signal })
+      if (signal.aborted) return
+      closeNewConversation(false)
       mergeConversation(conversation)
       await selectConversation(conversation)
     } catch (error) {
+      if (signal.aborted) return
       newHint.textContent = error.message || t('failed')
       newHint.classList.add('is-error')
     }
@@ -1004,7 +1022,8 @@
         if (messageDialogTarget?.action === 'react' && messageDialog.open) messageDialog.close()
       }
     }
-    if (previous?.name !== conversation.name || previous?.jid !== conversation.jid || previous?.kind !== conversation.kind) {
+    if (previous?.name !== conversation.name || previous?.fallbackName !== conversation.fallbackName ||
+        previous?.jid !== conversation.jid || previous?.kind !== conversation.kind) {
       renderContactDetails()
       if (!profileEl.hidden) renderProfile()
     }
@@ -1044,10 +1063,11 @@
   }
 
   function renderContactDetails() {
-    const { name, jid, kind } = currentConversation
-    headTitle.textContent = name || jid
+    const { jid, kind } = currentConversation
+    const name = conversationName(currentConversation)
+    headTitle.textContent = name
     renderConversationHeader()
-    setAvatar(headAvatar, name || jid, jid, kind)
+    setAvatar(headAvatar, name, jid, kind)
   }
 
   function formatProfileNumber(digits) {
@@ -1057,11 +1077,12 @@
   }
 
   function renderProfile() {
-    const { name, jid, kind, phone } = profileParticipant || currentConversation
+    const contact = profileParticipant || currentConversation
+    const { name, jid, kind, phone } = contact
     const number = formatProfileNumber(phone || /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1])
     const internalId = /^(\d+)@lid$/.exec(jid)?.[1]
     const hasName = name && name !== jid && (!internalId || (name !== internalId && name !== '+' + internalId))
-    const title = hasName ? name : kind === 'group' ? t('group') : number || t('contact')
+    const title = kind === 'group' ? conversationName(contact) : hasName ? name : number || t('contact')
     profileName.textContent = title
     profileDetail.textContent = kind === 'group' ? t('group') : number || t('numberUnavailable')
     profileDetail.dir = number ? 'ltr' : 'auto'
@@ -1714,11 +1735,11 @@
       const label = el('label', '', t('forwardTo'))
       const select = el('select')
       select.append(new Option('', ''))
-      for (const { jid, name, canSend } of items) {
-        const option = new Option(name || jid, jid)
-        option.disabled = canSend === false
+      for (const conversation of items) {
+        const option = new Option(conversationName(conversation), conversation.jid)
+        option.disabled = conversation.canSend === false
         select.append(option)
-        if (jid === selected && !option.disabled) select.value = jid
+        if (conversation.jid === selected && !option.disabled) select.value = conversation.jid
       }
       label.append(select)
       const keys = target.keys ??= new Map()
@@ -2266,6 +2287,7 @@
     if (!opened) return
     updateTexts(); renderList(); renderConversation()
     if (!profileEl.hidden) renderProfile()
+    if (searchEl.value.trim()) void loadConversations()
   }
 
   function scheduleEventRefresh(event) {
@@ -2403,8 +2425,7 @@
     expandedMessages.clear()
     setProfileOpen(false)
     closeEmojiPicker()
-    if (newBackdrop) newBackdrop.hidden = true
-    newTargets = null
+    closeNewConversation(false)
     if (attachment) { try { URL.revokeObjectURL(attachment.previewUrl) } catch {} }
     attachment = null
     clearMedia()
