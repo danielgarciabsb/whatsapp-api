@@ -15,6 +15,7 @@ Atualizado em: 2026-12-26
 | T9 | Alta | Concluída | Isolar o envio de falhas ou indisponibilidade do armazenamento do separador |
 | T10 | Alta | Concluída | Repor envios pendentes após reinício em vez de os manter em curso |
 | T11 | Média | Concluída | Corrigir teste de carga desatualizado após retirada imediata do destinatário removido do canal |
+| T12 | Alta | Concluída | Finalizar o estado do envio ao remover destinatários pendentes do canal |
 
 ## T1 — Aplicar a janela de envio na fila, admissão e disponibilidade
 
@@ -179,4 +180,16 @@ Atualizado em: 2026-12-26
 - **Critérios de aceite:** `npm run test:load` verde; restantes suites inalteradas e verdes.
 - **Testes:** `npm run build`; `npm test` (123/123); `npm run test:load` (50/50); `npm run test:panel` (223/223) — todos aprovados.
 - **Commit:** `Corrige teste de carga desatualizado após retirada imediata do destinatário removido do canal` (branch `melhoria_continua`).
+- **Impedimentos:** Nenhum.
+
+## T12 — Finalizar o estado do envio ao remover destinatários pendentes do canal
+
+- **Descrição:** Um envio de canal ou seleção múltipla que já submeteu alguns destinos fica permanentemente em `running` quando os restantes destinatários pendentes são removidos do canal antes da respetiva vaga horária.
+- **Causa:** `SendQueue.removeScheduledMembers` apagava a tarefa e o resultado do destinatário removido e decrementava `channel_sends.total`, mas nunca recalculava `channel_sends.status`. Como o envio tinha passado a `running` na primeira submissão e `finish` só fecha o estado quando já não há tarefas, o registo ficava `running` sem tarefas ativas e sem `finished_at`.
+- **Prioridade:** Alta.
+- **Impacto:** Histórico e relatórios mostram envios `running`/em curso indefinidamente (sem trabalho real), comprometendo filtros, relatórios e decisões de integrações que consultam o estado.
+- **Solução:** Extrair a finalização de `channel_sends` para `SendQueue.closeChannelSend` (o mesmo `CASE` de `finish`, com `finished_at` e a guarda `NOT EXISTS tasks`) e chamá-la em `removeScheduledMembers` quando o envio ainda tem resultados após a remoção. Adicionar regressão em `test/load.mjs` (envio parcial com a janela a fechar e remoção dos pendentes).
+- **Critérios de aceite:** Após remover os pendentes, o envio passa a `completed` (ou `completed_with_errors`) com `total` correto e `finished_at` preenchido; envios ainda com tarefas ativas mantêm o estado; envios esvaziados continuam a ser eliminados.
+- **Testes:** `npm run build`; `node --test --test-name-pattern="remover destinatários pendentes" test/load.mjs` (1/1); `npm test` (123/123); `npm run test:load` (51/51); `npm run test:panel` — todos aprovados.
+- **Commit:** `Finaliza o estado do envio ao remover destinatários pendentes do canal` (branch `melhoria_continua`).
 - **Impedimentos:** Nenhum.
