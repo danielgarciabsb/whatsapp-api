@@ -40,6 +40,7 @@ async function setup(t, { mobile = false, path = '/' } = {}) {
       async chatModify(modification, jid) { modified.push({ modification, jid }) },
       async readMessages(keys) { reads.push(keys) },
       async sendPresenceUpdate() {},
+      async presenceSubscribe() {},
       async downloadMediaMessage() { return png },
       update(data) { this.ev.emit('connection.update', data) },
       open() {
@@ -462,6 +463,80 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   await page.setViewportSize({ width: 375, height: 720 })
   await sender.click()
   await profile.getByRole('heading', { name: 'Joana' }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • mostra presença, recado, dados comerciais e atalhos do histórico', async t => {
+  const { page, sockets, receive, openChat, errors } = await setup(t)
+  await openChat()
+  const socket = sockets.at(-1)
+  const subscriptions = []
+  socket.presenceSubscribe = async jid => { subscriptions.push(jid) }
+  socket.fetchStatus = async jid => [{ id: jid, status: { status: 'Atendimento por mensagem' } }]
+  socket.getBusinessProfile = async () => ({
+    description: 'Loja da Maria', category: 'Comércio', website: ['https://example.com'],
+    email: 'maria@example.com', address: 'Rua de Teste',
+    business_hours: {
+      timezone: 'Europe/Lisbon',
+      business_config: [{ day_of_week: 'mon', mode: 'specific_hours', open_time: '540', close_time: '1080' }]
+    }
+  })
+
+  receive('', 'profile-photo', { message: { imageMessage: { caption: 'Foto da loja', mimetype: 'image/png' } } })
+  receive('', 'profile-file', { message: { documentMessage: { mimetype: 'application/pdf', fileName: 'Catalogo.pdf' } } })
+  receive('Mensagem importante', 'profile-favorite')
+  const conversation = page.locator('.chat-conversation-item').filter({ hasText: 'Maria' })
+  const subscribed = page.waitForResponse(response => response.url().endsWith('/presence') && response.status() === 204)
+  await conversation.click()
+  await subscribed
+  assert.ok(subscriptions.includes(phoneJid))
+
+  const status = page.locator('.chat-conversation-subtitle')
+  const presence = (lastKnownPresence, extra = {}) => socket.ev.emit('presence.update', {
+    id: phoneJid, presences: { [phoneJid]: { lastKnownPresence, ...extra } }
+  })
+  const waitForStatus = text => status.filter({ hasText: text }).waitFor()
+  presence('available', { lastSeen: undefined })
+  await waitForStatus('Online')
+  presence('recording')
+  await waitForStatus('a gravar áudio')
+  presence('available')
+  await waitForStatus('Online')
+  presence('unavailable', { lastSeen: Math.floor(Date.now() / 1000) })
+  await waitForStatus('Visto por último')
+  presence('composing')
+  await waitForStatus('a escrever')
+  presence('available')
+  await waitForStatus('Visto por último')
+  presence('unavailable', { lastSeen: undefined })
+  await waitForStatus('Conversa')
+
+  await page.locator('[data-id="profile-favorite"] .chat-message-toggle').click()
+  await page.locator('#chat-message-menu').getByRole('button', { name: 'Favoritar', exact: true }).click()
+  await page.locator('[data-id="profile-favorite"]').getByLabel('Mensagem favorita').waitFor()
+  await page.locator('.chat-profile-toggle').click()
+  const profile = page.getByRole('region', { name: 'Perfil' })
+  await profile.getByText('Atendimento por mensagem').waitFor()
+  await profile.getByRole('heading', { name: 'Perfil comercial' }).waitFor()
+  assert.equal(await profile.getByRole('link').getAttribute('href'), 'https://example.com/')
+  for (const value of ['Loja da Maria', 'Comércio', 'maria@example.com', 'Rua de Teste', '09:00 – 18:00', 'Europe/Lisbon']) {
+    await profile.getByText(value).waitFor()
+  }
+  await profile.getByRole('heading', { name: 'Última mensagem' }).waitFor()
+
+  for (const [label, expected] of [['Fotos', 'Foto da loja'], ['Ficheiros', 'Catalogo.pdf'], ['Mensagens favoritas', 'Mensagem importante']]) {
+    await profile.getByRole('button', { name: label }).click()
+    const dialog = page.getByRole('dialog', { name: label })
+    await dialog.getByText(expected).waitFor()
+    assert.equal(await dialog.locator('article').count(), 1)
+    if (label === 'Fotos') {
+      await dialog.getByRole('button', { name: 'Abrir Imagem' }).click()
+      await dialog.locator('img').waitFor()
+    }
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await profile.isVisible(), true)
+  }
   assert.deepEqual(errors, [])
 })
 

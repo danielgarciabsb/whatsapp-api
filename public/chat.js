@@ -13,6 +13,7 @@
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
       profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Morada', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Por marcação', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Ficheiros', favorites: 'Mensagens favoritas', emptyHistory: 'Sem resultados no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'a gravar áudio…',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
       starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
@@ -34,6 +35,7 @@
       image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', contact: 'Contato',
       emoji: 'Emojis', searchEmojis: 'Pesquisar emojis', noEmojis: 'Nenhum emoji encontrado.', attach: 'Anexar imagem', removeImage: 'Remover imagem',
       profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número indisponível', quotedMessage: 'Mensagem citada',
+      about: 'Recado', business: 'Perfil comercial', description: 'Descrição', category: 'Categoria', website: 'Site', email: 'E-mail', address: 'Endereço', hours: 'Horário', allDay: 'Aberto 24 horas', appointment: 'Com agendamento', lastMessage: 'Última mensagem', photos: 'Fotos', files: 'Arquivos', favorites: 'Mensagens favoritas', emptyHistory: 'Nenhum resultado no histórico.', historyFailed: 'Não foi possível carregar o histórico.', presenceOnline: 'Online', lastSeen: 'Visto por último', recording: 'gravando áudio…',
       messageActions: 'Opções da mensagem', messageData: 'Dados da mensagem', copyMessage: 'Copiar', copiedMessage: 'Mensagem copiada.',
       react: 'Reagir', removeReaction: 'Remover reação', forward: 'Encaminhar', forwardTo: 'Conversa de destino', forwarded: 'Mensagem encaminhada.',
       starMessage: 'Favoritar', unstarMessage: 'Remover dos favoritos', starredMessage: 'Mensagem favorita',
@@ -55,6 +57,7 @@
       image: 'Image', video: 'Video', audio: 'Audio', document: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact',
       emoji: 'Emojis', searchEmojis: 'Search emojis', noEmojis: 'No emoji found.', attach: 'Attach image', removeImage: 'Remove image',
       profile: 'Profile', profilePhoto: 'Profile photo', expandProfilePhoto: 'Enlarge profile photo', numberUnavailable: 'Number unavailable', quotedMessage: 'Quoted message',
+      about: 'About', business: 'Business profile', description: 'Description', category: 'Category', website: 'Website', email: 'Email', address: 'Address', hours: 'Hours', allDay: 'Open 24 hours', appointment: 'By appointment', lastMessage: 'Last message', photos: 'Photos', files: 'Files', favorites: 'Starred messages', emptyHistory: 'No results in the chat history.', historyFailed: 'Could not load the chat history.', presenceOnline: 'Online', lastSeen: 'Last seen', recording: 'recording audio…',
       messageActions: 'Message options', messageData: 'Message info', copyMessage: 'Copy', copiedMessage: 'Message copied.',
       react: 'React', removeReaction: 'Remove reaction', forward: 'Forward', forwardTo: 'Destination chat', forwarded: 'Message forwarded.',
       starMessage: 'Star', unstarMessage: 'Unstar', starredMessage: 'Starred message',
@@ -76,6 +79,7 @@
       image: 'Imagen', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', location: 'Ubicación', contact: 'Contacto',
       emoji: 'Emojis', searchEmojis: 'Buscar emojis', noEmojis: 'No se encontró ningún emoji.', attach: 'Adjuntar imagen', removeImage: 'Quitar imagen',
       profile: 'Perfil', profilePhoto: 'Foto de perfil', expandProfilePhoto: 'Ampliar foto de perfil', numberUnavailable: 'Número no disponible', quotedMessage: 'Mensaje citado',
+      about: 'Información', business: 'Perfil de empresa', description: 'Descripción', category: 'Categoría', website: 'Sitio web', email: 'Correo electrónico', address: 'Dirección', hours: 'Horario', allDay: 'Abierto 24 horas', appointment: 'Con cita previa', lastMessage: 'Último mensaje', photos: 'Fotos', files: 'Archivos', favorites: 'Mensajes destacados', emptyHistory: 'No hay resultados en el historial.', historyFailed: 'No se pudo cargar el historial.', presenceOnline: 'En línea', lastSeen: 'Última vez', recording: 'grabando audio…',
       messageActions: 'Opciones del mensaje', messageData: 'Datos del mensaje', copyMessage: 'Copiar', copiedMessage: 'Mensaje copiado.',
       react: 'Reaccionar', removeReaction: 'Quitar reacción', forward: 'Reenviar', forwardTo: 'Conversación de destino', forwarded: 'Mensaje reenviado.',
       starMessage: 'Destacar', unstarMessage: 'Quitar de destacados', starredMessage: 'Mensaje destacado',
@@ -112,6 +116,10 @@
     const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
     if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(date)
     return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' }).format(date)
+  }
+  function formatDateTime(timestamp) {
+    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
+    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
   }
   function mediaLabel(type) { return t(type) || t('document') }
   function previewText(conv) {
@@ -154,7 +162,8 @@
 
   let root, shell, statusEl, listEl, searchEl, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
   let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail
-  let profilePhotoDialog
+  let profilePhotoDialog, profileFields, profileHistoryDialog
+  let profileRequest, profileData, profileHistoryRequest
   let messageMenu, messageMenuTrigger, messageDialog, messageDialogTarget
   let emojiBtn, emojiPanel, emojiSearch, emojiTabs, emojiList, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
   let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
@@ -164,7 +173,7 @@
   let pollTimer = null, pollBusy = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
-  let remoteTyping = false, remoteTypingTimer = null
+  let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null
   let followBottom = true
   let attachment = null, emojiOpen = false, emojiCategory = '', newTargets = null, newLoading = false, newError = ''
   let autoLoadMedia = false
@@ -281,7 +290,7 @@
             <h2 class="chat-conversation-heading">
               <button type="button" class="chat-profile-toggle" aria-expanded="false" aria-controls="chat-contact-profile" aria-labelledby="chat-contact-name" disabled>
                 <span class="chat-avatar" aria-hidden="true">?</span>
-                <span class="chat-conversation-title"><span id="chat-contact-name" dir="auto"></span><span class="chat-conversation-subtitle"></span></span>
+                <span class="chat-conversation-title"><span id="chat-contact-name" dir="auto"></span><span class="chat-conversation-subtitle" aria-live="polite"></span></span>
               </button>
             </h2>
           </header>
@@ -322,14 +331,21 @@
             <button type="button" class="chat-avatar" aria-hidden="true" aria-haspopup="dialog" disabled></button>
             <h3 dir="auto"></h3>
             <p><bdi></bdi></p>
+            <div class="chat-profile-fields"></div>
           </div>
         </section>
         <dialog class="chat-profile-photo-dialog">
           <button type="button" class="chat-profile-photo-close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
           <img alt="">
         </dialog>
+        <dialog class="chat-message-dialog chat-profile-history" aria-labelledby="chat-profile-history-title">
+          <header><h2 id="chat-profile-history-title"></h2><button type="button" class="chat-profile-history-close" autofocus></button></header>
+          <div class="chat-profile-history-results"></div>
+          <p class="chat-message-dialog-status" role="status"></p>
+          <button type="button" class="chat-profile-history-more" hidden></button>
+        </dialog>
         <div class="chat-message-menu" id="chat-message-menu" role="group" popover="auto"></div>
-        <dialog class="chat-message-dialog" aria-labelledby="chat-message-dialog-title">
+        <dialog class="chat-message-dialog" id="chat-message-dialog" aria-labelledby="chat-message-dialog-title">
           <header><h2 id="chat-message-dialog-title"></h2><button type="button" class="chat-message-dialog-close"></button></header>
           <div class="chat-message-dialog-body"></div>
           <p class="chat-message-dialog-status" role="status"></p>
@@ -356,6 +372,12 @@
     profileAvatar = profileEl.querySelector('.chat-avatar')
     profileName = profileEl.querySelector('h3')
     profileDetail = profileEl.querySelector('bdi')
+    profileFields = profileEl.querySelector('.chat-profile-fields')
+    profileHistoryDialog = root.querySelector('.chat-profile-history')
+    profileHistoryDialog.querySelector('.chat-profile-history-close').onclick = () => profileHistoryDialog.close()
+    profileHistoryDialog.addEventListener('close', () => {
+      if (!profileHistoryDialog.open) profileHistoryRequest?.abort()
+    })
     const photoDialog = root.querySelector('.chat-profile-photo-dialog')
     const photo = photoDialog.querySelector('img')
     profilePhotoDialog = photoDialog
@@ -382,7 +404,7 @@
       if (!photoDialog.open) photo.removeAttribute('src')
     })
     messageMenu = root.querySelector('#chat-message-menu')
-    messageDialog = root.querySelector('.chat-message-dialog')
+    messageDialog = root.querySelector('#chat-message-dialog')
     messageDialog.querySelector('.chat-message-dialog-close').addEventListener('click', () => messageDialog.close())
     messageDialog.addEventListener('close', () => {
       if (messageDialog.open || !messageDialogTarget) return
@@ -459,7 +481,7 @@
     })
     shell.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || event.isComposing || newBackdrop.contains(event.target)) return
-      if (messageDialog.open || profilePhotoDialog.open) return
+      if (messageDialog.open || profilePhotoDialog.open || profileHistoryDialog.open) return
       if (messageMenu.matches(':popover-open')) { event.preventDefault(); closeMessageMenu(true) }
       else if (emojiOpen) { closeEmojiPicker(); emojiBtn.focus() }
       else if (!profileEl.hidden) { event.preventDefault(); setProfileOpen(false, true) }
@@ -490,6 +512,8 @@
     profileAvatar.setAttribute('aria-label', t('expandProfilePhoto'))
     profilePhotoDialog.setAttribute('aria-label', t('profilePhoto'))
     profilePhotoDialog.querySelector('button').setAttribute('aria-label', t('close'))
+    profileHistoryDialog.querySelector('.chat-profile-history-close').textContent = t('close')
+    profileHistoryDialog.querySelector('.chat-profile-history-more').textContent = t('older')
     messageMenu.setAttribute('aria-label', t('messageActions'))
     messageDialog.querySelector('.chat-message-dialog-close').textContent = t('close')
     if (textarea) { textarea.placeholder = t('composer'); textarea.setAttribute('aria-label', t('composer')) }
@@ -582,6 +606,7 @@
 
   function applyStatus(status) {
     const changed = status.sessionId !== sessionId
+    const wasOnline = online
     if (changed) {
       sessionId = status.sessionId || null; currentJid = null; messages = []; nextCursor = null; conversations = []
       activationAsked = false; convLoadedFor = null; messageSeq++; listSeq++; clearMedia()
@@ -589,6 +614,14 @@
     }
     waStatus = status.status
     online = status.status === 'connected'
+    if (wasOnline && !online) {
+      clearRemotePresence()
+      if (currentJid) renderConversationHeader()
+    }
+    if (!wasOnline && online) {
+      subscribePresence()
+      if (!profileEl.hidden) void loadProfile((profileParticipant || currentConversation).jid)
+    }
     root._chatStatus = status
     updateStatus()
     if (online && !status.historyRequested && !activationAsked) { activationAsked = true; void activateHistory() }
@@ -764,11 +797,12 @@
   async function selectConversation(conversation) {
     const { jid } = conversation
     if (!jid || sending) return
-    if (currentJid !== jid) {
+    const changed = currentJid !== jid
+    if (changed) {
       resetMessageActions()
       setProfileOpen(false)
       if (currentJid) stopTyping()
-      currentJid = jid; messages = []; nextCursor = null; remoteTyping = false; clearTimeout(remoteTypingTimer)
+      currentJid = jid; messages = []; nextCursor = null; clearRemotePresence()
       currentConversation = conversation
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
       textarea.value = ''; autoGrow(); clearAttachment(true); closeEmojiPicker(); updateComposer()
@@ -778,6 +812,7 @@
     shell.dataset.mobileView = 'chat'
     followBottom = true
     renderList(); renderConversation()
+    if (changed) subscribePresence()
     await loadMessages(jid, { replace: true })
     if (opened && currentJid === jid && shell.dataset.mobileView === 'chat' && profileEl.hidden && document.activeElement !== profileToggle) {
       textarea.focus()
@@ -845,7 +880,22 @@
   }
 
   function renderConversationHeader() {
-    headSub.textContent = remoteTyping ? t('typing') : currentConversation?.kind === 'group' ? t('group') : t('member')
+    const status = remoteActivity || (remoteOnline ? 'presenceOnline' : null)
+    headSub.classList.toggle('is-online', status === 'presenceOnline')
+    headSub.textContent = status ? t(status)
+      : remoteLastSeen ? t('lastSeen') + ' · ' + formatDateTime(remoteLastSeen)
+      : currentConversation?.kind === 'group' ? t('group') : t('member')
+  }
+
+  function clearRemotePresence() {
+    clearTimeout(remoteActivityTimer)
+    remoteActivity = null; remoteOnline = false; remoteLastSeen = null
+  }
+
+  function subscribePresence() {
+    if (online && currentJid && sessionId) {
+      void request('/api/chat/conversations/' + encodeURIComponent(currentJid) + '/presence', { method: 'POST' }).catch(() => {})
+    }
   }
 
   function renderContactDetails() {
@@ -868,11 +918,161 @@
     profileDetail.textContent = kind === 'group' ? t('group') : number || t('numberUnavailable')
     profileDetail.dir = number ? 'ltr' : 'auto'
     setAvatar(profileAvatar, title, jid, kind)
+    renderProfileFields(jid)
+  }
+
+  function renderBusinessHours(hours) {
+    const config = hours?.business_config
+    if (!config?.length) return null
+    const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
+    const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' })
+    const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
+    const list = el('ul')
+    for (const day of config) {
+      const index = days.indexOf(day.day_of_week)
+      if (index < 0) continue
+      let value
+      if (day.mode === 'open_24h') value = t('allDay')
+      if (day.mode === 'appointment_only') value = t('appointment')
+      if (day.mode === 'specific_hours' && /^\d+$/.test(day.open_time) && /^\d+$/.test(day.close_time)) {
+        const start = Number(day.open_time)
+        const end = Number(day.close_time)
+        if (start < 1440 && end <= 1440) value = time.format(start * 60000) + ' – ' + time.format(end * 60000)
+      }
+      if (value) list.append(el('li', '', weekday.format(Date.UTC(2026, 0, 4 + index)) + ' · ' + value))
+    }
+    if (!list.childElementCount) return null
+    const result = el('div')
+    result.append(list)
+    if (hours.timezone) result.append(el('small', '', hours.timezone))
+    return result
+  }
+
+  function renderProfileFields(jid) {
+    profileFields.replaceChildren()
+    if (!profileData) return
+    const { about, business, lastMessageAt } = profileData
+    if (about?.trim()) {
+      const section = el('section')
+      const text = el('p', '', about.trim())
+      text.dir = 'auto'
+      section.append(el('h4', '', t('about')), text)
+      profileFields.append(section)
+    }
+    if (business) {
+      const details = el('dl')
+      const add = (key, value) => {
+        if (!value || (typeof value === 'string' && !value.trim())) return
+        const item = el('dd')
+        item.dir = 'auto'
+        item.append(value)
+        details.append(el('dt', '', t(key)), item)
+      }
+      add('description', business.description)
+      add('category', business.category)
+      add('email', business.email)
+      add('address', business.address)
+      for (const site of business.website || []) {
+        const address = site.trim()
+        if (!address) continue
+        let url
+        try { url = new URL(address.includes('://') ? address : 'https://' + address) } catch {}
+        if (url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+          const link = el('a', '', address)
+          link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'
+          add('website', link)
+        }
+      }
+      add('hours', renderBusinessHours(business.hours))
+      if (details.childElementCount) {
+        const section = el('section')
+        section.append(el('h4', '', t('business')), details)
+        profileFields.append(section)
+      }
+    }
+    if (lastMessageAt !== null) {
+      const section = el('section')
+      const date = el('time', '', formatDateTime(lastMessageAt))
+      date.dateTime = new Date(lastMessageAt).toISOString()
+      section.append(el('h4', '', t('lastMessage')), date)
+      const shortcuts = el('div', 'chat-profile-shortcuts')
+      for (const filter of ['photos', 'files', 'favorites']) {
+        const button = el('button', '', t(filter))
+        button.type = 'button'
+        button.setAttribute('aria-haspopup', 'dialog')
+        button.onclick = () => openProfileHistory(jid, filter)
+        shortcuts.append(button)
+      }
+      section.append(shortcuts)
+      profileFields.append(section)
+    }
+  }
+
+  async function loadProfile(jid) {
+    profileRequest?.abort()
+    const { signal } = profileRequest = new AbortController()
+    try {
+      const data = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/profile', { signal })
+      if (signal.aborted) return
+      profileData = data
+      renderProfileFields(jid)
+    } catch {}
+  }
+
+  function openProfileHistory(jid, filter) {
+    profileHistoryRequest?.abort()
+    const { signal } = profileHistoryRequest = new AbortController()
+    const dialog = profileHistoryDialog
+    const results = dialog.querySelector('.chat-profile-history-results')
+    const status = dialog.querySelector('[role="status"]')
+    const more = dialog.querySelector('.chat-profile-history-more')
+    dialog.querySelector('h2').textContent = t(filter)
+    results.replaceChildren()
+    more.hidden = true
+    dialog.showModal()
+    const load = async before => {
+      more.disabled = true
+      status.textContent = t('loading')
+      const params = new URLSearchParams({ filter, limit: '25' })
+      if (before) params.set('before', before)
+      try {
+        const data = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages?' + params, { signal })
+        if (signal.aborted || !dialog.open) return
+        for (const message of data.messages.reverse()) {
+          const entry = el('article')
+          entry.append(el('small', '', formatDateTime(message.timestamp)))
+          if (message.text || message.mediaName) {
+            const text = el('p', '', message.text || message.mediaName)
+            text.dir = 'auto'
+            entry.append(text)
+          }
+          if (message.mediaStatus) {
+            const media = el('div', 'chat-media')
+            entry.append(media)
+            renderMedia(media, message, false)
+          } else if (!message.text && !message.mediaName) entry.append(el('p', '', mediaLabel(message.type)))
+          results.append(entry)
+        }
+        status.textContent = results.childElementCount ? '' : t('emptyHistory')
+        more.hidden = !data.next
+        more.onclick = () => void load(data.next)
+      } catch {
+        if (!signal.aborted) status.textContent = t('historyFailed')
+      } finally {
+        if (!signal.aborted) more.disabled = false
+      }
+    }
+    void load()
   }
 
   function setProfileOpen(show, restoreFocus = false, participant = null) {
     if (!show && profileEl.hidden) return
     if (profilePhotoDialog.open) profilePhotoDialog.close()
+    if (profileHistoryDialog.open) profileHistoryDialog.close()
+    profileHistoryRequest?.abort()
+    profileRequest?.abort()
+    profileData = null
     const preserveScroll = show || restoreFocus
     const atBottom = preserveScroll && historyEl.scrollHeight - historyEl.clientHeight - historyEl.scrollTop <= 1
     const historyTop = preserveScroll ? historyEl.getBoundingClientRect().top : 0
@@ -891,11 +1091,13 @@
       closeEmojiPicker()
       participantProfileTrigger(participant)?.setAttribute('aria-expanded', 'true')
       renderProfile()
+      void loadProfile((participant || currentConversation).jid)
       profileClose.focus({ preventScroll: true })
     } else {
       setAvatar(profileAvatar, '')
       profileName.textContent = ''
       profileDetail.textContent = ''
+      profileFields.replaceChildren()
       if (restoreFocus) (previousSender || profileToggle).focus({ preventScroll: true })
     }
 
@@ -909,6 +1111,7 @@
     if (!currentJid) {
       resetMessageActions()
       setProfileOpen(false)
+      clearRemotePresence()
       shell.dataset.mobileView = 'list'
       currentConversation = null
       emptyEl.hidden = false; emptyEl.textContent = t('emptyChat'); historyEl.hidden = true; composerEl.hidden = true
@@ -1173,8 +1376,7 @@
       if (message.text && !message.deleted) body.append(el('p', 'chat-message-dialog-quote', message.text))
       const details = el('dl', 'chat-message-details')
       const sender = message.fromMe ? t('self') : message.senderName || currentConversation?.name || t('contact')
-      const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
-      const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(message.timestamp)
+      const date = formatDateTime(message.timestamp)
       for (const [label, value] of [[t('messageFrom'), sender], [t('messageDate'), date],
         [t('messageStatus'), t(message.deleted ? 'deleted' : message.fromMe ? messageStatus(message.status) : 'received')]]) {
         details.append(el('dt', '', label), el('dd', '', value))
@@ -1275,7 +1477,7 @@
     }
   }
 
-  function renderMedia(container, message) {
+  function renderMedia(container, message, allowAutoload = true) {
     const key = message.chatJid + '\n' + message.id
     const cached = mediaUrls.get(key)
     if (cached) { renderMediaContent(container, message, cached); return }
@@ -1285,16 +1487,16 @@
     button.type = 'button'
     button.append(el('span', '', '↓'), el('span', '', error ? t('retry') + ' · ' + mediaLabel(message.type) : t('loadMedia') + mediaLabel(message.type)))
     if (pending) {
-      pending.container = container
+      pending.containers.set(container, allowAutoload)
       button.disabled = true
     }
     button.onclick = () => {
       mediaObserver.unobserve(button)
-      void loadMedia(container, message, button)
+      void loadMedia(container, message, button, allowAutoload)
     }
     container.replaceChildren(button)
     if (error) container.prepend(el('p', 'chat-media-note', error))
-    if (!pending && !error && autoLoadMedia && ['image', 'sticker', 'video', 'document'].includes(message.type)) mediaObserver.observe(button)
+    if (!pending && !error && allowAutoload && autoLoadMedia && ['image', 'sticker', 'video', 'document'].includes(message.type)) mediaObserver.observe(button)
   }
 
   function quoteThumbnail(jid, id) {
@@ -1335,10 +1537,10 @@
     tile.append(image)
   }
 
-  async function loadMedia(container, message, button) {
+  async function loadMedia(container, message, button, allowAutoload = true) {
     const key = message.chatJid + '\n' + message.id
     if (mediaLoading.has(key)) return
-    const pending = { container }
+    const pending = { containers: new Map([[container, allowAutoload]]) }
     const { signal } = mediaRequests
     mediaLoading.set(key, pending)
     mediaErrors.delete(key)
@@ -1356,15 +1558,18 @@
       if (signal.aborted) return
       const url = URL.createObjectURL(blob)
       mediaUrls.set(key, url)
-      if (pending.container.isConnected) {
-        renderMediaContent(pending.container, message, url)
-        if (followBottom) scrollToBottom()
+      for (const target of pending.containers.keys()) {
+        if (!target.isConnected) continue
+        renderMediaContent(target, message, url)
+        if (followBottom && historyEl.contains(target)) scrollToBottom()
       }
     } catch (error) {
       if (signal.aborted) return
       mediaErrors.set(key, error.message || t('unavailable'))
       mediaLoading.delete(key)
-      if (pending.container.isConnected) renderMedia(pending.container, message)
+      for (const [target, auto] of pending.containers) {
+        if (target.isConnected) renderMedia(target, message, auto)
+      }
     } finally { if (!signal.aborted) mediaLoading.delete(key) }
   }
 
@@ -1658,17 +1863,26 @@
   function scheduleEventRefresh(event) {
     if (event?.type === 'connection') {
       if (event.reset) handleSessionChanged()
+      if (event.online === false) {
+        clearRemotePresence()
+        if (currentJid) renderConversationHeader()
+      }
+      if (event.online === true) subscribePresence()
       void pollStatus(true)
       return
     }
     if (event?.type === 'clear') { messages = []; conversations = []; currentJid = null; nextCursor = null; renderList(); renderConversation(); return }
     if (event?.type === 'history-done') { void refreshAll(); return }
     if (event?.type === 'presence') {
-      if (event.jid === currentJid) {
-        remoteTyping = !!event.composing
-        clearTimeout(remoteTypingTimer)
-        if (remoteTyping) remoteTypingTimer = setTimeout(() => { remoteTyping = false; if (opened) renderConversationHeader() }, 8000)
-        if (opened) renderConversationHeader()
+      if (event.jid === currentJid && online) {
+        clearTimeout(remoteActivityTimer)
+        remoteActivity = event.status === 'composing' ? 'typing' : event.status === 'recording' ? 'recording' : null
+        if (event.status === 'available' || event.status === 'unavailable') {
+          remoteOnline = event.status === 'available'
+          remoteLastSeen = remoteOnline ? null : event.lastSeen
+        }
+        if (remoteActivity) remoteActivityTimer = setTimeout(() => { remoteActivity = null; renderConversationHeader() }, 8000)
+        renderConversationHeader()
       }
       return
     }
@@ -1694,6 +1908,7 @@
       try {
         const response = await fetch('/api/chat/events', { headers: { Authorization: 'Bearer ' + token }, signal: controller.signal })
         if (!response.ok || !response.body) throw new Error('stream')
+        subscribePresence()
         attempt = 0
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
@@ -1716,6 +1931,8 @@
         if (controller.signal.aborted) return
       }
       if (!opened || !continueStream || streamGeneration !== generation) return
+      clearRemotePresence()
+      if (currentJid) renderConversationHeader()
       attempt++
       await new Promise(resolve => setTimeout(resolve, Math.min(10000, 1000 * 2 ** Math.min(attempt, 3))))
       if (!opened || !continueStream || streamGeneration !== generation) return
@@ -1746,7 +1963,8 @@
     opened = false
     continueStream = false
     generation++; listSeq++; messageSeq++
-    clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(remoteTypingTimer); clearTimeout(pollTimer)
+    clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(pollTimer)
+    clearRemotePresence()
     streamAbort?.abort(); streamAbort = null
     resetMessageActions()
     setProfileOpen(false)
@@ -1760,7 +1978,7 @@
     document.removeEventListener('localechange', onLocale)
     window.removeEventListener('resize', positionMessageMenu)
     conversations = []; messages = []; currentJid = null; currentConversation = null; nextCursor = null; sessionId = null; online = false
-    sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; remoteTyping = false; pollBusy = false; activationAsked = false
+    sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; pollBusy = false; activationAsked = false
     if (root) root.replaceChildren()
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }
   }

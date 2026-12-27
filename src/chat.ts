@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import sharp from 'sharp'
 import {
   BufferJSON, getContentType, isJidBroadcast, isJidGroup, isJidNewsletter,
-  jidNormalizedUser, normalizeMessageContent, proto, type AnyMessageContent, type WAMessage, type WAMessageKey
+  jidNormalizedUser, normalizeMessageContent, proto, type AnyMessageContent, type PresenceData, type WAMessage, type WAMessageKey
 } from '@whiskeysockets/baileys'
 import { ApiError } from './whatsapp.ts'
 import { instanceLock, transaction } from './storage.ts'
@@ -15,6 +15,11 @@ import type { WhatsApp } from './whatsapp.ts'
 import type { SendImage } from './images.ts'
 
 type Row = Record<string, any>
+const historyFilters = {
+  photos: "type='image'",
+  files: "type IN ('document', 'video', 'audio')",
+  favorites: 'starred=1'
+} as const
 
 export type ChatKind = 'person' | 'group'
 export type MessageType = 'text' | 'image' | 'video' | 'audio' | 'sticker' | 'document' | 'location' | 'contact' | 'unsupported'
@@ -160,8 +165,8 @@ export class ChatService {
   private mediaDir: string
   private temporaryMedia?: string
   private listeners = new Set<(event: any) => void>()
-  private sessionHandler = () => this.emit({ type: 'connection' })
-  private offlineHandler = () => this.emit({ type: 'connection' })
+  private sessionHandler = () => this.emit({ type: 'connection', online: true })
+  private offlineHandler = () => this.emit({ type: 'connection', online: false })
   private resetHandler = () => this.emit({ type: 'connection', reset: true })
   private queue = Promise.resolve()
   private unsub?: () => void
@@ -712,9 +717,20 @@ export class ChatService {
     if (event === 'presence.update') {
       const jid = this.resolveJid(owner, normalizeJid(data?.id))
       if (jid && !ignoredJid(jid)) {
-        const states = Object.values(data?.presences ?? {}) as any[]
-        const composing = states.some(presence => presence?.lastKnownPresence === 'composing')
-        this.emit({ type: 'presence', jid, composing })
+        const states = Object.values(data?.presences ?? {}) as PresenceData[]
+        const activity = states.find(state => state.lastKnownPresence === 'composing' || state.lastKnownPresence === 'recording')
+        const composing = states.some(state => state.lastKnownPresence === 'composing')
+        if (jid.endsWith('@g.us')) {
+          this.emit({ type: 'presence', jid, composing, status: activity?.lastKnownPresence ?? 'paused' })
+        } else {
+          const presence = activity ?? states[0]
+          if (!presence) return
+          const lastSeen = Number(presence.lastSeen)
+          // Baileys also maps a paused chat state to available. Only presence stanzas carry lastSeen.
+          const status = presence.lastKnownPresence === 'available' && !Object.hasOwn(presence, 'lastSeen')
+            ? 'paused' : presence.lastKnownPresence
+          this.emit({ type: 'presence', jid, composing, status, lastSeen: lastSeen > 0 && lastSeen < 1e11 ? lastSeen * 1000 : null })
+        }
       }
       return
     }
@@ -785,20 +801,40 @@ export class ChatService {
     return row ? this.rowToConversation(row) : null
   }
 
-  avatar(owner: string, jidValue: string, type: 'preview' | 'image' = 'preview') {
+  private profileJid(owner: string, jidValue: string) {
     const jid = this.resolveJid(owner, jidValue)
-    if (!jidPattern.test(jid)) throw new ApiError(404, 'Foto de perfil indisponível.')
+    if (!jidPattern.test(jid)) throw new ApiError(404, 'Perfil indisponível.')
     if (!this.conversation(owner, jid)) {
       const participant = !jid.endsWith('@g.us') && this.db.prepare(`SELECT 1 FROM chat_messages
         WHERE owner=? AND from_me=0 AND chat_jid LIKE '%@g.us' AND sender IN (
           SELECT ? UNION SELECT jid FROM chat_aliases WHERE owner=? AND canonical=?
         ) LIMIT 1`).get(owner, jid, owner, jid)
-      if (!participant) throw new ApiError(404, 'Foto de perfil indisponível.')
+      if (!participant) throw new ApiError(404, 'Perfil indisponível.')
     }
-    return this.wa.chatAvatar(owner, jid, type)
+    return jid
   }
 
-  messages(owner: string, jidValue: string, before?: string, limit = 50) {
+  avatar(owner: string, jidValue: string, type: 'preview' | 'image' = 'preview') {
+    return this.wa.chatAvatar(owner, this.profileJid(owner, jidValue), type)
+  }
+
+  async profile(owner: string, jidValue: string) {
+    const jid = this.profileJid(owner, jidValue)
+    const last = this.db.prepare(`SELECT timestamp FROM chat_messages
+      WHERE owner=? AND chat_jid=? AND deleted=0 ORDER BY timestamp DESC,id DESC LIMIT 1`).get(owner, jid)
+    const info = !jid.endsWith('@g.us') && this.wa.getStatus().status === 'connected'
+      ? await this.wa.chatContactInfo(owner, jid)
+      : { about: '', business: null }
+    return { ...info, lastMessageAt: last ? Number(last.timestamp) : null }
+  }
+
+  async subscribePresence(owner: string, jidValue: string) {
+    const jid = this.resolveJid(owner, normalizeJid(jidValue))
+    if (!jidPattern.test(jid) || !this.conversation(owner, jid)) throw new ApiError(404, 'Conversa indisponível.')
+    await this.wa.subscribeChatPresence(owner, jid)
+  }
+
+  messages(owner: string, jidValue: string, before?: string, limit = 50, filter?: string) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     const size = Math.max(1, Math.min(100, Number(limit) || 50))
@@ -812,10 +848,12 @@ export class ChatService {
         if (!Number.isFinite(cursorTime) || !cursorId) throw new Error()
       } catch { throw new ApiError(400, 'Cursor inválido.') }
     }
+    if (filter !== undefined && !Object.hasOwn(historyFilters, filter)) throw new ApiError(400, 'Filtro inválido.')
+    const where = filter === undefined ? '' : ' AND deleted=0 AND ' + historyFilters[filter as keyof typeof historyFilters]
     const rows = cursorTime === null
-      ? this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? ORDER BY timestamp DESC,id DESC LIMIT ?')
+      ? this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?${where} ORDER BY timestamp DESC,id DESC LIMIT ?`)
         .all(owner, jid, size + 1) as Row[]
-      : this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?
+      : this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?${where}
           AND (timestamp<? OR (timestamp=? AND id<?)) ORDER BY timestamp DESC,id DESC LIMIT ?`)
         .all(owner, jid, cursorTime, cursorTime, cursorId, size + 1) as Row[]
     const hasMore = rows.length > size

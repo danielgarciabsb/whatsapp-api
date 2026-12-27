@@ -458,6 +458,40 @@ export class WhatsApp {
     }
   }
 
+  async subscribeChatPresence(owner: string, jid: string) {
+    const { socket, account } = this.chatAccount()
+    if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')
+    try {
+      await bounded(() => socket.presenceSubscribe(jid), Math.min(this.timeout, 5000), account.signal)
+    } catch (error) {
+      if (error instanceof ApiError) throw error
+      throw new ApiError(502, 'Não foi possível consultar a presença.')
+    }
+  }
+
+  async chatContactInfo(owner: string, jid: string) {
+    const { socket, account } = this.chatAccount()
+    if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')
+    const timeout = Math.min(this.timeout, 5000)
+    const [status, business] = await Promise.all([
+      bounded(() => socket.fetchStatus(jid), timeout, account.signal).catch(() => undefined),
+      bounded(() => socket.getBusinessProfile(jid), timeout, account.signal).catch(() => undefined)
+    ])
+    if (account.signal.aborted || this.socket !== socket) throw new ApiError(409, 'A conta mudou.')
+    const about = status?.[0]?.status as { status?: unknown } | undefined
+    return {
+      about: typeof about?.status === 'string' ? about.status : '',
+      business: business ? {
+        description: business.description,
+        category: business.category,
+        website: business.website,
+        email: business.email,
+        address: business.address,
+        hours: business.business_hours
+      } : null
+    }
+  }
+
   async chatAvatar(owner: string, jid: string, type: 'preview' | 'image' = 'preview') {
     const { socket, account } = this.chatAccount()
     if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')

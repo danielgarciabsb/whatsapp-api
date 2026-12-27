@@ -86,6 +86,7 @@
 .chat-conversation-title { min-width: 0; }
 .chat-conversation-title > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-conversation-subtitle { margin-top: .1rem; color: var(--muted); font-size: .78rem; font-weight: 400; }
+.chat-conversation-subtitle.is-online { font-weight: 600; }
 .chat-profile { grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--chat-panel); }
 .chat-profile-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .7rem 1rem; background: var(--surface); border-bottom: 1px solid var(--chat-border); }
 .chat-profile-head h2 { margin: 0; font-size: 1rem; }
@@ -97,6 +98,21 @@
 .chat-profile-content .chat-avatar:disabled { cursor: default; }
 .chat-profile-content h3 { margin: 0; font-size: 1.2rem; }
 .chat-profile-content p { margin: .35rem 0 0; color: var(--muted); }
+.chat-profile-fields { text-align: start; }
+.chat-profile-fields section { margin-block-start: 1.25rem; padding-block-start: 1rem; border-block-start: 1px solid var(--chat-border); }
+.chat-profile-fields h4 { margin: 0 0 .45rem; font-size: .9rem; }
+.chat-profile-fields :is(p, dd) { white-space: pre-wrap; }
+.chat-profile-fields :is(dl, dd, ul) { margin: 0; }
+.chat-profile-fields ul { list-style: none; padding: 0; }
+.chat-profile-fields dt { margin-block-start: .65rem; font-size: .8rem; color: var(--muted); }
+.chat-profile-fields time { color: var(--muted); }
+.chat-profile-shortcuts { display: grid; gap: .35rem; margin-block-start: .8rem; }
+.chat-profile-shortcuts button { padding: .6rem .7rem; border: 1px solid var(--chat-border); border-radius: 8px; background: var(--surface); text-align: start; cursor: pointer; }
+.chat-profile-shortcuts button:hover { background: var(--chat-hover); }
+.chat-message-dialog.chat-profile-history { width: min(540px, calc(100% - 1.5rem)); overflow: auto; }
+.chat-profile-history-results article { padding-block: .7rem; border-block-start: 1px solid var(--chat-border); overflow-wrap: anywhere; }
+.chat-profile-history-results small { color: var(--muted); }
+.chat-profile-history-results p { margin: .25rem 0; white-space: pre-wrap; }
 .chat-profile-photo-dialog { position: fixed; width: max-content; max-width: calc(100% - 1rem); padding: 0; border: 0; background: transparent; box-shadow: none; }
 .chat-shell .chat-profile-photo-dialog::backdrop { background: rgb(0 0 0 / 80%); }
 .chat-profile-photo-dialog img { display: block; box-sizing: content-box; width: min(640px, calc(100vw - 2rem), calc((100dvh - 5rem) * var(--chat-photo-ratio, 1))); aspect-ratio: var(--chat-photo-ratio, 1); border: .25rem solid var(--surface); border-radius: 16px; }

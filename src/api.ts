@@ -871,9 +871,15 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
       const conversation = await write(() => chat.start(owner, to))
       return reply.code(201).send(conversation)
     })
-    protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
+    protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string, filter?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
       async req => chat.messages(chatOwner(), req.params.jid, typeof req.query.before === 'string' ? req.query.before : undefined,
-        Number(req.query.limit) || 50))
+        Number(req.query.limit) || 50, req.query.filter))
+    protectedApp.get<{ Params: { jid: string } }>('/api/chat/conversations/:jid/profile', hiddenRoute,
+      async (req, reply) => reply.header('Cache-Control', 'no-store').send(await chat.profile(chatOwner(), req.params.jid)))
+    protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/presence', hiddenRoute, async (req, reply) => {
+      await chat.subscribePresence(chatOwner(), req.params.jid)
+      return reply.code(204).send()
+    })
     protectedApp.get<{ Params: { jid: string }, Querystring: { size?: string } }>('/api/chat/conversations/:jid/avatar', hiddenRoute, async (req, reply) => {
       const avatar = await chat.avatar(chatOwner(), req.params.jid, req.query.size === 'full' ? 'image' : 'preview')
       return reply.type(avatar.mime).send(avatar.buffer)
