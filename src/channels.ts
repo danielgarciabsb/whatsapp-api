@@ -16,7 +16,9 @@ export type Favorite = Recipient & { favorite: boolean }
 export type Selection = { recipients: string[], channelIds: string[] }
 export type SelectionPreview = Selection & { channelVersions?: Record<string, string> }
 export type HistoryPeriod = { from: string, until: string }
+export type ScheduleSelection = { sendId: string, revision: string }
 export type HistoryQuery = Partial<HistoryPeriod> & {
+  scheduleIndex?: '1', messageKey?: string, scheduledFrom?: string, scheduledUntil?: string
   mode?: string, status?: string, q?: string, offset?: string, order?: 'scheduled', activity?: 'sent' | 'failed' | 'processing'
 }
 export const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -276,10 +278,27 @@ export class Channels {
     return { ...outcomes, ...open, paused: !!open.total && this.queue.status().state === 'paused' }
   }
 
-  allHistory({ mode, status, q, offset, order, activity, from, until }: HistoryQuery) {
+  // A impressão do conteúdo inclui as imagens. Conferir também alterações aos
+  // destinatários e ao texto personalizado sem carregar os ficheiros da fila.
+  private scheduleRevisions(owner: string) {
+    const tasks = this.db.prepare(`SELECT recipient, origins, scheduled, fingerprint FROM tasks
+      WHERE owner=? AND id=? ORDER BY recipient`)
+    const content = this.db.prepare(`SELECT personalization FROM direct_sends WHERE owner=? AND id=?
+      UNION ALL SELECT s.personalization FROM channel_sends s JOIN channels c ON c.id=s.channel_id
+      WHERE c.owner=? AND s.id=?`)
+    return (id: string) => versionOf([id, String(content.get(owner, id, owner, id)?.personalization ?? ''),
+      JSON.stringify(tasks.all(owner, id))])
+  }
+
+  allHistory({ mode, status, q, offset, order, activity, from, until,
+    scheduledFrom, scheduledUntil, messageKey, scheduleIndex }: HistoryQuery) {
     const owner = this.wa.account().owner
     const byResult = activity === 'sent' || activity === 'failed'
     if ((order && status !== 'scheduled') || (!byResult && (from || until))) throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+    if (((scheduledFrom || scheduledUntil || messageKey || scheduleIndex) && status !== 'scheduled') ||
+        (scheduledFrom && scheduledUntil && Date.parse(scheduledFrom) >= Date.parse(scheduledUntil))) {
+      throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+    }
     const period = byResult ? periodParams({ from, until }) : {}
     const filter = byResult ? `AND h.sendId IN (SELECT sendId FROM (${periodResults})
       WHERE ${activity === 'sent' ? "status='sent'" : "status IN ('failed','interrupted')"})`
@@ -288,7 +307,10 @@ export class Channels {
     const term = normalize(raw)
     const digits = raw.replace(/\D/g, '').replace(/^00/, '')
     const phone = /^[+\d\s().-]+$/.test(raw) && /^\d{7,15}$/.test(digits) ? digits : null
-    const rows = this.db.prepare(`
+    // Só a agenda pode pedir o índice de pendentes (limitado pela capacidade da fila).
+    // Destinatários, origens e imagens continuam a ser lidos apenas para a página pedida.
+    const indexed = !!(scheduleIndex || messageKey)
+    const result = this.db.prepare(`
       SELECT * FROM (
         SELECT id AS sendId, CASE WHEN recipient LIKE '%@g.us' THEN 'group' ELSE 'person' END AS mode,
           recipient AS target, name, message, image_count > 0 AS hasImage, image_count AS imageCount, submitted_message AS submittedMessage, status, 1 AS total, created_at AS createdAt,
@@ -303,6 +325,8 @@ export class Channels {
           OR (:status='success' AND status IN ('sent','completed'))
           OR (:status='errors' AND status IN ('failed','completed_with_errors')))
         ${filter}
+        AND (:scheduledFrom IS NULL OR scheduledAt >= :scheduledFrom)
+        AND (:scheduledUntil IS NULL OR scheduledAt < :scheduledUntil)
         AND (:raw IS NULL OR (
           h.sendId = :raw OR h.messageId = :raw
           OR (:phone IS NOT NULL AND mode='person' AND digits(target) = :phone)
@@ -314,11 +338,31 @@ export class Channels {
           OR (mode='batch' AND EXISTS (SELECT 1 FROM send_sources src
             WHERE src.id=h.sendId AND (src.channel = :raw OR instr(normalize(coalesce(src.name,src.channel)), :term))))
         ))
-      ORDER BY ${order === 'scheduled' ? 'scheduledAt ASC,' : ''} createdAt DESC, sendId DESC LIMIT 31 OFFSET :offset
+      ORDER BY ${order === 'scheduled' ? 'scheduledAt ASC,' : ''} createdAt DESC, sendId DESC LIMIT :limit OFFSET :offset
     `).all({
       ...period, ':owner': owner, ':mode': mode ?? null, ':status': status ?? null,
-      ':raw': raw || null, ':term': term, ':phone': phone, ':offset': Number(offset ?? 0)
+      ':raw': raw || null, ':term': term, ':phone': phone, ':offset': indexed ? 0 : Number(offset ?? 0),
+      ':limit': indexed ? -1 : 31,
+      ':scheduledFrom': scheduledFrom ? new Date(scheduledFrom).toISOString() : null,
+      ':scheduledUntil': scheduledUntil ? new Date(scheduledUntil).toISOString() : null
     })
+    const revisionOf = scheduleIndex && this.scheduleRevisions(owner)
+    const messages = new Map<string, { key: string, message: string, count: number }>()
+    const matches: (ScheduleSelection & { scheduledAt: string, mode: string, target: string, name: string | null, messageKey: string })[] = []
+    const start = Number(offset ?? 0)
+    const rows = !indexed ? result : result.filter(row => {
+      const message = String(row.message ?? '')
+      const option = messages.get(message) ?? { key: versionOf([message]), message, count: 0 }
+      option.count++
+      messages.set(message, option)
+      if (messageKey && option.key !== messageKey) return false
+      if (revisionOf) matches.push({
+        sendId: String(row.sendId), scheduledAt: String(row.scheduledAt), messageKey: option.key,
+        mode: String(row.mode), target: String(row.target), name: row.name == null ? null : String(row.name),
+        revision: revisionOf(String(row.sendId))
+      })
+      return true
+    }).slice(start, start + 31)
     const destinations = this.db.prepare(`SELECT recipient,name,status,message_id AS messageId,submitted_message AS submittedMessage,error FROM channel_send_results
       WHERE send_id=? ORDER BY rowid`)
     const sources = this.db.prepare('SELECT channel AS id,name FROM send_sources WHERE id=? ORDER BY rowid')
@@ -330,7 +374,8 @@ export class Channels {
       sources: row.mode === 'batch' ? sources.all(row.sendId) : [],
       cachedImages: this.images.list(owner, String(row.sendId))
     }))
-    return { items, hasMore: rows.length > 30 }
+    return { items, hasMore: rows.length > 30,
+      ...(scheduleIndex && { scheduleIndex: { messages: [...messages.values()], matches } }) }
   }
 
   hasClearableHistory() {
@@ -357,31 +402,45 @@ export class Channels {
 
   deleteSend(id: string, cancelOnly = false) {
     const owner = this.wa.account().owner
-    const result = transaction(this.db, () => {
-      const direct = this.db.prepare('SELECT status,finished_at,scheduled_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
-      const row = direct ?? this.db.prepare(`SELECT s.status,s.finished_at,s.scheduled_at,c.is_batch FROM channel_sends s
-        JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id)
-      if (!row) throw new ApiError(404, 'Envio inexistente.')
-      // Entre destinatários, as tarefas restantes podem estar todas em fila num envio já iniciado.
-      const canCancel = row.status === 'pending' && row.scheduled_at
-      if (cancelOnly) {
-        if (row.finished_at) throw new ApiError(409, 'O envio já foi concluído. Consulte os resultados.')
-        if (!row.scheduled_at) throw new ApiError(409, 'Só é possível cancelar envios agendados ainda pendentes.')
-        if (!canCancel || this.queue.submitting(id) || !this.queue.cancel(id)) {
-          throw new ApiError(409, 'O envio já está a ser processado. Consulte os resultados.')
-        }
-      } else {
-        if (this.queue.submitting(id)) throw new ApiError(409, 'Aguarde a conclusão do envio.')
-        if (!row.finished_at && !(canCancel && this.queue.cancel(id))) {
-          throw new ApiError(409, row.scheduled_at ? 'O envio já está a ser processado.' : 'Aguarde a conclusão do envio.')
-        }
-      }
-      if (row.is_batch) this.db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?').run(id)
-      else this.db.prepare(direct ? 'DELETE FROM direct_sends WHERE id=?' : 'DELETE FROM channel_sends WHERE id=?').run(id)
-      return { deleted: true }
-    })
+    transaction(this.db, () => this.removeSend(owner, id, cancelOnly))
     this.images.remove(owner, [id])
-    return result
+    return { deleted: true }
+  }
+
+  cancelSchedules(selection: ScheduleSelection[]) {
+    const owner = this.wa.account().owner
+    transaction(this.db, () => {
+      const revisionOf = this.scheduleRevisions(owner)
+      for (const { sendId, revision } of selection) {
+        if (revision !== revisionOf(sendId)) throw new ApiError(409, 'Os agendamentos mudaram. Reveja a seleção.')
+        this.removeSend(owner, sendId, true)
+      }
+    })
+    this.images.remove(owner, selection.map(item => item.sendId))
+    return { deleted: selection.length }
+  }
+
+  private removeSend(owner: string, id: string, cancelOnly: boolean) {
+    const direct = this.db.prepare('SELECT status,finished_at,scheduled_at FROM direct_sends WHERE owner=? AND id=?').get(owner, id)
+    const row = direct ?? this.db.prepare(`SELECT s.status,s.finished_at,s.scheduled_at,c.is_batch FROM channel_sends s
+      JOIN channels c ON c.id=s.channel_id WHERE c.owner=? AND s.id=?`).get(owner, id)
+    if (!row) throw new ApiError(404, 'Envio inexistente.')
+    // Entre destinatários, as tarefas restantes podem estar todas em fila num envio já iniciado.
+    const canCancel = row.status === 'pending' && row.scheduled_at
+    if (cancelOnly) {
+      if (row.finished_at) throw new ApiError(409, 'O envio já foi concluído. Consulte os resultados.')
+      if (!row.scheduled_at) throw new ApiError(409, 'Só é possível cancelar envios agendados ainda pendentes.')
+      if (!canCancel || this.queue.submitting(id) || !this.queue.cancel(id)) {
+        throw new ApiError(409, 'O envio já está a ser processado. Consulte os resultados.')
+      }
+    } else {
+      if (this.queue.submitting(id)) throw new ApiError(409, 'Aguarde a conclusão do envio.')
+      if (!row.finished_at && !(canCancel && this.queue.cancel(id))) {
+        throw new ApiError(409, row.scheduled_at ? 'O envio já está a ser processado.' : 'Aguarde a conclusão do envio.')
+      }
+    }
+    if (row.is_batch) this.db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?').run(id)
+    else this.db.prepare(direct ? 'DELETE FROM direct_sends WHERE id=?' : 'DELETE FROM channel_sends WHERE id=?').run(id)
   }
 
   cachedImage(sendId: string, position: number) {

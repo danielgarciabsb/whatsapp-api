@@ -4,7 +4,7 @@ import { catalogs, failureDetails, fallback, locales } from './i18n.ts'
 import { automaticFor, automaticReferences, resolveMessage, visibleText } from './placeholders.ts'
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import type { SendBody } from './queue.ts'
-import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery } from './channels.ts'
+import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery, type ScheduleSelection } from './channels.ts'
 import { decodeImage, maxImages, maxImageUrlLength } from './images.ts'
 import { isUtf8 } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
@@ -176,7 +176,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
     if (typeof body !== 'string' && !isUtf8(body)) return done(new ApiError(400, 'UTF-8 inválido.'))
     const bytes = body.length
-    if (bytes <= bodyLimit) return parseJson(request, body.toString(), done)
+    if (bytes <= bodyLimit || request.routeOptions.url === '/api/history/cancel-schedules') return parseJson(request, body.toString(), done)
     parseJson(request, body.toString(), (error, value) => {
       // Só os valores Base64 ficam fora do limite normal de 32 KiB.
       let imageBytes = typeof value?.image === 'string' ? value.image.length : 0
@@ -742,6 +742,8 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
         response: responses(object({ sent: count, failed: count, scheduled: count, done: count, total: count, paused: boolean }))
       }
     }, async req => channels.summary(req.query))
+    const scheduleKey = { ...string, pattern: '^[a-f0-9]{64}$' }
+    const scheduleSelection = { sendId: { ...string, format: 'uuid' }, revision: scheduleKey }
     protectedApp.get<{ Querystring: HistoryQuery }>('/api/history', {
       schema: {
         tags: ['Histórico'], summary: 'Listar envios da conta, 30 por página',
@@ -750,15 +752,34 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
             description: 'success inclui sent e completed. errors inclui failed e completed_with_errors. scheduled inclui apenas agendamentos pendentes.' },
           order: { ...string, enum: ['scheduled'], description: 'Com status=scheduled, ordena pela data e hora agendadas mais próximas.' },
           ...period,
+          scheduledFrom: { ...string, format: 'date-time', description: 'Com status=scheduled, início inclusivo da data agendada.' },
+          scheduledUntil: { ...string, format: 'date-time', description: 'Com status=scheduled, fim exclusivo da data agendada.' },
+          scheduleIndex: { ...string, enum: ['1'], description: 'Inclui textos distintos e seleção de todas as páginas dos agendamentos pendentes.' },
+          messageKey: { ...scheduleKey, description: 'Filtrar agendamentos pelo texto exato de scheduleIndex.messages.' },
           activity: { ...string, enum: ['sent', 'failed', 'processing'],
             description: 'sent e failed exigem from e until e incluem lotes com pelo menos um destino correspondente. processing lista envios em curso sem período.' },
           q: { ...string, maxLength: 256,
             description: 'Texto, nome, número ou identificador de envio, mensagem do WhatsApp, canal ou destinatário.' },
           offset: { ...string, pattern: '^[0-9]{1,9}$' }
         } },
-        response: responses(object({ items: { type: 'array', items: historyItem }, hasMore: boolean }))
+        response: responses(optional({ items: { type: 'array', items: historyItem }, hasMore: boolean,
+          scheduleIndex: object({
+            messages: { type: 'array', items: object({ key: scheduleKey, message: string, count }) },
+            matches: { type: 'array', items: object({ ...scheduleSelection, mode, target: string, name: nullable,
+              scheduledAt: string, messageKey: scheduleKey }) }
+          })
+        }, ['scheduleIndex']))
       }
     }, async req => channels.allHistory(req.query))
+    protectedApp.put<{ Body: { schedules: ScheduleSelection[] } }>('/api/history/cancel-schedules', {
+      bodyLimit: 1024 * 1024,
+      schema: {
+        tags: ['Histórico'], summary: 'Cancelar uma seleção de agendamentos pendentes numa única transação',
+        description: 'Use os identificadores e revisões de scheduleIndex.matches. Se algum envio mudou, desapareceu ou já começou, nenhum é cancelado.',
+        body: object({ schedules: { type: 'array', minItems: 1, items: object(scheduleSelection) } }),
+        response: { ...responses(object({ deleted: count })), 409: conflict }
+      }
+    }, async req => write(() => channels.cancelSchedules(req.body.schedules)))
     protectedApp.get('/api/history/availability', {
       schema: { tags: ['Histórico'], summary: 'Verificar se existem registos que podem ser excluídos',
         response: responses(object({ canClear: boolean })) }

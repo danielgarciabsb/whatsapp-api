@@ -51,6 +51,10 @@ Em **Agendar para**, escolha um dia e ajuste a hora. Para um único envio, prima
 - Expanda os horários no resumo para excluir **×** ou repor **+** uma ocorrência de um intervalo. Horários sobrepostos contam uma só vez. Verifique o fuso e o total antes de aplicar. O painel rejeita horas passadas ou inexistentes na mudança da hora e avisa se o conjunto exceder o limite configurado.
 - **Cancelar** descarta as alterações feitas no calendário. Ao retomar um rascunho no mesmo fuso, os intervalos e as exclusões continuam editáveis. Se mudar de fuso, o painel conserva os instantes e apresenta-os como horários individuais. Em **Agendamentos**, pode editar ou cancelar cada envio separadamente.
 
+Em **Agendamentos**, pesquise por texto, nome, número ou ID e filtre por tipo de envio e datas. As duas datas são inclusivas no fuso horário do painel. **Mensagens distintas** mostra cada texto original uma vez, com a quantidade de agendamentos. Mensagens sem legenda ficam juntas em **Imagem**.
+
+Marque as caixas individuais ou use **Selecionar todos** para incluir todas as páginas dos resultados filtrados. A seleção mantém-se ao mudar de página e é limpa ao alterar um filtro. Prima **Cancelar selecionados**, reveja os destinatários e horários e confirme. O cancelamento remove os registos do histórico. Se algum envio tiver mudado ou já estiver em processamento, a operação é recusada por inteiro.
+
 O painel toca um aviso curto ao guardar um modelo, placeholder, canal ou favorito, ao aplicar um modelo, idioma ou tema e ao confirmar a submissão de uma mensagem. Nos envios para vários destinos, o aviso só toca uma vez e após a conclusão sem falhas. O agendamento, a navegação, as atualizações automáticas, os erros e os cancelamentos são silenciosos.
 
 A lista mostra os contactos sincronizados pelo WhatsApp com nome e número disponíveis. Pode ser parcial. O painel atualiza a lista automaticamente enquanto o separador **Pessoas** estiver ativo. Use **Atualizar contactos** para consultar a cópia local de imediato.

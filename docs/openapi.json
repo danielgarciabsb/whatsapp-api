@@ -8829,6 +8829,48 @@
           {
             "schema": {
               "type": "string",
+              "format": "date-time"
+            },
+            "in": "query",
+            "name": "scheduledFrom",
+            "required": false,
+            "description": "Com status=scheduled, início inclusivo da data agendada."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "in": "query",
+            "name": "scheduledUntil",
+            "required": false,
+            "description": "Com status=scheduled, fim exclusivo da data agendada."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "in": "query",
+            "name": "scheduleIndex",
+            "required": false,
+            "description": "Inclui textos distintos e seleção de todas as páginas dos agendamentos pendentes."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "in": "query",
+            "name": "messageKey",
+            "required": false,
+            "description": "Filtrar agendamentos pelo texto exato de scheduleIndex.messages."
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "sent",
                 "failed",
@@ -9084,6 +9126,89 @@
                     },
                     "hasMore": {
                       "type": "boolean"
+                    },
+                    "scheduleIndex": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "messages",
+                        "matches"
+                      ],
+                      "properties": {
+                        "messages": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "key",
+                              "message",
+                              "count"
+                            ],
+                            "properties": {
+                              "key": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        },
+                        "matches": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "sendId",
+                              "revision",
+                              "mode",
+                              "target",
+                              "name",
+                              "scheduledAt",
+                              "messageKey"
+                            ],
+                            "properties": {
+                              "sendId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "revision": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "person",
+                                  "group",
+                                  "channel",
+                                  "batch"
+                                ]
+                              },
+                              "target": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "scheduledAt": {
+                                "type": "string"
+                              },
+                              "messageKey": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -9162,6 +9287,162 @@
                       "type": "integer"
                     }
                   }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/history/cancel-schedules": {
+      "put": {
+        "summary": "Cancelar uma seleção de agendamentos pendentes numa única transação",
+        "tags": [
+          "Histórico"
+        ],
+        "description": "Use os identificadores e revisões de scheduleIndex.matches. Se algum envio mudou, desapareceu ou já começou, nenhum é cancelado.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "schedules"
+                ],
+                "properties": {
+                  "schedules": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "sendId",
+                        "revision"
+                      ],
+                      "properties": {
+                        "sendId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "deleted"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão desatualizada ou operação pendente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "errorKey": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "count": {
+                          "type": "number"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "description": "Revisão desatualizada ou operação pendente."
                 }
               }
             }

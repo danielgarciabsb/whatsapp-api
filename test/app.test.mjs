@@ -94,7 +94,7 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 42)
+  assert.equal(Object.keys(spec.paths).length, 43)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
@@ -2705,4 +2705,69 @@ test('agendamento múltiplo • respeita a janela e a capacidade, editar só mud
   assert.equal(edit.statusCode, 200, edit.body)
   assert.deepEqual((await get(second)).json(), before)
   assert.equal((await get(first)).json().message, 'Alterado')
+})
+
+test('agendamentos • filtra antes de paginar e cancela a seleção inteira ou nenhum envio', async t => {
+  const { app, socket, get, sent } = await setup(t, { accountSends: 100 })
+  socket.open()
+  const send = async payload => {
+    const response = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, ...payload } })
+    assert.equal(response.statusCode, 202, response.body)
+    return response.json()
+  }
+  const times = Array.from({ length: 32 }, (_, i) => new Date(Date.parse('2035-01-01T10:00:00Z') + i * 60000).toISOString())
+  await send({ scheduledAts: times, message: 'Atenção' })
+  const other = await send({ scheduledAt: '2035-01-02T10:00:00Z', message: 'Atenção extra' })
+  const url = '/api/history?status=scheduled&order=scheduled&scheduleIndex=1'
+  const { items, scheduleIndex: index } = (await get(url + '&q=atencao')).json()
+  assert.equal(items.length, 30)
+  assert.deepEqual(index.messages.map(item => [item.message, item.count]), [['Atenção', 32], ['Atenção extra', 1]])
+  assert.equal((await get('/api/history?scheduleIndex=1')).statusCode, 400)
+  assert.equal((await get(url + '&scheduledFrom=2035-01-03T00:00:00Z&scheduledUntil=2035-01-01T00:00:00Z')).statusCode, 400)
+  const filtered = (await get(url + '&messageKey=' + index.messages[0].key + '&offset=30')).json()
+  assert.equal(filtered.items.length, 2)
+  assert.equal(filtered.scheduleIndex.matches.length, 32)
+  assert.deepEqual((await get(url + '&scheduledFrom=2035-01-01T10:31:00Z&scheduledUntil=2035-01-02T10:00:00Z')).json()
+    .items.map(row => row.scheduledAt), [times.at(-1)])
+  const cancel = schedules => putControl(app, 'history/cancel-schedules', { schedules })
+  const selection = filtered.scheduleIndex.matches.map(({ sendId, revision }) => ({ sendId, revision }))
+  assert.equal((await cancel([])).statusCode, 400)
+  assert.equal((await cancel([selection[0], { ...selection[1], revision: '0'.repeat(64) }])).statusCode, 409)
+  assert.equal((await get(url)).json().scheduleIndex.matches.length, 33)
+  assert.deepEqual((await cancel(selection)).json(), { deleted: 32 })
+  assert.equal((await cancel(selection)).statusCode, 409)
+  assert.deepEqual((await get(url)).json().items.map(row => row.sendId), [other.sendId])
+  assert.deepEqual(sent, [])
+})
+
+test('agendamentos • uma edição invalida a seleção de pessoa, grupo, canal e lote', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const post = (url, payload) => app.inject({ method: 'POST', url: '/api/' + url, headers, payload })
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
+  const targets = { recipients: [phone], channelIds: [id] }
+  const { version } = (await post('messages/batch/preview', targets)).json()
+  const scheduledAt = '2035-06-02T18:00:00Z'
+  const payload = { message, scheduledAt, image: (await sampleImage('webp')).url }
+  for (const to of [phone, groupId]) assert.equal((await post('messages/async', { ...payload, to })).statusCode, 202)
+  assert.equal((await post('channels/' + id + '/send', payload)).statusCode, 202)
+  assert.equal((await post('messages/batch', { ...payload, ...targets, version })).statusCode, 202)
+  const list = async () => (await get('/api/history?status=scheduled&scheduleIndex=1')).json().scheduleIndex
+  const { messages, matches } = await list()
+  assert.equal(messages.length, 1)
+  assert.deepEqual(matches.map(item => item.mode).sort(), ['batch','channel','group','person'])
+  const cancel = items => putControl(app, 'history/cancel-schedules', {
+    schedules: items.map(({ sendId, revision }) => ({ sendId, revision }))
+  })
+  const path = 'history/' + matches.at(-1).sendId + '/schedule'
+  const { revision } = (await get('/api/' + path)).json()
+  const edit = await putControl(app, path, { message, scheduledAt, revision, image: (await sampleImage('png')).url })
+  assert.equal(edit.statusCode, 200, edit.body)
+  assert.equal((await cancel(matches)).statusCode, 409)
+  const current = await list()
+  assert.equal(current.matches.length, 4)
+  assert.deepEqual((await cancel(current.matches)).json(), { deleted: 4 })
+  assert.equal((await list()).matches.length, 0)
+  assert.equal((await get('/api/channels/' + id)).statusCode, 200)
+  assert.deepEqual(sent, [])
 })

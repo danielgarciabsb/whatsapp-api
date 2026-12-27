@@ -330,6 +330,12 @@ Consulte `GET /api/send-controls` antes de preparar o pedido. O campo `scheduleL
 
 Cada ocorrência conta para o limite de envios por minuto da conta e ocupa uma vaga por destinatário na fila. Se uma falhar na admissão, a transação inteira é revertida. Em caso de aviso de repetição, confirme antes de repetir o pedido com `allowDuplicate: true`. As janelas e quotas aplicam-se à execução de cada envio. Consulte `GET /api/history?status=scheduled&order=scheduled` e use o ID da ocorrência a editar ou cancelar.
 
+Em `GET /api/history?status=scheduled&order=scheduled&scheduleIndex=1`, combine `q` e `mode` com `scheduledFrom` (início inclusivo) e `scheduledUntil` (fim exclusivo). Indique os instantes em ISO 8601 com fuso. O painel usa a meia-noite do dia seguinte como fim do período.
+
+- `scheduleIndex.messages` lista os textos originais distintos e as respetivas contagens em todas as páginas. Envie o campo `key` em `messageKey` para filtrar pelo texto exato. Anexos sem legenda partilham a opção de texto vazio.
+- `scheduleIndex.matches` contém os agendamentos que correspondem a todos os filtros, incluindo `messageKey`. O campo `items` continua a fornecer os detalhes de 30 envios por página.
+- Para cancelar a seleção, envie `PUT /api/history/cancel-schedules` com `{"schedules":[{"sendId":"…","revision":"…"}]}`, usando apenas os dois campos de cada elemento selecionado em `matches`. O limite do corpo é 1 MiB. A resposta inclui a quantidade em `deleted`. Se alguma revisão estiver desatualizada, o agendamento já não existir ou o envio tiver começado, a API devolve 409 e reverte todo o conjunto. Atualize a lista antes de tentar novamente.
+
 Para editar antes de começar o processamento, consulte `GET /api/history/{sendId}/schedule`. A resposta contém `revision`, `recipients`, `message`, `images` e `scheduledAt`. As imagens vêm da fila em data URLs, mesmo quando já saíram da cache de reenvio.
 
 Envie `PUT /api/history/{sendId}/schedule` com a mesma `revision`, uma data futura em `scheduledAt` e o conteúdo integral desejado. Use os campos de texto, imagens e personalização de `POST /api/messages/async`, omitindo `to`. Inclua todas as imagens a manter, na ordem desejada. Omitir as imagens remove os anexos. Se o texto permanecer igual, os valores personalizados originais são preservados. A resposta confirma o mesmo `sendId` com o horário atualizado. Uma revisão desatualizada ou um envio já iniciado devolve 409. Abrir o editor não suspende o envio.

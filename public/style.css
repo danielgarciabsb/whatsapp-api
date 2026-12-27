@@ -895,6 +895,64 @@ html { scroll-padding-top: var(--sticky-offset, 0px) }
 #queue .badge { margin-inline-end: auto; padding: 2px var(--space-2) }
 #queue b { flex-basis: 100%; color: var(--warning) }
 
+#panel #schedules { overflow: clip }
+#schedule-filters {
+  max-width: none; padding: 0 var(--table-inset);
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr) minmax(0, 1.48fr) repeat(2, minmax(138px, 1fr));
+}
+#schedule-filters label { gap: 4px; font-size: 13px; font-weight: 600; color: var(--action) }
+#schedule-filters :is(input, select) { font-weight: 400 }
+#schedule-search::placeholder { font-size: 14px }
+#schedule-filters input[type=date] {
+  width: 100%; min-width: 0; min-height: calc(var(--control) + 2px); padding: 6px;
+  color: var(--text); background: var(--field); border: 1px solid var(--border);
+  border-radius: 10px; font: inherit; font-size: 14px;
+}
+.schedule-tools, #schedule-selection { flex-wrap: wrap; padding: 4px var(--table-inset); gap: 4px 12px }
+#schedule-match-count { margin-inline-start: 4px }
+#schedule-selection {
+  position: sticky; top: var(--sticky-offset, 0px); z-index: 3; background: var(--tint);
+  border-bottom: 1px solid var(--border); font-size: 14px; color: var(--accent);
+}
+#schedules:has(#schedule-selection:not([hidden])) #schedule-items :is(input, button, summary) {
+  scroll-margin-top: calc(var(--sticky-offset, 0px) + 115px);
+}
+#schedule-selected { margin-inline-end: auto }
+#schedule-cancel-selected {
+  color: var(--danger); border: 1px solid currentColor; border-radius: 10px;
+  min-height: var(--control); padding-inline: 12px; font-weight: 650;
+}
+#schedule-cancel-selected:hover { background: var(--surface) }
+#schedule-feedback { display: block; padding: 10px var(--table-inset); color: var(--accent) }
+#schedule-items .send-row { position: relative; padding-inline-start: calc(var(--table-inset) + 44px) }
+#schedule-items .select-area { inset-inline-start: var(--table-inset) }
+#schedule-items .send-row:has(.select-schedule:checked) { background: color-mix(in srgb, var(--tint) 62%, var(--surface)) }
+.schedule-review { padding: 0; list-style: none; font-size: 14px }
+.schedule-review li { padding-block: 8px; border-top: 1px solid var(--line) }
+.schedule-review bdi { color: var(--text); white-space: pre-wrap }
+@media (max-width: 950px) {
+  #schedule-filters { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  #schedule-filters label:first-child { grid-column: span 3 }
+  #schedule-filters label:nth-child(3) { grid-column: span 2 }
+}
+@media (max-width: 700px) {
+  #schedule-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  #schedule-filters label:first-child { grid-column: span 2 }
+  #schedule-filters label:nth-child(3) { grid-column: span 1 }
+  #schedule-items .select-area { top: 54px }
+  #schedule-items .send-row { padding-inline-start: var(--table-inset) }
+  #schedule-items .schedule-time { padding-inline-start: 44px }
+  #schedule-cancel-selected { flex: 1 1 100% }
+}
+@media (max-width: 440px) {
+  #schedule-items .send-row { grid-template-columns: minmax(0, 1fr) }
+  #schedule-items .group-actions { grid-area: auto; display: flex; flex-wrap: wrap; max-width: none; justify-content: space-between }
+  #schedule-filters label:nth-child(2), #schedule-filters label:nth-child(3) { grid-column: span 2 }
+  #schedule-clear-filters:disabled { display: none }
+  #schedule-items .schedule-time { min-height: 76px }
+  #schedule-filters input[type=date] { font-size: 13px; padding-inline: 3px }
+}
+
 /* Agenda por dia */
 schedule-picker { display: block; margin-top: var(--space-1); }
 schedule-picker .sp-field {

@@ -4787,12 +4787,152 @@ let scheduleOffset = 0
 let scheduleCountdownTimer
 let scheduleRefreshTimer
 
+let scheduleSearchTimer
+let scheduleBusy = false
+let scheduleMatches = new Map()
+const selectedSchedules = new Map()
+
+function syncScheduleSelection() {
+  const count = selectedSchedules.size
+  const total = scheduleMatches.size
+  const all = $('#schedule-select-all')
+  all.disabled = scheduleBusy || !total
+  all.indeterminate = count > 0 && count < total
+  all.checked = total > 0 && count === total
+  $('#schedule-match-count').textContent = total ? ' (' + i18n.number(total) + ')' : ''
+  $('#schedule-selection').hidden = !count
+  $('#schedule-selected').textContent = tr('selected') + i18n.number(count) + ')'
+  $('#schedule-cancel-selected').disabled = scheduleBusy || !count
+  for (const box of document.querySelectorAll('#schedule-items .select-schedule')) {
+    box.checked = selectedSchedules.has(box.value)
+    box.disabled = scheduleBusy || !scheduleMatches.has(box.value)
+  }
+}
+
+function scheduleOptions(index) {
+  const select = $('#schedule-message')
+  const key = select.value
+  const previous = select.selectedOptions[0]?.title
+  const messages = new Map()
+  select.replaceChildren(new Option(tr('allMessages'), ''))
+  for (const { message, key, count } of index.messages) {
+    const text = message || '📷 ' + tr('image')
+    const option = new Option('(' + i18n.number(count) + ') ' + text, key)
+    option.dir = 'auto'
+    option.title = text
+    select.add(option)
+    messages.set(key, text)
+  }
+  // Uma mensagem esgotada não pode alargar silenciosamente o filtro a todos os envios.
+  if (key && !messages.has(key)) {
+    const option = new Option('(' + i18n.number(0) + ') ' + previous, key)
+    option.title = previous
+    select.add(option)
+  }
+  select.value = key
+  select.title = select.selectedOptions[0].title
+  scheduleMatches = new Map(index.matches.map(item =>
+    [item.sendId, { ...item, message: messages.get(item.messageKey) }]))
+  for (const [id, revision] of selectedSchedules) {
+    if (scheduleMatches.get(id)?.revision !== revision) selectedSchedules.delete(id)
+  }
+}
+
+function clearScheduleFilters() {
+  for (const field of document.querySelectorAll('#schedule-filters input, #schedule-filters select')) field.value = ''
+}
+
+function filterSchedules(delay = 0) {
+  clearTimeout(scheduleSearchTimer)
+  ++scheduleVersion
+  stopScheduleCountdown()
+  scheduleOffset = 0
+  selectedSchedules.clear()
+  scheduleMatches.clear()
+  $('#schedule-pages').hidden = $('#schedule-feedback').hidden = true
+  $('#schedule-items').replaceChildren()
+  $('#schedule-count').textContent = ''
+  $('#schedule-info').hidden = true
+  syncScheduleSelection()
+  if (delay) scheduleSearchTimer = setTimeout(() => loadSchedules(), delay)
+  else void loadSchedules()
+}
+
+async function cancelSelectedSchedules() {
+  if (scheduleBusy || !online || !selectedSchedules.size) return
+  const current = session
+  const selection = [...scheduleMatches.values()].filter(item => selectedSchedules.has(item.sendId))
+  const details = element('ul', '', 'schedule-review')
+  const names = historyNames()
+  for (const item of selection) {
+    const row = element('li', '')
+    const when = new Date(item.scheduledAt).toLocaleString(i18n.locale, { timeZone: panelTime.zone() })
+    row.append(element('strong', when), element('div', sendLabel(item, names)), element('bdi', item.message))
+    details.append(row)
+  }
+  const confirmed = await askConfirmation(tr('cancelSelectedSchedules'), tr('confirmSchedules', { count: selection.length }),
+    tr('cancelSelectedSchedules'), true, details, false, tr('back'))
+  if (!confirmed || !online || current !== session) return
+  scheduleBusy = true
+  $('#schedules').inert = true
+  const feedback = $('#schedule-feedback')
+  try {
+    const schedules = selection.map(({ sendId, revision }) => ({ sendId, revision }))
+    const { deleted } = await (await request('/api/history/cancel-schedules', 'PUT', { schedules })).json()
+    if (session !== current) return
+    selectedSchedules.clear()
+    scheduleMatches.clear()
+    feedback.textContent = tr('schedulesCancelled', { count: deleted })
+    feedback.hidden = false
+    void loadActivity()
+    if (!$('#history').hidden) void loadHistory(historyOffset)
+    if (!$('#queues').hidden) void loadQueues(true)
+  } catch (error) {
+    if (current === session && online) showNotice(error)
+  } finally {
+    if (current === session) {
+      scheduleBusy = false
+      $('#schedules').inert = false
+      syncScheduleSelection()
+      if (online && !$('#schedules').hidden) {
+        await loadSchedules(scheduleOffset)
+        if (!feedback.hidden && current === session && !$('#schedules').hidden) {
+          feedback.scrollIntoView({ block: 'nearest' })
+        }
+      }
+    }
+  }
+}
+
 function refreshSchedules(offset) {
   if (online) void loadBlocks()
   void loadSchedules(offset)
 }
 
 function initSchedules() {
+  $('#schedule-search').oninput = () => filterSchedules(250)
+  for (const select of document.querySelectorAll('#schedule-filters select, #schedule-filters input[type=date]')) {
+    select.onchange = () => filterSchedules()
+  }
+  $('#schedule-clear-filters').onclick = () => {
+    clearScheduleFilters()
+    filterSchedules()
+    $('#schedule-search').focus()
+  }
+  $('#schedule-select-all').onchange = event => {
+    selectedSchedules.clear()
+    if (event.target.checked) {
+      for (const [id, item] of scheduleMatches) selectedSchedules.set(id, item.revision)
+    }
+    $('#schedule-feedback').hidden = true
+    syncScheduleSelection()
+  }
+  $('#schedule-clear-selection').onclick = () => {
+    selectedSchedules.clear()
+    syncScheduleSelection()
+    $('#schedule-select-all').focus()
+  }
+  $('#schedule-cancel-selected').onclick = cancelSelectedSchedules
   $('#schedule-refresh').onclick = () => refreshSchedules(scheduleOffset)
   $('#schedule-prev').onclick = () => loadSchedules(scheduleOffset - 30)
   $('#schedule-next').onclick = () => loadSchedules(scheduleOffset + 30)
@@ -4800,6 +4940,14 @@ function initSchedules() {
 
 function resetSchedules() {
   ++scheduleVersion
+  clearTimeout(scheduleSearchTimer)
+  selectedSchedules.clear()
+  scheduleBusy = false
+  $('#schedules').inert = false
+  $('#schedule-feedback').hidden = true
+  clearScheduleFilters()
+  scheduleOptions({ messages: [], matches: [] })
+  syncScheduleSelection()
   stopScheduleCountdown()
   scheduleOffset = 0
   $('#schedule-pages').hidden = true
@@ -4843,22 +4991,46 @@ function startScheduleCountdown(list) {
 }
 
 async function loadSchedules(offset = 0) {
+  clearTimeout(scheduleSearchTimer)
   stopScheduleCountdown()
   const version = ++scheduleVersion
   const info = $('#schedule-info')
   const list = $('#schedule-items')
   if (!online || $('#schedules').hidden) return
   try {
-    const query = new URLSearchParams({ status: 'scheduled', offset, order: 'scheduled' })
-    const { items, hasMore } = await (await request('/api/history?' + query)).json()
+    const q = $('#schedule-search').value.trim()
+    const mode = $('#schedule-mode').value
+    const key = $('#schedule-message').value
+    const from = $('#schedule-from').value
+    const until = $('#schedule-until').value
+    const filtered = q || mode || key || from || until
+    $('#schedule-clear-filters').disabled = !filtered
+    if (from && until && from > until) throw new Error(tr('invalidSchedulePeriod'))
+    const query = new URLSearchParams({ status: 'scheduled', offset, order: 'scheduled', scheduleIndex: '1' })
+    if (q) query.set('q', q)
+    if (mode) query.set('mode', mode)
+    if (key) query.set('messageKey', key)
+    if (from) query.set('scheduledFrom', panelTime.midnight(from))
+    if (until) query.set('scheduledUntil', panelTime.midnight(until, 1))
+    const { items, hasMore, scheduleIndex } = await (await request('/api/history?' + query)).json()
     if (version !== scheduleVersion || $('#schedules').hidden) return
-    if (!items.length && offset) return loadSchedules(Math.max(0, offset - 30))
+    if (!items.length && offset) {
+      // Um cancelamento em lote pode eliminar várias páginas de uma só vez.
+      const last = scheduleIndex ? Math.floor((scheduleIndex.matches.length - 1) / 30) * 30 : offset - 30
+      return loadSchedules(Math.max(0, Math.min(last, offset - 30)))
+    }
     scheduleOffset = offset
-    $('#schedule-count').textContent = items.length ? '(' + i18n.number(offset + items.length) + (hasMore ? '+' : '') + ')' : ''
+    scheduleOptions(scheduleIndex ?? { messages: [], matches: [] })
+    const count = scheduleIndex ? i18n.number(scheduleMatches.size) : i18n.number(offset + items.length) + (hasMore ? '+' : '')
+    $('#schedule-count').textContent = items.length ? '(' + count + ')' : ''
     info.hidden = !!items.length
-    if (!items.length) info.replaceChildren(iconFor('calendar'), tr('noScheduledMessagesUseScheduleForWhen'))
+    if (!items.length) info.replaceChildren(iconFor(filtered ? 'search' : 'calendar'),
+      tr(filtered ? 'noMessagesMatchTheseFilters' : 'noScheduledMessagesUseScheduleForWhen'))
     const names = historyNames()
+    const focused = document.activeElement?.closest('#schedule-items .select-schedule')?.value
     list.replaceChildren(...items.map(send => scheduleRow(send, names)))
+    syncScheduleSelection()
+    if (focused) [...list.querySelectorAll('.select-schedule')].find(box => box.value === focused)?.focus({ preventScroll: true })
     startScheduleCountdown(list)
     $('#schedule-pages').hidden = !offset && !hasMore
     $('#schedule-prev').disabled = !offset
@@ -4867,6 +5039,9 @@ async function loadSchedules(offset = 0) {
   } catch (error) {
     if (version !== scheduleVersion) return
     scheduleOffset = 0
+    selectedSchedules.clear()
+    scheduleMatches.clear()
+    syncScheduleSelection()
     $('#schedule-count').textContent = ''
     list.replaceChildren()
     $('#schedule-pages').hidden = true
@@ -4918,7 +5093,21 @@ function updateScheduleWarning(row) {
 function scheduleRow(send, names) {
   const row = element('li', '', 'send-row')
   row.dataset.sendId = send.sendId
-  row.append(scheduleTime(send.scheduledAt), sendRecipient(send, names), sendContent(send, names), sendActions(send, names, true))
+  const when = scheduleTime(send.scheduledAt)
+  const area = element('label', '', 'select-area')
+  const box = document.createElement('input')
+  box.type = 'checkbox'
+  box.className = 'select-schedule'
+  box.value = send.sendId
+  box.setAttribute('aria-label', tr('select') + sendLabel(send, names) + ' · ' + when.getAttribute('aria-label'))
+  box.onchange = () => {
+    if (box.checked) selectedSchedules.set(send.sendId, scheduleMatches.get(send.sendId).revision)
+    else selectedSchedules.delete(send.sendId)
+    $('#schedule-feedback').hidden = true
+    syncScheduleSelection()
+  }
+  area.append(box)
+  row.append(area, when, sendRecipient(send, names), sendContent(send, names), sendActions(send, names, true))
   // Usar os destinos e canais do agendamento devolvido pela fila.
   row.hasChannels = send.mode === 'channel' || !!send.sources?.length
   row.scheduleTargets = [...new Set([send.target, ...(send.destinations ?? []).map(item => item.recipient),

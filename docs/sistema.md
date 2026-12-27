@@ -118,6 +118,10 @@ Em **Agendar para**, escolha um dia e ajuste a hora. Para um único envio, prima
 - Expanda os horários no resumo para excluir **×** ou repor **+** uma ocorrência de um intervalo. Horários sobrepostos contam uma só vez. Verifique o fuso e o total antes de aplicar. O painel rejeita horas passadas ou inexistentes na mudança da hora e avisa se o conjunto exceder o limite configurado.
 - **Cancelar** descarta as alterações feitas no calendário. Ao retomar um rascunho no mesmo fuso, os intervalos e as exclusões continuam editáveis. Se mudar de fuso, o painel conserva os instantes e apresenta-os como horários individuais. Em **Agendamentos**, pode editar ou cancelar cada envio separadamente.
 
+Em **Agendamentos**, pesquise por texto, nome, número ou ID e filtre por tipo de envio e datas. As duas datas são inclusivas no fuso horário do painel. **Mensagens distintas** mostra cada texto original uma vez, com a quantidade de agendamentos. Mensagens sem legenda ficam juntas em **Imagem**.
+
+Marque as caixas individuais ou use **Selecionar todos** para incluir todas as páginas dos resultados filtrados. A seleção mantém-se ao mudar de página e é limpa ao alterar um filtro. Prima **Cancelar selecionados**, reveja os destinatários e horários e confirme. O cancelamento remove os registos do histórico. Se algum envio tiver mudado ou já estiver em processamento, a operação é recusada por inteiro.
+
 ### Limites e janela de envio
 
 Em **Configurações → Limites de envio**, ajuste o intervalo mínimo, as quotas por hora e por dia e a janela semanal (dias, horas, dia inteiro e fuso horário). A configuração inicial é de 120 segundos, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Guardar sem indicar a janela preserva a já configurada; desativar a janela remove a restrição. Fora dela, os envios assíncronos ficam na fila até à próxima abertura sem consumir quota, e os envios síncronos recebem `429` com `Retry-After` em segundos. O painel apresenta a previsão de conclusão quando existe espera. Consulte os [controlos da API](api-rest.md#controlos-de-envio) para o formato completo.

@@ -495,6 +495,37 @@
     <h2>Agendamentos <span id="schedule-count"></span></h2>
     <button class="plain" id="schedule-refresh"><svg aria-hidden="true"><use href="#refresh"/></svg><span>Atualizar</span></button>
   </div>
+  <div id="schedule-filters" class="history-filters">
+    <label for="schedule-search"><span>Pesquisar agendamentos</span>
+      <span class="field"><svg aria-hidden="true"><use href="#search"/></svg>
+        <input type="search" id="schedule-search" maxlength="256" placeholder="Texto, nome, número ou ID">
+      </span>
+    </label>
+    <label for="schedule-mode"><span>Tipo de envio</span>
+      <select id="schedule-mode">
+        <option value="">Todos os tipos</option>
+        <option value="person">Pessoa</option>
+        <option value="group">Grupo</option>
+        <option value="channel">Canal</option>
+        <option value="batch">Seleção múltipla</option>
+      </select>
+    </label>
+    <label for="schedule-message"><span>Mensagens distintas</span>
+      <select id="schedule-message"><option value="">Todas as mensagens</option></select>
+    </label>
+    <label for="schedule-from"><span>Data inicial</span><input type="date" id="schedule-from"></label>
+    <label for="schedule-until"><span>Data final</span><input type="date" id="schedule-until"></label>
+  </div>
+  <div class="row schedule-tools">
+    <label class="select-all"><input type="checkbox" id="schedule-select-all" disabled><span>Selecionar todos</span><span id="schedule-match-count"></span></label>
+    <button class="plain" id="schedule-clear-filters">Limpar filtros</button>
+  </div>
+  <div id="schedule-selection" class="row" hidden>
+    <strong aria-live="polite" id="schedule-selected"></strong>
+    <button class="plain" id="schedule-clear-selection">Limpar seleção</button>
+    <button id="schedule-cancel-selected" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#x"/></svg>Cancelar selecionados</button>
+  </div>
+  <small id="schedule-feedback" role="status" hidden></small>
   <p id="schedule-info" role="status">Associe o WhatsApp para consultar os agendamentos.</p>
   <ul id="schedule-items"></ul>
   <div class="row" id="schedule-pages" hidden>

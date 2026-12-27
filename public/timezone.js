@@ -25,10 +25,14 @@ const panelTime = (() => {
     } catch { return NaN }
   }
 
+  function midnight(date, days = 0) {
+    const day = temporalAPI().PlainDate.from(date).add({ days })
+    return new Date(day.toZonedDateTime(zone()).epochMilliseconds).toISOString()
+  }
+
   function todayPeriod() {
     const today = at(Date.now()).toPlainDate()
-    const midnight = day => new Date(day.toZonedDateTime(zone()).epochMilliseconds).toISOString()
-    return { from: midnight(today), until: midnight(today.add({ days: 1 })) }
+    return { from: midnight(today), until: midnight(today, 1) }
   }
 
   function init(select, onChange) {
@@ -52,6 +56,6 @@ const panelTime = (() => {
     return zones
   }
 
-  return { zone, localInput, timestamp, todayPeriod, init,
+  return { zone, localInput, timestamp, todayPeriod, midnight, init,
     label: () => tr(selected ? 'timeZone' : 'browserTime') + ' · ' + zone() }
 })()
