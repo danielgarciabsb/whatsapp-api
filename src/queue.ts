@@ -371,6 +371,7 @@ export class SendQueue {
     const empty = db.prepare(`SELECT s.total, c.is_batch FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE s.id=?`)
     const wipe = db.prepare('DELETE FROM channel_sends WHERE id=?')
     const wipeBatch = db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?')
+    const finalize = new Set<string>()
     for (const to of removed) {
       for (const task of tasks.all(owner, to, channel) as Task[]) {
         const ids: string[] = JSON.parse(String(task.origins))
@@ -386,9 +387,12 @@ export class SendQueue {
         if (row && Number(row.total) <= 0) {
           wipe.run(task.id)
           if (Number(row.is_batch)) wipeBatch.run(task.id)
+        } else {
+          finalize.add(task.id)
         }
       }
     }
+    for (const id of finalize) this.closeChannelSend(id)
     this.wake()
   }
 
@@ -934,12 +938,19 @@ export class SendQueue {
     } else {
       db.prepare('UPDATE channel_send_results SET status=?,message_id=?,error=?,name=?,finished_at=? WHERE send_id=? AND recipient=?')
         .run(status, result?.id ?? null, error?.message ?? null, result?.name ?? null, date, id, recipient)
-      db.prepare(`UPDATE channel_sends SET finished_at=?,status=CASE
-        WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='interrupted') THEN 'interrupted'
-        WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='failed') THEN 'completed_with_errors'
-        ELSE 'completed' END WHERE id=? AND NOT EXISTS (SELECT 1 FROM tasks WHERE id=?)`).run(date, id, id, id, id)
+      this.closeChannelSend(id)
     }
     return true
+  }
+
+  // Fecha um envio de canal/lote quando já não restam tarefas, alinhando o
+  // estado com os resultados guardados. Sem efeito enquanto houver trabalho ativo.
+  private closeChannelSend(id: string) {
+    this.db.prepare(`UPDATE channel_sends SET finished_at=?,status=CASE
+      WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='interrupted') THEN 'interrupted'
+      WHEN EXISTS(SELECT 1 FROM channel_send_results WHERE send_id=? AND status='failed') THEN 'completed_with_errors'
+      ELSE 'completed' END WHERE id=? AND NOT EXISTS (SELECT 1 FROM tasks WHERE id=?)`)
+      .run(new Date().toISOString(), id, id, id, id)
   }
 
   // Devolve uma verificação assíncrona à fila sem consumir o seu prazo nem

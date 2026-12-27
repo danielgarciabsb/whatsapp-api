@@ -1104,6 +1104,23 @@ test('canais • migração, revisão, agendamento e janela persistente', async 
   assert.deepEqual(sent, [])
 })
 
+test('canal • remover destinatários pendentes finaliza o estado do envio', async t => {
+  const start = Date.UTC(2026, 0, 5, 17, 59)
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start })
+  const { request, post, sent } = await setup(t, { interval: 60000, sendWindow: morning })
+  const recipients = [phone, '351911111112', '351911111113']
+  const { id } = (await post('/api/channels', { name: 'Equipa', recipients })).json()
+  const { sendId } = (await post('/api/channels/' + id + '/send', { message: 'Teste' })).json()
+  const advance = async ms => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
+  await advance(0)
+  await advance(60000) // 18:00 — a janela fecha e os dois restantes aguardam.
+  assert.deepEqual(sent, [phone])
+  await request('/api/channels/' + id, 'PUT', { name: 'Equipa', recipients: [phone] })
+  const report = (await request('/api/channels/' + id + '/sends/' + sendId)).json()
+  assert.equal(report.total, 1)
+  assert.equal(report.status, 'completed')
+})
+
 test('lote • canais abertos avançam e destinatário comum aguarda todas as janelas após reinício', async t => {
   const now = Date.UTC(2026, 0, 5, 10)
   t.mock.timers.enable({ apis: ['Date'], now })
