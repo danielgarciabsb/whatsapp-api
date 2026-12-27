@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "Impossible de rétablir la connexion.",
     "failedToCloseSessionStorage": "Échec de la fermeture de la session.",
     "language": "Langue",
+    "chatAutoLoadMedia": "Charger automatiquement les stickers, les images, les vidéos et les documents dans les discussions",
     "interfaceLanguage": "Langue de l’interface",
     "company": "entreprise",
     "recipientOne": "{count} destinataire",

@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "无法关闭连接。",
     "failedToCloseSessionStorage": "没有关闭会议存储。",
     "language": "语言",
+    "chatAutoLoadMedia": "在聊天中自动加载贴纸、图片、视频和文档",
     "interfaceLanguage": "界面语言",
     "company": "company",
     "recipientOne": "{count} 收件人",

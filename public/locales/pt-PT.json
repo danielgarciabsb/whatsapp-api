@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "Falha ao encerrar a ligação.",
     "failedToCloseSessionStorage": "Falha ao fechar o armazenamento da sessão.",
     "language": "Idioma",
+    "chatAutoLoadMedia": "Carregar automaticamente figurinhas, imagens, vídeos e documentos nas conversas",
     "interfaceLanguage": "Idioma da interface",
     "company": "empresa",
     "recipientOne": "{count} destinatário",

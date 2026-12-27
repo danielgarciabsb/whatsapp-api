@@ -128,8 +128,72 @@
   let remoteTyping = false, remoteTypingTimer = null
   let followBottom = true
   let attachment = null, emojiOpen = false, emojiCategory = '', newTargets = null, newLoading = false, newError = ''
+  let autoLoadMedia = false
+  let mediaRequests = new AbortController()
   const mediaUrls = new Map()
-  const mediaLoading = new Set()
+  const mediaLoading = new Map()
+  const mediaErrors = new Map()
+  const mediaObserver = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !target.isConnected) continue
+      mediaObserver.unobserve(target)
+      target.click()
+    }
+  })
+  const avatars = new Map()
+  let avatarRequests = new AbortController()
+  const avatarObserver = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue
+      avatarObserver.unobserve(target)
+      if (target.isConnected) void showAvatar(target)
+    }
+  })
+
+  function setAvatar(avatar, name, jid, kind) {
+    avatarObserver.unobserve(avatar)
+    avatar.textContent = initials(name)
+    avatar.setAttribute('aria-hidden', 'true')
+    avatar.classList.toggle('is-group', kind === 'group')
+    avatar.style.background = jid && kind !== 'group' ? colorFor(jid) : ''
+    avatar.dataset.jid = jid || ''
+    if (jid && sessionId) avatarObserver.observe(avatar)
+  }
+
+  async function showAvatar(avatar) {
+    const jid = avatar.dataset.jid
+    const { signal } = avatarRequests
+    if (!sessionId || !jid) return
+    let entry = avatars.get(jid)
+    if (!entry || entry.expires <= Date.now()) {
+      if (!online) return
+      if (entry?.url) URL.revokeObjectURL(entry.url)
+      entry = { expires: Infinity, url: null }
+      entry.pending = fetchAvatar(jid, sessionId, signal).then(blob => {
+        if (signal.aborted) return
+        if (blob) entry.url = URL.createObjectURL(blob)
+        entry.expires = Date.now() + (blob ? 300000 : 30000)
+      })
+      avatars.set(jid, entry)
+    }
+    await entry.pending
+    if (!entry.url || signal.aborted || !avatar.isConnected || avatar.dataset.jid !== jid) return
+    const image = el('img', 'chat-avatar-image')
+    image.alt = ''
+    image.onload = () => {
+      if (!signal.aborted && avatar.isConnected && avatar.dataset.jid === jid) avatar.replaceChildren(image)
+    }
+    image.src = entry.url
+  }
+
+  async function fetchAvatar(jid, session, signal) {
+    try {
+      const response = await fetch('/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar', {
+        headers: { Authorization: 'Bearer ' + token, 'X-WhatsApp-Session': session }, signal
+      })
+      if (response.ok) return await response.blob()
+    } catch {}
+  }
 
   function build() {
     root.innerHTML = `
@@ -339,8 +403,16 @@
   }
 
   function clearMedia() {
+    mediaObserver.disconnect()
+    mediaRequests.abort()
+    mediaRequests = new AbortController()
     for (const url of mediaUrls.values()) { try { URL.revokeObjectURL(url) } catch {} }
-    mediaUrls.clear(); mediaLoading.clear()
+    mediaUrls.clear(); mediaLoading.clear(); mediaErrors.clear()
+    avatarObserver.disconnect()
+    avatarRequests.abort()
+    avatarRequests = new AbortController()
+    for (const { url } of avatars.values()) { if (url) URL.revokeObjectURL(url) }
+    avatars.clear()
   }
 
   function conversationVisible() {
@@ -412,6 +484,7 @@
 
   function renderList() {
     if (!listEl) return
+    for (const avatar of listEl.querySelectorAll('.chat-avatar')) avatarObserver.unobserve(avatar)
     const fragment = document.createDocumentFragment()
     if (!conversations.length) {
       const empty = el('p', 'chat-list-empty', online ? t('emptyList') : t('offline'))
@@ -422,9 +495,8 @@
       item.type = 'button'
       item.setAttribute('role', 'listitem')
       item.setAttribute('aria-current', String(conv.jid === currentJid))
-      const avatar = el('span', 'chat-avatar', initials(conv.name))
-      if (conv.kind === 'group') avatar.classList.add('is-group')
-      else avatar.style.background = colorFor(conv.jid)
+      const avatar = el('span', 'chat-avatar')
+      setAvatar(avatar, conv.name, conv.jid, conv.kind)
       const main = el('span', 'chat-conversation-main')
       main.append(el('span', 'chat-conversation-name', conv.name || conv.jid), el('span', 'chat-conversation-preview', previewText(conv) || t('unsupported')))
       const side = el('span', 'chat-conversation-side')
@@ -603,23 +675,18 @@
 
   function renderConversation() {
     const conv = conversations.find(item => item.jid === currentJid)
+    const avatar = root.querySelector('.chat-conversation-head .chat-avatar')
     if (!currentJid) {
       emptyEl.hidden = false; emptyEl.textContent = t('emptyChat'); historyEl.hidden = true; composerEl.hidden = true
       headTitle.textContent = ''; headSub.textContent = ''
-      const avatar = root.querySelector('.chat-conversation-head .chat-avatar'); if (avatar) { avatar.textContent = '?'; avatar.className = 'chat-avatar' }
+      if (avatar) setAvatar(avatar, '?')
       return
     }
     emptyEl.hidden = true; historyEl.hidden = false; composerEl.hidden = false
     const name = conv?.name || currentJid
     headTitle.textContent = name
     renderConversationHeader()
-    const avatar = root.querySelector('.chat-conversation-head .chat-avatar')
-    if (avatar) {
-      avatar.textContent = initials(name)
-      avatar.className = 'chat-avatar'
-      if (conv?.kind === 'group') { avatar.classList.add('is-group'); avatar.style.background = '' }
-      else avatar.style.background = colorFor(currentJid)
-    }
+    if (avatar) setAvatar(avatar, name, currentJid, conv?.kind)
     updateComposer()
     renderMessages()
   }
@@ -630,6 +697,7 @@
   }
 
   function renderMessages() {
+    mediaObserver.disconnect()
     const fragment = document.createDocumentFragment()
     if (nextCursor) {
       const older = el('button', 'chat-older', t('older'))
@@ -650,7 +718,24 @@
     historyEl.replaceChildren(fragment)
   }
 
-  function statusLabel(status) { return status >= 4 ? t('read') : status >= 3 ? t('delivered') : status >= 2 ? t('sent') : status === 1 ? t('pending') : t('failedStatus') }
+  function statusMark(status) {
+    const state = status >= 4 ? 'read' : status >= 3 ? 'delivered' : status >= 2 ? 'sent' : status === 1 ? 'pending' : 'failedStatus'
+    const symbols = { read: 'delivered-check', delivered: 'delivered-check', sent: 'sent-check', pending: 'clock', failedStatus: 'warning' }
+    const mark = el('span', 'chat-status-mark')
+    mark.title = t(state)
+    mark.setAttribute('role', 'img')
+    mark.setAttribute('aria-label', mark.title)
+    if (state === 'read') mark.classList.add('is-read')
+    if (state === 'failedStatus') mark.classList.add('is-failed')
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    const use = document.createElementNS(svg.namespaceURI, 'use')
+    svg.setAttribute('aria-hidden', 'true')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    use.setAttribute('href', '#' + symbols[state])
+    svg.append(use)
+    mark.append(svg)
+    return mark
+  }
 
   function messageNode(message) {
     const bubble = el('article', 'chat-message' + (message.fromMe ? ' is-me' : '') + (message.deleted ? ' is-deleted' : ''))
@@ -663,10 +748,10 @@
     }
     if (message.deleted) {
       bubble.append(el('p', 'chat-message-text', t('deleted')))
-    } else if (message.type !== 'text' && message.type !== 'location' && message.type !== 'contact') {
+    } else if (message.type === 'unsupported') {
+      if (!message.text) bubble.append(el('p', 'chat-message-text', t('unsupported')))
+    } else if (['image', 'video', 'audio', 'sticker', 'document'].includes(message.type)) {
       const media = el('div', 'chat-media'); bubble.append(media); renderMedia(media, message)
-    } else if (message.type === 'unsupported' && !message.text) {
-      bubble.append(el('p', 'chat-message-text', t('unsupported')))
     }
     if (message.text && !message.deleted) {
       const text = el('p', 'chat-message-text'); appendFormatted(text, message.text); bubble.append(text)
@@ -674,12 +759,7 @@
     const meta = el('div', 'chat-message-meta')
     if (message.edited && !message.deleted) meta.append(el('span', '', 'editada'))
     meta.append(el('time', '', formatTime(message.timestamp, true)))
-    if (message.fromMe) {
-      const status = el('span', 'chat-status-mark', message.status >= 4 || message.status >= 3 ? '✓✓' : message.status >= 2 ? '✓' : message.status === 1 ? '◷' : '!')
-      status.title = statusLabel(message.status); status.setAttribute('aria-label', statusLabel(message.status))
-      if (message.status >= 4) status.classList.add('is-read')
-      meta.append(status)
-    }
+    if (message.fromMe) meta.append(statusMark(message.status))
     if (!message.deleted && !String(message.id).startsWith('local-')) {
       const reply = el('button', 'chat-reply-button', '↩')
       reply.type = 'button'; reply.title = t('reply'); reply.setAttribute('aria-label', t('reply'))
@@ -694,40 +774,55 @@
     const key = message.chatJid + '\n' + message.id
     const cached = mediaUrls.get(key)
     if (cached) { renderMediaContent(container, message, cached); return }
+    const pending = mediaLoading.get(key)
+    const error = mediaErrors.get(key)
     const button = el('button', 'chat-media-button')
     button.type = 'button'
-    button.append(el('span', '', '↓'), el('span', '', (t('loadMedia') + mediaLabel(message.type)).trim()))
-    if (mediaLoading.has(key)) button.disabled = true
-    button.onclick = () => void loadMedia(container, message, button)
+    button.append(el('span', '', '↓'), el('span', '', error ? t('retry') + ' · ' + mediaLabel(message.type) : t('loadMedia') + mediaLabel(message.type)))
+    if (pending) {
+      pending.container = container
+      button.disabled = true
+    }
+    button.onclick = () => {
+      mediaObserver.unobserve(button)
+      void loadMedia(container, message, button)
+    }
     container.replaceChildren(button)
+    if (error) container.prepend(el('p', 'chat-media-note', error))
+    if (!pending && !error && autoLoadMedia && ['image', 'sticker', 'video', 'document'].includes(message.type)) mediaObserver.observe(button)
   }
 
   async function loadMedia(container, message, button) {
     const key = message.chatJid + '\n' + message.id
-    const started = generation
     if (mediaLoading.has(key)) return
-    mediaLoading.add(key); if (button) button.disabled = true
+    const pending = { container }
+    const { signal } = mediaRequests
+    mediaLoading.set(key, pending)
+    mediaErrors.delete(key)
+    button.disabled = true
     try {
       const headers = { Authorization: 'Bearer ' + token }
       if (sessionId) headers['X-WhatsApp-Session'] = sessionId
       const params = new URLSearchParams({ jid: message.chatJid, id: message.id })
-      const response = await fetch('/api/chat/media?' + params, { headers })
+      const response = await fetch('/api/chat/media?' + params, { headers, signal })
+      if (signal.aborted) return
       if (response.status === 401) { location.replace('/'); return }
+      if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return }
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || t('unavailable'))
       const blob = await response.blob()
-      if (!opened || started !== generation) return
+      if (signal.aborted) return
       const url = URL.createObjectURL(blob)
       mediaUrls.set(key, url)
-      const top = historyEl?.scrollTop ?? 0
-      const stick = followBottom
-      if (currentJid === message.chatJid) {
-        renderMessages()
-        if (historyEl) historyEl.scrollTop = stick ? historyEl.scrollHeight : top
-        followBottom = stick
+      if (pending.container.isConnected) {
+        renderMediaContent(pending.container, message, url)
+        if (followBottom) scrollToBottom()
       }
     } catch (error) {
-      if (started === generation) container.replaceChildren(el('span', 'chat-media-note', error.message || t('unavailable')))
-    } finally { if (started === generation) mediaLoading.delete(key) }
+      if (signal.aborted) return
+      mediaErrors.set(key, error.message || t('unavailable'))
+      mediaLoading.delete(key)
+      if (pending.container.isConnected) renderMedia(pending.container, message)
+    } finally { if (!signal.aborted) mediaLoading.delete(key) }
   }
 
   function renderMediaContent(container, message, url) {
@@ -1079,6 +1174,7 @@
     close()
     token = options.token || ''
     navigate = options.navigate || (() => {})
+    autoLoadMedia = options.autoLoadMedia === true
     opened = true
     const currentGeneration = ++generation
     root = document.querySelector('#chat-view')

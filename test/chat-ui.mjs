@@ -119,9 +119,12 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   assert.equal(sent[0].content.text, 'Resposta de teste')
   assert.equal(sent[0].opts.quoted.key.id, 'm1')
 
+  receive('', 'unsupported1', { message: { pollCreationMessage: { name: 'Votação' } } })
+
   // Multimédia é descarregada apenas quando pedida.
   receive('', 'img1', { message: { imageMessage: { mimetype: 'image/png', caption: 'Foto' } } })
   await page.waitForSelector('.chat-media-button')
+  assert.equal(await page.locator('[data-id="unsupported1"]').count(), 0)
   assert.equal(await page.locator('.chat-media-image').count(), 0)
   await page.click('.chat-media-button')
   await page.waitForSelector('.chat-media-image')
@@ -135,6 +138,99 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
   assert.ok(!(await page.content()).includes(token))
   assert.deepEqual(errors, [])
+})
+
+test('Conversas • opção persistente carrega figurinhas, imagens, vídeos e documentos automaticamente', async t => {
+  const { page, token, receive, openChat, errors } = await setup(t)
+  await page.waitForSelector('#new-message:enabled')
+  await page.click('#settings')
+  const preference = page.locator('#chat-auto-load-media')
+  await preference.waitFor()
+  assert.equal(await preference.isChecked(), false)
+  await preference.check()
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await preference.waitFor()
+  assert.equal(await preference.isChecked(), true)
+  await page.click('#settings-back')
+  await openChat()
+
+  const requests = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/chat/media') requests.push(url.searchParams.get('id'))
+  })
+  receive('', 'image', { message: { imageMessage: { mimetype: 'image/png' } } })
+  receive('', 'sticker', { message: { stickerMessage: { mimetype: 'image/webp' } } })
+  receive('', 'video', { message: { videoMessage: { mimetype: 'video/mp4' } } })
+  receive('', 'audio', { message: { audioMessage: { mimetype: 'audio/ogg' } } })
+  receive('', 'document', { message: { documentMessage: { mimetype: 'application/pdf', fileName: 'teste.pdf' } } })
+  await page.waitForSelector('.chat-conversation-item')
+  assert.deepEqual(requests, [])
+  await page.click('.chat-conversation-item')
+  await page.waitForSelector('[data-id="image"] .chat-media-image')
+  await page.waitForSelector('[data-id="sticker"] .chat-media-sticker')
+  await page.waitForSelector('[data-id="video"] .chat-media-video')
+  await page.waitForSelector('[data-id="audio"] .chat-media-button')
+  const documentLink = page.locator('[data-id="document"] .chat-media-link')
+  await documentLink.waitFor()
+  assert.deepEqual(requests.sort(), ['document', 'image', 'sticker', 'video'])
+  const download = page.waitForEvent('download')
+  await documentLink.click()
+  assert.equal((await download).suggestedFilename(), 'teste.pdf')
+
+  await page.click('#send-link')
+  await page.click('#settings')
+  await preference.uncheck()
+  await page.click('#settings-back')
+  await page.click('#chat-link')
+  await page.click('.chat-conversation-item')
+  await page.waitForSelector('[data-id="document"] .chat-media-button:enabled')
+  const request = page.waitForRequest(request => new URL(request.url()).searchParams.get('id') === 'document')
+  await page.click('[data-id="document"] .chat-media-button')
+  await request
+  await documentLink.waitFor()
+  assert.deepEqual(requests, ['document', 'image', 'sticker', 'video', 'document'])
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • mostra a foto na lista e no cabeçalho e mantém iniciais quando indisponível', async t => {
+  const { page, url, token, sockets, receive, openChat } = await setup(t)
+  await openChat()
+  const avatarUrl = 'https://pps.whatsapp.net/test-avatar.png'
+  const groupJid = '12345@g.us'
+  const lookups = []
+  sockets.at(-1).profilePictureUrl = async (jid, type) => {
+    lookups.push(jid)
+    assert.equal(type, 'preview')
+    return jid === phoneJid ? avatarUrl : undefined
+  }
+  const realFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (input, options) => {
+    if (String(input) !== avatarUrl) return realFetch(input, options)
+    return Promise.resolve(new Response(png, { headers: { 'Content-Type': 'image/png' } }))
+  })
+
+  const endpoint = jid => url + '/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar'
+  assert.equal((await fetch(endpoint(phoneJid))).status, 401)
+  assert.equal((await fetch(endpoint(phoneJid), { headers: { Authorization: 'Bearer ' + token } })).status, 404)
+  const unavailable = page.waitForResponse(response => response.url() === endpoint(groupJid) && response.status() === 404)
+  receive('Olá', 'avatar-person')
+  receive('Mensagem de grupo', 'avatar-group', { key: { remoteJid: groupJid, participant: phoneJid } })
+
+  const person = page.locator('.chat-conversation-item').filter({ hasText: 'Olá' })
+  await person.locator('.chat-avatar-image').waitFor()
+  await person.click()
+  await page.waitForSelector('.chat-conversation-head .chat-avatar-image')
+  assert.equal(lookups.filter(jid => jid === phoneJid).length, 1)
+
+  const group = page.locator('.chat-conversation-item').filter({ hasText: 'Mensagem de grupo' })
+  await group.locator('.chat-avatar.is-group').waitFor()
+  await unavailable
+  await group.click()
+  assert.match(await page.locator('.chat-conversation-head .chat-avatar.is-group').innerText(), /\S/)
+  assert.equal(await page.locator('.chat-conversation-head .chat-avatar-image').count(), 0)
 })
 
 test('Conversas • navegação móvel em coluna única e acesso direto por /chat', async t => {

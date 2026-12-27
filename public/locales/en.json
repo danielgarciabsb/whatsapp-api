@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "Failed to close the connection.",
     "failedToCloseSessionStorage": "Failed to close session storage.",
     "language": "Language",
+    "chatAutoLoadMedia": "Automatically load stickers, images, videos and documents in chats",
     "interfaceLanguage": "Interface language",
     "company": "company",
     "recipientOne": "{count} recipient",

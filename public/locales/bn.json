@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "সংযোগ বন্ধ করতে ব্যর্থ।",
     "failedToCloseSessionStorage": "সেশন স্টোরেজ বন্ধ করতে ব্যর্থ।",
     "language": "ভাষা",
+    "chatAutoLoadMedia": "চ্যাটে স্টিকার, ছবি, ভিডিও ও নথি স্বয়ংক্রিয়ভাবে লোড করুন",
     "interfaceLanguage": "ইন্টারফেসের ভাষা",
     "company": "company",
     "recipientOne": "{count} প্রাপক",

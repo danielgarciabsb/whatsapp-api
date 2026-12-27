@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "No se pudo establecer la conexión.",
     "failedToCloseSessionStorage": "No se pudo cerrar el almacenamiento de sesión.",
     "language": "Idioma",
+    "chatAutoLoadMedia": "Cargar automáticamente stickers, imágenes, vídeos y documentos en las conversaciones",
     "interfaceLanguage": "Idioma de la interfaz",
     "company": "empresa",
     "recipientOne": "{count} destinatario",

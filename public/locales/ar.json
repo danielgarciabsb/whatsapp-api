@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "فشلت في إغلاق الاتصال",
     "failedToCloseSessionStorage": "فشلت في إغلاق مخزن الجلسة",
     "language": "اللغة",
+    "chatAutoLoadMedia": "تحميل الملصقات والصور ومقاطع الفيديو والمستندات تلقائيًا في المحادثات",
     "interfaceLanguage": "لغة الواجهة",
     "company": "company",
     "recipientOne": "{count} المستلم",

@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "Die Verbindung konnte nicht hergestellt werden.",
     "failedToCloseSessionStorage": "Fehler beim Schließen des Sitzungsspeichers.",
     "language": "Sprache",
+    "chatAutoLoadMedia": "Sticker, Bilder, Videos und Dokumente in Chats automatisch laden",
     "interfaceLanguage": "Oberflächensprache",
     "company": "firma",
     "recipientOne": "{count} Empfänger",

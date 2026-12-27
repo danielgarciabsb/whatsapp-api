@@ -459,7 +459,7 @@ async function render() {
     $('#docs-link').hidden = true
     document.title = 'Conversas — WhatsApp API'
     if (!window.WhatsAppChat) return showNotice(new Error(tr('couldNotReachTheServer')))
-    window.WhatsAppChat.open({ token, navigate })
+    window.WhatsAppChat.open({ token, navigate, autoLoadMedia: $('#chat-auto-load-media').checked })
     return
   }
   $('#chat-view').hidden = true
@@ -471,6 +471,7 @@ async function render() {
   $('#settings-interval-warning').hidden = !settings || sendControls?.intervalEnabled !== false
   $('#language-settings').hidden = !settings
   $('#timezone-settings').hidden = !settings
+  $('#chat-media-settings').hidden = !settings
   $('#history-settings').hidden = !settings
   $('#send-settings').hidden = !settings
   if (settings && sendControls) renderSendControls()
@@ -659,6 +660,12 @@ function initSearchFields(root = $('#panel')) {
 
 function initPanel() {
   i18n.initLanguage($('#language'))
+  const autoLoadMedia = $('#chat-auto-load-media')
+  const mediaPreference = 'whatsapp.chat.autoLoadMedia'
+  try { autoLoadMedia.checked = localStorage.getItem(mediaPreference) === 'true' } catch {}
+  autoLoadMedia.onchange = () => {
+    try { localStorage.setItem(mediaPreference, String(autoLoadMedia.checked)) } catch {}
+  }
   const custom = $('#send-window').cloneNode(true)
   custom.id = 'channel-send-window'
   custom.querySelector('legend').textContent = 'Janela de envio'

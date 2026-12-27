@@ -445,6 +445,51 @@ export class WhatsApp {
     }
   }
 
+  async chatAvatar(owner: string, jid: string) {
+    const { socket, account } = this.chatAccount()
+    if (account.owner !== owner) throw new ApiError(409, 'A conta mudou.')
+    const missing = () => new ApiError(404, 'Foto de perfil indisponível.')
+    const timeout = Math.min(this.timeout, 5000)
+    const signal = AbortSignal.any([account.signal, AbortSignal.timeout(timeout)])
+    try {
+      const location = await bounded(() => socket.profilePictureUrl(jid, 'preview', timeout), timeout, signal)
+      if (!location) throw missing()
+      const url = new URL(location)
+      if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+          !/\.(?:whatsapp\.net|fbcdn\.net)$/.test(url.hostname)) throw missing()
+
+      const response = await fetch(url, { signal, redirect: 'error' })
+      const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+      if (!response.ok || !response.body || !mime || !/^image\/(?:jpeg|png|webp)$/.test(mime)) {
+        await response.body?.cancel()
+        if (response.status >= 500) throw new ApiError(502, 'Não foi possível carregar a foto de perfil.')
+        throw missing()
+      }
+      const reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      let size = 0
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > 512 * 1024) {
+          await reader.cancel()
+          throw missing()
+        }
+        chunks.push(value)
+      }
+      if (account.signal.aborted || this.socket !== socket) throw new ApiError(409, 'A conta mudou.')
+      if (!size) throw missing()
+      return { buffer: Buffer.concat(chunks, size), mime }
+    } catch (error) {
+      if (account.signal.aborted || this.socket !== socket) throw new ApiError(409, 'A conta mudou.')
+      if (signal.aborted) throw timeoutError()
+      if (error instanceof ApiError) throw error
+      if ([401, 403, 404].includes(Number(statusCode(error)))) throw missing()
+      throw new ApiError(502, 'Não foi possível carregar a foto de perfil.')
+    }
+  }
+
   async chatMedia(chatJid: string, id: string, fromMe: boolean, raw: string) {
     const { socket, account } = this.chatAccount()
     try {

@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "De verbinding kon niet worden gesloten.",
     "failedToCloseSessionStorage": "Fout bij het sluiten van de sessieopslag.",
     "language": "Taal",
+    "chatAutoLoadMedia": "Stickers, afbeeldingen, video’s en documenten automatisch laden in chats",
     "interfaceLanguage": "Interfacetaal",
     "company": "bedrijf",
     "recipientOne": "{count} ontvanger",

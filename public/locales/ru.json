@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "Не удалось закрыть связь.",
     "failedToCloseSessionStorage": "Не удалось закрыть хранилище.",
     "language": "Язык",
+    "chatAutoLoadMedia": "Автоматически загружать стикеры, изображения, видео и документы в чатах",
     "interfaceLanguage": "Язык интерфейса",
     "company": "company",
     "recipientOne": "{count} получатель",

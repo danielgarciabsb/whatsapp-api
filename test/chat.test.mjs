@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
 import sharp from 'sharp'
+import { proto } from '@whiskeysockets/baileys'
 import { settings } from '../dist/config.js'
 import { buildApp } from '../dist/api.js'
 import { WhatsApp } from '../dist/whatsapp.js'
@@ -89,6 +90,54 @@ test('conversas exigem token e não entram no OpenAPI existente', async t => {
   assert.equal(Object.values(spec.paths).some(path => JSON.stringify(path).includes('/api/chat')), false)
   assert.equal((await request('/api/chat/status')).json().status, 'connected')
   assert.equal(wa.getStatus().sessionId, (await request('/api/chat/status')).json().sessionId)
+})
+
+test('alterações da foto do grupo não entram no histórico nem nas mensagens novas', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const participant = '998877@lid'
+  const incoming = message({ key: { remoteJid: groupId, participant, id: 'group-text' } })
+  const photoEvent = message({
+    key: { remoteJid: groupId, participant, id: 'group-photo' },
+    message: undefined,
+    messageStubType: proto.WebMessageInfo.StubType.GROUP_CHANGE_ICON,
+    messageTimestamp: incoming.messageTimestamp + 1
+  })
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [incoming, photoEvent] })
+  sockets[0].ev.emit('messaging-history.set', { messages: [
+    { ...photoEvent, key: { ...photoEvent.key, id: 'history-photo' } }
+  ] })
+  await tick()
+
+  const page = (await request('/api/chat/conversations/' + encodeURIComponent(groupId) + '/messages')).json()
+  assert.deepEqual(page.messages.map(item => item.id), ['group-text'])
+  const list = (await request('/api/chat/conversations')).json()
+  assert.equal(list[0].lastText, 'Olá')
+  assert.equal(list[0].unread, 1)
+})
+
+test('ignora entradas sem conteúdo suportado numa nova entrega ou importação', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const participant = '998877@lid'
+  const extra = message({
+    key: { remoteJid: groupId, participant, id: 'unsupported-entry' },
+    message: undefined
+  })
+  const pdf = message({
+    key: { remoteJid: groupId, participant, id: 'group-pdf' },
+    message: { documentMessage: { mimetype: 'application/pdf', fileName: 'grupo.pdf' } },
+    messageTimestamp: extra.messageTimestamp
+  })
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [pdf, extra] })
+  sockets[0].ev.emit('messaging-history.set', { messages: [
+    { ...extra, key: { ...extra.key, id: 'unsupported-import' } }, pdf
+  ] })
+  await tick()
+
+  const page = (await request('/api/chat/conversations/' + encodeURIComponent(groupId) + '/messages')).json()
+  assert.deepEqual(page.messages.map(item => [item.id, item.mediaMime]), [['group-pdf', 'application/pdf']])
+  const list = (await request('/api/chat/conversations')).json()
+  assert.equal(list[0].lastType, 'document')
+  assert.equal(list[0].unread, 1)
 })
 
 test('recebe, guarda sem duplicar, marca como lida e responde com idempotência', async t => {

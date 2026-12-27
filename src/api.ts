@@ -874,6 +874,10 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
     protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
       async req => chat.messages(chatOwner(), req.params.jid, typeof req.query.before === 'string' ? req.query.before : undefined,
         Number(req.query.limit) || 50))
+    protectedApp.get<{ Params: { jid: string } }>('/api/chat/conversations/:jid/avatar', hiddenRoute, async (req, reply) => {
+      const avatar = await chat.avatar(chatOwner(), req.params.jid)
+      return reply.type(avatar.mime).send(avatar.buffer)
+    })
     protectedApp.post<{ Params: { jid: string }, Body: { text?: unknown, key?: unknown, replyTo?: unknown, image?: unknown } }>('/api/chat/conversations/:jid/messages', {
       schema: { hide: true }, bodyLimit: bodyLimit + maxImageUrlLength + 4096
     }, async (req, reply) => {

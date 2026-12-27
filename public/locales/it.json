@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "Impossibile stabilire la connessione.",
     "failedToCloseSessionStorage": "Impossibile chiudere lo spazio di archiviazione della sessione.",
     "language": "Lingua",
+    "chatAutoLoadMedia": "Carica automaticamente adesivi, immagini, video e documenti nelle chat",
     "interfaceLanguage": "Lingua dell’interfaccia",
     "company": "azienda",
     "recipientOne": "{count} destinatario",

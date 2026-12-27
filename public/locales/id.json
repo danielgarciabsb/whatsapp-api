@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "Tidak bisa menutup koneksi.",
     "failedToCloseSessionStorage": "Gagal menutup penyimpanan sesi.",
     "language": "Bahasa",
+    "chatAutoLoadMedia": "Muat stiker, gambar, video, dan dokumen secara otomatis dalam chat",
     "interfaceLanguage": "Bahasa antarmuka",
     "company": "company",
     "recipientOne": "{count} penerima",

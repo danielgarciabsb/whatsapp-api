@@ -345,6 +345,7 @@ export class ChatService {
   private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' = 'live') {
     const key: any = message.key
     if (!key?.id || !key.remoteJid) return null
+    if (message.messageStubType === proto.WebMessageInfo.StubType.GROUP_CHANGE_ICON) return null
     let chatJid = normalizeJid(key.remoteJid)
     if (ignoredJid(chatJid)) return null
     const altRemote = normalizeJid(key.remoteJidAlt ?? key.senderPn)
@@ -380,6 +381,7 @@ export class ChatService {
       return null
     }
     const parsed = parseMessageContent(message)
+    if (parsed.type === 'unsupported' && !parsed.text && !parsed.media) return null
     const senderJid = fromMe ? owner : normalizeJid(key.participant || chatJid)
     let sender = senderJid
     if (!fromMe && senderJid.endsWith('@lid')) {
@@ -670,6 +672,12 @@ export class ChatService {
   private conversation(owner: string, jid: string) {
     const row = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
     return row ? this.rowToConversation(row) : null
+  }
+
+  avatar(owner: string, jidValue: string) {
+    const jid = this.resolveJid(owner, jidValue)
+    if (!jidPattern.test(jid) || !this.conversation(owner, jid)) throw new ApiError(404, 'Foto de perfil indisponível.')
+    return this.wa.chatAvatar(owner, jid)
   }
 
   messages(owner: string, jidValue: string, before?: string, limit = 50) {

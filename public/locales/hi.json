@@ -389,6 +389,7 @@
     "failedToCloseTheConnection": "कनेक्शन को बंद करने में विफल रहा।",
     "failedToCloseSessionStorage": "सत्र भंडारण बंद करने में विफल रहा।",
     "language": "भाषा",
+    "chatAutoLoadMedia": "चैट में स्टिकर, इमेज, वीडियो और दस्तावेज़ अपने आप लोड करें",
     "interfaceLanguage": "इंटरफ़ेस की भाषा",
     "company": "company",
     "recipientOne": "{count} प्राप्तकर्ता",

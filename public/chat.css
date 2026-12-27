@@ -5,6 +5,7 @@
   --chat-bubble: #ffffff;
   --chat-me: #d9fdd3;
   --chat-me-meta: #46755d;
+  --chat-read: #09669b;
   --chat-border: var(--line);
   --chat-field: #ffffff;
   --chat-hover: rgba(0, 132, 87, .09);
@@ -27,6 +28,7 @@
   --chat-bubble: #1f2c33;
   --chat-me: #005c4b;
   --chat-me-meta: #a6d5c9;
+  --chat-read: #75d7fa;
   --chat-border: #2f4048;
   --chat-field: #202c33;
   --chat-hover: rgba(255, 255, 255, .07);
@@ -61,6 +63,7 @@
 .chat-conversation-item[aria-current="true"] { background: var(--chat-active); }
 .chat-avatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; color: #fff; background: #008457; flex: none; }
 .chat-avatar.is-group { background: #516b9a; }
+.chat-avatar-image { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .chat-conversation-main { min-width: 0; display: block; }
 .chat-conversation-name { display: block; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-conversation-preview { display: block; color: var(--muted); font-size: .84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: .15rem; }
@@ -90,7 +93,18 @@
 .chat-quote { border-left: 3px solid var(--chat-sender); background: var(--chat-quote-bg); border-radius: 6px; padding: .3rem .5rem; margin-bottom: .35rem; font-size: .82rem; color: var(--muted); white-space: pre-wrap; }
 .chat-message-meta { display: flex; gap: .3rem; align-items: center; justify-content: flex-end; font-size: .68rem; color: var(--muted); margin-top: .2rem; }
 .chat-message.is-me .chat-message-meta { color: var(--chat-me-meta); }
-.chat-status-mark.is-read { color: #0b84d8; }
+.chat-status-mark { flex: none; display: inline-flex; }
+.chat-status-mark svg {
+  width: 1.1875rem;
+  height: 1.1875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chat-status-mark.is-read { color: var(--chat-read); }
+.chat-status-mark.is-failed { color: var(--danger); }
 .chat-reply-button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: .86rem; line-height: 1; padding: 0 .15rem; opacity: .7; }
 .chat-reply-button:hover { opacity: 1; }
 .chat-media { margin-bottom: .35rem; }
