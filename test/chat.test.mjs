@@ -12,6 +12,7 @@ import { proto } from '@whiskeysockets/baileys'
 import { settings } from '../dist/config.js'
 import { buildApp } from '../dist/api.js'
 import { WhatsApp } from '../dist/whatsapp.js'
+import { Contacts } from '../dist/contacts.js'
 
 const token = randomBytes(32).toString('hex')
 const auth = { authorization: 'Bearer ' + token }
@@ -91,6 +92,24 @@ function message(overrides = {}) {
     ...(overrides.key ? { key: { remoteJid: phoneJid, id: 'm1', fromMe: false, ...overrides.key } } : {})
   }
 }
+
+test('conversas existentes mostram e pesquisam o nome guardado na agenda', async t => {
+  const { dir, wa, request } = await setup(t)
+  const open = () => request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })
+  assert.equal((await open()).json().name, '+' + phone)
+
+  const agenda = new Contacts(join(dir, 'session.sqlite'))
+  try {
+    agenda.update(wa.account().owner, [{ id: '987654321@lid', phoneNumber: phoneJid, name: 'João da Agenda' }], false)
+  } finally {
+    agenda.close()
+  }
+
+  const list = await request('/api/chat/conversations?q=joao')
+  assert.equal(list.statusCode, 200)
+  assert.deepEqual(list.json().map(({ jid, name }) => ({ jid, name })), [{ jid: phoneJid, name: 'João da Agenda' }])
+  assert.equal((await open()).json().name, 'João da Agenda')
+})
 
 test('arquivo reflete o histórico e as atualizações do WhatsApp e usa a última mensagem ao alterar o estado', async t => {
   const { sockets, request, modified, tick } = await setup(t)

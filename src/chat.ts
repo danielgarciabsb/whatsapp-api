@@ -510,9 +510,19 @@ export class ChatService {
     }
   }
 
+  private savedName(owner: string, jid: string) {
+    if (!isOneToOne(jid)) return null
+    const saved = this.wa.chatSavedContact(owner, jid)
+    if (saved) return saved.name
+    const canonical = this.resolveJid(owner, jid)
+    return canonical === jid ? null : this.wa.chatSavedContact(owner, canonical)?.name ?? null
+  }
+
   private nameOf(owner: string, jidValue: unknown) {
     const jid = normalizeJid(jidValue)
     if (!jid) return null
+    const saved = this.savedName(owner, jid)
+    if (saved) return saved
     const row = this.db.prepare('SELECT name FROM chat_names WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
     return row ? String(row.name) : null
   }
@@ -1239,12 +1249,14 @@ export class ChatService {
 
   private rowToConversation(row: Row, preview: Row | null | undefined = this.conversationPreview(row), phones?: Map<string, string>): ChatConversation {
     const display = preview && this.resolveMentions(preview, this.messageMentions(preview), phones).displayText
+    const jid = String(row.jid)
+    const name = this.savedName(row.owner, jid) ?? String(row.name)
     // Older rows recorded the generated Portuguese label in the name column.
     const fallbackName = row.kind === 'group' && (row.name_is_fallback === null
       ? row.name === 'Grupo' || row.name === 'Grupo ' + String(row.jid).split('@')[0]
       : row.name_is_fallback === 1)
     return {
-      jid: String(row.jid), kind: row.kind as ChatKind, name: String(row.name),
+      jid, kind: row.kind as ChatKind, name,
       lastAt: Number(row.last_at), lastText: display ?? String(row.last_text ?? ''), lastType: row.last_type as MessageType,
       lastFromMe: !!row.last_from_me, unread: Number(row.local_unread), archived: row.archived === 1,
       ...(fallbackName ? { fallbackName: true } : {})
