@@ -1927,11 +1927,14 @@
 
   function statusMark(message) {
     const state = messageStatus(message.status)
+    const label = statusLabel(message, state)
     const symbols = { played: 'delivered-check', read: 'delivered-check', delivered: 'delivered-check', sent: 'sent-check', pending: 'clock', failedStatus: 'warning' }
+    const button = el('button', 'chat-status-button')
+    button.type = 'button'
+    button.title = label + ' · ' + t('messageData')
+    button.setAttribute('aria-label', label)
+    button.addEventListener('click', () => openMessageData(message))
     const mark = el('span', 'chat-status-mark')
-    mark.title = statusLabel(message, state)
-    mark.setAttribute('role', 'img')
-    mark.setAttribute('aria-label', mark.title)
     if (message.status >= 4) mark.classList.add('is-read')
     if (state === 'failedStatus') mark.classList.add('is-failed')
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -1941,7 +1944,8 @@
     use.setAttribute('href', '#' + symbols[state])
     svg.append(use)
     mark.append(svg)
-    return mark
+    button.append(mark)
+    return button
   }
 
   function messageTextNode(message) {

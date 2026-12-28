@@ -921,7 +921,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       })
     protectedApp.get<{ Params: { jid: string, id: string } }>(
       '/api/chat/conversations/:jid/messages/:id/receipts', hiddenRoute, async (req, reply) =>
-        reply.header('Cache-Control', 'no-store').send(chat.receipts(chatOwner(), req.params.jid, req.params.id)))
+        reply.header('Cache-Control', 'no-store').send(await chat.receipts(chatOwner(), req.params.jid, req.params.id)))
     protectedApp.post<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>(
       '/api/chat/conversations/:jid/open', hiddenRoute, async req => {
         const { owner, sessionId } = wa.account()

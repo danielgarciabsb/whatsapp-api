@@ -942,19 +942,43 @@ export class ChatService {
     }
   }
 
-  receipts(owner: string, jidValue: string, id: string) {
+  async receipts(owner: string, jidValue: string, id: string) {
     const jid = this.resolveJid(owner, jidValue)
     const message = this.db.prepare('SELECT from_me,status,deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
       .get(owner, jid, id)
     if (!message || message.deleted === deletedForMe) throw new ApiError(404, 'Mensagem indisponível.')
+    const members = new Map<string, { name?: string, phone?: string }>()
+    if (jid.endsWith('@g.us') && message.from_me && !message.deleted && this.wa.getStatus().status === 'connected') {
+      const participants = await this.wa.chatGroupParticipants(owner, jid).catch(() => null)
+      for (const participant of participants ?? []) {
+        const ids = groupParticipantIds(participant)
+        const canonical = [...new Set(ids.map(id => this.resolveJid(owner, id)))]
+        const identities = [...canonical, ...ids]
+        const phone = canonical.map(id => /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(id)?.[1]).find(Boolean)
+        const name = identities.map(id => this.nameOf(owner, id)).find(Boolean)
+          || participant.name || participant.notify || participant.verifiedName || participant.username || undefined
+        if (!phone && !name) continue
+        for (const identity of new Set([...ids, ...canonical])) {
+          const current = members.get(identity) ?? {}
+          members.set(identity, { name: name || current.name, phone: phone || current.phone })
+        }
+      }
+    }
     const recipients = new Map<string, Map<number, number | null>>()
+    const names = new Map<string, string>()
     if (message.from_me && !message.deleted) {
       const rows = this.db.prepare('SELECT recipient,state,timestamp FROM chat_receipts WHERE owner=? AND chat_jid=? AND id=?')
         .all(owner, jid, id)
       for (const row of rows) {
         const address = this.resolveJid(owner, row.recipient)
         const saved = this.wa.chatSavedContact(owner, address)
-        const recipient = saved?.phone ? saved.phone + '@s.whatsapp.net' : address
+        const member = members.get(address) ?? members.get(normalizeJid(row.recipient))
+        const recipient = (saved?.phone || member?.phone) ? (saved?.phone || member?.phone) + '@s.whatsapp.net' : address
+        if (!names.has(recipient)) {
+          const name = member?.name || this.nameOf(owner, recipient) || this.nameOf(owner, address)
+            || saved?.name || this.wa.chatSavedContact(owner, recipient)?.name
+          if (name) names.set(recipient, name)
+        }
         let states = recipients.get(recipient)
         if (!states) recipients.set(recipient, states = new Map())
         const state = Number(row.state)
@@ -965,7 +989,7 @@ export class ChatService {
     }
     const section = (state: number) => [...recipients].flatMap(([recipient, states]) =>
       states.has(state) ? [{
-        jid: recipient, name: this.nameOf(owner, recipient) || this.wa.chatSavedContact(owner, recipient)?.name || displayFallbackName(recipient),
+        jid: recipient, name: names.get(recipient) || displayFallbackName(recipient),
         timestamp: states.get(state) ?? null
       }] : []).sort((a, b) => (a.timestamp ?? Infinity) - (b.timestamp ?? Infinity))
     return { status: Number(message.status), delivered: section(DELIVERY_ACK), read: section(READ), played: section(PLAYED) }

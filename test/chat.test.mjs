@@ -168,6 +168,9 @@ test('recibos persistem por mensagem e destinatário com o primeiro horário vá
   const { ev, ws } = sockets[0]
   const lid = '987654321@lid'
   const other = '351922345678@s.whatsapp.net'
+  sockets[0].groupMetadata = async jid => ({
+    id: jid, subject: 'Equipa', participants: [{ id: other, notify: 'João' }], announce: false, isCommunity: false
+  })
   const direct = message({ key: { id: 'direct', remoteJid: lid, fromMe: true }, status: 4 })
   const group = message({ key: { id: 'group', remoteJid: groupId, fromMe: true }, status: 2,
     message: { audioMessage: { mimetype: 'audio/ogg' } } })
@@ -199,6 +202,7 @@ test('recibos persistem por mensagem e destinatário com o primeiro horário vá
   assert.deepEqual(directData.read.map(({ jid, timestamp }) => [jid, timestamp]), [[phoneJid, 1700000020000]])
   assert.equal(groupData.status, 5)
   assert.deepEqual(groupData.delivered.map(({ jid, timestamp }) => [jid, timestamp]), [[other, 1700000008000], [phoneJid, 1700000011000]])
+  assert.deepEqual(groupData.delivered.map(({ jid, name }) => [jid, name]), [[other, 'João'], [phoneJid, '+351912345678']])
   assert.deepEqual(groupData.read.map(({ jid }) => jid), [other])
   assert.deepEqual(groupData.played.map(({ jid, timestamp }) => [jid, timestamp]), [[phoneJid, 1700000040000], [other, null]])
   assert.deepEqual((await request(path(phoneJid, legacy.key.id))).json(), { status: 4, delivered: [], read: [], played: [] })
