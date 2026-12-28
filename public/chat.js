@@ -89,7 +89,8 @@
 
   let root, shell, listEl, searchEl, conversationHead, headTitle, headSub, historyEl, emptyEl, composerEl, textarea, sendBtn, hintEl, quoteEl, quoteText, backBtn
   let archiveEntry, archiveBack, showingArchived = false
-  let headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail, profilePresence, sendBlockedNotice
+  let conversationEl, headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail, profilePresence, sendBlockedNotice
+  let profileCopyButton, profileCopyStatus
   let photoDialog, profileFields, profileShortcuts, profileHistoryDialog
   let profileChatButton, profileChatStatus, deleteConversationDialog, blockContactDialog
   let conversationMenu, conversationMenuButton, conversationMenuState
@@ -106,6 +107,7 @@
   let pollTimer = null, pollBusy = false, pollAgain = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let latestPageStart = null, latestLoad, olderLoad, reading
+  let historyState = 'idle', switchTimer, pendingHeadPhoto
   let oldestPage, historyImported = false
   let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
   let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null, remotePresenceKnown = false
@@ -160,17 +162,44 @@
     }
   })
 
-  function setAvatar(avatar, name, jid, kind, group = '', mention = '') {
-    avatarObserver.unobserve(avatar)
-    avatar.textContent = initials(name)
+  function avatarKey(jid, fullSize, group = '', mention = '') {
+    return JSON.stringify([jid, fullSize, group, mention])
+  }
+
+  function avatarImage(url) {
+    const image = el('img', 'chat-avatar-image')
+    image.alt = ''
+    image.src = url
+    return image
+  }
+
+  function showInitials(avatar) {
+    if (avatar.firstElementChild || avatar.textContent !== avatar.dataset.initials) avatar.textContent = avatar.dataset.initials
     avatar.setAttribute('aria-hidden', 'true')
     if (avatar === profileAvatar) avatar.disabled = true
+  }
+
+  function setAvatar(avatar, name, jid, kind, group = '', mention = '') {
+    const fullSize = avatar === profileAvatar
+    const cached = jid && avatars.get(avatarKey(jid, fullSize, group, mention))
+    const fresh = cached && !cached.pending && cached.expires > Date.now()
+    avatar.dataset.initials = initials(name)
+    if (fresh && cached.url && avatar.firstElementChild?.src === cached.url) return
+    avatarObserver.unobserve(avatar)
+    if (!cached?.url || fullSize) showInitials(avatar)
+    else if (avatar.firstElementChild?.src !== cached.url) {
+      const image = avatar === headAvatar && pendingHeadPhoto?.src === cached.url
+        ? pendingHeadPhoto : avatarImage(cached.url)
+      image.onerror = () => { if (image.parentNode === avatar) showInitials(avatar) }
+      avatar.setAttribute('aria-hidden', 'true')
+      avatar.replaceChildren(image)
+    }
     avatar.classList.toggle('is-group', kind === 'group')
     avatar.style.background = jid && kind !== 'group' ? colorFor(jid) : ''
     avatar.dataset.jid = jid || ''
     avatar.dataset.group = group
     avatar.dataset.mention = mention
-    if (jid && sessionId) avatarObserver.observe(avatar)
+    if (jid && sessionId && (fullSize || !fresh)) avatarObserver.observe(avatar)
   }
 
   async function showAvatar(avatar) {
@@ -182,9 +211,12 @@
     let url = avatar === profileAvatar ? await avatarUrl(jid, true, signal, group, mention) : null
     if (!isCurrent()) return
     url ||= await avatarUrl(jid, false, signal, group, mention)
-    if (!url || !isCurrent()) return
-    const image = el('img', 'chat-avatar-image')
-    image.alt = ''
+    if (!isCurrent() || avatar.firstElementChild?.src === url) return
+    if (!url) {
+      showInitials(avatar)
+      return
+    }
+    const image = avatarImage(url)
     image.onload = () => {
       if (!isCurrent()) return
       avatar.replaceChildren(image)
@@ -193,11 +225,10 @@
         avatar.removeAttribute('aria-hidden')
       }
     }
-    image.src = url
   }
 
   async function avatarUrl(jid, fullSize, signal, group, mention) {
-    const key = JSON.stringify([jid, fullSize, group, mention])
+    const key = avatarKey(jid, fullSize, group, mention)
     let entry = avatars.get(key)
     if (!entry || entry.expires <= Date.now()) {
       if (signal.aborted) return null
@@ -210,6 +241,7 @@
           entry.url = blob ? URL.createObjectURL(blob) : null
         }
         entry.expires = Date.now() + maxAge
+        entry.pending = null
       })
       avatars.set(key, entry)
     }
@@ -320,8 +352,12 @@
               <button type="button" class="chat-avatar" aria-hidden="true" aria-haspopup="dialog" disabled></button>
               <div>
                 <h3 dir="auto"></h3>
-                <p><bdi></bdi></p>
+                <div class="chat-profile-phone">
+                  <p><bdi></bdi></p>
+                  <button type="button" class="chat-profile-copy" hidden><svg aria-hidden="true"><use href="#copy"/></svg></button>
+                </div>
                 <p class="chat-profile-presence" hidden></p>
+                <p class="chat-profile-copy-status" role="status"></p>
               </div>
             </div>
             <div class="chat-profile-action" hidden>
@@ -402,6 +438,7 @@
       </div>`
     shell = root.querySelector('.chat-shell')
     listEl = root.querySelector('.chat-list')
+    conversationEl = root.querySelector('.chat-conversation')
     searchEl = root.querySelector('.chat-search input')
     archiveEntry = root.querySelector('.chat-archive-entry')
     archiveBack = root.querySelector('.chat-archive-back')
@@ -417,6 +454,9 @@
     profileAvatar = profileEl.querySelector('.chat-avatar')
     profileName = profileEl.querySelector('h3')
     profileDetail = profileEl.querySelector('bdi')
+    profileCopyButton = profileEl.querySelector('.chat-profile-copy')
+    profileCopyStatus = profileEl.querySelector('.chat-profile-copy-status')
+    profileCopyButton.onclick = copyProfilePhone
     profilePresence = profileEl.querySelector('.chat-profile-presence')
     profileFields = profileEl.querySelector('.chat-profile-fields')
     profileChatButton = profileEl.querySelector('.chat-profile-action button')
@@ -601,7 +641,7 @@
     root.querySelector('#chat-heading').textContent = showingArchived ? t('archivedChats') : tr('conversations')
     archiveEntry.querySelector('span').textContent = t('archivedChats')
     archiveBack.setAttribute('aria-label', t('back'))
-    root.querySelector('.chat-conversation').setAttribute('aria-label', t('member'))
+    conversationEl.setAttribute('aria-label', t('member'))
     searchEl.placeholder = t('search')
     searchEl.setAttribute('aria-label', t('search'))
     if (backBtn) backBtn.setAttribute('aria-label', t('back'))
@@ -610,6 +650,8 @@
     profileClose.setAttribute('aria-label', t('close'))
     profileClose.title = t('close')
     profileAvatar.setAttribute('aria-label', t('expandProfilePhoto'))
+    profileCopyButton.title = t('copyPhone')
+    profileCopyButton.setAttribute('aria-label', profileCopyButton.title)
     profileChatButton.querySelector('span').textContent = t('openContactConversation')
     conversationMenuButton.title = t('conversationActions')
     conversationMenuButton.setAttribute('aria-label', conversationMenuButton.title)
@@ -844,6 +886,44 @@
     } catch {}
   }
 
+  function createConversationItem(jid) {
+    const item = el('button', 'chat-conversation-item')
+    item.type = 'button'
+    item.dataset.jid = jid
+    item.setAttribute('role', 'listitem')
+    const main = el('span', 'chat-conversation-main')
+    const name = el('span', 'chat-conversation-name')
+    const preview = el('span', 'chat-conversation-preview')
+    name.dir = preview.dir = 'auto'
+    main.append(name, preview)
+    const side = el('span', 'chat-conversation-side')
+    side.append(el('span', 'chat-conversation-time'))
+    item.append(el('span', 'chat-avatar'), main, side)
+    item.onclick = () => {
+      const current = conversations.find(conv => conv.jid === jid)
+      if (current) void selectConversation(current)
+    }
+    return item
+  }
+
+  function updateConversationItem(item, conv) {
+    const title = conversationName(conv)
+    const updateText = (node, text) => {
+      if (node.textContent !== text) node.textContent = text
+    }
+    item.setAttribute('aria-current', String(conv.jid === currentJid))
+    setAvatar(item.querySelector('.chat-avatar'), title, conv.jid, conv.kind)
+    updateText(item.querySelector('.chat-conversation-name'), title)
+    updateText(item.querySelector('.chat-conversation-preview'), previewText(conv))
+    updateText(item.querySelector('.chat-conversation-time'), conv.lastAt ? formatTime(conv.lastAt) : '')
+    const badge = item.querySelector('.chat-unread')
+    if (conv.unread > 0) {
+      const count = conv.unread > 999 ? '999+' : String(conv.unread)
+      if (badge) updateText(badge, count)
+      else item.querySelector('.chat-conversation-side').append(el('span', 'chat-unread', count))
+    } else badge?.remove()
+  }
+
   function renderList() {
     if (!listEl) return
     const archiveCount = conversations.filter(conv => conv.archived === true).length
@@ -852,33 +932,23 @@
     archiveBack.hidden = !showingArchived
     root.querySelector('#chat-heading').textContent = showingArchived ? t('archivedChats') : tr('conversations')
     const visible = conversations.filter(conv => (conv.archived === true) === showingArchived)
-    for (const avatar of listEl.querySelectorAll('.chat-avatar')) avatarObserver.unobserve(avatar)
-    const fragment = document.createDocumentFragment()
+    const items = new Map([...listEl.querySelectorAll('.chat-conversation-item')].map(item => [item.dataset.jid, item]))
+    let position = listEl.firstElementChild
+    for (const conv of visible) {
+      const item = items.get(conv.jid) || createConversationItem(conv.jid)
+      items.delete(conv.jid)
+      updateConversationItem(item, conv)
+      if (item !== position) listEl.insertBefore(item, position)
+      position = item.nextElementSibling
+    }
+    for (const item of items.values()) {
+      avatarObserver.unobserve(item.querySelector('.chat-avatar'))
+      item.remove()
+    }
     if (!visible.length) {
       const empty = el('p', 'chat-list-empty', online ? t(showingArchived ? 'emptyArchive' : 'emptyList') : t('offline'))
-      fragment.append(empty)
-    }
-    for (const conv of visible) {
-      const item = el('button', 'chat-conversation-item')
-      item.type = 'button'
-      item.setAttribute('role', 'listitem')
-      item.setAttribute('aria-current', String(conv.jid === currentJid))
-      const avatar = el('span', 'chat-avatar')
-      const title = conversationName(conv)
-      setAvatar(avatar, title, conv.jid, conv.kind)
-      const main = el('span', 'chat-conversation-main')
-      const name = el('span', 'chat-conversation-name', title)
-      const preview = el('span', 'chat-conversation-preview', previewText(conv))
-      name.dir = preview.dir = 'auto'
-      main.append(name, preview)
-      const side = el('span', 'chat-conversation-side')
-      side.append(el('span', '', conv.lastAt ? formatTime(conv.lastAt) : ''))
-      if (conv.unread > 0) side.append(el('span', 'chat-unread', conv.unread > 999 ? '999+' : String(conv.unread)))
-      item.append(avatar, main, side)
-      item.addEventListener('click', () => void selectConversation(conv))
-      fragment.append(item)
-    }
-    listEl.replaceChildren(fragment)
+      listEl.replaceChildren(empty)
+    } else listEl.querySelector('.chat-list-empty')?.remove()
   }
 
   function showArchive(show) {
@@ -1011,6 +1081,7 @@
     const { jid } = conversation
     if (!jid || sending) return
     const changed = currentJid !== jid
+    const switching = changed && currentJid && shell.dataset.mobileView === 'chat'
     if (changed) {
       saveBlockedDraft()
       if (photoDialog.open) photoDialog.close()
@@ -1019,6 +1090,7 @@
       if (currentJid) stopTyping()
       expandedMessages.clear()
       currentJid = jid; resetHistory(); clearRemotePresence()
+      historyState = 'loading'
       currentConversation = conversation
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
       emoticonReplacement = null
@@ -1030,16 +1102,31 @@
     }
     shell.dataset.mobileView = 'chat'
     followBottom = true
-    renderList(); renderConversation()
+    const seq = messageSeq
+    const selected = listEl.querySelector('[aria-current="true"]')
+    if (selected?.dataset.jid !== jid) {
+      selected?.setAttribute('aria-current', 'false')
+      listEl.querySelector('.chat-conversation-item[data-jid="' + CSS.escape(jid) + '"]')?.setAttribute('aria-current', 'true')
+    }
+    if (switching) {
+      // Trocar cabeçalho e histórico juntos. Só mostrar o carregamento se o pedido demorar.
+      const url = avatars.get(avatarKey(jid, false))?.url
+      if (url) pendingHeadPhoto = avatarImage(url)
+      conversationEl.inert = true
+      switchTimer = setTimeout(renderConversation, 150)
+    } else renderConversation()
     subscribePresence()
     await loadMessages(jid)
-    if (opened && currentJid === jid && shell.dataset.mobileView === 'chat' && profileEl.hidden &&
+    if (currentHistory(jid, seq) && shell.dataset.mobileView === 'chat' && profileEl.hidden &&
         !messageDataTarget && !conversationMenuState && !messageSelection && document.activeElement !== profileToggle) {
       textarea.focus()
     }
   }
 
   function resetHistory() {
+    clearTimeout(switchTimer)
+    pendingHeadPhoto = null
+    historyState = 'idle'
     messages = []; nextCursor = null; latestPageStart = null; messageSeq++
     oldestPage = undefined; historyImported = false
   }
@@ -1139,12 +1226,17 @@
         rememberOldestPage(data)
         incoming = data.messages.filter(message => !existing.has(message.id))
       }
+      historyState = 'ready'
       mergeMessages(incoming, !!before || !followBottom)
       if (!before && data.conversation && (!searchEl.value.trim() || conversations.some(conv => conv.jid === data.conversation.jid))) {
         mergeConversation(data.conversation)
       }
       if (!before) void markRead()
     } catch (error) {
+      if (currentHistory(jid, seq) && historyState === 'loading') {
+        historyState = 'failed'
+        renderConversation()
+      }
       if (currentHistory(jid, seq) && error.status !== 409 && error.status !== 401) {
         hintEl.textContent = error.message; hintEl.classList.add('is-error')
       }
@@ -1206,6 +1298,7 @@
   }
 
   function renderConversationHeader() {
+    if (conversationEl.inert) return
     const presence = contactPresenceText()
     headSub.classList.toggle('is-online', !remoteActivity && remoteOnline && !!presence)
     headSub.textContent = remoteActivity ? t(remoteActivity)
@@ -1227,11 +1320,13 @@
   }
 
   function renderContactDetails() {
+    if (conversationEl.inert) return
     const { jid, kind } = currentConversation
     const name = conversationName(currentConversation)
     headTitle.textContent = name
     renderConversationHeader()
     setAvatar(headAvatar, name, jid, kind)
+    pendingHeadPhoto = null
   }
 
   function formatProfileNumber(digits) {
@@ -1244,16 +1339,33 @@
     const contact = profileParticipant || currentConversation
     const { name, jid, kind, phone } = contact
     profileChatButton.parentElement.hidden = jid.endsWith('@g.us')
-    const number = formatProfileNumber(phone || /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1])
+    const digits = phone || /^([1-9]\d{0,14})@s\.whatsapp\.net$/.exec(jid)?.[1]
+    const number = formatProfileNumber(digits)
+    const copyNumber = kind !== 'group' && digits ? '+' + digits : ''
     const internalId = /^(\d+)@lid$/.exec(jid)?.[1]
     const hasName = name && name !== jid && (!internalId || (name !== internalId && name !== '+' + internalId))
     const title = kind === 'group' ? conversationName(contact) : hasName ? name : number || t('contact')
     profileName.textContent = title
     profileDetail.textContent = kind === 'group' ? t('group') : number || t('numberUnavailable')
     profileDetail.dir = number ? 'ltr' : 'auto'
+    if (profileCopyButton.dataset.phone !== copyNumber) profileCopyStatus.textContent = ''
+    profileCopyButton.dataset.phone = copyNumber
+    profileCopyButton.hidden = !copyNumber
     renderProfilePresence(contactPresenceText())
     setAvatar(profileAvatar, title, jid, kind, '', mentionProfileQuery())
     renderProfileFields(jid)
+  }
+
+  async function copyProfilePhone() {
+    const phone = profileCopyButton.dataset.phone
+    if (!phone || profileEl.hidden) return
+    const request = profileRequest
+    const active = () => opened && !profileEl.hidden && profileRequest === request && profileCopyButton.dataset.phone === phone
+    profileCopyStatus.textContent = ''
+    const copied = await copyToClipboard(phone, active)
+    if (!active()) return
+    profileCopyStatus.textContent = copied ? tr('copied') : t('actionFailed')
+    profileCopyStatus.classList.toggle('is-error', !copied)
   }
 
   async function openProfileConversation() {
@@ -1693,6 +1805,7 @@
     if (show) {
       profileChatButton.disabled = false
       profileChatStatus.textContent = ''
+      profileCopyStatus.textContent = ''
       resetMessageActions()
       closeEmojiPicker()
       participantProfileTrigger(participant)?.setAttribute('aria-expanded', 'true')
@@ -1704,6 +1817,9 @@
       setAvatar(profileAvatar, '')
       profileName.textContent = ''
       profileDetail.textContent = ''
+      profileCopyButton.hidden = true
+      profileCopyButton.dataset.phone = ''
+      profileCopyStatus.textContent = ''
       renderProfilePresence('')
       renderProfileFields()
       if (restoreFocus) (previousSender || profileToggle).focus({ preventScroll: true })
@@ -1715,6 +1831,8 @@
   }
 
   function renderConversation() {
+    clearTimeout(switchTimer)
+    conversationEl.inert = false
     conversationHead.hidden = profileToggle.disabled = !currentJid
     if (!currentJid) {
       deleteConversationDialog.close()
@@ -1767,9 +1885,10 @@
         if (!eligible.has(id)) messageSelection.ids.delete(id)
       }
     }
-    if (!visibleMessages.length) {
-      const empty = el('div', 'chat-history-empty', t('noMessages'))
-      fragment.append(empty)
+    if (!visibleMessages.length && historyState === 'ready') {
+      fragment.append(el('div', 'chat-history-empty', t('noMessages')))
+    } else if (!visibleMessages.length && historyState === 'loading') {
+      fragment.append(el('div', 'chat-history-loading', t('loading')))
     }
     let previousDay = ''
     for (const message of visibleMessages) {
@@ -2140,6 +2259,12 @@
   async function copyMessage(text) {
     const context = generation
     const jid = currentJid
+    const active = () => opened && generation === context && jid === currentJid
+    const copied = await copyToClipboard(text, active)
+    if (active()) messageFeedback(t(copied ? 'copiedMessage' : 'copyFailed'), !copied)
+  }
+
+  async function copyToClipboard(text, active) {
     let copied = false
     try {
       if (navigator.clipboard) {
@@ -2147,7 +2272,7 @@
         copied = true
       }
     } catch {}
-    if (!opened || generation !== context || jid !== currentJid) return
+    if (!active()) return false
     if (!copied) {
       const previousFocus = document.activeElement
       const field = el('textarea', 'chat-clipboard')
@@ -2159,7 +2284,7 @@
       field.remove()
       previousFocus?.focus({ preventScroll: true })
     }
-    messageFeedback(t(copied ? 'copiedMessage' : 'copyFailed'), !copied)
+    return copied
   }
 
   function closeMessageData(restoreFocus = false) {

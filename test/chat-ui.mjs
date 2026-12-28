@@ -862,8 +862,44 @@ test('Conversas • lista os membros atuais no perfil do grupo', async t => {
   assert.deepEqual(errors, [])
 })
 
+test('Conversas • preserva as fotos e evita o aviso de histórico vazio ao mudar de conversa', async t => {
+  const { page, receive, openChat, errors } = await setup(t)
+  await page.route('**/api/chat/conversations/*/avatar', route => route.fulfill({ contentType: 'image/png', body: png }))
+  await openChat()
+  receive('Primeira conversa', 'first-chat')
+  receive('Segunda conversa', 'second-chat', { key: { remoteJid: '351922345678@s.whatsapp.net' }, pushName: 'Ana' })
+  const rows = page.locator('.chat-conversation-item')
+  const first = rows.filter({ hasText: 'Maria' })
+  const second = rows.filter({ hasText: 'Ana' })
+  await rows.locator('.chat-avatar-image').nth(1).waitFor()
+  await first.click()
+  await page.locator('[data-id="first-chat"]').waitFor()
+  await page.locator('.chat-conversation-head .chat-avatar-image').waitFor()
+  const photos = await rows.locator('.chat-avatar-image').elementHandles()
+  await page.evaluate(() => {
+    window.emptyHistoryShown = false
+    new MutationObserver(records => {
+      for (const record of records) {
+        if ([...record.addedNodes].some(node => node.matches?.('.chat-history-empty'))) window.emptyHistoryShown = true
+      }
+    }).observe(document.querySelector('.chat-history'), { childList: true })
+  })
+  await second.click()
+  await page.locator('[data-id="second-chat"]').waitFor()
+  await second.locator('.chat-unread').waitFor({ state: 'hidden' })
+  for (const photo of photos) assert.ok(await photo.evaluate(node => node.isConnected))
+  assert.equal(await page.evaluate(() => window.emptyHistoryShown), false)
+  const header = page.locator('.chat-conversation-head .chat-avatar-image')
+  assert.equal(await header.getAttribute('src'), await second.locator('.chat-avatar-image').getAttribute('src'))
+  await first.click()
+  await page.locator('[data-id="first-chat"]').waitFor()
+  assert.equal(await header.getAttribute('src'), await first.locator('.chat-avatar-image').getAttribute('src'))
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma mensagem', async t => {
   const { page, url, token, sockets, receive, openChat, errors } = await setup(t)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url })
   await openChat()
   const avatarUrl = 'https://pps.whatsapp.net/test-avatar.png'
   const fullAvatarUrl = 'https://pps.whatsapp.net/test-avatar-full.png'
@@ -918,6 +954,14 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   })
   assert.equal(await profile.getByRole('heading', { name: 'Maria' }).count(), 1)
   assert.equal(await profile.locator('bdi').innerText(), '+351 912 345 678')
+  const copyPhone = profile.getByRole('button', { name: 'Copiar número de telefone' })
+  await copyPhone.click()
+  await profile.getByRole('status').filter({ hasText: 'Copiado!' }).waitFor()
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '+' + phone)
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  await copyPhone.press('Enter')
+  await profile.getByRole('status').filter({ hasText: 'Copiado!' }).waitFor()
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '+' + phone)
 
   const photoTrigger = profile.getByRole('button', { name: 'Ampliar foto de perfil' })
   const photoDialog = page.getByRole('dialog', { name: 'Foto de perfil' })
@@ -1199,6 +1243,7 @@ test('Conversas • mantém o perfil disponível durante a pesquisa e ajusta a c
   assert.equal(await close.evaluate(button => button === document.activeElement), true)
   assert.equal(await profile.getByRole('heading', { name: 'Contacto' }).count(), 1)
   assert.equal(await profile.locator('bdi').innerText(), 'Número indisponível')
+  assert.equal(await profile.locator('.chat-profile-copy').isHidden(), true)
   assert.equal(await profile.locator('.chat-avatar').innerText(), 'CO')
   assert.ok(await sidebar.isVisible())
   assert.ok(await conversation.isVisible())
