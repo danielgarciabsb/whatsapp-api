@@ -15,7 +15,7 @@ import { clockPattern, settings } from './config.ts'
 import { isStorageError } from './resilience.ts'
 import { retryBusy } from './storage.ts'
 import { Metrics } from './metrics.ts'
-import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
+import Fastify, { type FastifyRequest, type FastifyReply, type FastifySchema } from 'fastify'
 import rateLimit from '@fastify/rate-limit'
 import swagger from '@fastify/swagger'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
@@ -27,19 +27,20 @@ const css = 'text/css; charset=utf-8'
 const js = 'text/javascript; charset=utf-8'
 const hidden = { hide: true }
 const bodyLimit = 32 * 1024
-const string = { type: 'string' }
-const boolean = { type: 'boolean' }
-const object = (properties: Record<string, unknown>) => ({
-  type: 'object', additionalProperties: false, required: Object.keys(properties), properties
+const string = { type: 'string' } as const
+const boolean = { type: 'boolean' } as const
+const integer = { type: 'integer' } as const
+const object = <T extends Record<string, unknown>>(properties: T) => ({
+  type: 'object' as const, additionalProperties: false, required: Object.keys(properties), properties
 })
-const optional = (properties: Record<string, unknown>, keys: string[]) => ({
-  type: 'object', additionalProperties: false,
+const optional = <T extends Record<string, unknown>>(properties: T, keys: string[]) => ({
+  type: 'object' as const, additionalProperties: false,
   required: Object.keys(properties).filter(key => !keys.includes(key)), properties
 })
 const failure = optional({
   error: string, errorKey: string,
-  total: { type: 'integer' },
-  params: optional({ count: { type: 'number' }, detail: string }, ['count', 'detail'])
+  total: integer,
+  params: optional({ count: { type: 'number' } as const, detail: string }, ['count', 'detail'])
 }, ['errorKey', 'params', 'total'])
 const sendFailure = { ...failure, properties: { ...failure.properties,
   submission: { ...string, enum: ['not_submitted', 'unknown'], description: 'Só not_submitted permite nova tentativa com outra chave sem risco de duplicação.' }
@@ -86,6 +87,102 @@ const destination = {
 const message = { type: 'string', pattern: visibleText, examples: ['Olá!'],
   description: 'Texto Unicode visível sem NUL. Máximo de 4096 pontos de código após substituição.' }
 const image = { ...string, description: 'Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413.' }
+const timestamp = { type: 'integer', format: 'int64', description: 'Instante Unix em milissegundos.' } as const
+const nullableString = { ...string, nullable: true }
+const arrayOf = <T extends object>(items: T) => ({ type: 'array' as const, items })
+const connectionStatus = object({
+  status: { ...string, enum: ['connecting', 'connected', 'disconnected', 'reconnecting'] },
+  paired: boolean, qrAvailable: boolean,
+  sessionId: { ...nullableString, description: 'Identificador opaco da associação. Mantém-se durante a reconexão.' }
+})
+const chatJid = { ...string, description: 'Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us.' }
+const chatId = { ...string, maxLength: 200, description: 'ID da mensagem na conversa.' }
+const chatParams = object({ jid: chatJid })
+const chatMessageParams = object({ jid: chatJid, id: chatId })
+const chatMessageType = { ...string, enum: ['text', 'image', 'video', 'audio', 'sticker', 'document', 'location', 'contact', 'unsupported'] }
+const chatConversation = optional({
+  jid: chatJid, kind: { ...string, enum: ['person', 'group'] }, name: string,
+  lastAt: timestamp, lastText: string, lastType: chatMessageType, lastFromMe: boolean,
+  unread: integer, archived: boolean, fallbackName: boolean,
+  canSend: { ...boolean, description: 'Indica se os bloqueios locais permitem o envio para a conversa.' }
+}, ['fallbackName'])
+const chatMessage = optional({
+  id: chatId, chatJid, fromMe: boolean, sender: nullableString, senderName: nullableString,
+  timestamp, type: chatMessageType, text: string, displayText: nullableString,
+  mentions: arrayOf(object({ jid: chatJid, label: string, phone: nullableString,
+    start: integer, end: integer })),
+  status: { ...integer, description: 'Estado numérico do WhatsApp (por exemplo, 2 aceite pelo servidor, 3 entregue, 4 lida, 5 reproduzida).' },
+  quotedId: nullableString, quotedText: nullableString, quotedType: { ...chatMessageType, nullable: true, enum: [...chatMessageType.enum, null] },
+  mediaMime: nullableString, mediaName: nullableString, mediaStatus: nullableString,
+  deleted: boolean, hidden: boolean, edited: boolean, forwarded: boolean, starred: boolean,
+  reactions: arrayOf(string), myReaction: string, canForward: boolean, canModify: boolean, canDeleteForEveryone: boolean,
+  allRead: { ...boolean, description: 'Quando incluído no histórico de grupo, indica se todos os outros membros leram a mensagem.' }
+}, ['allRead'])
+const chatKey = { ...string, pattern: '^[!-~]{1,128}$', examples: ['tentativa-exemplo-01'],
+  description: 'Chave por conta. Reutilize a mesma chave e os mesmos dados ao repetir uma tentativa. Use uma nova chave para um novo envio.' }
+const chatText = { ...string, description: 'Até 4096 unidades UTF-16, sem NUL. Exige texto visível sem imagem. Com imagem, serve de legenda opcional.' }
+const chatReplyTo = { ...chatId, description: 'ID de uma mensagem disponível na mesma conversa para citar.' }
+const chatSendBody = {
+  description: 'Envie texto ou uma imagem com legenda opcional. Inclua replyTo para citar uma mensagem.',
+  oneOf: [
+    { title: 'Texto', ...optional({ text: chatText, key: chatKey, replyTo: chatReplyTo }, ['replyTo']) },
+    { title: 'Imagem', ...optional({ image, text: chatText, key: chatKey, replyTo: chatReplyTo }, ['text', 'replyTo']) }
+  ]
+}
+const chatAction = (action: string) => ({ ...string, enum: [action] })
+const chatActionBody = {
+  oneOf: [
+    { title: 'Reagir', ...object({ action: chatAction('react'), text: { ...string, description: 'Um emoji. Use texto vazio para retirar a sua reação.' } }) },
+    { title: 'Marcar como favorita', ...object({ action: chatAction('star'), starred: boolean }) },
+    { title: 'Encaminhar', ...object({ action: chatAction('forward'), to: chatJid, key: chatKey }) },
+    { title: 'Apagar', ...optional({ action: chatAction('delete'), scope: { ...string, enum: ['me', 'everyone'], default: 'me' } }, ['scope']) }
+  ]
+}
+const chatMentionQuery = {
+  chat: { ...chatJid, description: 'JID da conversa onde aparece a menção. Forneça em conjunto com message.' },
+  message: { ...chatId, description: 'ID da mensagem que contém a menção. Forneça em conjunto com chat.' }
+}
+const chatMention = optional(chatMentionQuery, ['chat', 'message'])
+const chatReceipt = arrayOf(object({ jid: chatJid, name: string, timestamp: { ...timestamp, nullable: true } }))
+const chatBusiness = optional({
+  description: string, category: string, website: arrayOf(string), email: string, address: string,
+  hours: { type: 'object', description: 'Horário comercial fornecido pelo WhatsApp.' }
+}, ['description', 'category', 'website', 'email', 'address', 'hours'])
+const chatProfile = optional({
+  about: string, business: { ...chatBusiness, nullable: true }, lastMessageAt: { ...timestamp, nullable: true },
+  jid: chatJid,
+  members: { ...arrayOf(object({ jid: nullableString, name: nullableString, phone: nullableString,
+    self: boolean, admin: boolean })), nullable: true }
+}, ['jid', 'members'])
+const chatSchemas = { ChatConversation: chatConversation, ChatMessage: chatMessage, ChatError: sendFailure }
+const chatSchema = (name: keyof typeof chatSchemas) => ({ $ref: '#/components/schemas/' + name })
+const chatError = (description: string) => ({
+  description, content: { 'application/json': { schema: chatSchema('ChatError') } }
+})
+const chatConflict = { ...chatError('A sessão mudou ou a operação entra em conflito com o estado atual.'),
+  headers: { 'X-Session-Changed': { ...string, description: 'Vale 1 quando a sessão indicada mudou.' } } }
+const chatResponses = (success: object, status = 200) => ({
+  [status]: success, default: chatError('Falha no pedido. Consulte o campo error.'),
+  401: chatError('Token Bearer ausente ou inválido.'), 409: chatConflict
+})
+const chatSendResponses = (status: number) => ({
+  ...chatResponses(chatSchema('ChatMessage'), status),
+  502: chatError('Falha externa. Se o resultado for incerto, verifique a conversa antes de tentar novamente.')
+})
+const binaryContent = (...types: string[]) => Object.fromEntries(types.map(type => [type, { schema: { ...string, format: 'binary' } }]))
+const chatNotFound = chatError('Recurso indisponível para esta conta.')
+
+function chatRoute(schema: FastifySchema) {
+  return {
+    schema: hidden,
+    config: {
+      // O contrato de Conversas é apenas documental. Os handlers mantêm a validação e as respostas atuais.
+      swaggerTransform: ({ url }: { url: string }) => ({
+        url, schema: { tags: ['Conversas'], headers: sessionHeaders, ...schema }
+      })
+    }
+  }
+}
 const options = {
   image,
   images: { type: 'array', minItems: 1, maxItems: maxImages, items: image,
@@ -234,7 +331,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     openapi: {
       info: { title: 'WhatsApp API', version: '1.0.0',
         description: 'Uma conta local. O identificador de envio não confirma a entrega.' },
-      components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } } },
+      components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } }, schemas: chatSchemas },
       security: [{ bearerAuth: [] }]
     }
   })
@@ -424,10 +521,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     protectedApp.get('/api/status', {
       schema: {
         summary: 'Consultar ligação',
-        response: responses(object({
-          status: { type: 'string', enum: ['connecting', 'connected', 'disconnected', 'reconnecting'] },
-          paired: boolean, qrAvailable: boolean, sessionId: { ...string, nullable: true, description: 'Identificador opaco da associação. Mantém-se durante a reconexão.' }
-        }))
+        response: responses(connectionStatus)
       }
     }, async () => wa.getStatus())
     protectedApp.get('/api/qrcode', {
@@ -874,25 +968,62 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       if (!owner) throw new ApiError(503, 'Conta indisponível.')
       return owner
     }
-    protectedApp.get('/api/chat/status', hiddenRoute, async () => chat.status())
-    protectedApp.post('/api/chat/activate', hiddenRoute, async () => {
+    protectedApp.get('/api/chat/status', chatRoute({
+      summary: 'Consultar ligação e sincronização das conversas',
+      response: chatResponses(object({ ...connectionStatus.properties, ownerKnown: boolean,
+        historyRequested: boolean, syncing: boolean, progress: { type: 'number', description: 'Progresso comunicado pelo WhatsApp.' } }))
+    }), async () => chat.status())
+    protectedApp.post('/api/chat/activate', chatRoute({
+      summary: 'Ativar a importação do histórico',
+      description: 'Na primeira ativação, pode reconectar a conta para importar o histórico. Consulte GET /api/chat/status para acompanhar a sincronização.',
+      response: chatResponses(object({ enabled: boolean, already: boolean, reconnecting: boolean }))
+    }), async () => {
       const owner = chatOwner()
       return write(() => chat.activate(owner))
     })
-    protectedApp.get<{ Querystring: { q?: string, locale?: string } }>('/api/chat/conversations', hiddenRoute, async req => {
+    protectedApp.get<{ Querystring: { q?: string, locale?: string } }>('/api/chat/conversations', chatRoute({
+      summary: 'Listar e pesquisar conversas',
+      description: 'Devolve até 500 conversas ativas e 500 arquivadas, por atividade mais recente. Sem uma conta conhecida, devolve uma lista vazia.',
+      querystring: optional({
+        q: { ...string, description: 'Pesquise por nome ou identificador. São usados até 200 caracteres.' },
+        locale: { ...string, description: 'Idioma do nome genérico dos grupos, por exemplo pt-PT.' }
+      }, ['q', 'locale']),
+      response: chatResponses(arrayOf(chatSchema('ChatConversation')))
+    }), async req => {
       const owner = chat.owner()
       if (!owner) return []
       const { q, locale } = req.query
       return chat.conversations(owner, typeof q === 'string' ? q.slice(0, 200) : '',
         typeof locale === 'string' ? catalog(locale).chat.group : undefined)
     })
-    protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', hiddenRoute, async (req, reply) => {
+    protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', chatRoute({
+      summary: 'Abrir uma conversa por número ou ID de grupo',
+      description: 'Cria ou devolve a conversa existente.',
+      body: object({ to: { ...string, pattern: '^(?:[1-9][0-9]{7,14}|[0-9-]+@g[.]us)$',
+        description: 'Número internacional sem +, com 8 a 15 dígitos, ou ID de grupo.', examples: ['351912345678'] } }),
+      response: { ...chatResponses(chatSchema('ChatConversation'), 201), 404: chatNotFound }
+    }), async (req, reply) => {
       const owner = chatOwner()
       const to = req.body && typeof req.body === 'object' && typeof req.body.to === 'string' ? req.body.to : ''
       const conversation = await write(() => chat.start(owner, to))
       return reply.code(201).send(conversation)
     })
-    protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string, filter?: string } }>('/api/chat/conversations/:jid/messages', hiddenRoute,
+    protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string, filter?: string } }>('/api/chat/conversations/:jid/messages', chatRoute({
+      summary: 'Consultar o histórico paginado da conversa',
+      description: 'Sem cursor, devolve a página mais recente. Dentro de cada página, as mensagens vêm da mais antiga para a mais recente.',
+      params: chatParams,
+      querystring: optional({
+        before: { ...string, description: 'Cursor opaco. Use next da resposta anterior para carregar mensagens mais antigas.' },
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+        filter: { ...string, enum: ['photos', 'files', 'favorites'],
+          description: 'Fotos, ficheiros (documentos, áudio e vídeo) ou mensagens favoritas. Omita para consultar todo o histórico.' }
+      }, ['before', 'limit', 'filter']),
+      response: chatResponses(object({
+        messages: arrayOf(chatSchema('ChatMessage')), start: { ...nullableString, description: 'Cursor da primeira mensagem da página.' },
+        next: { ...nullableString, description: 'Cursor para a página anterior no tempo, ou null no fim.' },
+        conversation: { ...chatConversation, nullable: true }
+      }))
+    }),
       async req => {
         const { before, limit, filter } = req.query
         const size = limit === undefined ? 50 : Number(limit)
@@ -904,30 +1035,56 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     const mentionSource = ({ chat, message }: { chat?: string, message?: string }) =>
       typeof chat === 'string' && typeof message === 'string' ? { chat, message } : undefined
     const chatBlockPath = '/api/chat/conversations/:jid/block'
-    protectedApp.get<{ Params: { jid: string } }>(chatBlockPath, hiddenRoute, async (req, reply) => {
+    protectedApp.get<{ Params: { jid: string } }>(chatBlockPath, chatRoute({
+      summary: 'Consultar o bloqueio de um contacto no WhatsApp',
+      params: chatParams, response: chatResponses(object({ blocked: boolean }))
+    }), async (req, reply) => {
       const { owner, sessionId } = wa.account()
       return reply.header('Cache-Control', 'no-store').send(await chat.contactBlock(owner, sessionId, req.params.jid))
     })
-    protectedApp.put<{ Params: { jid: string }, Body: { blocked?: unknown } }>(chatBlockPath, hiddenRoute, async req => {
+    protectedApp.put<{ Params: { jid: string }, Body: { blocked?: unknown } }>(chatBlockPath, chatRoute({
+      summary: 'Bloquear ou desbloquear um contacto no WhatsApp',
+      params: chatParams, body: object({ blocked: boolean }), response: chatResponses(object({ blocked: boolean }))
+    }), async req => {
       if (typeof req.body?.blocked !== 'boolean') throw new ApiError(400, 'Indique se o contacto deve ser bloqueado.')
       const { owner, sessionId } = wa.account()
       return chat.contactBlock(owner, sessionId, req.params.jid, req.body.blocked)
     })
     protectedApp.put<{ Params: { jid: string }, Body: { archived?: unknown } }>(
-      '/api/chat/conversations/:jid/archive', hiddenRoute, async req => {
+      '/api/chat/conversations/:jid/archive', chatRoute({
+        summary: 'Arquivar ou desarquivar uma conversa',
+        description: 'Para alterar o arquivo, é necessária a mensagem mais recente da conversa. Sincronize o histórico se estiver indisponível.',
+        params: chatParams, body: object({ archived: boolean }),
+        response: { ...chatResponses(object({ jid: chatJid, archived: boolean })), 404: chatNotFound }
+      }), async req => {
         if (typeof req.body?.archived !== 'boolean') throw new ApiError(400, 'Indique o estado de arquivo da conversa.')
         const { owner, sessionId } = wa.account()
         return chat.archiveConversation(owner, sessionId, req.params.jid, req.body.archived)
       })
     protectedApp.get<{ Params: { jid: string, id: string } }>(
-      '/api/chat/conversations/:jid/messages/:id/receipts', hiddenRoute, async (req, reply) =>
+      '/api/chat/conversations/:jid/messages/:id/receipts', chatRoute({
+        summary: 'Consultar recibos de entrega, leitura e reprodução',
+        description: 'Os recibos disponíveis por destinatário referem-se a mensagens enviadas pela conta.',
+        params: chatMessageParams,
+        response: { ...chatResponses(object({ status: chatMessage.properties.status,
+          delivered: chatReceipt, read: chatReceipt, played: chatReceipt })), 404: chatNotFound }
+      }), async (req, reply) =>
         reply.header('Cache-Control', 'no-store').send(await chat.receipts(chatOwner(), req.params.jid, req.params.id)))
     protectedApp.post<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>(
-      '/api/chat/conversations/:jid/open', hiddenRoute, async req => {
+      '/api/chat/conversations/:jid/open', chatRoute({
+        summary: 'Abrir uma conversa individual a partir de um perfil',
+        description: 'Use o JID de um contacto conhecido ou indique a conversa e a mensagem para abrir o perfil de uma menção.',
+        params: chatParams, querystring: chatMention,
+        response: { ...chatResponses(chatSchema('ChatConversation')), 404: chatNotFound }
+      }), async req => {
         const { owner, sessionId } = wa.account()
         return chat.openContact(owner, sessionId, req.params.jid, mentionSource(req.query))
       })
-    protectedApp.delete<{ Params: { jid: string } }>('/api/chat/conversations/:jid', hiddenRoute, async req => {
+    protectedApp.delete<{ Params: { jid: string } }>('/api/chat/conversations/:jid', chatRoute({
+      summary: 'Excluir uma conversa e o seu histórico local',
+      description: 'Remove a conversa, mensagens, recibos e multimédia locais. A conversa no WhatsApp é preservada. Aguarde o fim dos envios em curso.',
+      params: chatParams, response: chatResponses(object({ jid: chatJid }))
+    }), async req => {
       const owner = chatOwner()
       const { sessionId } = wa.getStatus()
       if (!sessionId) throw new ApiError(503, 'Sessão indisponível.')
@@ -940,21 +1097,43 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         return chat.deleteConversation(owner, req.params.jid)
       })
     })
-    protectedApp.get<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>('/api/chat/conversations/:jid/profile', hiddenRoute,
+    protectedApp.get<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>('/api/chat/conversations/:jid/profile', chatRoute({
+      summary: 'Consultar o perfil de um contacto ou grupo',
+      description: 'Devolve informações de contacto e, num grupo, os membros quando disponíveis. Use chat e message para consultar o perfil de uma menção.',
+      params: chatParams, querystring: chatMention,
+      response: { ...chatResponses(chatProfile), 404: chatNotFound }
+    }),
       async (req, reply) => reply.header('Cache-Control', 'no-store')
         .send(await chat.profile(chatOwner(), req.params.jid, mentionSource(req.query))))
-    protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/presence', hiddenRoute, async (req, reply) => {
+    protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/presence', chatRoute({
+      summary: 'Subscrever a presença de uma conversa',
+      description: 'Os estados disponíveis chegam como eventos de presença em GET /api/chat/events.',
+      params: chatParams,
+      response: { ...chatResponses({ type: 'null', description: 'Subscrição aceite.' }, 204), 404: chatNotFound }
+    }), async (req, reply) => {
       await chat.subscribePresence(chatOwner(), req.params.jid)
       return reply.code(204).send()
     })
-    protectedApp.get<{ Params: { jid: string }, Querystring: { size?: string, group?: string, chat?: string, message?: string } }>(chatAvatarRoute, hiddenRoute, async (req, reply) => {
+    protectedApp.get<{ Params: { jid: string }, Querystring: { size?: string, group?: string, chat?: string, message?: string } }>(chatAvatarRoute, chatRoute({
+      summary: 'Obter a foto de perfil',
+      params: chatParams,
+      querystring: optional({ ...chatMentionQuery, size: { ...string, enum: ['full'], description: 'Use full para o tamanho completo. Omita para obter a pré-visualização.' },
+        group: { ...chatJid, description: 'JID do grupo para verificar a pertença do contacto. Para uma menção, use chat e message.' }
+      }, ['size', 'group', 'chat', 'message']),
+      response: { ...chatResponses({ description: 'Imagem do perfil.', content: binaryContent('image/jpeg', 'image/png', 'image/webp') }), 404: chatNotFound }
+    }), async (req, reply) => {
       const avatar = await chat.avatar(chatOwner(), req.params.jid, req.query.size === 'full' ? 'image' : 'preview', req.query.group, mentionSource(req.query))
       reply.header('Vary', 'Authorization, X-WhatsApp-Session')
       if (req.headers['x-whatsapp-session']) reply.header('Cache-Control', 'private, max-age=3600')
       return reply.type(avatar.mime).send(avatar.buffer)
     })
     protectedApp.post<{ Params: { jid: string }, Body: { text?: unknown, key?: unknown, replyTo?: unknown, image?: unknown } }>('/api/chat/conversations/:jid/messages', {
-      schema: { hide: true }, bodyLimit: bodyLimit + maxImageUrlLength + 4096
+      ...chatRoute({
+        summary: 'Enviar texto ou imagem numa conversa',
+        description: 'Envia diretamente para a conversa. Reutilize key com o mesmo JID, texto, imagem e citação se precisar de repetir a tentativa.',
+        params: chatParams, body: chatSendBody, response: chatSendResponses(201)
+      }),
+      bodyLimit: bodyLimit + maxImageUrlLength + 4096
     }, async (req, reply) => {
         const { owner, sessionId } = wa.account()
         const body = req.body && typeof req.body === 'object' ? req.body : {}
@@ -965,21 +1144,41 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         return reply.code(201).send(message)
       })
     protectedApp.post<{ Params: { jid: string, id: string }, Body: MessageAction }>('/api/chat/conversations/:jid/messages/:id/actions',
-      { ...hiddenRoute, bodyLimit: 4096 }, async req => {
+      { ...chatRoute({
+        summary: 'Reagir, marcar como favorita, encaminhar ou apagar uma mensagem',
+        description: 'Envie uma ação por mensagem. Use canForward e canDeleteForEveryone do histórico para verificar as ações disponíveis. Reutilize key para repetir o mesmo encaminhamento para o mesmo destino. A resposta contém a mensagem atualizada ou, ao encaminhar, a mensagem enviada ao destino.',
+        params: chatMessageParams, body: chatActionBody,
+        response: { ...chatSendResponses(200), 404: chatNotFound }
+      }), bodyLimit: 4096 }, async req => {
         const owner = chatOwner()
         const account = wa.account()
         const body = req.body && typeof req.body === 'object' ? req.body : {}
         return chat.messageAction(owner, account.sessionId, req.params.jid, req.params.id, body)
       })
-    protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/read', hiddenRoute, async req => {
+    protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/read', chatRoute({
+      summary: 'Marcar mensagens recebidas como lidas',
+      description: 'Marca até 500 mensagens por pedido. Repita enquanto unread for superior a zero para ler as restantes.',
+      params: chatParams, response: chatResponses(object({ read: { type: 'integer' }, unread: { type: 'integer' } }))
+    }), async req => {
       const { owner, sessionId } = wa.account()
       return chat.markRead(owner, sessionId, req.params.jid)
     })
-    protectedApp.post<{ Params: { jid: string }, Body: { typing?: unknown } }>('/api/chat/conversations/:jid/typing', hiddenRoute, async req => {
+    protectedApp.post<{ Params: { jid: string }, Body: { typing?: unknown } }>('/api/chat/conversations/:jid/typing', chatRoute({
+      summary: 'Indicar início ou fim da digitação',
+      params: chatParams, body: optional({ typing: { ...boolean, default: false } }, ['typing']),
+      response: chatResponses(object({ ok: boolean }))
+    }), async req => {
       const owner = chatOwner(); wa.account()
       return chat.typing(owner, req.params.jid, req.body?.typing)
     })
-    protectedApp.get<{ Querystring: { jid?: string, id?: string, thumbnail?: string } }>('/api/chat/media', hiddenRoute, async (req, reply) => {
+    protectedApp.get<{ Querystring: { jid?: string, id?: string, thumbnail?: string } }>('/api/chat/media', chatRoute({
+      summary: 'Descarregar multimédia de uma mensagem',
+      description: 'A resposta contém bytes no tipo MIME do ficheiro. Imagens, áudio e vídeo são apresentados em linha. Outros ficheiros são devolvidos como anexos.',
+      querystring: optional({ jid: chatJid, id: chatId, thumbnail: { ...string, enum: ['1'],
+        description: 'Use 1 para obter uma miniatura JPEG de uma imagem.' } }, ['thumbnail']),
+      response: { ...chatResponses({ description: 'Ficheiro binário ou miniatura JPEG.',
+        content: binaryContent('image/jpeg', 'image/*', 'audio/*', 'video/*', 'application/octet-stream', '*/*') }), 404: chatNotFound }
+    }), async (req, reply) => {
       const owner = chatOwner()
       const jid = typeof req.query.jid === 'string' ? req.query.jid : ''
       const id = typeof req.query.id === 'string' ? req.query.id : ''
@@ -997,7 +1196,15 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         .header('Content-Security-Policy', "default-src 'none'; sandbox")
         .send(media.buffer)
     })
-    protectedApp.get('/api/chat/events', hiddenRoute, async (req, reply) => {
+    protectedApp.get('/api/chat/events', chatRoute({
+      summary: 'Receber eventos em tempo real (SSE)',
+      description: 'Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf \'Authorization: Bearer %s\\n\' "$API_TOKEN" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```',
+      response: {
+        ...chatResponses({ description: 'Fluxo SSE de ligação, histórico, mensagens, conversas e presença.',
+          content: { 'text/event-stream': { schema: string, example: ': connected\n\ndata: {"type":"connection","online":true}\n\n' } } }),
+        429: chatError('Limite de pedidos ou de ligações SSE atingido.')
+      }
+    }), async (req, reply) => {
       if (streams.size >= 8) throw new ApiError(429, 'Demasiadas ligações em tempo real.')
       reply.hijack()
       const res = reply.raw

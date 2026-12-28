@@ -82,6 +82,82 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 
 Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` para pesquisar por nome, número ou identificador. A pesquisa ignora acentos e aceita números formatados. Nos contactos, pode pesquisar o prefixo internacional com `+` ou `00`.
 
+## Conversas
+
+As 20 operações de Conversas exigem Bearer e aceitam o cabeçalho opcional `X-WhatsApp-Session`. Use o `sessionId` devolvido por `GET /api/chat/status` para confirmar a conta ao consultar ou alterar conversas. Se receber HTTP 409 com `X-Session-Changed: 1`, volte a consultar o estado e selecione novamente a conversa. Use os identificadores `jid` e `id` devolvidos pela API e codifique-os quando os inserir no URL.
+
+| Método | Caminho | HTTP | Resultado |
+| --- | --- | --- | --- |
+| GET | `/api/chat/status` | 200 | Ligação e estado da importação do histórico |
+| POST | `/api/chat/activate` | 200 | Ativa a importação e pode reconectar a conta na primeira chamada |
+| GET | `/api/chat/conversations` | 200 | Lista de conversas ativas e arquivadas, com pesquisa opcional por `q` e idioma do nome genérico de grupo em `locale` |
+| POST | `/api/chat/conversations` | 201 | Cria ou abre a conversa de `to`, um número internacional sem `+` ou um ID de grupo |
+| POST | `/api/chat/conversations/{jid}/open` | 200 | Abre uma conversa individual a partir de um perfil ou de uma menção |
+| GET | `/api/chat/conversations/{jid}/messages` | 200 | Histórico com paginação por cursor e filtros opcionais |
+| POST | `/api/chat/conversations/{jid}/messages` | 201 | Envia texto ou imagem com citação opcional |
+| GET | `/api/chat/conversations/{jid}/messages/{id}/receipts` | 200 | Estado e recibos disponíveis de entrega, leitura e reprodução |
+| POST | `/api/chat/conversations/{jid}/messages/{id}/actions` | 200 | Reage, marca como favorita, encaminha ou apaga uma mensagem |
+| POST | `/api/chat/conversations/{jid}/read` | 200 | Marca até 500 mensagens como lidas e devolve `read` e `unread` |
+| PUT | `/api/chat/conversations/{jid}/archive` | 200 | Define o estado de arquivo com o booleano `archived` |
+| DELETE | `/api/chat/conversations/{jid}` | 200 | Apaga a conversa e os dados locais associados, preservando a conversa no WhatsApp |
+| GET | `/api/chat/conversations/{jid}/block` | 200 | Consulta o bloqueio de um contacto no WhatsApp |
+| PUT | `/api/chat/conversations/{jid}/block` | 200 | Define o bloqueio com o booleano `blocked` |
+| GET | `/api/chat/conversations/{jid}/profile` | 200 | Perfil e, para grupos, membros quando disponíveis |
+| GET | `/api/chat/conversations/{jid}/avatar` | 200 | Foto em JPEG, PNG ou WebP. Use `size=full` para o tamanho completo |
+| POST | `/api/chat/conversations/{jid}/presence` | 204 | Subscreve os eventos de presença de uma conversa |
+| POST | `/api/chat/conversations/{jid}/typing` | 200 | Indica o início ou fim da digitação com o booleano `typing` |
+| GET | `/api/chat/media` | 200 | Bytes do ficheiro identificado por `jid` e `id`. Use `thumbnail=1` para uma miniatura JPEG de uma imagem |
+| GET | `/api/chat/events` | 200 | Fluxo SSE de eventos em tempo real |
+
+O histórico devolve as 50 mensagens mais recentes por omissão, da mais antiga para a mais recente dentro de cada página. Pode indicar `limit` entre 1 e 100 e `filter=photos`, `files` ou `favorites`. Passe o valor de `next` em `before` para pedir uma página mais antiga, com o mesmo filtro. Quando `next` for nulo, chegou ao fim.
+
+Para consultar ou abrir o perfil de uma menção, envie `chat` com o JID da conversa de origem e `message` com o ID da mensagem que contém a menção. Na consulta do avatar de um membro, também pode indicar `group` com o JID do grupo para verificar a pertença.
+
+### Enviar ou reenviar a partir de uma conversa
+
+Envie `text` e `key` para escrever numa conversa. Para citar, use `replyTo` com o ID de uma mensagem disponível nessa conversa. Para enviar uma imagem JPEG, PNG ou WebP de até 5 MiB e 25 megapíxeis, envie-a em `image` como data URL e use `text` para a legenda opcional. O HTTP 201 devolve a mensagem com o ID registado. Consulte os recibos para acompanhar a entrega e a leitura.
+
+Para copiar uma mensagem do histórico como novo envio, reutilize o `text` devolvido por `GET /api/chat/conversations/{jid}/messages`. Se for uma imagem, descarregue o ficheiro por `GET /api/chat/media` e converta os bytes numa data URL usando o tipo MIME da resposta. Para encaminhar outros tipos de multimédia, use a ação `forward` quando `canForward` for verdadeiro.
+
+```bash
+# JID e ID de exemplo. Substitua-os pelos valores devolvidos pelo histórico.
+conversation="$base/api/chat/conversations/351912345678%40s.whatsapp.net"
+wa_api "$conversation/messages" --json \
+  '{"text":"Segue novamente a confirmação.","replyTo":"mensagem-01","key":"reenvio-exemplo-01"}'
+```
+
+Uma nova mensagem ou um novo encaminhamento exige uma nova `key`, única por conta. Ao repetir o mesmo pedido devido a falha de ligação, mantenha a chave, o destino e os dados originais. Uma chave associada a outro pedido devolve 409. Se a submissão ficar incerta, consulte o histórico da conversa antes de tentar enviar de novo.
+
+### Encaminhar ou apagar várias mensagens
+
+Envie um pedido de ação por mensagem selecionada. Cada encaminhamento tem uma chave própria para a combinação de mensagem de origem e destino. Guarde as chaves até confirmar o resultado para poder repetir as tentativas pendentes. Se um pedido falhar, os pedidos já concluídos continuam aplicados.
+
+```bash
+# Encaminhar duas mensagens para o mesmo destino
+for id in mensagem-01 mensagem-02; do
+  wa_api "$conversation/messages/$id/actions" --json \
+    "{\"action\":\"forward\",\"to\":\"351900000000@s.whatsapp.net\",\"key\":\"enc-exemplo-01-$id\"}" || break
+done
+
+# Apagar duas mensagens só para a conta atual
+for id in mensagem-03 mensagem-04; do
+  wa_api "$conversation/messages/$id/actions" --json '{"action":"delete","scope":"me"}' || break
+done
+```
+
+Confirme `canForward` antes de encaminhar e `canModify` antes de apagar. Use `scope: "everyone"` apenas quando `canDeleteForEveryone` for verdadeiro. A ação `{"action":"react","text":"👍"}` define uma reação e o texto vazio remove-a. Use `{"action":"star","starred":true}` para marcar a mensagem como favorita e `starred: false` para retirar a marca.
+
+### Eventos em tempo real
+
+`GET /api/chat/events` mantém a ligação aberta com `Content-Type: text/event-stream`. Cada evento chega numa linha `data: <JSON>`, seguida de uma linha em branco, e contém `type`. As linhas iniciadas por `:` são comentários de ligação ou manutenção.
+
+```bash
+printf 'Authorization: Bearer %s\n' "$API_TOKEN" |
+  curl -N --silent --show-error --fail-with-body --header @- "$base/api/chat/events"
+```
+
+Para receber presença, chame `POST /api/chat/conversations/{jid}/presence` com o fluxo aberto. Após reconectar, consulte novamente `GET /api/chat/status` e `GET /api/chat/conversations`. Se houver uma conversa aberta, atualize as suas mensagens via REST e volte a subscrever a presença. O fluxo não repete eventos perdidos.
+
 ## Favoritos
 
 Os favoritos ficam em SQLite, separados por conta WhatsApp. Use `person` com o número internacional sem `+`, `group` com o identificador terminado em `@g.us` ou `channel` com o UUID de um canal da conta. Excluir o canal remove também o favorito.
@@ -588,6 +664,8 @@ wa_api -G "$base/api/history" --data-urlencode "q=reunião" -d "mode=group" -d "
 `DELETE /api/history` exclui definitivamente os registos locais terminados, os respetivos resultados e as imagens em cache em todas as páginas, independentemente dos filtros. Mantém os canais, as mensagens no WhatsApp, os agendamentos e as submissões em curso. O campo `deleted` indica o número de registos removidos.
 
 Para apagar uma entrada, use `DELETE /api/history/{sendId}` com o identificador do **registo** devolvido pela listagem. O `id` devolvido pelo envio direto é o identificador da mensagem no WhatsApp. A exclusão local devolve `{"deleted":true}`, preserva o canal e não apaga mensagens nas conversas. Para um agendamento ainda pendente, a mesma rota cancela o envio. Envios em curso devolvem HTTP 409. Mesmo depois de um timeout, a exclusão do histórico e dos canais associados continua bloqueada até a submissão externa terminar ou a ligação ser invalidada. Um registo inexistente ou de outra conta devolve 404.
+
+Para reenviar um registo de **Histórico de envios**, recupere o `message` original e reveja o destino de `target`. Leia as imagens disponíveis por `GET /api/history/{sendId}/images/{position}`, na ordem de `position`, e confirme o conteúdo antes de submeter. Se o conjunto já não estiver disponível, confirme se quer enviar apenas o texto. Use a operação de envio correspondente ao destino com uma nova `Idempotency-Key`. Para canais ou seleções múltiplas, faça uma nova pré-visualização e confirme os destinatários e a versão atuais.
 
 ## Erros e limites
 

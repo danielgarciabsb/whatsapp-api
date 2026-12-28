@@ -872,6 +872,16 @@ test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia 
   await checkWidth(page)
   const firstOperation = await page.locator('#swagger .opblock').first().boundingBox()
   assert.ok(firstOperation.y + firstOperation.height <= 640, 'Primeira operação visível sem deslocação')
+  const chatOperations = page.locator('#swagger .opblock-tag-section').filter({
+    has: page.locator('.opblock-tag[data-tag="Conversas"]')
+  })
+  assert.equal(await chatOperations.locator('.opblock').count(), 20)
+  const events = chatOperations.locator('.opblock').filter({
+    has: page.locator('[data-path="/api/chat/events"]')
+  })
+  await events.locator('button.opblock-summary-control').click()
+  await events.locator('select').filter({ has: page.locator('option[value="text/event-stream"]') }).waitFor()
+  await events.locator('button.opblock-summary-control').click()
   await page.click('#system-tab')
   assert.equal(new URL(page.url()).hash, '#sistema')
   await page.reload()

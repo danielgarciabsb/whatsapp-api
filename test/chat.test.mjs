@@ -271,14 +271,65 @@ test('mensagens de grupo só ficam azuis quando todos os outros participantes le
   assert.equal('allRead' in directRead, false)
 })
 
-test('conversas exigem token e não entram no OpenAPI existente', async t => {
-  const { app, request, wa } = await setup(t)
-  for (const path of ['/api/chat/status', '/api/chat/conversations', '/api/chat/events']) {
-    assert.equal((await app.inject({ url: path })).statusCode, 401, path)
-  }
+test('OpenAPI publica as 20 operações de Conversas com autenticação Bearer', async t => {
+  const { app, request, wa, url } = await setup(t)
   const spec = (await request('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 43)
-  assert.equal(Object.values(spec.paths).some(path => JSON.stringify(path).includes('/api/chat')), false)
+  const conversations = '/api/chat/conversations'
+  const chat = conversations + '/{jid}'
+  const operations = {
+    '/api/chat/status': ['get'],
+    '/api/chat/activate': ['post'],
+    [conversations]: ['get', 'post'],
+    [chat]: ['delete'],
+    [chat + '/messages']: ['get', 'post'],
+    [chat + '/messages/{id}/actions']: ['post'],
+    [chat + '/messages/{id}/receipts']: ['get'],
+    [chat + '/read']: ['post'],
+    [chat + '/typing']: ['post'],
+    [chat + '/open']: ['post'],
+    [chat + '/archive']: ['put'],
+    [chat + '/block']: ['get', 'put'],
+    [chat + '/profile']: ['get'],
+    [chat + '/presence']: ['post'],
+    [chat + '/avatar']: ['get'],
+    '/api/chat/media': ['get'],
+    '/api/chat/events': ['get']
+  }
+  const documented = Object.fromEntries(Object.entries(spec.paths)
+    .filter(([path]) => path.startsWith('/api/chat'))
+    .map(([path, item]) => [path, Object.keys(item)]))
+  assert.deepEqual(documented, operations)
+  for (const [path, methods] of Object.entries(operations)) {
+    const url = path.replace('{jid}', encodeURIComponent(phoneJid)).replace('{id}', 'test-message')
+    for (const method of methods) {
+      const operation = spec.paths[path][method]
+      assert.deepEqual(operation.security ?? spec.security, [{ bearerAuth: [] }])
+      assert.deepEqual(operation.tags, ['Conversas'])
+      assert.ok(operation.responses[401])
+      const header = operation.parameters.find(parameter => parameter.in === 'header' && parameter.name === 'X-WhatsApp-Session')
+      assert.ok(header && !header.required)
+      const response = await app.inject({ url, method: method.toUpperCase() })
+      assert.equal(response.statusCode, 401, method + ' ' + path)
+      assert.equal(response.headers['www-authenticate'], 'Bearer')
+    }
+  }
+
+  const media = spec.paths['/api/chat/media'].get.responses[200].content
+  for (const mime of ['image/jpeg', 'application/octet-stream', '*/*']) {
+    assert.deepEqual(media[mime].schema, { type: 'string', format: 'binary' })
+  }
+  const avatar = spec.paths[chat + '/avatar'].get.responses[200].content
+  assert.deepEqual(Object.keys(avatar), ['image/jpeg', 'image/png', 'image/webp'])
+  const events = spec.paths['/api/chat/events'].get.responses[200].content
+  assert.deepEqual(Object.keys(events), ['text/event-stream'])
+  assert.equal(events['text/event-stream'].schema.type, 'string')
+  assert.equal(spec.paths[chat + '/presence'].post.responses[204].content, undefined)
+
+  const stream = await fetch(url + '/api/chat/events', { headers: auth, signal: AbortSignal.timeout(5000) })
+  try {
+    assert.equal(stream.status, 200)
+    assert.match(stream.headers.get('content-type'), /^text\/event-stream\b/)
+  } finally { await stream.body.cancel() }
   assert.equal((await request('/api/chat/status')).json().status, 'connected')
   assert.equal(wa.getStatus().sessionId, (await request('/api/chat/status')).json().sessionId)
 })

@@ -12,7 +12,308 @@
         "scheme": "bearer"
       }
     },
-    "schemas": {}
+    "schemas": {
+      "ChatConversation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "jid",
+          "kind",
+          "name",
+          "lastAt",
+          "lastText",
+          "lastType",
+          "lastFromMe",
+          "unread",
+          "archived",
+          "canSend"
+        ],
+        "properties": {
+          "jid": {
+            "type": "string",
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "person",
+              "group"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "lastAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Instante Unix em milissegundos."
+          },
+          "lastText": {
+            "type": "string"
+          },
+          "lastType": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "sticker",
+              "document",
+              "location",
+              "contact",
+              "unsupported"
+            ]
+          },
+          "lastFromMe": {
+            "type": "boolean"
+          },
+          "unread": {
+            "type": "integer"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "fallbackName": {
+            "type": "boolean"
+          },
+          "canSend": {
+            "type": "boolean",
+            "description": "Indica se os bloqueios locais permitem o envio para a conversa."
+          }
+        }
+      },
+      "ChatMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "chatJid",
+          "fromMe",
+          "sender",
+          "senderName",
+          "timestamp",
+          "type",
+          "text",
+          "displayText",
+          "mentions",
+          "status",
+          "quotedId",
+          "quotedText",
+          "quotedType",
+          "mediaMime",
+          "mediaName",
+          "mediaStatus",
+          "deleted",
+          "hidden",
+          "edited",
+          "forwarded",
+          "starred",
+          "reactions",
+          "myReaction",
+          "canForward",
+          "canModify",
+          "canDeleteForEveryone"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "ID da mensagem na conversa."
+          },
+          "chatJid": {
+            "type": "string",
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          "fromMe": {
+            "type": "boolean"
+          },
+          "sender": {
+            "type": "string",
+            "nullable": true
+          },
+          "senderName": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Instante Unix em milissegundos."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "sticker",
+              "document",
+              "location",
+              "contact",
+              "unsupported"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "displayText": {
+            "type": "string",
+            "nullable": true
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "jid",
+                "label",
+                "phone",
+                "start",
+                "end"
+              ],
+              "properties": {
+                "jid": {
+                  "type": "string",
+                  "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                },
+                "label": {
+                  "type": "string"
+                },
+                "phone": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "start": {
+                  "type": "integer"
+                },
+                "end": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "status": {
+            "type": "integer",
+            "description": "Estado numérico do WhatsApp (por exemplo, 2 aceite pelo servidor, 3 entregue, 4 lida, 5 reproduzida)."
+          },
+          "quotedId": {
+            "type": "string",
+            "nullable": true
+          },
+          "quotedText": {
+            "type": "string",
+            "nullable": true
+          },
+          "quotedType": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "sticker",
+              "document",
+              "location",
+              "contact",
+              "unsupported",
+              null
+            ],
+            "nullable": true
+          },
+          "mediaMime": {
+            "type": "string",
+            "nullable": true
+          },
+          "mediaName": {
+            "type": "string",
+            "nullable": true
+          },
+          "mediaStatus": {
+            "type": "string",
+            "nullable": true
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "edited": {
+            "type": "boolean"
+          },
+          "forwarded": {
+            "type": "boolean"
+          },
+          "starred": {
+            "type": "boolean"
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "myReaction": {
+            "type": "string"
+          },
+          "canForward": {
+            "type": "boolean"
+          },
+          "canModify": {
+            "type": "boolean"
+          },
+          "canDeleteForEveryone": {
+            "type": "boolean"
+          },
+          "allRead": {
+            "type": "boolean",
+            "description": "Quando incluído no histórico de grupo, indica se todos os outros membros leram a mensagem."
+          }
+        }
+      },
+      "ChatError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "errorKey": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "count": {
+                "type": "number"
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          },
+          "submission": {
+            "type": "string",
+            "enum": [
+              "not_submitted",
+              "unknown"
+            ],
+            "description": "Só not_submitted permite nova tentativa com outra chave sem risco de duplicação."
+          }
+        }
+      }
+    }
   },
   "paths": {
     "/health/live": {
@@ -12415,6 +12716,2523 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/status": {
+      "get": {
+        "summary": "Consultar ligação e sincronização das conversas",
+        "tags": [
+          "Conversas"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "status",
+                    "paired",
+                    "qrAvailable",
+                    "sessionId",
+                    "ownerKnown",
+                    "historyRequested",
+                    "syncing",
+                    "progress"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "connecting",
+                        "connected",
+                        "disconnected",
+                        "reconnecting"
+                      ]
+                    },
+                    "paired": {
+                      "type": "boolean"
+                    },
+                    "qrAvailable": {
+                      "type": "boolean"
+                    },
+                    "sessionId": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Identificador opaco da associação. Mantém-se durante a reconexão."
+                    },
+                    "ownerKnown": {
+                      "type": "boolean"
+                    },
+                    "historyRequested": {
+                      "type": "boolean"
+                    },
+                    "syncing": {
+                      "type": "boolean"
+                    },
+                    "progress": {
+                      "type": "number",
+                      "description": "Progresso comunicado pelo WhatsApp."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/activate": {
+      "post": {
+        "summary": "Ativar a importação do histórico",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Na primeira ativação, pode reconectar a conta para importar o histórico. Consulte GET /api/chat/status para acompanhar a sincronização.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "enabled",
+                    "already",
+                    "reconnecting"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "already": {
+                      "type": "boolean"
+                    },
+                    "reconnecting": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations": {
+      "get": {
+        "summary": "Listar e pesquisar conversas",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Devolve até 500 conversas ativas e 500 arquivadas, por atividade mais recente. Sem uma conta conhecida, devolve uma lista vazia.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Pesquise por nome ou identificador. São usados até 200 caracteres."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "description": "Idioma do nome genérico dos grupos, por exemplo pt-PT."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChatConversation"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Abrir uma conversa por número ou ID de grupo",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Cria ou devolve a conversa existente.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "to"
+                ],
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "pattern": "^(?:[1-9][0-9]{7,14}|[0-9-]+@g[.]us)$",
+                    "description": "Número internacional sem +, com 8 a 15 dígitos, ou ID de grupo.",
+                    "example": "351912345678"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatConversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/messages": {
+      "get": {
+        "summary": "Consultar o histórico paginado da conversa",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Sem cursor, devolve a página mais recente. Dentro de cada página, as mensagens vêm da mais antiga para a mais recente.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "description": "Cursor opaco. Use next da resposta anterior para carregar mensagens mais antigas."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "photos",
+                "files",
+                "favorites"
+              ]
+            },
+            "in": "query",
+            "name": "filter",
+            "required": false,
+            "description": "Fotos, ficheiros (documentos, áudio e vídeo) ou mensagens favoritas. Omita para consultar todo o histórico."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "messages",
+                    "start",
+                    "next",
+                    "conversation"
+                  ],
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ChatMessage"
+                      }
+                    },
+                    "start": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Cursor da primeira mensagem da página."
+                    },
+                    "next": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Cursor para a página anterior no tempo, ou null no fim."
+                    },
+                    "conversation": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "jid",
+                        "kind",
+                        "name",
+                        "lastAt",
+                        "lastText",
+                        "lastType",
+                        "lastFromMe",
+                        "unread",
+                        "archived",
+                        "canSend"
+                      ],
+                      "properties": {
+                        "jid": {
+                          "type": "string",
+                          "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "person",
+                            "group"
+                          ]
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "lastAt": {
+                          "type": "integer",
+                          "format": "int64",
+                          "description": "Instante Unix em milissegundos."
+                        },
+                        "lastText": {
+                          "type": "string"
+                        },
+                        "lastType": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "image",
+                            "video",
+                            "audio",
+                            "sticker",
+                            "document",
+                            "location",
+                            "contact",
+                            "unsupported"
+                          ]
+                        },
+                        "lastFromMe": {
+                          "type": "boolean"
+                        },
+                        "unread": {
+                          "type": "integer"
+                        },
+                        "archived": {
+                          "type": "boolean"
+                        },
+                        "fallbackName": {
+                          "type": "boolean"
+                        },
+                        "canSend": {
+                          "type": "boolean",
+                          "description": "Indica se os bloqueios locais permitem o envio para a conversa."
+                        }
+                      },
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Enviar texto ou imagem numa conversa",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Envia diretamente para a conversa. Reutilize key com o mesmo JID, texto, imagem e citação se precisar de repetir a tentativa.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Envie texto ou uma imagem com legenda opcional. Inclua replyTo para citar uma mensagem.",
+                "oneOf": [
+                  {
+                    "title": "Texto",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "text",
+                      "key"
+                    ],
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "Até 4096 unidades UTF-16, sem NUL. Exige texto visível sem imagem. Com imagem, serve de legenda opcional."
+                      },
+                      "key": {
+                        "type": "string",
+                        "pattern": "^[!-~]{1,128}$",
+                        "examples": [
+                          "tentativa-exemplo-01"
+                        ],
+                        "description": "Chave por conta. Reutilize a mesma chave e os mesmos dados ao repetir uma tentativa. Use uma nova chave para um novo envio."
+                      },
+                      "replyTo": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "description": "ID de uma mensagem disponível na mesma conversa para citar."
+                      }
+                    }
+                  },
+                  {
+                    "title": "Imagem",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "image",
+                      "key"
+                    ],
+                    "properties": {
+                      "image": {
+                        "type": "string",
+                        "description": "Uma imagem até 5 MiB e 25 megapíxeis em Base64. Use o prefixo `data:image/jpeg;base64,`, `data:image/png;base64,` ou `data:image/webp;base64,`. Formato ou dimensões inválidos devolvem 400. Tamanho excessivo devolve 413."
+                      },
+                      "text": {
+                        "type": "string",
+                        "description": "Até 4096 unidades UTF-16, sem NUL. Exige texto visível sem imagem. Com imagem, serve de legenda opcional."
+                      },
+                      "key": {
+                        "type": "string",
+                        "pattern": "^[!-~]{1,128}$",
+                        "examples": [
+                          "tentativa-exemplo-01"
+                        ],
+                        "description": "Chave por conta. Reutilize a mesma chave e os mesmos dados ao repetir uma tentativa. Use uma nova chave para um novo envio."
+                      },
+                      "replyTo": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "description": "ID de uma mensagem disponível na mesma conversa para citar."
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "description": "Envie texto ou uma imagem com legenda opcional. Inclua replyTo para citar uma mensagem."
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Falha externa. Se o resultado for incerto, verifique a conversa antes de tentar novamente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/block": {
+      "get": {
+        "summary": "Consultar o bloqueio de um contacto no WhatsApp",
+        "tags": [
+          "Conversas"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "blocked"
+                  ],
+                  "properties": {
+                    "blocked": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Bloquear ou desbloquear um contacto no WhatsApp",
+        "tags": [
+          "Conversas"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "blocked"
+                ],
+                "properties": {
+                  "blocked": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "blocked"
+                  ],
+                  "properties": {
+                    "blocked": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/archive": {
+      "put": {
+        "summary": "Arquivar ou desarquivar uma conversa",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Para alterar o arquivo, é necessária a mensagem mais recente da conversa. Sincronize o histórico se estiver indisponível.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "archived"
+                ],
+                "properties": {
+                  "archived": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "jid",
+                    "archived"
+                  ],
+                  "properties": {
+                    "jid": {
+                      "type": "string",
+                      "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                    },
+                    "archived": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/messages/{id}/receipts": {
+      "get": {
+        "summary": "Consultar recibos de entrega, leitura e reprodução",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Os recibos disponíveis por destinatário referem-se a mensagens enviadas pela conta.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "ID da mensagem na conversa."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "status",
+                    "delivered",
+                    "read",
+                    "played"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "integer",
+                      "description": "Estado numérico do WhatsApp (por exemplo, 2 aceite pelo servidor, 3 entregue, 4 lida, 5 reproduzida)."
+                    },
+                    "delivered": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "jid",
+                          "name",
+                          "timestamp"
+                        ],
+                        "properties": {
+                          "jid": {
+                            "type": "string",
+                            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "timestamp": {
+                            "type": "integer",
+                            "format": "int64",
+                            "description": "Instante Unix em milissegundos.",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    },
+                    "read": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "jid",
+                          "name",
+                          "timestamp"
+                        ],
+                        "properties": {
+                          "jid": {
+                            "type": "string",
+                            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "timestamp": {
+                            "type": "integer",
+                            "format": "int64",
+                            "description": "Instante Unix em milissegundos.",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    },
+                    "played": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "jid",
+                          "name",
+                          "timestamp"
+                        ],
+                        "properties": {
+                          "jid": {
+                            "type": "string",
+                            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "timestamp": {
+                            "type": "integer",
+                            "format": "int64",
+                            "description": "Instante Unix em milissegundos.",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/open": {
+      "post": {
+        "summary": "Abrir uma conversa individual a partir de um perfil",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Use o JID de um contacto conhecido ou indique a conversa e a mensagem para abrir o perfil de uma menção.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "chat",
+            "required": false,
+            "description": "JID da conversa onde aparece a menção. Forneça em conjunto com message."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "message",
+            "required": false,
+            "description": "ID da mensagem que contém a menção. Forneça em conjunto com chat."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatConversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}": {
+      "delete": {
+        "summary": "Excluir uma conversa e o seu histórico local",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Remove a conversa, mensagens, recibos e multimédia locais. A conversa no WhatsApp é preservada. Aguarde o fim dos envios em curso.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "jid"
+                  ],
+                  "properties": {
+                    "jid": {
+                      "type": "string",
+                      "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/profile": {
+      "get": {
+        "summary": "Consultar o perfil de um contacto ou grupo",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Devolve informações de contacto e, num grupo, os membros quando disponíveis. Use chat e message para consultar o perfil de uma menção.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "chat",
+            "required": false,
+            "description": "JID da conversa onde aparece a menção. Forneça em conjunto com message."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "message",
+            "required": false,
+            "description": "ID da mensagem que contém a menção. Forneça em conjunto com chat."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "about",
+                    "business",
+                    "lastMessageAt"
+                  ],
+                  "properties": {
+                    "about": {
+                      "type": "string"
+                    },
+                    "business": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "category": {
+                          "type": "string"
+                        },
+                        "website": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "email": {
+                          "type": "string"
+                        },
+                        "address": {
+                          "type": "string"
+                        },
+                        "hours": {
+                          "type": "object",
+                          "description": "Horário comercial fornecido pelo WhatsApp."
+                        }
+                      },
+                      "nullable": true
+                    },
+                    "lastMessageAt": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Instante Unix em milissegundos.",
+                      "nullable": true
+                    },
+                    "jid": {
+                      "type": "string",
+                      "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                    },
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "jid",
+                          "name",
+                          "phone",
+                          "self",
+                          "admin"
+                        ],
+                        "properties": {
+                          "jid": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "phone": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "self": {
+                            "type": "boolean"
+                          },
+                          "admin": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/presence": {
+      "post": {
+        "summary": "Subscrever a presença de uma conversa",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Os estados disponíveis chegam como eventos de presença em GET /api/chat/events.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Subscrição aceite."
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/avatar": {
+      "get": {
+        "summary": "Obter a foto de perfil",
+        "tags": [
+          "Conversas"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "chat",
+            "required": false,
+            "description": "JID da conversa onde aparece a menção. Forneça em conjunto com message."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "message",
+            "required": false,
+            "description": "ID da mensagem que contém a menção. Forneça em conjunto com chat."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full"
+              ]
+            },
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "description": "Use full para o tamanho completo. Omita para obter a pré-visualização."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "description": "JID do grupo para verificar a pertença do contacto. Para uma menção, use chat e message."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Imagem do perfil.",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/messages/{id}/actions": {
+      "post": {
+        "summary": "Reagir, marcar como favorita, encaminhar ou apagar uma mensagem",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Envie uma ação por mensagem. Use canForward e canDeleteForEveryone do histórico para verificar as ações disponíveis. Reutilize key para repetir o mesmo encaminhamento para o mesmo destino. A resposta contém a mensagem atualizada ou, ao encaminhar, a mensagem enviada ao destino.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "title": "Reagir",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "action",
+                      "text"
+                    ],
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "react"
+                        ]
+                      },
+                      "text": {
+                        "type": "string",
+                        "description": "Um emoji. Use texto vazio para retirar a sua reação."
+                      }
+                    }
+                  },
+                  {
+                    "title": "Marcar como favorita",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "action",
+                      "starred"
+                    ],
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "star"
+                        ]
+                      },
+                      "starred": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "title": "Encaminhar",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "action",
+                      "to",
+                      "key"
+                    ],
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "forward"
+                        ]
+                      },
+                      "to": {
+                        "type": "string",
+                        "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                      },
+                      "key": {
+                        "type": "string",
+                        "pattern": "^[!-~]{1,128}$",
+                        "examples": [
+                          "tentativa-exemplo-01"
+                        ],
+                        "description": "Chave por conta. Reutilize a mesma chave e os mesmos dados ao repetir uma tentativa. Use uma nova chave para um novo envio."
+                      }
+                    }
+                  },
+                  {
+                    "title": "Apagar",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "action"
+                    ],
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "delete"
+                        ]
+                      },
+                      "scope": {
+                        "type": "string",
+                        "enum": [
+                          "me",
+                          "everyone"
+                        ],
+                        "default": "me"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "ID da mensagem na conversa."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Falha externa. Se o resultado for incerto, verifique a conversa antes de tentar novamente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/read": {
+      "post": {
+        "summary": "Marcar mensagens recebidas como lidas",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Marca até 500 mensagens por pedido. Repita enquanto unread for superior a zero para ler as restantes.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "read",
+                    "unread"
+                  ],
+                  "properties": {
+                    "read": {
+                      "type": "integer"
+                    },
+                    "unread": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{jid}/typing": {
+      "post": {
+        "summary": "Indicar início ou fim da digitação",
+        "tags": [
+          "Conversas"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "typing": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/media": {
+      "get": {
+        "summary": "Descarregar multimédia de uma mensagem",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "A resposta contém bytes no tipo MIME do ficheiro. Imagens, áudio e vídeo são apresentados em linha. Outros ficheiros são devolvidos como anexos.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "jid",
+            "required": true,
+            "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "description": "ID da mensagem na conversa."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "in": "query",
+            "name": "thumbnail",
+            "required": false,
+            "description": "Use 1 para obter uma miniatura JPEG de uma imagem."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ficheiro binário ou miniatura JPEG.",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/events": {
+      "get": {
+        "summary": "Receber eventos em tempo real (SSE)",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf 'Authorization: Bearer %s\\n' \"$API_TOKEN\" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fluxo SSE de ligação, histórico, mensagens, conversas e presença.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": ": connected\n\ndata: {\"type\":\"connection\",\"online\":true}\n\n"
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de pedidos ou de ligações SSE atingido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
                 }
               }
             }
