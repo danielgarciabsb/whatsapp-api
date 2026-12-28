@@ -312,6 +312,7 @@
     "saveAsTemplate": "टेम्पलेट के रूप में सहेजें",
     "editPlaceholder": "प्लेसहोल्डर संपादित करें",
     "templateName": "टेम्पलेट का नाम",
+    "fieldNamePlaceholder": "फ़ील्ड का नाम",
     "messageTemplateSaved": "संदेश टेम्पलेट सहेजा गया।",
     "chooseTemplate": "टेम्पलेट चुनें",
     "insertPlaceholder": "प्लेसहोल्डर डालें",

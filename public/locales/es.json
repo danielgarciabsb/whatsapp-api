@@ -312,6 +312,7 @@
     "saveAsTemplate": "Guardar como plantilla",
     "editPlaceholder": "Editar marcador",
     "templateName": "Nombre de la plantilla",
+    "fieldNamePlaceholder": "Nombre del campo",
     "messageTemplateSaved": "Plantilla guardada.",
     "chooseTemplate": "Elegir plantilla",
     "insertPlaceholder": "Insertar marcador",

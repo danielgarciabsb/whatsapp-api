@@ -312,6 +312,7 @@
     "saveAsTemplate": "保存为模板",
     "editPlaceholder": "编辑占位符",
     "templateName": "模板名称",
+    "fieldNamePlaceholder": "字段名称",
     "messageTemplateSaved": "消息模板保存。",
     "chooseTemplate": "选择模板",
     "insertPlaceholder": "插入占位符",

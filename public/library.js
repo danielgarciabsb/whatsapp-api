@@ -237,7 +237,7 @@ function editEntry(item, message) {
   $('#custom-fields').hidden = $('#entry-value').disabled = saveAs
   field.value = item?.name ?? ''
   field.setAttribute('aria-invalid', 'false')
-  field.placeholder = saveAs ? tr('templateName') : tr('company')
+  field.placeholder = saveAs ? tr('templateName') : tr('fieldNamePlaceholder')
   if (saveAs) {
     field.removeAttribute('pattern')
   } else {

@@ -312,6 +312,7 @@
     "saveAsTemplate": "سانچے کے طور پر محفوظ کریں",
     "editPlaceholder": "فیلڈ میں ترمیم کریں",
     "templateName": "ٹیمپلیٹ کا نام",
+    "fieldNamePlaceholder": "فیلڈ کا نام",
     "messageTemplateSaved": "پیغام ٹیمپلیٹ محفوظ.",
     "chooseTemplate": "ٹیمپلیٹ منتخب کریں",
     "insertPlaceholder": "فیلڈ شامل کریں",

@@ -312,6 +312,7 @@
     "saveAsTemplate": "Guardar como predefinida",
     "editPlaceholder": "Editar placeholder",
     "templateName": "Nome do modelo",
+    "fieldNamePlaceholder": "Nome do campo",
     "messageTemplateSaved": "Mensagem predefinida guardada.",
     "chooseTemplate": "Escolher mensagem predefinida",
     "insertPlaceholder": "Inserir placeholder",

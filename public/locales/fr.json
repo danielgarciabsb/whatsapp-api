@@ -312,6 +312,7 @@
     "saveAsTemplate": "Enregistrer comme modèle",
     "editPlaceholder": "Modifier le champ",
     "templateName": "Nom du modèle",
+    "fieldNamePlaceholder": "Nom du champ",
     "messageTemplateSaved": "Modèle enregistré.",
     "chooseTemplate": "Choisir un modèle",
     "insertPlaceholder": "Insérer un champ",

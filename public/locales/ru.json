@@ -312,6 +312,7 @@
     "saveAsTemplate": "Сохранить в качестве шаблона",
     "editPlaceholder": "Изменить поле",
     "templateName": "Название шаблона",
+    "fieldNamePlaceholder": "Имя поля",
     "messageTemplateSaved": "Сохранение шаблона сообщения.",
     "chooseTemplate": "Выберите шаблон",
     "insertPlaceholder": "Вставить поле",

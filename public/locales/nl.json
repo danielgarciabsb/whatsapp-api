@@ -312,6 +312,7 @@
     "saveAsTemplate": "Opslaan als sjabloon",
     "editPlaceholder": "Tijdelijke aanduiding bewerken",
     "templateName": "Sjabloonnaam",
+    "fieldNamePlaceholder": "Veldnaam",
     "messageTemplateSaved": "Sjabloon opgeslagen.",
     "chooseTemplate": "Sjabloon kiezen",
     "insertPlaceholder": "Tijdelijke aanduiding invoegen",

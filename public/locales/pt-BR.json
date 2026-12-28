@@ -312,6 +312,7 @@
     "saveAsTemplate": "Salvar como modelo",
     "editPlaceholder": "Editar campo de substituição",
     "templateName": "Nome do modelo",
+    "fieldNamePlaceholder": "Nome do campo",
     "messageTemplateSaved": "Modelo de mensagem salvo.",
     "chooseTemplate": "Escolher modelo",
     "insertPlaceholder": "Inserir campo de substituição",

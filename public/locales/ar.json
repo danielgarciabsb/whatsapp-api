@@ -312,6 +312,7 @@
     "saveAsTemplate": "الحفاظ على الشكل",
     "editPlaceholder": "تعديل الحقل",
     "templateName": "اسم القالب",
+    "fieldNamePlaceholder": "اسم الحقل",
     "messageTemplateSaved": "تم حفظ نموذج الرسالة",
     "chooseTemplate": "اختر القوالب",
     "insertPlaceholder": "إدراج حقل",

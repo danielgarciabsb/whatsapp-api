@@ -312,6 +312,7 @@
     "saveAsTemplate": "Simpan sebagai templat",
     "editPlaceholder": "Edit kolom",
     "templateName": "Nama templat",
+    "fieldNamePlaceholder": "Nama kolom",
     "messageTemplateSaved": "Templat pesan disimpan.",
     "chooseTemplate": "Pilih templat",
     "insertPlaceholder": "Sisipkan kolom",

@@ -2371,7 +2371,7 @@ test('i18n • localized form hints, guide, library, picker and send', async t =
   await page.fill('#library-search', '{firstname}')
   assert.deepEqual(await page.locator('#automatic-list strong').allTextContents(), ['{firstname}'])
   await page.click('#library-create')
-  assert.equal(await page.getAttribute('#entry-name', 'placeholder'), 'company')
+  assert.equal(await page.getAttribute('#entry-name', 'placeholder'), 'Field name')
   await page.click('#entry-cancel')
   await page.click('#settings-back')
   await page.click('#new-message')

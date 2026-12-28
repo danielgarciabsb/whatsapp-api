@@ -312,6 +312,7 @@
     "saveAsTemplate": "টেমপ্লেট হিসেবে সংরক্ষণ করুন",
     "editPlaceholder": "প্লেসহোল্ডার সম্পাদনা করুন",
     "templateName": "টেমপ্লেটের নাম",
+    "fieldNamePlaceholder": "ফিল্ডের নাম",
     "messageTemplateSaved": "বার্তা টেমপ্লেট সংরক্ষিত।",
     "chooseTemplate": "টেমপ্লেট নির্বাচন করুন",
     "insertPlaceholder": "প্লেসহোল্ডার যোগ করুন",

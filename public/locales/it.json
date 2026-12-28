@@ -312,6 +312,7 @@
     "saveAsTemplate": "Salva come modello",
     "editPlaceholder": "Modifica segnaposto",
     "templateName": "Nome del modello",
+    "fieldNamePlaceholder": "Nome del campo",
     "messageTemplateSaved": "Modello salvato.",
     "chooseTemplate": "Scegli modello",
     "insertPlaceholder": "Inserisci segnaposto",

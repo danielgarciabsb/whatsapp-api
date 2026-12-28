@@ -312,6 +312,7 @@
     "saveAsTemplate": "Als Vorlage speichern",
     "editPlaceholder": "Platzhalter bearbeiten",
     "templateName": "Vorlagenname",
+    "fieldNamePlaceholder": "Feldname",
     "messageTemplateSaved": "Vorlage gespeichert.",
     "chooseTemplate": "Vorlage auswählen",
     "insertPlaceholder": "Platzhalter einfügen",
