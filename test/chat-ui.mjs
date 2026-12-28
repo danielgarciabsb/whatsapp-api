@@ -1809,24 +1809,35 @@ test('Conversas • mostra participantes e atualiza os recibos de áudio no pain
   const { page, openChat, receive, sockets, errors } = await setup(t)
   const groupJid = '120363012345678901@g.us'
   await openChat()
+  sockets.at(-1).groupMetadata = async jid => ({
+    id: jid, subject: 'Equipa', announce: false, isCommunity: false,
+    participants: [{ id: me.id }, { id: '987654321@lid' }, { id: phoneJid }]
+  })
   const key = { remoteJid: groupJid, id: 'group-receipt', fromMe: true }
   receive('Mensagem de voz', key.id, { key, message: { audioMessage: { mimetype: 'audio/ogg' } } })
   await page.locator('.chat-conversation-item').click()
   const message = page.locator('[data-id="group-receipt"]')
   const status = message.getByRole('button', { name: 'Lida (pelo menos um participante)', exact: true })
   await status.waitFor()
+  assert.equal(await message.locator('.chat-status-mark.is-read').count(), 0)
   await status.click()
   const info = page.getByRole('dialog', { name: 'Dados da mensagem' })
   const read = info.locator('section').filter({ has: page.getByRole('heading', { name: 'Lida', exact: true }) })
   await read.getByText('Horário indisponível').waitFor()
   const timestamp = Math.floor(Date.now() / 1000)
+  const refreshed = () => page.waitForResponse(response => response.url().includes('/messages?') && response.ok())
+  let reloaded = refreshed()
   sockets.at(-1).ev.emit('message-receipt.update', [{
     key, receipt: { userJid: '987654321@lid', readTimestamp: timestamp - 1, playedTimestamp: timestamp }
-  }, {
-    key, receipt: { userJid: phoneJid, readTimestamp: timestamp }
   }])
+  await reloaded
   await read.getByText('+987654321', { exact: true }).waitFor()
+  assert.equal(await message.locator('.chat-status-mark.is-read').count(), 0)
+  reloaded = refreshed()
+  sockets.at(-1).ev.emit('message-receipt.update', [{ key, receipt: { userJid: phoneJid, readTimestamp: timestamp } }])
+  await reloaded
   await read.getByText('+' + phone, { exact: true }).waitFor()
+  await message.locator('.chat-status-mark.is-read').waitFor()
   const played = info.locator('section').filter({ has: page.getByRole('heading', { name: 'Reproduzida', exact: true }) })
   assert.equal(await played.locator('time').getAttribute('datetime'), new Date(timestamp * 1000).toISOString())
   const historyBounds = await page.locator('.chat-conversation').boundingBox()
@@ -1850,6 +1861,7 @@ test('Conversas • atualiza o horário de leitura de uma mensagem de uma págin
   ] })
   await page.locator('.chat-conversation-item').click()
   await page.locator('.chat-older').click()
+  await page.locator('[data-id="old-receipt"] .chat-status-mark.is-read').waitFor()
   const trigger = page.locator('[data-id="old-receipt"]').getByRole('button', { name: 'Opções da mensagem' })
   await trigger.click()
   await page.getByRole('button', { name: 'Dados da mensagem' }).click()

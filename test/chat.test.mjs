@@ -215,6 +215,43 @@ test('recibos persistem por mensagem e destinatário com o primeiro horário vá
   } finally { await restored.close() }
 })
 
+test('mensagens de grupo só ficam azuis quando todos os outros participantes leram', async t => {
+  const { sockets, request, tick } = await setup(t, { wireReceipts: true })
+  const { ev, ws } = sockets[0]
+  const first = '351911111111@s.whatsapp.net'
+  const second = '351922222222@s.whatsapp.net'
+  sockets[0].groupMetadata = async jid => ({
+    id: jid, subject: 'Equipa', announce: false, isCommunity: false,
+    participants: [{ id: me.id }, { id: first }, { id: second }]
+  })
+  ev.emit('messaging-history.set', { messages: [
+    message({ key: { id: 'group-all-read', remoteJid: groupId, fromMe: true }, status: 2 }),
+    message({ key: { id: 'direct-all-read', remoteJid: phoneJid, fromMe: true }, status: 2 })
+  ]})
+  const page = async jid => (await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages')).json().messages
+  const groupMessage = async () => (await page(groupId)).find(item => item.id === 'group-all-read')
+  assert.equal((await groupMessage()).allRead, false)
+  for (const [index, participant] of [first, second].entries()) {
+    ws.emit('CB:receipt', { tag: 'receipt', attrs: {
+      from: groupId, id: 'group-all-read', participant, type: 'read', t: String(1700000001 + index)
+    } })
+    await tick()
+    const updated = await groupMessage()
+    assert.equal(updated.status, 4)
+    assert.equal(updated.allRead, index === 1)
+  }
+  const direct = (await page(phoneJid)).find(item => item.id === 'direct-all-read')
+  assert.equal('allRead' in direct, false)
+  ev.emit('message-receipt.update', [{
+    key: { remoteJid: phoneJid, id: 'direct-all-read', fromMe: true },
+    receipt: { userJid: phoneJid, readTimestamp: 1700000005 }
+  }])
+  await tick()
+  const directRead = (await page(phoneJid)).find(item => item.id === 'direct-all-read')
+  assert.equal(directRead.status, 4)
+  assert.equal('allRead' in directRead, false)
+})
+
 test('conversas exigem token e não entram no OpenAPI existente', async t => {
   const { app, request, wa } = await setup(t)
   for (const path of ['/api/chat/status', '/api/chat/conversations', '/api/chat/events']) {

@@ -39,7 +39,8 @@ export type ChatMessage = {
   timestamp: number, type: MessageType, text: string, displayText: string | null, mentions: ChatMention[], status: number, quotedId: string | null,
   quotedText: string | null, quotedType: MessageType | null, mediaMime: string | null, mediaName: string | null,
   mediaStatus: string | null, deleted: boolean, hidden: boolean, edited: boolean, forwarded: boolean,
-  starred: boolean, reactions: string[], myReaction: string, canForward: boolean, canModify: boolean, canDeleteForEveryone: boolean
+  starred: boolean, reactions: string[], myReaction: string, canForward: boolean, canModify: boolean, canDeleteForEveryone: boolean,
+  allRead?: boolean
 }
 
 export type ChatConversation = {
@@ -207,6 +208,7 @@ export class ChatService {
   private readBatches = new Map<string, Promise<{ read: number, unread: number }>>()
   private archiving = new Set<string>()
   private historyUnread = new Map<string, Map<string, HistoryUnread>>()
+  private groupMembers = new Map<string, { at: number, members: string[][] }>()
 
   constructor(private wa: WhatsApp, path: string, private blocks: Blocks, mediaDirectory?: string) {
     this.lock = instanceLock(path)
@@ -936,10 +938,59 @@ export class ChatService {
     }
     if (event === 'groups.upsert' || event === 'groups.update') {
       this.transaction(() => {
-        for (const group of data ?? []) this.setConversationName(owner, group.id, group.subject, true)
+        for (const group of data ?? []) {
+          this.setConversationName(owner, group.id, group.subject, true)
+          this.groupMembers.delete(owner + '\n' + normalizeJid(group.id))
+        }
       })
       this.emit({ type: 'conversation' })
     }
+  }
+
+  private async groupOtherMembers(owner: string, jid: string) {
+    const key = owner + '\n' + jid
+    const cached = this.groupMembers.get(key)
+    if (cached && Date.now() - cached.at < 30000) return cached.members
+    if (this.wa.getStatus().status !== 'connected') return null
+    const participants = await this.wa.chatGroupParticipants(owner, jid).catch(() => null)
+    if (!participants?.length) return null
+    const self = new Set(this.wa.chatSelfIds?.() ?? [owner])
+    const members = participants.flatMap(participant => {
+      const ids = groupParticipantIds(participant)
+      const identities = [...new Set([...ids, ...ids.map(id => this.resolveJid(owner, id))])]
+      if (identities.some(id => self.has(id))) return []
+      return identities.length ? [identities] : []
+    })
+    this.groupMembers.set(key, { at: Date.now(), members })
+    return members
+  }
+
+  private async groupAllRead(owner: string, jid: string, rows: Row[]) {
+    const result = new Map<string, boolean>()
+    if (!jid.endsWith('@g.us')) return result
+    const ids = rows.filter(row => row.from_me && !row.deleted).map(row => String(row.id))
+    if (!ids.length) return result
+    for (const id of ids) result.set(id, false)
+    const members = await this.groupOtherMembers(owner, jid)
+    if (!members?.length) return result
+    const placeholders = ids.map(() => '?').join(',')
+    const readers = new Map<string, Set<string>>()
+    const receipts = this.db.prepare(`SELECT id,recipient FROM chat_receipts
+      WHERE owner=? AND chat_jid=? AND state>=? AND id IN (${placeholders})`)
+      .all(owner, jid, READ, ...ids) as Row[]
+    for (const row of receipts) {
+      const id = String(row.id)
+      let set = readers.get(id)
+      if (!set) readers.set(id, set = new Set())
+      const recipient = normalizeJid(row.recipient)
+      set.add(recipient)
+      set.add(this.resolveJid(owner, recipient))
+    }
+    for (const id of ids) {
+      const set = readers.get(id)
+      result.set(id, !!set && members.every(identities => identities.some(identity => set.has(identity))))
+    }
+    return result
   }
 
   async receipts(owner: string, jidValue: string, id: string) {
@@ -1081,7 +1132,7 @@ export class ChatService {
     return { mentions, displayText: display === text ? null : display }
   }
 
-  private rowToMessage(row: Row, ids = this.messageMentions(row), phones?: Map<string, string>): ChatMessage {
+  private rowToMessage(row: Row, ids = this.messageMentions(row), phones?: Map<string, string>, allRead?: boolean): ChatMessage {
     const reactions = JSON.parse(String(row.reactions)) as Reactions
     const original = row.quoted_id && !row.deleted
       ? this.db.prepare('SELECT type, text FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
@@ -1099,7 +1150,8 @@ export class ChatService {
       mediaStatus: row.media_status ?? null, deleted: !!row.deleted, hidden: row.deleted === deletedForMe, edited: !!row.edited, forwarded,
       starred: !!row.starred, reactions: Object.values(reactions).map(({ text }) => text).filter(Boolean),
       myReaction: reactions.self?.text || '', canForward: this.canForward(row),
-      canModify: !row.deleted && this.hasActionKey(row), canDeleteForEveryone: this.canDeleteForEveryone(row)
+      canModify: !row.deleted && this.hasActionKey(row), canDeleteForEveryone: this.canDeleteForEveryone(row),
+      ...(allRead === undefined ? {} : { allRead })
     }
   }
 
@@ -1330,10 +1382,13 @@ export class ChatService {
     const first = page[0]
     const start = first ? Buffer.from(`${first.timestamp}:${first.id}`).toString('base64url') : null
     const mentions = page.map(row => this.messageMentions(row))
-    const phones = await this.mentionPhones(owner, mentions.flat(), jid)
+    const [phones, allRead] = await Promise.all([
+      this.mentionPhones(owner, mentions.flat(), jid),
+      this.groupAllRead(owner, jid, page)
+    ])
     const conversation = this.conversation(owner, jid, phones)
     const [available] = conversation ? await this.withSendAvailability(owner, [conversation]) : []
-    return { messages: page.map((row, index) => this.rowToMessage(row, mentions[index], phones)), start,
+    return { messages: page.map((row, index) => this.rowToMessage(row, mentions[index], phones, allRead.get(String(row.id)))), start,
       next: hasMore ? start : null, conversation: available ?? null }
   }
 

@@ -384,6 +384,12 @@ export class WhatsApp {
     return id ?? null
   }
 
+  chatSelfIds() {
+    const ids = [this.chatOwner()]
+    if (this.socket?.user?.lid) ids.push(jidNormalizedUser(this.socket.user.lid))
+    return [...new Set(ids.filter((id): id is string => !!id))]
+  }
+
   onChatEvent(listener: (event: { owner: string, event: string, data: any }) => void) {
     this.chatEvents.on('event', listener)
     return () => this.chatEvents.off('event', listener)

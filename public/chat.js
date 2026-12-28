@@ -1935,7 +1935,7 @@
     button.setAttribute('aria-label', label)
     button.addEventListener('click', () => openMessageData(message))
     const mark = el('span', 'chat-status-mark')
-    if (message.status >= 4) mark.classList.add('is-read')
+    if (message.status >= 4 && (!message.chatJid.endsWith('@g.us') || message.allRead === true)) mark.classList.add('is-read')
     if (state === 'failedStatus') mark.classList.add('is-failed')
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     const use = document.createElementNS(svg.namespaceURI, 'use')
@@ -2478,7 +2478,7 @@
   }
 
   function updateMessageAfterAction(changed) {
-    messages = messages.map(item => item.id === changed.id ? changed : item)
+    messages = messages.map(item => item.id === changed.id ? { ...item, ...changed } : item)
     if (changed.deleted && quoteTarget?.id === changed.id) clearQuote()
   }
 
