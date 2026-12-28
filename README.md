@@ -8,7 +8,8 @@ Aplicação local para associar **uma conta** por QR Code e enviar texto e image
 
 | Guia | Conteúdo |
 | --- | --- |
-| [API REST](docs/api-rest.md) | 78 operações HTTP, incluindo 20 de Conversas, com autenticação, exemplos com curl, respostas e limites |
+| [API REST](docs/api-rest.md) | 80 operações HTTP, incluindo 22 de Conversas, com autenticação, exemplos com curl, respostas e limites |
+| [Webhook do WhatsApp](docs/webhook-whatsapp.md) | Configuração, recetor Python, teste de entrega e download de multimédia |
 | [Sistema](docs/sistema.md) | Instalação, painel, arquitetura, SQLite, cópias de segurança, Docker e Kubernetes |
 | [OpenAPI 3.0.3](docs/openapi.json) | Ficheiro para importar no Postman ou noutra ferramenta de integração |
 | [Swagger local](http://localhost:3000/docs#swagger) | Especificação interativa do serviço em execução |
@@ -38,6 +39,8 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 O cabeçalho tem duas modalidades: **Envio** (o painel e a API de campanhas descritos abaixo) e **Conversas**, uma caixa de entrada semelhante ao WhatsApp Web. Escolha **Conversas** para alternar sem introduzir novamente o token. No telemóvel, a lista e a conversa abrem uma de cada vez.
 
 O guia REST descreve o histórico, o envio, as ações sobre mensagens e os eventos em tempo real das Conversas. [API de Conversas](docs/api-rest.md#conversas)
+
+Em **Configurações → Conversas**, guarde o URL e ative o webhook para enviar novas mensagens recebidas à sua integração, mesmo com o painel fechado. A mesma secção mostra as entregas pendentes e o resultado da última tentativa. [Guia do webhook com recetor Python](docs/webhook-whatsapp.md)
 
 Na primeira abertura de **Conversas**, a aplicação ativa a importação do histórico e reconecta uma vez a conta WhatsApp. As conversas antigas, grupos, contactos e mensagens recebidas ficam guardados em `data/chat.sqlite`; os ficheiros multimédia são descarregados apenas quando pedidos e ficam em `data/chat-media`. A modalidade Envio mantém o compositor, agendamentos, canais, limites e histórico próprios. As respostas escritas nas conversas são enviadas diretamente, não entram na fila nem nos limites de campanhas.
 

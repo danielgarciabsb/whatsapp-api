@@ -6,6 +6,7 @@ services:
     environment:
       API_TOKEN: ${API_TOKEN:?Execute npm run setup ou configure .env}
       HTTP_PER_MINUTE: "${HTTP_PER_MINUTE:-120}"
+      CHAT_WEBHOOK_ALLOWED_ORIGINS: "${CHAT_WEBHOOK_ALLOWED_ORIGINS:-}"
       SEND_IP_PER_MINUTE: "${SEND_IP_PER_MINUTE:-10}"
       SEND_ACCOUNT_PER_MINUTE: "${SEND_ACCOUNT_PER_MINUTE:-30}"
       ADMIN_PER_MINUTE: "${ADMIN_PER_MINUTE:-30}"

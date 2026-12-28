@@ -12723,6 +12723,449 @@
         }
       }
     },
+    "/api/chat/webhook": {
+      "get": {
+        "summary": "Consultar o webhook das mensagens recebidas",
+        "tags": [
+          "Conversas"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "enabled",
+                    "url",
+                    "pending",
+                    "lastAttempt"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "url": {
+                      "type": "string",
+                      "maxLength": 4096,
+                      "description": "URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.",
+                      "example": "https://integracao.example.com/webhooks/whatsapp?origem=chat"
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "lastAttempt": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "at",
+                        "result",
+                        "status",
+                        "error"
+                      ],
+                      "properties": {
+                        "at": {
+                          "type": "integer",
+                          "format": "int64",
+                          "description": "Instante Unix em milissegundos."
+                        },
+                        "result": {
+                          "type": "string",
+                          "enum": [
+                            "delivered",
+                            "failed"
+                          ]
+                        },
+                        "status": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "error": {
+                          "type": "string",
+                          "nullable": true,
+                          "enum": [
+                            "network",
+                            "timeout",
+                            "destination",
+                            null
+                          ]
+                        }
+                      },
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Conta ou sessão indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Guardar o webhook das mensagens recebidas",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Configuração por conta. Desativar o webhook ou alterar o URL cancela as entregas pendentes. As falhas temporárias são repetidas durante até 24 horas.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "enabled",
+                  "url"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "url": {
+                    "type": "string",
+                    "maxLength": 4096,
+                    "description": "URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.",
+                    "example": "https://integracao.example.com/webhooks/whatsapp?origem=chat"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "enabled",
+                    "url",
+                    "pending",
+                    "lastAttempt"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "url": {
+                      "type": "string",
+                      "maxLength": 4096,
+                      "description": "URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.",
+                      "example": "https://integracao.example.com/webhooks/whatsapp?origem=chat"
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "lastAttempt": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "at",
+                        "result",
+                        "status",
+                        "error"
+                      ],
+                      "properties": {
+                        "at": {
+                          "type": "integer",
+                          "format": "int64",
+                          "description": "Instante Unix em milissegundos."
+                        },
+                        "result": {
+                          "type": "string",
+                          "enum": [
+                            "delivered",
+                            "failed"
+                          ]
+                        },
+                        "status": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "error": {
+                          "type": "string",
+                          "nullable": true,
+                          "enum": [
+                            "network",
+                            "timeout",
+                            "destination",
+                            null
+                          ]
+                        }
+                      },
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Configuração inválida ou destino não autorizado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Conta ou sessão indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        },
+        "callbacks": {
+          "chatMessageReceived": {
+            "{$request.body#/url}": {
+              "post": {
+                "summary": "Entregar uma nova mensagem recebida por POST",
+                "security": [],
+                "parameters": [
+                  {
+                    "name": "Idempotency-Key",
+                    "in": "header",
+                    "required": true,
+                    "schema": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "ID estável do evento, usado também no cabeçalho Idempotency-Key."
+                    }
+                  }
+                ],
+                "requestBody": {
+                  "required": true,
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "type",
+                          "id",
+                          "message"
+                        ],
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "chat.message.received"
+                            ]
+                          },
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "ID estável do evento, usado também no cabeçalho Idempotency-Key."
+                          },
+                          "message": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "id",
+                              "chatJid",
+                              "sender",
+                              "timestamp",
+                              "type",
+                              "text",
+                              "mediaMime",
+                              "mediaName"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "description": "ID da mensagem na conversa."
+                              },
+                              "chatJid": {
+                                "type": "string",
+                                "description": "Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us."
+                              },
+                              "sender": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "timestamp": {
+                                "type": "integer",
+                                "format": "int64",
+                                "description": "Instante Unix em milissegundos."
+                              },
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "text",
+                                  "image",
+                                  "video",
+                                  "audio",
+                                  "sticker",
+                                  "document",
+                                  "location",
+                                  "contact",
+                                  "unsupported"
+                                ]
+                              },
+                              "text": {
+                                "type": "string",
+                                "description": "Texto ou legenda. Vazio quando indisponível."
+                              },
+                              "mediaMime": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "mediaName": {
+                                "type": "string",
+                                "nullable": true
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "408": {
+                    "description": "Tempo de espera do destino. Será feita uma nova tentativa."
+                  },
+                  "429": {
+                    "description": "Limite do destino. Será feita uma nova tentativa."
+                  },
+                  "2XX": {
+                    "description": "Entrega concluída."
+                  },
+                  "5XX": {
+                    "description": "Falha temporária do destino. Será feita uma nova tentativa."
+                  },
+                  "default": {
+                    "description": "Entrega terminada. Os redirecionamentos são recusados."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/chat/status": {
       "get": {
         "summary": "Consultar ligação e sincronização das conversas",

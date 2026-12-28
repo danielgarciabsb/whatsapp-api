@@ -16,6 +16,7 @@ import type { WhatsApp } from './whatsapp.ts'
 import { decodeImage, type SendImage } from './images.ts'
 import { phoneOf } from './contacts.ts'
 import { blockedError, type Blocks } from './blocks.ts'
+import { ChatWebhook } from './chat-webhook.ts'
 
 type Row = Record<string, any>
 type HistoryUnread = { total: number, seen: ReadonlySet<string> }
@@ -167,6 +168,16 @@ function protocolOf(message: WAMessage) {
   return normalized?.protocolMessage
 }
 
+function hasEditWrapper(content: proto.IMessage | null | undefined) {
+  for (let depth = 0; content && depth < 5; depth++) {
+    if (content.editedMessage) return true
+    const type = getContentType(content)
+    const wrapper = type ? content[type] as { message?: proto.IMessage | null } | undefined : undefined
+    content = wrapper?.message
+  }
+  return false
+}
+
 function hdImageParent(message: proto.IMessage | null | undefined, id: string) {
   const association = message?.messageContextInfo?.messageAssociation
   const type = association?.associationType
@@ -192,6 +203,7 @@ function uncertainSend() {
 export class ChatService {
   private db!: DatabaseSync
   private lock?: DatabaseSync
+  readonly webhook: ChatWebhook
   private mediaDir: string
   private temporaryMedia?: string
   private listeners = new Set<(event: any) => void>()
@@ -210,7 +222,7 @@ export class ChatService {
   private historyUnread = new Map<string, Map<string, HistoryUnread>>()
   private groupMembers = new Map<string, { at: number, members: string[][] }>()
 
-  constructor(private wa: WhatsApp, path: string, private blocks: Blocks, mediaDirectory?: string) {
+  constructor(private wa: WhatsApp, path: string, private blocks: Blocks, mediaDirectory?: string, webhookOrigins: readonly string[] = []) {
     this.lock = instanceLock(path)
     try {
       this.db = new DatabaseSync(path)
@@ -300,6 +312,7 @@ export class ChatService {
         ? this.temporaryMedia = mkdtempSync(join(tmpdir(), 'whatsapp-chat-media-'))
         : join(dirname(path), 'chat-media'))
       mkdirSync(this.mediaDir, { recursive: true, mode: 0o700 })
+      this.webhook = new ChatWebhook(this.db, webhookOrigins)
       const requested = this.hasHistoryRequested()
       if (requested) this.wa.setChatHistoryRequested?.(true)
       this.unsub = this.wa.onChatEvent?.(event => {
@@ -311,6 +324,7 @@ export class ChatService {
       this.wa.session?.on('offline', this.offlineHandler)
       this.wa.session?.on('reset', this.resetHandler)
       this.wa.session?.on('restricted', this.sessionHandler)
+      this.webhook.wake()
     } catch (error) {
       this.close()
       throw error
@@ -346,6 +360,7 @@ export class ChatService {
   }
 
   close() {
+    this.webhook?.close()
     this.unsub?.()
     this.wa.session?.off('online', this.sessionHandler)
     this.wa.session?.off('offline', this.offlineHandler)
@@ -570,7 +585,7 @@ export class ChatService {
     const quotedId = parsed.quotedId ?? quoted?.key.id ?? null
     const quotedText = parsed.quotedText || (quoted ? parseMessageContent(quoted, false).text : '') || null
     if (parsed.type === 'unsupported' && !parsed.text && !parsed.media) return null
-    const senderJid = fromMe ? owner : normalizeJid(key.participant || chatJid)
+    const senderJid = fromMe ? owner : normalizeJid(key.participant || message.participant || chatJid)
     let sender = senderJid
     if (!fromMe && senderJid.endsWith('@lid')) {
       const pn = normalizeJid(key.participantAlt ?? key.participantPn ?? key.senderPn)
@@ -643,7 +658,12 @@ export class ChatService {
           last_from_me=excluded.last_from_me`)
         .run(owner, chatJid, kind, name, lastAt, lastText, lastType, lastFromMe, Number(kind === 'group' && !knownName))
     }
-    return { jid: chatJid, id: String(key.id), newMessage: true }
+    const queued = (source === 'live' || source === 'append') && !fromMe && !hasEditWrapper(message.message) &&
+      jidPattern.test(chatJid) && this.webhook.enqueue(owner, {
+        id: String(key.id), chatJid, sender: isOneToOne(sender) ? sender : null, timestamp, type: parsed.type, text: parsed.text,
+        mediaMime: parsed.media?.mime ?? null, mediaName: parsed.media?.name ?? null
+      })
+    return { jid: chatJid, id: String(key.id), newMessage: true, queued }
   }
 
   private refreshConversationPreview(owner: string, jid: string) {
@@ -741,12 +761,16 @@ export class ChatService {
       const messages: WAMessage[] = Array.isArray(data?.messages) ? data.messages : []
       if (!messages.length) return
       const touched = new Set<string>()
+      let queued = false
       this.transaction(() => {
         for (const message of messages) {
+          // Baileys uses append for messages received while disconnected and a separate event for history imports.
           const result = this.upsertMessage(owner, message, data.type === 'append' ? 'append' : 'live')
           if (result) touched.add(result.jid)
+          if (result?.queued) queued = true
         }
       })
+      if (queued) this.webhook.wake()
       for (const jid of touched) this.emit({ type: 'message', jid })
       return
     }

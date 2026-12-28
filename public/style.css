@@ -384,10 +384,57 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 #back, #settings-back { color: var(--green) }
 #settings-back { margin-bottom: var(--space-1) }
 #clear-history:not([data-state=empty]) span:last-child, #clear-history[data-state=empty] span:first-child { display: none }
-#history-settings .actions { align-items: flex-start; flex-direction: column }
-#clear-history-help { color: var(--muted) }
-#account, #language-settings, #timezone-settings, #history-settings { flex-wrap: wrap; gap: var(--space-3) }
-#account p, #history-settings p { color: var(--muted) }
+.settings-shortcuts {
+  min-height: 0; max-width: none; padding: 0; margin: 0 0 var(--space-4);
+  gap: var(--space-2); flex-wrap: wrap;
+}
+.settings-shortcuts a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); color: var(--accent); font-size: 14px; font-weight: 650;
+}
+.settings-shortcuts a:is(:hover, :focus-visible) { background: var(--tint) }
+#settings-page { overflow-wrap: anywhere }
+#settings-page h2 {
+  width: fit-content; margin-bottom: var(--space-2); font-size: 20px; line-height: 1.3;
+  scroll-margin-block: var(--space-4);
+}
+#settings-page :is(h2, #limits-error):focus,
+#settings-page .field:has(input:focus-visible),
+#send-window .time-steps:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px }
+#settings-page .primary { background: var(--accent); color: var(--surface) }
+#settings-page .primary:enabled:hover { box-shadow: 0 0 0 3px var(--tint) }
+.settings-hint { color: var(--muted); font-size: 14px; line-height: 1.5 }
+.settings-preferences, .settings-action {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-items: start;
+}
+.settings-preferences { margin-top: var(--space-4) }
+.settings-preferences > div, .settings-option {
+  min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: 12px;
+  display: grid; gap: var(--space-1); align-content: start;
+}
+.settings-preferences label { font-size: 14px; font-weight: 650 }
+#settings-page :is(#language, #timezone) { width: 100%; min-height: 44px }
+.settings-action h3 { margin: 0 0 var(--space-1); font-size: 16px }
+#chat-webhook-title { font-size: 16px }
+#chat-webhook-form .row { justify-content: flex-start; flex-wrap: wrap; gap: var(--space-2) }
+#chat-webhook-url { text-align: left }
+#chat-webhook-enabled { gap: var(--space-2); padding-inline: 0; white-space: normal; text-align: start }
+.settings-action :is(button, .actions) { justify-self: start; max-width: 100% }
+#settings-page :is(button:not(.time-step), label.check) { min-height: 44px }
+#settings-page .settings-action button { white-space: normal; text-align: start }
+#history-settings .actions { align-items: flex-start; flex-direction: column; margin: 0; gap: var(--space-1) }
+#account-status { color: var(--text); font-weight: 650 }
+#account-info, #account #logout-hint, #settings-direct-hint { margin-top: var(--space-1) }
+@media (min-width: 700px) {
+  .settings-preferences { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch }
+  #chat-media-settings { grid-column: 1 / -1 }
+  .settings-action { grid-template-columns: minmax(0, 1fr) fit-content(36%); align-items: center }
+}
+@media (min-width: 900px) {
+  .settings-preferences { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  #chat-media-settings { grid-column: auto }
+}
 @media (max-width: 700px) {
   .welcome { grid-template-columns: 1fr; max-width: 440px }
   .art { grid-row: 1; height: clamp(104px,18vh,148px) }
@@ -879,19 +926,18 @@ html { scroll-padding-top: var(--sticky-offset, 0px) }
   #activity-summary span { text-wrap: balance }
   .activity-notice { padding-block: var(--space-2); gap: 0 var(--space-2) }
 }
-#panel #diagnostics { padding: 0 }
+#diagnostics { margin-top: var(--space-3); border: 1px solid var(--line); border-radius: 12px }
 #diagnostics summary {
   display: flex; justify-content: space-between; align-items: center; gap: var(--space-2);
-  padding: var(--inset); font-weight: 650; cursor: pointer; list-style: none;
+  padding: var(--space-2) var(--space-3); min-height: 44px; font-weight: 650; cursor: pointer; list-style: none;
 }
 #diagnostics summary::-webkit-details-marker { display: none }
-#diagnostics summary svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2 }
+#diagnostics summary svg { flex: none; width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2 }
 #diagnostics[open] summary svg { transform: rotate(180deg) }
 #queue {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
-  padding: 0 var(--inset) var(--inset); font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  padding: 0 var(--space-3) var(--space-3); font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
-#queue strong { color: var(--text) }
 #queue .badge { margin-inline-end: auto; padding: 2px var(--space-2) }
 #queue b { flex-basis: 100%; color: var(--warning) }
 
@@ -1249,9 +1295,8 @@ nav { flex-wrap: wrap }
 #draft-recovery { align-items: center; justify-content: space-between; gap: var(--space-3); }
 #draft-recovery[hidden] { display: none; }
 
-#send-settings { overflow: visible; display: grid; gap: var(--space-3) }
-#send-settings form, #send-settings .row { display: flex; flex-wrap: wrap; gap: var(--space-2) }
-#send-settings form { align-items: flex-end }
+#send-settings { overflow: visible; display: grid; gap: var(--space-3); }
+#send-settings h2 { margin: 0 }
 #send-settings label { flex: 1 1 135px; min-width: 0; font-size: 14px; font-weight: 600 }
 #send-settings .field { display: block; margin-top: var(--space-1) }
 :is(#send-window, #channel-send-window) {
@@ -1261,6 +1306,7 @@ nav { flex-wrap: wrap }
 }
 :is(#send-window, #channel-send-window) > legend { padding-inline: var(--space-1); font-size: 14px; font-weight: 650; color: var(--text); }
 :is(#send-window, #channel-send-window) > p { margin: 0; font-size: 13px; }
+#send-window:not(:has(#window-enabled:checked)) > :is(#window-days, #window-times-hint, .window-details) { display: none }
 :is(#send-window, #channel-send-window) label.check { display: flex; align-items: center; gap: var(--space-2); flex: none; font-weight: 500; }
 :is(#send-window, #channel-send-window) label.check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
 :is(#window-days, #channel-window-days) { min-width: 0; border: 0; padding: 0; margin: 0; }
@@ -1283,11 +1329,10 @@ nav { flex-wrap: wrap }
 :is(#send-window, #channel-send-window) input:disabled { opacity: .65; }
 :is(#send-window, #channel-send-window) label:has(input:disabled) { opacity: .55; cursor: default; }
 :is(#send-window, #channel-send-window) .field:has(input:disabled) { opacity: .65; background: var(--subtle); }
-#send-settings #limits-error { flex: 1 1 100%; margin: 0; }
-#send-settings > h2 { border-top: 1px solid var(--line); padding-top: var(--space-4) }
+#send-settings #limits-error { margin: 0; }
 #send-warning, #account-warning { color: var(--warning); font-weight: 600 }
 #send-warning { margin-bottom: var(--space-3) }
-#send-estimate, #send-settings p { font-size: 14px }
+#send-estimate { font-size: 14px }
 #report-controls { margin-block: var(--space-2) }
 
 /* Filas de envio */
@@ -1460,7 +1505,7 @@ nav { flex-wrap: wrap }
 
 /* Controles de horário e ações acessíveis durante a edição */
 #panel dialog { scroll-padding-block: 12px 84px }
-#panel :is(#message-form, #channel-form, #library-form, #limits-form) > .actions:not(#receipt-actions) {
+#panel :is(#message-form, #channel-form, #library-form) > .actions:not(#receipt-actions) {
   position: sticky; bottom: 0; z-index: 2; background: var(--surface);
   border-top: 1px solid var(--line); padding-block: 8px; flex-wrap: wrap;
 }
@@ -1468,49 +1513,58 @@ nav { flex-wrap: wrap }
 #panel .field input:focus-visible { outline: none }
 .field:has([aria-invalid=true]) { border-color: var(--danger) }
 .field-error { display: block; color: var(--danger); font-size: 14px; font-weight: 500 }
-#send-settings #limits-form { align-items: flex-start; column-gap: var(--space-4) }
-#limits-form .interval-controls {
-  flex: 1 1 300px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--space-2); align-items: end;
+#limits-form {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3) var(--space-4);
+  align-items: start; padding-top: var(--space-3); border-top: 1px solid var(--line);
 }
-.interval-heading, .interval-controls .field-error { grid-column: 1 / -1 }
-.interval-heading { display: flex; align-items: center; gap: var(--space-4) }
+#limits-form :is(.limits-wide, #send-window) { grid-column: 1 / -1 }
+#limits-form .actions { margin-top: 0; padding-block-start: var(--space-2); border-top: 1px solid var(--line); align-items: center }
+#limits-form .settings-option { align-self: stretch }
+.limits-status { margin-inline-end: auto; font-size: 14px; color: var(--accent); font-weight: 650 }
+.limits-status:not(:has(span:not([hidden]))) { position: absolute }
+#limits-form .interval-controls {
+  min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2); align-items: end;
+}
+.interval-heading, .interval-controls :is(.field-error, .settings-hint) { grid-column: 1 / -1 }
+.interval-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) }
 #limits-form .interval-heading label { flex: 0 0 auto }
 #toggle-interval {
   gap: var(--space-2); padding-inline: 0; font-size: 13px; overflow-wrap: anywhere;
   touch-action: pan-y; user-select: none;
 }
-#toggle-interval .switch-track {
+:is(#toggle-interval, #chat-webhook-enabled) .switch-track {
   flex: none; width: 42px; height: 24px; padding: 3px; border-radius: 12px;
   background: #717780; direction: ltr;
 }
-#toggle-interval .switch-track::before {
+:is(#toggle-interval, #chat-webhook-enabled) .switch-track::before {
   content: ""; display: block; width: 18px; height: 18px; border-radius: 50%;
   background: white; box-shadow: 0 1px 3px #0003;
 }
-#toggle-interval[aria-checked=true] .switch-track { background: #008457 }
-#toggle-interval[aria-checked=true] .switch-track::before { transform: translateX(18px) }
+:is(#toggle-interval, #chat-webhook-enabled)[aria-checked=true] .switch-track { background: #008457 }
+:is(#toggle-interval, #chat-webhook-enabled)[aria-checked=true] .switch-track::before { transform: translateX(18px) }
 #toggle-interval .switch-label { font-weight: 700; color: var(--green) }
 #toggle-interval[aria-checked=false] .switch-label { color: var(--danger) }
 @media (prefers-reduced-motion: no-preference) {
-  #toggle-interval .switch-track { transition: background-color .16s }
-  #toggle-interval .switch-track::before { transition: transform .16s }
+  :is(#toggle-interval, #chat-webhook-enabled) .switch-track { transition: background-color .16s }
+  :is(#toggle-interval, #chat-webhook-enabled) .switch-track::before { transition: transform .16s }
 }
 #settings-interval-warning {
-  margin-block: var(--section-gap); padding: var(--space-3) var(--inset);
+  margin-bottom: var(--section-gap); padding: var(--space-3) var(--inset);
   border: 1px solid color-mix(in srgb, var(--danger) 24%, var(--surface));
   border-radius: 12px; background: color-mix(in srgb, #f04438 9%, var(--surface));
   color: var(--danger); font-size: 14px; font-weight: 700;
 }
 #interval-warning { margin: 0; color: var(--danger); font-weight: 700 }
-#limits-form .quota-controls { display: flex; flex: 2 1 360px; gap: var(--space-3); min-width: 0 }
-#limits-form .quota-controls label { line-height: var(--control) }
-#limits-form .quota-controls .field { margin: 0; line-height: normal }
-#limits-form .quota-controls .field-error { line-height: 1.4 }
-:is(#limits-form, #chat-media-settings) label.check { display: flex; flex: 1 1 100%; align-items: center; gap: var(--space-2); font-weight: 500 }
+#limits-form .quota-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+#limits-form .quota-controls label { display: flex; min-height: 44px; align-items: center }
+#limits-form .quota-controls .field { margin: var(--space-1) 0 }
+:is(#limits-form, #chat-media-settings) label.check { display: flex; align-items: center; gap: var(--space-2); font-weight: 600 }
 :is(#limits-form, #chat-media-settings) label.check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--green) }
-#duplicate-alert-hint, #partial-channel-hint { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 13px }
 #send-settings .interval-controls .field { margin: 0; font-size: 14px; font-weight: 600 }
+@media (min-width: 700px) {
+  #limits-form, #limits-form .quota-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 #confirmation.interval-confirmation .actions { flex-flow: row nowrap; direction: ltr }
 #confirmation.interval-confirmation .actions button { min-width: 0; white-space: normal; overflow-wrap: anywhere }
 #confirmation.interval-confirmation #confirmation-description { white-space: pre-line }
@@ -1591,7 +1645,6 @@ html { scroll-padding-bottom: var(--selection-offset, 0px) }
   #panel #selection-bar .row { gap: 2px 6px }
   #panel #batch-review { flex: 1 1 auto }
 }
-#panel #limits-form .actions { flex: 1 1 100%; margin-top: 0; align-self: stretch }
 #panel .emoji-panel .field input { padding: 0; border: 0; box-shadow: none }
 
 .window-intervals {

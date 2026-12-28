@@ -414,7 +414,21 @@ $('.brand').onclick = event => {
   navigate('/')
 }
 $('#back').onclick = () => navigate('/')
-window.onpopstate = render
+
+function focusSettingsSection() {
+  const heading = document.getElementById(location.hash.slice(1))
+  if (!heading?.matches('#settings-page h2[tabindex="-1"]')) return
+  heading.focus({ preventScroll: true })
+  heading.scrollIntoView({ block: 'start' })
+}
+
+window.onpopstate = () => {
+  if (location.pathname === '/settings' && lastRenderPath === '/settings' && $('#settings-page')?.hidden === false && $('#login').hidden) {
+    focusSettingsSection()
+    return
+  }
+  void render()
+}
 
 function isTemplatePage() {
   return location.pathname === '/compose' && history.state?.templateEditor === true
@@ -445,6 +459,8 @@ async function render() {
   if (!$('#login').hidden) return loginView()
   const chat = location.pathname === '/chat'
   const settings = location.pathname === '/settings'
+  $('#settings-page').hidden = !settings
+  if (!settings) $('#diagnostics').open = false
   $('#settings').hidden = docs || settings
   $('#chat-link').hidden = docs || chat
   $('#send-link').hidden = !chat
@@ -463,17 +479,7 @@ async function render() {
   $('#chat-view').hidden = true
   window.WhatsAppChat?.close()
   $('#settings-back').hidden = !settings && !libraryTitle()
-  $('#settings-description').hidden = !settings
-  $('#settings-interval-warning').hidden = !settings || sendControls?.intervalEnabled !== false
-  $('#language-settings').hidden = !settings
-  $('#timezone-settings').hidden = !settings
-  $('#chat-media-settings').hidden = !settings
-  $('#history-settings').hidden = !settings
-  $('#send-settings').hidden = !settings
   if (settings && sendControls) renderSendControls()
-  $('#diagnostics').hidden = !settings
-  if (!settings) $('#diagnostics').open = false
-  $('#account').hidden = !settings
   $('#dashboard').hidden = settings || !!libraryTitle()
   $('#panel h1').textContent = settings ? tr('settings') : tr('connectionDashboard')
   document.title = compose ? tr('newMessageWhatsappApi') : docs ? tr('documentationWhatsappApi') : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
@@ -501,6 +507,7 @@ async function render() {
   $('#qr').hidden = true
   $('#waiting').hidden = false
   if (settings) {
+    focusSettingsSection()
     void poll(current)
     return
   }
@@ -655,6 +662,13 @@ function initSearchFields(root = $('#panel')) {
 }
 
 function initPanel() {
+  $('.settings-shortcuts').onclick = event => {
+    const link = event.target.closest('a')
+    if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    if (location.hash !== link.hash) history.pushState(null, '', link.hash)
+    focusSettingsSection()
+  }
   i18n.initLanguage($('#language'))
   const autoLoadMedia = $('#chat-auto-load-media')
   const mediaPreference = 'whatsapp.chat.autoLoadMedia'
@@ -662,10 +676,14 @@ function initPanel() {
   autoLoadMedia.onchange = () => {
     try { localStorage.setItem(mediaPreference, String(autoLoadMedia.checked)) } catch {}
   }
+  initChatWebhook()
   const custom = $('#send-window').cloneNode(true)
   custom.id = 'channel-send-window'
   custom.querySelector('legend').textContent = 'Janela de envio'
   for (const field of custom.querySelectorAll('[id]')) field.id = 'channel-' + field.id
+  for (const field of custom.querySelectorAll('[aria-describedby]')) {
+    field.setAttribute('aria-describedby', 'channel-' + field.getAttribute('aria-describedby'))
+  }
   custom.setAttribute('aria-describedby', 'channel-send-window-hint')
   custom.querySelector('.check').lastChild.textContent = ' Definir janela de envio personalizada'
   custom.querySelector('p').textContent = 'O envio só ocorre quando a janela global e a do canal estão abertas. Se uma delas fechar, as mensagens ainda não enviadas ficam pendentes na fila. O envio é retomado automaticamente quando ambas voltam a estar abertas.'
@@ -840,7 +858,7 @@ function initPanel() {
       element('p', tr('checkResultsForSendsAlreadyStarted')))
     const confirmed = await askConfirmation(tr('disconnectThisAccount'),
       tr('theLocalSessionWillBeDeletedScan'), tr('disconnect'), false, details)
-    if (!confirmed || current !== session || $('#account').hidden || $('#logout').hidden) return
+    if (!confirmed || current !== session || $('#settings-page').hidden || $('#logout').hidden) return
     clearTimeout(timer)
     ++generation
     $('#logout').disabled = true
@@ -2055,6 +2073,7 @@ function writeIntervals(prefix, intervals) {
       const row = timeTemplate.cloneNode(true)
       for (const input of row.querySelectorAll('input')) {
         input.id = prefix + 'window-' + i + '-' + input.id.split('-').at(-1)
+        input.setAttribute('aria-describedby', prefix + 'window-times-hint')
         initWindowTime(input)
       }
       add.before(row)
@@ -2130,7 +2149,7 @@ function syncWindowInputs(prefix = '') {
   const ready = !!prefix || (!!sendControls && !controlsBusy)
   const enabled = $('#' + prefix + 'window-enabled').checked
   const allDay = $('#' + prefix + 'window-allday').checked
-  if (allDay && timeRows(prefix).length === 1) {
+  if (enabled && allDay && timeRows(prefix).length === 1) {
     if (!clockValue.test($('#' + prefix + 'window-start').value)) $('#' + prefix + 'window-start').value = '00:00'
     if (!clockValue.test($('#' + prefix + 'window-end').value)) $('#' + prefix + 'window-end').value = '23:59'
   }
@@ -2239,8 +2258,7 @@ function fieldError(field, message) {
   let note = document.getElementById(id)
   if (!message) {
     note?.remove()
-    field.removeAttribute('aria-invalid')
-    field.removeAttribute('aria-errormessage')
+    describeFieldError(field)
     return
   }
   if (!note) {
@@ -2251,8 +2269,22 @@ function fieldError(field, message) {
     else (field.closest('.zone-picker') ?? field.closest('.field') ?? field).after(note)
   }
   note.textContent = message
-  field.setAttribute('aria-invalid', 'true')
-  field.setAttribute('aria-errormessage', id)
+  describeFieldError(field, id)
+}
+
+function describeFieldError(field, id) {
+  const descriptions = new Set((field.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean))
+  descriptions.delete(field.getAttribute('aria-errormessage'))
+  if (id) {
+    descriptions.add(id)
+    field.setAttribute('aria-invalid', 'true')
+    field.setAttribute('aria-errormessage', id)
+  } else {
+    field.removeAttribute('aria-invalid')
+    field.removeAttribute('aria-errormessage')
+  }
+  if (descriptions.size) field.setAttribute('aria-describedby', [...descriptions].join(' '))
+  else field.removeAttribute('aria-describedby')
 }
 
 function revealError(field) {
@@ -2282,13 +2314,26 @@ function markWindowInvalid(invalid = [], prefix = '') {
       const note = element('small', tr('overlappingIntervals'), 'field-error interval-error')
       note.id = start.id + '-error-note'
       row.querySelector('.remove-interval').before(note)
-      for (const field of [start, end]) {
-        field.setAttribute('aria-invalid', 'true')
-        field.setAttribute('aria-errormessage', note.id)
-      }
+      for (const field of [start, end]) describeFieldError(field, note.id)
     }
   }
-  if (invalid.length) revealError($('#' + prefix + invalid[0].slice(1)))
+  if (invalid.length) {
+    const fieldset = $('#' + prefix + 'send-window')
+    const field = [...fieldset.querySelectorAll('fieldset[aria-invalid], input[aria-invalid]:enabled')]
+      .find(hasError)
+    revealError(field ?? $('#' + prefix + 'window-allday'))
+  }
+}
+
+function validateLimit(field) {
+  const { validity, min, max } = field
+  const message = field.disabled || validity.valid ? ''
+    : validity.valueMissing && !validity.badInput ? tr('required')
+    : validity.stepMismatch && !validity.rangeOverflow && !validity.rangeUnderflow
+      ? tr(field.id === 'interval' ? 'settingsIntervalPrecision' : 'settingsWholeNumber')
+      : tr('settingsNumberRange', { min: Number(min), max: Number(max) })
+  fieldError(field, message)
+  return !message
 }
 
 function updateIntervalUnit(from) {
@@ -2327,6 +2372,7 @@ function resetSendControls() {
   $('#interval-unit').dataset.previous = $('#interval-unit').value
   updateIntervalUnit(1000)
   $('#limits-saved').hidden = true
+  $('#limits-saving').hidden = true
   $('#limits-error').hidden = true
   markWindowInvalid()
   renderSendControls()
@@ -2343,11 +2389,12 @@ function renderSendControls() {
   }
   const disabled = limits?.intervalEnabled === false
   $('#interval').disabled = $('#interval-unit').disabled = disabled || !limits || controlsBusy
+  $('#hourly').disabled = $('#daily').disabled = !limits || controlsBusy
   for (const id of Object.keys(sendFlags)) $('#' + id).disabled = !limits || controlsBusy
   const intervalWarning = disabled ? `⚠️ ${tr('intervalWarning')} ⚠️` : ''
   $('#interval-warning').hidden = !disabled
   $('#interval-warning').textContent = intervalWarning
-  $('#settings-interval-warning').hidden = !disabled || $('#send-settings').hidden
+  $('#settings-interval-warning').hidden = !disabled
   $('#settings-interval-warning').textContent = intervalWarning
   const toggle = $('#toggle-interval')
   toggle.setAttribute('aria-checked', String(!disabled))
@@ -2356,6 +2403,8 @@ function renderSendControls() {
   toggle.querySelector('.switch-label').textContent = tr(disabled ? 'intervalInactive' : 'intervalActive')
   const hold = $('#account-hold')
   hold.textContent = tr(limits?.restricted ? 'checkResume' : 'suspendSends')
+  $('#account-hold-hint').textContent = tr(limits?.restricted ? 'settingsResumeHint' : 'cancelUnsent')
+  $('#settings-direct-hint').hidden = !!limits?.restricted
   $('#send-usage').textContent = limits
     ? tr('sendUsage', { hour: limits.hourlyUsed, day: limits.dailyUsed })
     : tr('waitForWhatsappToConnectBeforeSending')
@@ -2366,11 +2415,11 @@ function renderSendControls() {
   if ($('#composer').open) updateComposer(true)
 }
 
-function applyLimits(data) {
+function applyLimits(data, reset = false) {
   for (const key of ['interval', 'hourly', 'daily']) {
     const field = $('#' + key)
     const value = key === 'interval' ? data.intervalMs / Number($('#interval-unit').value) : data[key]
-    if (field.value === field.defaultValue || !sendControls || (key === 'interval' && !data.intervalEnabled)) {
+    if (reset || field.value === field.defaultValue || !sendControls) {
       field.value = value
       if (key === 'interval') fieldError(field, '')
     }
@@ -2378,10 +2427,10 @@ function applyLimits(data) {
   }
   if (data.sendWindow) {
     const incoming = normalizeWindow(data.sendWindow)
-    if (!sendControls || !windowBaseline || sameWindow(readWindow(), windowBaseline)) writeWindow(incoming)
+    if (reset || !sendControls || !windowBaseline || sameWindow(readWindow(), windowBaseline)) writeWindow(incoming)
     windowBaseline = incoming
   }
-  syncSendFlags(data)
+  syncSendFlags(data, reset)
   const partialChanged = !!sendControls?.partialChannelSend !== !!data.partialChannelSend
   controlsRead = Date.now()
   sendControls = data
@@ -2411,25 +2460,40 @@ async function updateControls(path, body) {
   if (controlsBusy || !sendControls) return
   const current = session
   const errorBox = $('#limits-error')
+  const trigger = document.activeElement
+  const saving = path === 'send-controls'
+  let failure
   controlsVersion++
   controlsBusy = true
   errorBox.hidden = true
+  if (saving) {
+    $('#limits-saved').hidden = true
+    $('#limits-saving').hidden = false
+  }
   renderSendControls()
   try {
     const data = await (await request('/api/' + path, 'PUT', body)).json()
     if (session !== current) return
-    applyLimits(data)
-    if (path === 'send-controls') {
-      writeWindow(windowBaseline)
-      syncSendFlags(data, true)
-      $('#limits-saved').hidden = false
-    }
+    applyLimits(data, saving)
+    if (saving) $('#limits-saved').hidden = false
   } catch (error) {
-    if (session === current) showError(errorBox, error)
+    if (session === current) {
+      failure = error
+      showError(errorBox, error)
+    }
   } finally {
     if (session === current) {
+      if (saving) $('#limits-saving').hidden = true
       controlsBusy = false
       renderSendControls()
+      if (!$('#settings-page').hidden && (document.activeElement === document.body || document.activeElement === trigger)) {
+        if (failure) {
+          const field = failure.errorKey === 'invalidSendWindow' ? $('#window-enabled') : errorBox
+          revealError(field)
+        } else {
+          trigger.focus({ preventScroll: true })
+        }
+      }
     }
   }
 }
@@ -2716,10 +2780,8 @@ function initSendControls() {
     fieldError($('#interval'), '')
   }
   unit.dataset.previous = unit.value
-  for (const input of document.querySelectorAll('#limits-form input[type=number]')) {
-    input.oninvalid = () => fieldError(input, input.validationMessage)
-    input.oninput = () => fieldError(input, '')
-  }
+  const numberFields = [...document.querySelectorAll('#limits-form input[type=number]')]
+  for (const input of numberFields) input.oninput = () => fieldError(input, '')
   const zones = panelTime.init($('#timezone'), () => {
     if (sendControls) renderSendControls()
     if (queuesData) renderQueues(queuesData)
@@ -2731,7 +2793,7 @@ function initSendControls() {
   updateWeekdayLabels()
   syncWindowInputs()
   $('#cancel-limits').onclick = () => {
-    for (const field of document.querySelectorAll('#limits-form input[type=number]')) {
+    for (const field of numberFields) {
       field.value = field.defaultValue
       fieldError(field, '')
     }
@@ -2749,6 +2811,11 @@ function initSendControls() {
   $('#limits-form').onsubmit = event => {
     event.preventDefault()
     if (controlsBusy || !sendControls) return
+    const [firstInvalid] = numberFields.filter(field => !validateLimit(field))
+    if (firstInvalid) {
+      revealError(firstInvalid)
+      return
+    }
     let draft = readWindow()
     let invalid = windowError(draft)
     if (invalid && !draft.enabled && windowBaseline) {
@@ -2762,7 +2829,9 @@ function initSendControls() {
       return
     }
     $('#limits-error').hidden = true
-    void updateControls('send-controls', { intervalMs: Math.round($('#interval').valueAsNumber * Number($('#interval-unit').value)),
+    const intervalMs = $('#interval').disabled ? sendControls.intervalMs
+      : Math.round($('#interval').valueAsNumber * Number($('#interval-unit').value))
+    void updateControls('send-controls', { intervalMs,
       hourly: $('#hourly').valueAsNumber, daily: $('#daily').valueAsNumber, sendWindow: draft,
       duplicateAlert: $('#duplicate-alert').checked, partialChannelSend: $('#partial-channel-send').checked })
   }
@@ -2809,7 +2878,7 @@ function initSendControls() {
     const current = session
     const restricted = !sendControls.restricted
     if (restricted && !await askConfirmation(tr('suspendSends'), tr('cancelUnsent'), tr('suspendSends'))) return
-    if (current === session) void updateControls('send-controls/hold', { restricted })
+    if (current === session && !$('#settings-page').hidden) void updateControls('send-controls/hold', { restricted })
   }
 }
 
@@ -3822,7 +3891,7 @@ let queueVersion = 0
 async function loadDiagnostics() {
   const version = ++queueVersion
   const details = $('#diagnostics')
-  if (details.hidden || !details.open) {
+  if ($('#settings-page').hidden || !details.open) {
     lastQueue = undefined
     $('#queue').textContent = tr('checkingQueue')
     return
@@ -3839,15 +3908,13 @@ function renderQueue(queue) {
     return
   }
   const states = { paused: tr('paused'), processing: tr('processing'), idle: tr('available') }
-  const title = document.createElement('strong')
-  title.textContent = tr('sendingQueue')
   const state = document.createElement('span')
   state.className = 'badge'
   state.textContent = states[queue.state]
   const counts = tr('queueCounts', queue) +
     (queue.scheduled ? ' · ' + tr('scheduledMessages') + ' ' + i18n.number(queue.scheduled) : '')
   const content = document.createDocumentFragment()
-  content.append(title, ' ', state, ' ', counts)
+  content.append(state, ' ', counts)
   if (queue.blocked || queue.circuit === 'open') {
     const warning = document.createElement('b')
     warning.textContent = [
@@ -3867,12 +3934,136 @@ function renderConnection(state) {
   const canDisconnect = state.paired || (state.status === 'disconnected' && !state.qrAvailable)
   $('#pairing').hidden = canDisconnect
   $('#logout').hidden = !canDisconnect
-  $('#account h2').textContent = state.paired ? tr('linkedAccount')
+  $('#account-status').textContent = state.paired ? tr('linkedAccount')
     : canDisconnect ? tr('connectionInterrupted') : tr('noLinkedAccount')
-  $('#account p').textContent = state.paired
+  $('#account-info').textContent = state.paired
     ? tr('disconnectTheCurrentDeviceToSwitchAccounts')
     : canDisconnect ? tr('disconnectToStartANewConnection')
     : tr('returnToTheDashboardToLinkWhatsapp')
+  $('#logout-hint').hidden = !canDisconnect
+}
+
+const webhookPath = '/api/chat/webhook'
+let webhookSettings, webhookFeedback
+let webhookReading = false, webhookSaving = false, webhookReadFailed = false
+let webhookReadAt = 0
+
+function renderChatWebhook() {
+  const disabled = !webhookSettings || webhookSaving
+  for (const id of ['url', 'enabled', 'save']) $('#chat-webhook-' + id).disabled = disabled
+  const pending = webhookReadFailed ? tr('chatWebhookStatusUnavailable')
+    : webhookSettings ? tr('chatWebhookPending', { count: webhookSettings.pending })
+    : tr(sessionId ? 'loading' : 'chatWebhookLinkAccount')
+  const last = webhookSettings?.lastAttempt
+  let summary = ''
+  if (webhookSettings && !webhookReadFailed) {
+    if (last) {
+      const result = tr(last.result === 'delivered' ? 'chatWebhookDelivered' : 'failed')
+      const detail = last.status ? 'HTTP ' + i18n.number(last.status) : tr({
+        network: 'chatWebhookNetworkError', timeout: 'chatWebhookTimeout', destination: 'chatWebhookDestinationBlocked'
+      }[last.error])
+      summary = tr('chatWebhookLastAttempt', { time: queueTime(last.at), result, detail })
+    } else summary = tr('chatWebhookNoAttempts')
+  }
+  for (const [id, value] of [['pending', pending], ['last-attempt', summary], ['feedback', webhookFeedback ? tr(webhookFeedback) : '']]) {
+    const node = $('#chat-webhook-' + id)
+    if (node.textContent !== value) node.textContent = value
+    node.hidden = !value
+  }
+}
+
+function fillChatWebhook(data) {
+  $('#chat-webhook-url').value = data?.url ?? ''
+  $('#chat-webhook-enabled').setAttribute('aria-checked', String(!!data?.enabled))
+}
+
+function clearChatWebhookError() {
+  $('#chat-webhook-url').removeAttribute('aria-invalid')
+  $('#chat-webhook-error').hidden = true
+  $('#chat-webhook-error').textContent = ''
+}
+
+function resetChatWebhook() {
+  webhookSettings = webhookFeedback = undefined
+  webhookReading = webhookSaving = webhookReadFailed = false
+  webhookReadAt = 0
+  fillChatWebhook()
+  clearChatWebhookError()
+  renderChatWebhook()
+}
+
+async function loadChatWebhook() {
+  if (!sessionId || webhookReading || webhookSaving || Date.now() - webhookReadAt < 3000) return
+  const current = session
+  const previous = webhookSettings
+  webhookReading = true
+  webhookReadAt = Date.now()
+  try {
+    const data = await (await request(webhookPath)).json()
+    if (session !== current || webhookSaving || webhookSettings !== previous) return
+    const dirty = previous && ($('#chat-webhook-url').value !== previous.url ||
+      ($('#chat-webhook-enabled').getAttribute('aria-checked') === 'true') !== previous.enabled)
+    if (!dirty && (!previous || previous.url !== data.url || previous.enabled !== data.enabled)) fillChatWebhook(data)
+    webhookSettings = data
+    webhookReadFailed = false
+  } catch {
+    if (session === current && !webhookSaving && webhookSettings === previous) webhookReadFailed = true
+  } finally {
+    if (session === current) {
+      webhookReading = false
+      renderChatWebhook()
+    }
+  }
+}
+
+function initChatWebhook() {
+  const url = $('#chat-webhook-url')
+  const toggle = $('#chat-webhook-enabled')
+  const submit = $('#chat-webhook-save')
+  const edited = () => {
+    webhookFeedback = undefined
+    clearChatWebhookError()
+    renderChatWebhook()
+  }
+  url.oninput = edited
+  toggle.onclick = () => {
+    toggle.setAttribute('aria-checked', String(toggle.getAttribute('aria-checked') !== 'true'))
+    edited()
+  }
+  $('#chat-webhook-form').onsubmit = async event => {
+    event.preventDefault()
+    if (!webhookSettings || webhookSaving || !sessionId) return
+    const current = session
+    const body = { url: url.value.trim(), enabled: toggle.getAttribute('aria-checked') === 'true' }
+    webhookSaving = true
+    webhookFeedback = 'saving'
+    clearChatWebhookError()
+    renderChatWebhook()
+    let invalidUrl = false
+    try {
+      const data = await (await request(webhookPath, 'PUT', body)).json()
+      if (session !== current) return
+      webhookSettings = data
+      webhookReadFailed = false
+      fillChatWebhook(data)
+      webhookFeedback = 'settingsSaved'
+    } catch (error) {
+      if (session !== current) return
+      webhookFeedback = undefined
+      showError($('#chat-webhook-error'), error)
+      invalidUrl = error.errorKey === 'chatWebhookInvalidUrl'
+      if (invalidUrl) url.setAttribute('aria-invalid', 'true')
+    } finally {
+      if (session === current) {
+        webhookSaving = false
+        renderChatWebhook()
+        if (!$('#settings-page').hidden && (document.activeElement === document.body || document.activeElement === submit)) {
+          (invalidUrl ? url : submit).focus({ preventScroll: true })
+        }
+      }
+    }
+  }
+  resetChatWebhook()
 }
 
 async function poll(current) {
@@ -3885,7 +4076,8 @@ async function poll(current) {
     if (location.pathname === '/docs') return
     if (state.status !== 'connected') resetSendControls()
     else if (Date.now() - controlsRead > 10000) void loadSendControls()
-    if (!$('#account').hidden) {
+    if (!$('#settings-page').hidden) {
+      void loadChatWebhook()
       if ($('#diagnostics').open) void loadDiagnostics()
       if (state.status !== 'connected') setHistoryAvailability('offline')
       else if (!$('#clear-history').hidden) {
@@ -3994,6 +4186,7 @@ function changeSession(id) {
   session = new AbortController()
   sessionId = id
   resetSendControls()
+  resetChatWebhook()
   checkingReceipt = false
   $('#recovery').hidden = true
   $('#recovery').textContent = ''
@@ -5173,7 +5366,7 @@ async function clearHistory() {
   const current = session
   const button = $('#clear-history')
   const status = $('#clear-history-status')
-  const active = () => current === session && !$('#history-settings').hidden && !button.disabled
+  const active = () => current === session && !$('#settings-page').hidden && !button.disabled
   if (!await askConfirmation(tr('deleteAllHistory'),
     tr('allFinishedSendsAndTheirResultsWill'),
     tr('continue'), true) || !active()) return
@@ -5857,6 +6050,7 @@ document.addEventListener('localechange', () => {
   recipientOrder = new Intl.Collator(i18n.locale, { sensitivity: 'base', numeric: true })
   updateWeekdayLabels()
   labelTimeButtons()
+  for (const field of document.querySelectorAll('#limits-form input[type=number][aria-invalid]')) validateLimit(field)
   for (const prefix of ['', 'channel-']) {
     labelIntervals(prefix)
     if ($('#' + prefix + 'send-window .interval-error')) markWindowInvalid([], prefix)
@@ -5868,6 +6062,7 @@ document.addEventListener('localechange', () => {
   $('#schedule').localize()
   if (lastState) renderConnection(lastState)
   if (sendControls) renderSendControls()
+  renderChatWebhook()
   if (lastActivity) renderActivity(lastActivity)
   if (queuesData) renderQueues(queuesData)
   if (lastQueue !== undefined) renderQueue(lastQueue)

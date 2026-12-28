@@ -305,7 +305,7 @@ test('Conversas • traduz a navegação, o compositor e os erros da API', async
 
   await page.click('#settings')
   await page.selectOption('#language', 'ar')
-  await page.getByRole('link', { name: 'المحادثات', exact: true }).click()
+  await navigation.and(page.getByRole('link', { name: 'المحادثات', exact: true })).click()
   await page.getByRole('heading', { name: 'المحادثات', exact: true }).waitFor()
   assert.equal(await page.locator('html').getAttribute('dir'), 'rtl')
   assert.equal(await page.title(), 'المحادثات — WhatsApp API')

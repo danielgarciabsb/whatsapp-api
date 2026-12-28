@@ -31,7 +31,7 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 | Página | Acesso | O que fazer |
 | --- | --- | --- |
 | [Painel](http://localhost:3000/) | Após introduzir o token | Associar a conta, consultar o estado e enviar mensagens. |
-| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Gerir a conta, o idioma e o histórico. Abra **Diagnóstico** para consultar o estado e a capacidade da fila. |
+| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Gerir a conta, o idioma, o histórico e o webhook das conversas. Abra **Diagnóstico** para consultar o estado e a capacidade da fila de envios. |
 | [Documentação](http://localhost:3000/docs) | Cabeçalho do painel | Pesquisar o guia do sistema ou executar pedidos autenticados no Swagger. |
 | [Conversas](http://localhost:3000/chat) | Cabeçalho do painel | Receber mensagens, consultar conversas e responder diretamente. A primeira abertura ativa o histórico e reconecta uma vez. |
 
@@ -179,6 +179,7 @@ flowchart TD
 | [Entrada do servidor](../src/server.ts) | Carrega configuração, prepara o diretório de dados, inicia a ligação e fecha os recursos ao terminar. |
 | [API](../src/api.ts) | Autentica o token, valida pedidos, limita frequência, serve o painel e gera o OpenAPI. |
 | [WhatsApp](../src/whatsapp.ts) | Gere associação, QR, reconexão, contactos, grupos e validação de cada envio. |
+| [Webhook de conversas](../src/chat-webhook.ts) | Entrega os eventos das mensagens recebidas a partir da fila SQLite e repete falhas temporárias. |
 | [Contactos](../src/contacts.ts) | Associa identificadores a números e mantém a cópia local de contactos por conta. |
 | [Canais](../src/channels.ts) | Gere listas, seleções e histórico da conta. |
 | [Biblioteca](../src/library.ts) | Guarda modelos e valores personalizados por conta e verifica revisões e dependências. |
@@ -203,6 +204,7 @@ O envio direto devolve o identificador de submissão. Para um canal, o servidor 
 | --- | --- | --- |
 | `data/session.sqlite` | Credenciais, chaves, identificador da associação em `panel_session` e contactos em `panel_contacts` | A sessão anterior e os contactos são removidos. O serviço prepara uma nova sessão. |
 | `data/channels.sqlite` | Modelos em `message_templates`, valores em `custom_placeholders`, envios diretos em `direct_sends`, listas em `channels` e `channel_recipients`, texto e estado em `channel_sends`, resultados em `channel_send_results`, fila em `tasks`, imagens temporárias em `send_images`, origens em `send_sources`, quotas em `admissions` e idempotência em `receipts` | Permanecem no volume e voltam a estar acessíveis quando a mesma conta se liga. |
+| `data/chat.sqlite` | Conversas, mensagens e configuração e fila do webhook por conta | As conversas e a configuração voltam a estar acessíveis à mesma conta. Os eventos já enfileirados podem continuar a ser enviados para o destino configurado dessa conta. |
 
 Antes de recuperar a fila ou iniciar o WhatsApp, o processo abre uma transação exclusiva em `data/channels.sqlite.instance.sqlite`. A segunda instância recusa o arranque. O SQLite liberta o bloqueio quando o processo termina, incluindo após uma falha abrupta. Nunca apague o ficheiro enquanto o serviço estiver ativo.
 
@@ -212,7 +214,7 @@ Na sincronização de contactos, o serviço remove os sufixos de dispositivo, co
 
 Ao planear o espaço no volume, conte com até 50 MiB de imagens por envio em fila, incluindo agendamentos. A tabela `send_images` guarda os bytes e o tipo de cada imagem por ID de envio e posição, partilhados entre destinatários. A migração automática coloca a imagem de cada agendamento anterior na primeira posição. A saída da última tarefa elimina as imagens da tabela. O cache de reenvio guarda até 50 imagens em `data/image-cache`, com metadados em `image_cache`; as imagens mais antigas são eliminadas primeiro. A eliminação lógica no SQLite pode deixar dados em páginas livres, no WAL ou em cópias de segurança.
 
-Os canais, modelos e placeholders são associados ao identificador normalizado da conta. A migração SQLite é automática e mantém os dados anteriores. O texto submetido por destinatário só fica disponível para novos envios. O token dá acesso à conta ligada à instância. O histórico contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema não são importadas.
+Os canais, modelos e placeholders são associados ao identificador normalizado da conta. A migração SQLite é automática e mantém os dados anteriores. O texto submetido por destinatário só fica disponível para novos envios. O token dá acesso à conta ligada à instância. O histórico de envios contém apenas os envios iniciados pela aplicação. As mensagens recebidas e as enviadas fora do sistema ficam disponíveis em Conversas.
 
 - Após uma queda de ligação ou reinício, a fila retoma apenas destinos assíncronos ainda por submeter, na mesma sessão e dentro do prazo de validade. Aos 30 minutos de base somam-se o tempo previsto de espera na fila e as pausas manuais. Desconectar a conta ou mudar de conta cancela os pendentes. Uma submissão sem resultado confirmado fica `interrupted` e exige verificação manual. As fases `queued` e `checking` antecedem a chamada de envio. O serviço grava `submitting` antes de a iniciar. No arranque, interrompe submissões incertas, envios síncronos incompletos, trabalhos expirados e históricos antigos sem fase registada.
 - **Para fazer uma cópia**, pare a instância e copie o diretório de dados completo do ambiente em uso, incluindo os ficheiros auxiliares SQLite existentes. Proteja a cópia como protegeria as credenciais e as mensagens.
@@ -221,12 +223,15 @@ Os canais, modelos e placeholders são associados ao identificador normalizado d
 
 ## Configuração
 
+Para ligar um recetor local ao webhook e acompanhar as entregas, consulte o [guia do webhook do WhatsApp](webhook-whatsapp.md).
+
 | Variável | Valor |
 | --- | --- |
 | `API_TOKEN` | Obrigatório. Use o gerador ou 32 a 256 caracteres aleatórios entre letras ASCII, dígitos, ponto, hífen, sublinhado e til. |
 | `PORT` | Porta HTTP local, por omissão `3000`. |
 | `LOG_HTTP` | `true` mostra os registos HTTP estruturados por pedido; por omissão ocultos. Também se ativa com `--http-log`. Erros internos inesperados são sempre registados (no stderr quando `LOG_HTTP` está oculto). |
 | `HTTP_PER_MINUTE`, `GROUPS_PER_MINUTE` | 120 pedidos gerais e 15 consultas de grupos por IP. |
+| `CHAT_WEBHOOK_ALLOWED_ORIGINS` | Lista opcional, separada por vírgulas, de origens exatas autorizadas para o webhook. Inclua esquema, anfitrião e porta quando aplicável, como `http://integracao.internal:8080,https://outro.internal`. Configure caminho e parâmetros no URL do painel. Vazia por omissão, aceita apenas HTTPS público. |
 | `ADMIN_PER_MINUTE`, `LOGOUT_PER_MINUTE` | 30 alterações administrativas e 5 desconexões por IP. |
 | `SEND_IP_PER_MINUTE`, `SEND_ACCOUNT_PER_MINUTE` | 10 pedidos por IP e 30 admissões por conta entre todas as rotas de envio. |
 | `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 120000 ms entre submissões. |
@@ -293,6 +298,8 @@ O Compose publica a porta apenas em `127.0.0.1`. A imagem escuta em todas as int
 O ficheiro [k8s/statefulset.yaml](../k8s/statefulset.yaml) cria o StatefulSet `whatsapp`, o serviço headless `whatsapp-headless` e o serviço interno `whatsapp` na porta 3000. Mantenha uma réplica por conta. A sonda `/health/live` verifica o processo. A sonda `/health/ready` testa a inicialização e a escrita na base da fila. Ambas estão isentas de autenticação e quotas. Sem ligação ao WhatsApp, o painel continua disponível para associação por QR Code.
 
 O pod usa o PVC `session-whatsapp-0` de 1 GiB em `/app/data`. Use uma StorageClass predefinida com suporte a `ReadWriteOnce`, bloqueios de ficheiros do SQLite e escrita pelo grupo 1000. Em alternativa, indique `storageClassName` em `volumeClaimTemplates[].spec` antes da primeira instalação. O volume é independente da sessão local e do Docker Compose. Com um volume novo, pare a instância anterior e associe a conta pelo QR Code. O PVC é reutilizado ao recriar o pod.
+
+Para autorizar um destino interno do webhook no Kubernetes, defina `CHAT_WEBHOOK_ALLOWED_ORIGINS` no ambiente do contentor com a origem do serviço recetor.
 
 Construa a imagem na raiz do projeto e disponibilize-a nos nós do cluster. O exemplo usa um cluster local com kind.
 

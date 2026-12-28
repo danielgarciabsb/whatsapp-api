@@ -5,6 +5,7 @@ import { automaticFor, automaticReferences, resolveMessage, visibleText } from '
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import type { SendBody } from './queue.ts'
 import { ChatService, type MessageAction } from './chat.ts'
+import { webhookMaxUrl } from './chat-webhook.ts'
 import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery, type ScheduleSelection } from './channels.ts'
 import { decodeImage, maxImages, maxImageUrlLength } from './images.ts'
 import { isUtf8 } from 'node:buffer'
@@ -118,6 +119,26 @@ const chatMessage = optional({
   reactions: arrayOf(string), myReaction: string, canForward: boolean, canModify: boolean, canDeleteForEveryone: boolean,
   allRead: { ...boolean, description: 'Quando incluído no histórico de grupo, indica se todos os outros membros leram a mensagem.' }
 }, ['allRead'])
+const webhookPath = '/api/chat/webhook'
+const webhookSettings = object({
+  enabled: boolean,
+  url: { ...string, maxLength: webhookMaxUrl, examples: ['https://integracao.example.com/webhooks/whatsapp?origem=chat'],
+    description: 'URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.' }
+})
+const webhookStatus = object({
+  ...webhookSettings.properties, pending: { ...integer, minimum: 0 },
+  lastAttempt: { ...object({
+    at: timestamp, result: { ...string, enum: ['delivered', 'failed'] },
+    status: { ...integer, nullable: true },
+    error: { ...nullableString, enum: ['network', 'timeout', 'destination', null] }
+  }), nullable: true }
+})
+const webhookEventId = { ...string, format: 'uuid', description: 'ID estável do evento, usado também no cabeçalho Idempotency-Key.' }
+const webhookEvent = object({
+  type: { ...string, enum: ['chat.message.received'] }, id: webhookEventId,
+  message: object({ id: chatId, chatJid, sender: nullableString, timestamp, type: chatMessageType,
+    text: { ...string, description: 'Texto ou legenda. Vazio quando indisponível.' }, mediaMime: nullableString, mediaName: nullableString })
+})
 const chatKey = { ...string, pattern: '^[!-~]{1,128}$', examples: ['tentativa-exemplo-01'],
   description: 'Chave por conta. Reutilize a mesma chave e os mesmos dados ao repetir uma tentativa. Use uma nova chave para um novo envio.' }
 const chatText = { ...string, description: 'Até 4096 unidades UTF-16, sem NUL. Exige texto visível sem imagem. Com imagem, serve de legenda opcional.' }
@@ -266,7 +287,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   const channels = await retryBusy(() => new Channels(wa, channelsPath, config))
   let chat: ChatService | undefined
   try {
-    chat = await retryBusy(() => new ChatService(wa, chatPath, channels.queue.blocks))
+    chat = await retryBusy(() => new ChatService(wa, chatPath, channels.queue.blocks, undefined, config.chatWebhookAllowedOrigins))
     return await configureApp(wa, token, channels, chat, config, logging)
   } catch (error) {
     try { chat?.close() } finally { channels.close() }
@@ -328,6 +349,27 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     transform: ({ schema, url }) => ({
       schema: url.startsWith('/api/') && !schema.headers ? { ...schema, headers: sessionHeaders } : schema, url
     }),
+    transformObject: document => {
+      if (!('openapiObject' in document)) return document.swaggerObject
+      const { openapiObject } = document
+      const operation = openapiObject.paths?.[webhookPath]?.put
+      if (operation) operation.callbacks = {
+        chatMessageReceived: { '{$request.body#/url}': { post: {
+          summary: 'Entregar uma nova mensagem recebida por POST',
+          security: [],
+          parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: webhookEventId }],
+          requestBody: { required: true, content: { 'application/json': { schema: webhookEvent } } },
+          responses: {
+            '2XX': { description: 'Entrega concluída.' },
+            '408': { description: 'Tempo de espera do destino. Será feita uma nova tentativa.' },
+            '429': { description: 'Limite do destino. Será feita uma nova tentativa.' },
+            '5XX': { description: 'Falha temporária do destino. Será feita uma nova tentativa.' },
+            default: { description: 'Entrega terminada. Os redirecionamentos são recusados.' }
+          }
+        } } }
+      }
+      return openapiObject
+    },
     openapi: {
       info: { title: 'WhatsApp API', version: '1.0.0',
         description: 'Uma conta local. O identificador de envio não confirma a entrega.' },
@@ -968,6 +1010,39 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       if (!owner) throw new ApiError(503, 'Conta indisponível.')
       return owner
     }
+    const webhookSession = () => {
+      const owner = chatOwner()
+      const { sessionId } = wa.getStatus()
+      if (!sessionId) throw new ApiError(503, 'Sessão indisponível.')
+      return { owner, sessionId }
+    }
+    const webhookResponses = { ...chatResponses(webhookStatus), 503: chatError('Conta ou sessão indisponível.') }
+    protectedApp.get(webhookPath, chatRoute({
+      summary: 'Consultar o webhook das mensagens recebidas',
+      response: webhookResponses
+    }), async (_, reply) => reply.header('Cache-Control', 'no-store').send(chat.webhook.get(webhookSession().owner)))
+    protectedApp.put<{ Body: { url?: unknown, enabled?: unknown } }>(webhookPath, chatRoute({
+      summary: 'Guardar o webhook das mensagens recebidas',
+      description: 'Configuração por conta. Desativar o webhook ou alterar o URL cancela as entregas pendentes. As falhas temporárias são repetidas durante até 24 horas.',
+      body: webhookSettings,
+      response: { ...webhookResponses, 400: chatError('Configuração inválida ou destino não autorizado.') }
+    }), async (req, reply) => {
+      const { owner, sessionId } = webhookSession()
+      const body = req.body
+      if (!body || typeof body.url !== 'string' || typeof body.enabled !== 'boolean' ||
+          body.url.length > webhookMaxUrl || Object.keys(body).length !== 2) throw new ApiError(400, 'Pedido inválido.')
+      const { enabled } = body
+      const url = await chat.webhook.validate(owner, { url: body.url, enabled })
+      const result = await retryBusy(() => {
+        if (wa.getStatus().sessionId !== sessionId || chat.owner() !== owner) {
+          const error = new ApiError(409, 'A sessão mudou.')
+          error.sessionChanged = true
+          throw error
+        }
+        return chat.webhook.save(owner, { url, enabled })
+      })
+      return reply.header('Cache-Control', 'no-store').send(result)
+    })
     protectedApp.get('/api/chat/status', chatRoute({
       summary: 'Consultar ligação e sincronização das conversas',
       response: chatResponses(object({ ...connectionStatus.properties, ownerKnown: boolean,

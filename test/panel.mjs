@@ -456,7 +456,7 @@ for (const mobile of [false, true]) {
     assert.ok(await page.isVisible('#settings + #docs-link'))
     await page.click('#settings')
     await page.waitForURL('**/settings')
-    await page.waitForSelector('#account h2:text("Conta associada")')
+    await page.waitForSelector('#account-status:text("Conta associada")')
     assert.ok(await page.isHidden('#dashboard'))
     await checkWidth(page)
     await page.click('#logout')
@@ -498,6 +498,184 @@ test('configurações • acesso direto, autenticação e regresso ao painel ap�
   await page.waitForSelector('#pairing')
   assert.equal(new URL(page.url()).pathname, '/')
   assert.ok(await page.isHidden('#logout'))
+})
+
+test('configurações • atalhos, descrições acessíveis e largura em ambos os temas', async t => {
+  const { page } = await setup(t, false, { interval: 30000 })
+  await page.click('#settings')
+  const shortcuts = page.locator('.settings-shortcuts a')
+  const sections = ['preferences-title', 'send-settings-title', 'chat-settings-title', 'account-title', 'history-settings-title', 'diagnostics-title']
+  assert.deepEqual(await shortcuts.evaluateAll(links => links.map(link => link.hash.slice(1))), sections)
+  assert.deepEqual(await page.locator('#settings-page section > h2').evaluateAll(headings => headings.map(h => h.id)), sections)
+  assert.ok(await page.isHidden('#queue'))
+  assert.ok(await page.isVisible('#diagnostics-hint'))
+  await page.fill('#hourly', '37')
+  await page.check('#window-enabled')
+  await page.fill('#window-start', '10:15')
+
+  const client = await page.context().newCDPSession(page)
+  for (const [locale, direction] of [['pt-PT', 'ltr'], ['ar', 'rtl']]) {
+    await page.selectOption('#language', locale)
+    assert.equal(await page.getAttribute('html', 'dir'), direction)
+    for (const theme of ['light', 'dark']) {
+      if (await page.getAttribute('html', 'data-theme') !== theme) await page.click('#theme-toggle')
+      assert.equal(await page.getAttribute('html', 'data-theme'), theme)
+      for (const width of [320, 768, 1440]) {
+        await page.setViewportSize({ width, height: 800 })
+        await checkWidth(page)
+        const shortcut = shortcuts.nth(1)
+        await shortcuts.nth(0).focus()
+        await page.keyboard.press('Tab')
+        assert.ok(await shortcut.evaluate(link => link.matches(':focus-visible') && getComputedStyle(link).outlineStyle === 'solid'))
+        await page.keyboard.press('Enter')
+        assert.ok(await page.locator('#send-settings-title:focus').count())
+        await page.locator('#hourly').focus()
+        assert.equal(await page.locator('#hourly').evaluate(input => getComputedStyle(input.parentElement).outlineStyle), 'solid')
+      }
+    }
+    const { nodes } = await client.send('Accessibility.getFullAXTree')
+    for (const [control, hints] of [
+      ['language', ['settings-description', 'language-hint']],
+      ['timezone', ['settings-description', 'timezone-hint']],
+      ['chat-auto-load-media', ['settings-description', 'chat-media-hint']],
+      ['hourly', ['hourly-hint']],
+      ['duplicate-alert', ['duplicate-alert-hint']],
+      ['window-timezone', ['window-zone-hint']],
+      ['logout', ['logout-hint']]
+    ]) {
+      const { root } = await client.send('DOM.getDocument')
+      const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#' + control })
+      const { node } = await client.send('DOM.describeNode', { nodeId })
+      const expected = await Promise.all(hints.map(hint => page.locator('#' + hint).textContent()))
+      assert.equal(nodes.find(ax => ax.backendDOMNodeId === node.backendNodeId)?.description?.value, expected.join(' '), control)
+    }
+  }
+  await shortcuts.last().press('Enter')
+  assert.ok(await page.locator('#diagnostics-title:focus').count())
+  await page.keyboard.press('Tab')
+  assert.ok(await page.locator('#diagnostics summary:focus').count())
+  await page.keyboard.press('Space')
+  await page.waitForSelector('#queue .badge')
+  await page.goBack()
+  assert.ok(await page.locator('#send-settings-title:focus').count())
+  assert.equal(await page.inputValue('#hourly'), '37')
+  await page.uncheck('#window-enabled')
+  assert.ok(await page.isHidden('#window-start'))
+  assert.ok(await page.isHidden('#window-days'))
+  await page.check('#window-enabled')
+  assert.equal(await page.inputValue('#window-start'), '10:15')
+  for (const [index, section] of sections.entries()) {
+    await shortcuts.nth(index).press('Enter')
+    assert.ok(await page.locator('#' + section + ':focus').count())
+  }
+})
+
+test('configurações • o webhook guarda por conta e mantém o rascunho ao consultar a fila', async t => {
+  const origin = 'http://localhost:9900'
+  const { page, wa } = await setup(t, true, { chatWebhookAllowedOrigins: [origin] })
+  await page.click('#settings')
+  await page.click('a[href="#chat-settings-title"]')
+  const url = page.locator('#chat-webhook-url')
+  const toggle = page.getByRole('switch', { name: 'Ativar webhook' })
+  const save = page.locator('#chat-webhook-save')
+  await page.waitForSelector('#chat-webhook-url:enabled')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  assert.match(await page.textContent('#chat-webhook-pending'), /0/)
+  assert.match(await page.textContent('#chat-webhook-last-attempt'), /Ainda não houve/)
+  await toggle.press('Space')
+  await url.fill('http://127.0.0.1:9900/incorreto')
+  await save.click()
+  await page.waitForSelector('#chat-webhook-url[aria-invalid=true]:focus')
+  assert.match(await page.textContent('#chat-webhook-error'), /HTTPS público/)
+  const endpoint = origin + '/recebidos?origem=chat'
+  await url.fill(endpoint)
+  await page.waitForResponse(response => response.url().endsWith('/api/chat/webhook') && response.request().method() === 'GET')
+  assert.equal(await url.inputValue(), endpoint)
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+  await save.click()
+  await page.waitForSelector('#chat-webhook-feedback:text("Alterações guardadas.")')
+  await checkWidth(page)
+  const statusPath = '**/api/chat/webhook'
+  await page.route(statusPath, async route => {
+    const response = await route.fetch()
+    const settings = await response.json()
+    await route.fulfill({ response, json: { ...settings, pending: 2,
+      lastAttempt: { at: Date.now(), result: 'failed', status: 429, error: null } }
+    })
+  })
+  await page.waitForSelector('#chat-webhook-last-attempt:text("Falhou (HTTP 429)")')
+  assert.match(await page.textContent('#chat-webhook-pending'), /2/)
+  await page.unroute(statusPath)
+
+  wa.owner = 'B'
+  wa.sessionId = 'session-B'
+  await page.waitForFunction(() => document.querySelector('#chat-webhook-url:enabled')?.value === '')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  wa.owner = 'A'
+  wa.sessionId = 'session-A-again'
+  await page.waitForFunction(value => document.querySelector('#chat-webhook-url:enabled')?.value === value, endpoint)
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+})
+
+test('configurações • erros mantêm o formulário e a gravação tem feedback textual', async t => {
+  const { page } = await setup(t, false, { interval: 30000 })
+  await page.click('#settings')
+  const save = page.locator('#limits-form button[type=submit]')
+  await page.fill('#hourly', '0')
+  await page.fill('#daily', '0')
+  await save.click()
+  assert.ok(await page.locator('#hourly:focus').count())
+  assert.match(await page.getAttribute('#hourly', 'aria-describedby'), /hourly-hint hourly-error-note/)
+  assert.equal(await page.inputValue('#daily'), '0')
+  await page.click('#cancel-limits')
+  assert.equal(await page.inputValue('#hourly'), '20')
+  assert.equal(await page.inputValue('#daily'), '50')
+  assert.equal(await page.getAttribute('#hourly', 'aria-describedby'), 'hourly-hint')
+
+  const path = '**/api/send-controls'
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  await page.route(path, async route => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    await pending
+    await route.fulfill({ status: 503, json: { error: 'Teste indisponível.' } })
+  })
+  await page.fill('#hourly', '37')
+  await save.click()
+  assert.equal(await page.locator('#limits-saving').innerText(), 'A guardar…')
+  assert.ok(await page.isDisabled('#hourly'))
+  release()
+  await page.waitForSelector('#limits-error:focus')
+  assert.equal(await page.inputValue('#hourly'), '37')
+  assert.ok(await page.isHidden('#limits-saving'))
+  await page.unroute(path)
+  await save.click()
+  await page.waitForSelector('#limits-saved')
+  assert.equal(await page.locator('#limits-saved').innerText(), 'Alterações guardadas.')
+  await page.fill('#hourly', '40')
+  await page.click('#cancel-limits')
+  assert.equal(await page.inputValue('#hourly'), '37')
+})
+
+test('configurações • suspender requer confirmação e preserva as alterações ao formulário', async t => {
+  const { page } = await setup(t, false, { interval: 30000 })
+  await page.click('#settings')
+  await page.fill('#hourly', '37')
+  const hold = page.locator('#account-hold')
+  const writes = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && request.url().endsWith('/api/send-controls/hold')) writes.push(request.postDataJSON())
+  })
+  await hold.click()
+  await page.waitForSelector('#confirmation[open]')
+  assert.match(await page.textContent('#confirmation-description'), /agendamentos afetados/)
+  await page.click('#confirmation .plain[value=cancel]')
+  assert.deepEqual(writes, [])
+  await hold.click()
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#account-hold:text("Verificar e retomar")')
+  assert.deepEqual(writes, [{ restricted: true }])
+  assert.equal(await page.inputValue('#hourly'), '37')
 })
 
 for (const mobile of [false, true]) {
@@ -875,7 +1053,7 @@ test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia 
   const chatOperations = page.locator('#swagger .opblock-tag-section').filter({
     has: page.locator('.opblock-tag[data-tag="Conversas"]')
   })
-  assert.equal(await chatOperations.locator('.opblock').count(), 20)
+  assert.equal(await chatOperations.locator('.opblock').count(), 22)
   const events = chatOperations.locator('.opblock').filter({
     has: page.locator('[data-path="/api/chat/events"]')
   })
@@ -1796,7 +1974,7 @@ for (const mobile of [false, true]) {
     assert.ok(contact.y <= (mobile ? 540 : 430), 'Primeiro contacto a ' + contact.y)
     assert.ok(contact.height >= 60 && contact.height <= 64)
     assert.ok(contact.y + contact.height <= page.viewportSize().height)
-    if (!mobile) assert.equal((await page.locator('nav').boundingBox()).height, 64)
+    if (!mobile) assert.equal((await page.locator('header nav').boundingBox()).height, 64)
 
     const widths = mobile ? [320, 360, 390, 510, 600, 700] : [760, 768, 850, 1024, 1280, 1440]
     for (const width of widths) {
@@ -5614,7 +5792,6 @@ for (const mobile of [false, true]) test('intervalo • dupla confirmação e pe
   await page.click('#settings')
   const toggle = page.locator('#toggle-interval')
   async function slide(right) {
-    // O rodapé fixo pode cobrir um interruptor que já está dentro da janela.
     await toggle.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const { x, y } = await toggle.locator('.switch-track').boundingBox()
     const from = Math.round(x) + (right ? 12 : 30)

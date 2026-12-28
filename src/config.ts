@@ -95,6 +95,7 @@ export function settings() {
     retention: integer('IDEMPOTENCY_TTL_MS', 86400000),
     imageCacheLimit: integer('IMAGE_CACHE_LIMIT', 50),
     imageCacheDirectory: process.env.IMAGE_CACHE_DIR?.trim() || undefined,
+    chatWebhookAllowedOrigins: (process.env.CHAT_WEBHOOK_ALLOWED_ORIGINS ?? '').split(',').map(origin => origin.trim()).filter(Boolean),
     threshold: integer('CIRCUIT_FAILURES', 5),
     cooldown: integer('CIRCUIT_COOLDOWN_MS', 30000),
     retries: integer('READ_RETRIES', 3, 0),

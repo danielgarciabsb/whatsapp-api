@@ -84,12 +84,14 @@ Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` p
 
 ## Conversas
 
-As 20 operações de Conversas exigem Bearer e aceitam o cabeçalho opcional `X-WhatsApp-Session`. Use o `sessionId` devolvido por `GET /api/chat/status` para confirmar a conta ao consultar ou alterar conversas. Se receber HTTP 409 com `X-Session-Changed: 1`, volte a consultar o estado e selecione novamente a conversa. Use os identificadores `jid` e `id` devolvidos pela API e codifique-os quando os inserir no URL.
+As 22 operações de Conversas exigem Bearer e aceitam o cabeçalho opcional `X-WhatsApp-Session`. Use o `sessionId` devolvido por `GET /api/chat/status` para confirmar a conta ao consultar ou alterar conversas. Se receber HTTP 409 com `X-Session-Changed: 1`, volte a consultar o estado e selecione novamente a conversa. Use os identificadores `jid` e `id` devolvidos pela API e codifique-os quando os inserir no URL.
 
 | Método | Caminho | HTTP | Resultado |
 | --- | --- | --- | --- |
 | GET | `/api/chat/status` | 200 | Ligação e estado da importação do histórico |
 | POST | `/api/chat/activate` | 200 | Ativa a importação e pode reconectar a conta na primeira chamada |
+| GET | `/api/chat/webhook` | 200 | Consulta a configuração do webhook, a fila e a última tentativa |
+| PUT | `/api/chat/webhook` | 200 | Guarda o URL e ativa ou desativa o webhook da conta |
 | GET | `/api/chat/conversations` | 200 | Lista de conversas ativas e arquivadas, com pesquisa opcional por `q` e idioma do nome genérico de grupo em `locale` |
 | POST | `/api/chat/conversations` | 201 | Cria ou abre a conversa de `to`, um número internacional sem `+` ou um ID de grupo |
 | POST | `/api/chat/conversations/{jid}/open` | 200 | Abre uma conversa individual a partir de um perfil ou de uma menção |
@@ -157,6 +159,44 @@ printf 'Authorization: Bearer %s\n' "$API_TOKEN" |
 ```
 
 Para receber presença, chame `POST /api/chat/conversations/{jid}/presence` com o fluxo aberto. Após reconectar, consulte novamente `GET /api/chat/status` e `GET /api/chat/conversations`. Se houver uma conversa aberta, atualize as suas mensagens via REST e volte a subscrever a presença. O fluxo não repete eventos perdidos.
+
+### Webhook de mensagens recebidas
+
+O [guia do webhook](webhook-whatsapp.md) inclui um recetor Python, um teste de entrega e o download de multimédia a partir do evento.
+
+O webhook está desativado por omissão e é configurado por conta em **Configurações → Conversas** ou com `PUT /api/chat/webhook`. Envie `enabled` e o URL completo, incluindo o caminho e os parâmetros fixos.
+
+```json
+{
+  "enabled": true,
+  "url": "https://integracao.example.com/webhooks/whatsapp?origem=chat"
+}
+```
+
+`GET` e `PUT` devolvem `enabled`, `url`, o número de entregas pendentes em `pending` e `lastAttempt` (`null` até à primeira tentativa). A última tentativa tem `at` em milissegundos Unix, `result` (`delivered` ou `failed`), o código HTTP em `status` quando disponível e `error` (`network`, `timeout` ou `destination`) para falhas sem resposta HTTP. Os campos indisponíveis são `null`. O URL aceita HTTPS público por omissão. O administrador pode autorizar origens específicas para HTTP e destinos internos. Consulte a [configuração do servidor](sistema.md#configuração).
+
+O servidor envia um `POST` com `Content-Type: application/json` por nova mensagem recebida numa conversa individual ou de grupo, incluindo mensagens entregues após reconexão. Apenas mensagens novas do fluxo normal entram na fila. O envio continua em segundo plano com o painel fechado.
+
+```json
+{
+  "type": "chat.message.received",
+  "id": "59fdbaf5-5efe-4e42-9ba9-661dd2bd0499",
+  "message": {
+    "id": "mensagem-exemplo-1",
+    "chatJid": "120363012345678901@g.us",
+    "sender": "351912345678@s.whatsapp.net",
+    "timestamp": 1780000000000,
+    "type": "document",
+    "text": "Relatório da equipa",
+    "mediaMime": "application/pdf",
+    "mediaName": "relatorio.pdf"
+  }
+}
+```
+
+`timestamp` está em milissegundos Unix. `text` contém o texto ou a legenda quando disponível, ou uma cadeia vazia. `sender`, `mediaMime` e `mediaName` podem ser `null`. Os anexos seguem como metadados. O cabeçalho `Idempotency-Key` é igual ao `id` do evento. Use-o no recetor para reconhecer novas tentativas do mesmo evento.
+
+Uma resposta `2xx` conclui a entrega. Falhas de rede, timeouts e respostas `408`, `429` e `5xx` são repetidas com espera crescente até 24 horas após a entrada na fila. A fila retoma após reinício. O servidor valida o destino em cada tentativa e recusa redirecionamentos. Desativar o webhook ou alterar o URL cancela as entregas pendentes. Se um pedido já tiver chegado ao recetor, pode ainda ser processado pelo recetor. Para limpar o URL, guarde `enabled: false` e `url: ""`.
 
 ## Favoritos
 

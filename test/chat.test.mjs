@@ -1,12 +1,13 @@
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { setImmediate } from 'node:timers/promises'
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises'
 import sharp from 'sharp'
 import { proto } from '@whiskeysockets/baileys'
 import { settings } from '../dist/config.js'
@@ -22,7 +23,7 @@ const groupId = '120363012345678901@g.us'
 const me = { id: '123456789:3@s.whatsapp.net', lid: '778899:3@lid' }
 const settingsForChat = () => ({ ...settings(), sendWindow: { ...settings().sendWindow, enabled: false } })
 
-async function setup(t, { wireReceipts = false } = {}) {
+async function setup(t, { wireReceipts = false, webhookOrigins = [] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-test-'))
   const sockets = []
   const sent = []
@@ -57,16 +58,18 @@ async function setup(t, { wireReceipts = false } = {}) {
       async sendPresenceUpdate(type, jid) { presence.push({ type, jid }) },
       async downloadMediaMessage() { return media },
       update(data) { this.ev.emit('connection.update', data) },
-      open() {
-        options.auth.creds.me = me
-        this.ev.emit('creds.update', { me })
+      open(account = me) {
+        options.auth.creds.me = account
+        this.ev.emit('creds.update', { me: account })
         this.update({ connection: 'open' })
       }
     }
     sockets.push(socket)
     return socket
   })
-  const app = await buildApp(wa, token, join(dir, 'channels.sqlite'), settingsForChat(), false, join(dir, 'chat.sqlite'))
+  const createApp = origins => buildApp(wa, token, join(dir, 'channels.sqlite'),
+    { ...settingsForChat(), chatWebhookAllowedOrigins: origins }, false, join(dir, 'chat.sqlite'))
+  let app = await createApp(webhookOrigins)
   const url = await app.listen({ port: 0, host: '127.0.0.1' })
   t.after(async () => {
     await app.close().catch(() => {})
@@ -78,7 +81,13 @@ async function setup(t, { wireReceipts = false } = {}) {
   const request = (path, { method = 'GET', payload, session = wa.account().sessionId, headers = {} } = {}) =>
     app.inject({ method, url: path, headers: { ...auth, ...(session ? { 'x-whatsapp-session': session } : {}), ...headers }, ...(payload !== undefined ? { payload } : {}) })
   const tick = () => setImmediate()
-  return { dir, wa, app, sockets, sent, modified, read, presence, nativeBlocks, blockCalls, request, tick, url, setMedia(value) { media = value } }
+  return { dir, wa, app, sockets, sent, modified, read, presence, nativeBlocks, blockCalls, request, tick, url,
+    setMedia(value) { media = value },
+    async restart(origins = webhookOrigins) {
+      await app.close()
+      app = await createApp(origins)
+    }
+  }
 }
 
 function message(overrides = {}) {
@@ -278,6 +287,7 @@ test('OpenAPI publica as 20 operações de Conversas com autenticação Bearer',
   const chat = conversations + '/{jid}'
   const operations = {
     '/api/chat/status': ['get'],
+    '/api/chat/webhook': ['get', 'put'],
     '/api/chat/activate': ['post'],
     [conversations]: ['get', 'post'],
     [chat]: ['delete'],
@@ -1089,4 +1099,264 @@ test('a paginação aceita apenas limites inteiros entre 1 e 100 e usa 50 por om
   assert.equal((await request(path + '?limit=100')).json().messages.length, 55)
   await wa.stop()
   assert.equal((await request(path + '?limit=101', { session: null })).statusCode, 400)
+})
+
+const webhookPath = '/api/chat/webhook'
+const incoming = (socket, ...messages) => socket.ev.emit('messages.upsert', { type: 'notify', messages })
+const setWebhook = (request, url, enabled = true, options = {}) =>
+  request(webhookPath, { method: 'PUT', payload: { url, enabled }, ...options })
+
+async function waitForWebhook(check, timeout = 7000) {
+  const end = Date.now() + timeout
+  do {
+    const value = await check()
+    if (value) return value
+    await sleep(100)
+  } while (Date.now() < end)
+  assert.fail('Tempo de espera esgotado nos testes do webhook')
+}
+
+async function webhookReceiver(t, respond = (_, res) => res.writeHead(204).end()) {
+  const deliveries = []
+  const server = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const delivery = { method: req.method, url: req.url, headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString()) }
+    deliveries.push(delivery)
+    respond(delivery, res)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    return new Promise(resolve => server.close(resolve))
+  })
+  return { origin: 'http://127.0.0.1:' + server.address().port, deliveries }
+}
+
+test('webhook entrega as mensagens novas individuais e de grupo, incluindo as recebidas após reconexão', async t => {
+  const { origin, deliveries } = await webhookReceiver(t)
+  const { sockets, request, tick } = await setup(t, { webhookOrigins: [origin] })
+  const path = '/hooks/whatsapp?origem=chat&canal=equipa%2Fteste&canal=outro'
+  const first = sockets[0]
+  assert.deepEqual((await request(webhookPath)).json(), { url: '', enabled: false, pending: 0, lastAttempt: null })
+  incoming(first, message({ key: { id: 'disabled' } }))
+  await tick()
+  const saved = await setWebhook(request, origin + path)
+  assert.equal(saved.statusCode, 200, saved.body)
+  assert.equal(saved.json().url, origin + path)
+  assert.equal(saved.headers['cache-control'], 'no-store')
+  const stale = await setWebhook(request, origin, false, { session: 'sessao-antiga' })
+  assert.equal(stale.statusCode, 409)
+  assert.equal(stale.headers['x-session-changed'], '1')
+
+  const timestamp = 1780000000
+  const individual = message({ key: { id: 'individual' }, messageTimestamp: timestamp })
+  const group = message({ key: { id: 'group', remoteJid: groupId, participant: phoneJid }, messageTimestamp: timestamp,
+    message: { documentWithCaptionMessage: { message: { documentMessage: {
+      caption: 'Relatório de teste', mimetype: 'application/pdf', fileName: 'relatorio.pdf'
+    } } } }
+  })
+  incoming(first, individual, group, individual, message({ key: { id: 'self', fromMe: true } }),
+    message({ key: { id: 'edit-protocol' }, message: { protocolMessage: {
+      key: individual.key, type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT, editedMessage: { conversation: 'Editada' }
+    } } }),
+    message({ key: { id: 'edit-wrapper' }, message: { editedMessage: { message: { conversation: 'Edição' } } } }),
+    message({ key: { id: 'nested-edit' }, message: { ephemeralMessage: {
+      message: { editedMessage: { message: { conversation: 'Edição temporária' } } }
+    } } }),
+    message({ key: { id: 'reaction' }, message: { reactionMessage: { key: individual.key, text: '👍' } } }))
+  first.ev.emit('messages.reaction', [{ key: individual.key, reaction: { text: '👍', key: individual.key } }])
+  const activated = await request('/api/chat/activate', { method: 'POST', payload: {} })
+  assert.equal(activated.json().reconnecting, true)
+  const second = await waitForWebhook(() => sockets[1])
+  second.open()
+  const imported = message({ key: { id: 'imported' } })
+  second.ev.emit('messaging-history.set', { messages: [imported], isLatest: true })
+  second.ev.emit('messages.upsert', { type: 'append', messages: [individual, imported, message({ key: { id: 'offline' } })] })
+
+  await waitForWebhook(() => deliveries.length >= 3)
+  const state = await waitForWebhook(async () => {
+    const state = (await request(webhookPath)).json()
+    return state.pending === 0 && state.lastAttempt?.result === 'delivered' && state
+  })
+  assert.equal(state.lastAttempt.status, 204)
+  assert.deepEqual(deliveries.map(item => item.body.message.id).sort(), ['group', 'individual', 'offline'])
+  assert.equal(new Set(deliveries.map(item => item.body.id)).size, 3)
+  for (const delivery of deliveries) {
+    assert.equal(delivery.method, 'POST')
+    assert.equal(delivery.url, path)
+    assert.equal(delivery.headers['content-type'], 'application/json')
+    assert.equal(delivery.headers.authorization, undefined)
+    assert.equal(delivery.headers['idempotency-key'], delivery.body.id)
+    assert.equal(delivery.body.type, 'chat.message.received')
+  }
+  assert.deepEqual(deliveries.find(item => item.body.message.id === 'group').body.message, {
+    id: 'group', chatJid: groupId, sender: phoneJid, type: 'document', text: 'Relatório de teste',
+    timestamp: timestamp * 1000, mediaMime: 'application/pdf', mediaName: 'relatorio.pdf'
+  })
+  assert.deepEqual(deliveries.find(item => item.body.message.id === 'individual').body.message, {
+    id: 'individual', chatJid: phoneJid, sender: phoneJid, type: 'text', text: 'Olá',
+    timestamp: timestamp * 1000, mediaMime: null, mediaName: null
+  })
+  const chat = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json().messages
+  for (const id of ['disabled', 'individual', 'imported', 'offline']) assert.ok(chat.some(item => item.id === id), id)
+  assert.equal(chat.find(item => item.id === 'individual').text, 'Editada')
+})
+
+test('webhook limita o tempo do POST, mantém o chat disponível e retoma a tentativa após reiniciar', async t => {
+  const { origin, deliveries } = await webhookReceiver(t, (delivery, res) => {
+    if (delivery.body.message.id !== 'slow' || deliveries.filter(item => item.body.message.id === 'slow').length > 1) {
+      res.writeHead(202).end()
+    }
+  })
+  const { sockets, request, restart } = await setup(t, { webhookOrigins: [origin] })
+  assert.equal((await setWebhook(request, origin)).statusCode, 200)
+  incoming(sockets[0], message({ key: { id: 'slow' } }))
+  await waitForWebhook(() => deliveries.length === 1)
+  incoming(sockets[0], message({ key: { id: 'following' } }))
+  const messages = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json().messages
+  assert.ok(messages.some(item => item.id === 'following'))
+  await waitForWebhook(() => deliveries.length === 2)
+  const failed = await waitForWebhook(async () => {
+    const status = (await request(webhookPath)).json()
+    return status.lastAttempt?.error === 'timeout' && status
+  }, 12000)
+  assert.equal(failed.lastAttempt.result, 'failed')
+  assert.equal(failed.pending, 1)
+  await restart()
+  assert.equal((await request(webhookPath)).json().pending, 1)
+  await waitForWebhook(() => deliveries.length === 3)
+  assert.equal(deliveries[2].headers['idempotency-key'], deliveries[0].headers['idempotency-key'])
+  assert.deepEqual(deliveries[2].body, deliveries[0].body)
+  const delivered = await waitForWebhook(async () => {
+    const status = (await request(webhookPath)).json()
+    return status.pending === 0 && status
+  })
+  assert.equal(delivered.lastAttempt.status, 202)
+})
+
+test('webhook cancela entregas do destino anterior e isola contas e sessões', async t => {
+  const { origin, deliveries } = await webhookReceiver(t, (delivery, res) => {
+    if (delivery.url === '/old') return res.writeHead(429).end()
+    if (delivery.url === '/outstanding') return
+    res.writeHead(204).end()
+  })
+  const { sockets, request, wa } = await setup(t, { webhookOrigins: [origin] })
+  assert.equal((await setWebhook(request, origin + '/old')).statusCode, 200)
+  incoming(sockets[0], message({ key: { id: 'waiting' } }))
+  const waiting = await waitForWebhook(async () => {
+    const state = (await request(webhookPath)).json()
+    return state.lastAttempt?.status === 429 && state
+  })
+  assert.equal(waiting.pending, 1)
+  const changed = (await setWebhook(request, origin + '/outstanding')).json()
+  assert.deepEqual(changed, { url: origin + '/outstanding', enabled: true, pending: 0, lastAttempt: null })
+
+  incoming(sockets[0], message({ key: { id: 'in-flight' } }))
+  await waitForWebhook(() => deliveries.length === 2)
+  const sessionA = wa.account().sessionId
+  await wa.logout()
+  const socketB = sockets.at(-1)
+  socketB.open({ id: '222222222@s.whatsapp.net' })
+  assert.deepEqual((await request(webhookPath)).json(), { url: '', enabled: false, pending: 0, lastAttempt: null })
+  assert.equal((await setWebhook(request, origin + '/wrong', true, { session: sessionA })).statusCode, 409)
+  incoming(socketB, message({ key: { id: 'in-flight' } }))
+  assert.equal((await setWebhook(request, origin + '/account-b')).statusCode, 200)
+  incoming(socketB, message({ key: { id: 'waiting' } }))
+  await waitForWebhook(() => deliveries.length === 3)
+  assert.equal(deliveries[2].url, '/account-b')
+  assert.equal(deliveries[2].body.message.id, 'waiting')
+  assert.notEqual(deliveries[2].body.id, deliveries[0].body.id)
+
+  await wa.logout()
+  const socketA = sockets.at(-1)
+  socketA.open()
+  const original = (await request(webhookPath)).json()
+  assert.equal(original.url, origin + '/outstanding')
+  assert.equal(original.pending, 1)
+  const disabled = (await setWebhook(request, original.url, false)).json()
+  assert.equal(disabled.enabled, false)
+  assert.equal(disabled.pending, 0)
+  incoming(socketA, message({ key: { id: 'after-disable' } }))
+  assert.equal((await setWebhook(request, origin + '/account-a')).statusCode, 200)
+  incoming(socketA, message({ key: { id: 'only-a' } }))
+  await waitForWebhook(() => deliveries.length === 4)
+  assert.deepEqual(deliveries.map(item => [item.url, item.body.message.id]), [
+    ['/old', 'waiting'], ['/outstanding', 'in-flight'], ['/account-b', 'waiting'], ['/account-a', 'only-a']
+  ])
+})
+
+test('webhook restringe destinos, recusa redirecionamentos e revalida ao retomar a fila', async t => {
+  const { origin, deliveries } = await webhookReceiver(t, (delivery, res) => {
+    if (delivery.url === '/redirect') res.writeHead(302, { location: origin + '/unexpected' }).end()
+    else res.writeHead(503).end()
+  })
+  const { request, sockets, restart } = await setup(t, { webhookOrigins: [origin] })
+  for (const url of ['', 'http://example.com', 'https://localhost', 'https://127.1/',
+    'https://[::ffff:7f00:1]/', 'https://[fc00::1]/', 'https://user@example.com/',
+    origin.replace(/:\d+$/, ':1'), origin + '/#fragment']) {
+    assert.equal((await setWebhook(request, url)).statusCode, 400, url)
+  }
+  for (const payload of [{ enabled: 'true', url: origin }, { enabled: true }, { enabled: true, url: origin, other: 1 }]) {
+    assert.equal((await setWebhook(request, origin, true, { payload })).statusCode, 400)
+  }
+  assert.equal((await setWebhook(request, origin + '/redirect')).statusCode, 200)
+  incoming(sockets[0], message({ key: { id: 'redirect' } }))
+  const redirect = await waitForWebhook(async () => {
+    const state = (await request(webhookPath)).json()
+    return state.lastAttempt?.status === 302 && state
+  })
+  assert.equal(redirect.pending, 0)
+  assert.equal(redirect.lastAttempt.result, 'failed')
+  assert.deepEqual(deliveries.map(item => item.url), ['/redirect'])
+
+  await setWebhook(request, origin + '/temporary')
+  incoming(sockets[0], message({ key: { id: 'retry' } }))
+  await waitForWebhook(async () => (await request(webhookPath)).json().lastAttempt?.status === 503)
+  await restart([])
+  const blocked = await waitForWebhook(async () => {
+    const state = (await request(webhookPath)).json()
+    return state.lastAttempt?.error === 'destination' && state
+  })
+  assert.equal(blocked.pending, 0)
+  assert.deepEqual(deliveries.map(item => item.url), ['/redirect', '/temporary'])
+  assert.equal((await setWebhook(request, origin + '/temporary', false)).json().enabled, false)
+})
+
+test('webhook repete uma falha de rede e descarta entregas com mais de 24 horas', async t => {
+  const { origin, deliveries } = await webhookReceiver(t, (delivery, res) => {
+    if (delivery.url === '/expired') res.writeHead(408).end()
+    else if (deliveries.length === 1) res.destroy()
+    else res.writeHead(200).end()
+  })
+  const { dir, sockets, request, restart } = await setup(t, { webhookOrigins: [origin] })
+  await setWebhook(request, origin + '/network')
+  incoming(sockets[0], message({ key: { id: 'network' } }))
+  const temporary = await waitForWebhook(async () => {
+    const state = (await request(webhookPath)).json()
+    return state.lastAttempt?.error === 'network' && state
+  })
+  assert.equal(temporary.pending, 1)
+  await waitForWebhook(() => deliveries.length === 2)
+  assert.deepEqual(deliveries[0].body, deliveries[1].body)
+  assert.equal(deliveries[0].headers['idempotency-key'], deliveries[1].headers['idempotency-key'])
+
+  await setWebhook(request, origin + '/expired')
+  const before = Date.now()
+  incoming(sockets[0], message({ key: { id: 'expired' } }))
+  await waitForWebhook(async () => (await request(webhookPath)).json().lastAttempt?.status === 408)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    const row = db.prepare('SELECT id, attempts, next_at, expires_at FROM chat_webhook_queue').get()
+    assert.equal(row.attempts, 1)
+    assert.ok(row.expires_at >= before + 86400000 && row.expires_at <= Date.now() + 86400000)
+    assert.ok(row.next_at > before)
+    db.prepare('UPDATE chat_webhook_queue SET next_at=?, expires_at=? WHERE id=?')
+      .run(before - 1, before - 1, row.id)
+    await restart()
+    await waitForWebhook(() => db.prepare('SELECT COUNT(*) AS count FROM chat_webhook_queue').get().count === 0)
+    assert.equal((await request(webhookPath)).json().pending, 0)
+    assert.equal(deliveries.length, 3)
+  } finally { db.close() }
 })
