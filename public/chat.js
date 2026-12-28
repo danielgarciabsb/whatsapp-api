@@ -48,6 +48,45 @@
   function colorFor(text) {
     return `hsl(${hueFor(text)} 42% 38%)`
   }
+  const phoneRegions = { pt: 'PT', en: 'US', es: 'ES', fr: 'FR', de: 'DE', it: 'IT', nl: 'NL' }
+  function defaultPhoneCountry() {
+    const lib = globalThis.libphonenumber
+    const tags = navigator.languages?.length ? navigator.languages : [navigator.language]
+    for (const tag of tags) {
+      try {
+        const region = new Intl.Locale(tag).region?.toUpperCase()
+        if (region && (!lib || !lib.isSupportedCountry || lib.isSupportedCountry(region))) return region
+      } catch {}
+    }
+    const language = String(tags[0] || '').split('-')[0].toLowerCase()
+    const region = phoneRegions[language]
+    return region && (!lib || !lib.isSupportedCountry || lib.isSupportedCountry(region)) ? region : 'US'
+  }
+  function resolvePhone(raw) {
+    const typed = String(raw).replace(/\D/g, '')
+    if (!typed) return { digits: '', international: '' }
+    const explicit = String(raw).trim().startsWith('+') || typed.startsWith('00')
+    const digits = typed.startsWith('00') ? typed.slice(2) : typed
+    if (!digits) return { digits, international: '' }
+    const lib = globalThis.libphonenumber
+    if (explicit) {
+      const parsed = lib?.parsePhoneNumberFromString?.('+' + digits)
+      return { digits, international: parsed?.number ? parsed.number.slice(1) : digits }
+    }
+    const country = defaultPhoneCountry()
+    const national = lib?.parsePhoneNumberFromString?.(digits, country)
+    if (national?.isPossible()) return { digits, international: national.number.slice(1) }
+    const international = lib?.parsePhoneNumberFromString?.('+' + digits)
+    if (international?.isPossible()) return { digits, international: international.number.slice(1) }
+    if (!digits.startsWith('0')) {
+      try {
+        const code = lib?.getCountryCallingCode?.(country)
+        const candidate = code ? code + digits : digits
+        if (candidate.length <= 15) return { digits, international: candidate }
+      } catch {}
+    }
+    return { digits, international: '' }
+  }
   function appendFormatted(container, text, mentions = [], mentionNode) {
     const source = String(text ?? '')
     const pattern = /```([\s\S]*?)```|(https?:\/\/[^\s<]+)|(\*[^*\n]+\*)|(_[^_\n]+_)|(~[^~\n]+~)/g
@@ -1020,11 +1059,11 @@
     }
     const raw = newSearch.value.trim()
     const term = raw.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-    let digits = raw.replace(/\D/g, '')
-    if (digits.startsWith('00')) digits = digits.slice(2)
+    const { digits, international } = resolvePhone(raw)
+    const lookups = [...new Set([digits, international].filter(Boolean))]
     const items = (newTargets || []).filter(target =>
       !term || (target.name + ' ' + target.id).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term) ||
-      (digits && target.kind === 'person' && target.id.includes(digits)))
+      (lookups.length && target.kind === 'person' && lookups.some(value => target.id.includes(value))))
     for (const target of items) {
       const button = el('button', 'chat-new-item')
       button.type = 'button'
@@ -1038,18 +1077,19 @@
       button.onclick = () => void startNewConversation(target.id)
       fragment.append(button)
     }
-    const exists = (newTargets || []).some(target => target.kind === 'person' && target.id === digits)
-    if (digits.length >= 8 && digits.length <= 15 && digits[0] !== '0' && !exists) {
+    const exists = (newTargets || []).some(target => target.kind === 'person' &&
+      (target.id === digits || target.id === international))
+    if (international.length >= 8 && international.length <= 15 && international[0] !== '0' && !exists) {
       const manual = el('button', 'chat-new-item is-manual')
       manual.type = 'button'
       manual.disabled = newStarting
       manual.setAttribute('role', 'option')
       const avatar = el('span', 'chat-avatar', '＋')
-      avatar.style.background = colorFor(digits)
+      avatar.style.background = colorFor(international)
       const info = el('span', 'chat-new-info')
-      info.append(el('strong', '', t('openWith') + digits), el('small', '', '+' + digits))
+      info.append(el('strong', '', t('openWith') + international), el('small', '', '+' + international))
       manual.append(avatar, info)
-      manual.onclick = () => void startNewConversation(digits)
+      manual.onclick = () => void startNewConversation(international)
       fragment.append(manual)
     }
     if (!fragment.childNodes.length) fragment.append(el('p', 'chat-new-empty', t('noResults')))

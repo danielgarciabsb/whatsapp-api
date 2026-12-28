@@ -1574,6 +1574,37 @@ test('Conversas • nova conversa por número abre chat vazio e permite enviar a
   assert.deepEqual(errors, [])
 })
 
+test('Conversas • Nova conversa assume o DDI local quando o número não o inclui', async t => {
+  const { page, sent, openChat, errors } = await setup(t)
+  await openChat()
+  await page.click('.chat-new')
+  await page.waitForSelector('.chat-new-backdrop:not([hidden])')
+  await page.fill('.chat-new-search input', '912 345 678')
+  const manual = page.locator('.chat-new-item.is-manual')
+  await manual.waitFor()
+  assert.match(await manual.innerText(), /\+351912345678/)
+  await manual.click()
+  await page.waitForSelector('.chat-history-empty')
+  assert.match(await page.locator('#chat-contact-name').innerText(), /351912345678/)
+  await page.fill('.chat-composer textarea', 'Olá')
+  await page.click('.chat-send')
+  for (let i = 0; i < 100 && sent.length < 1; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(sent[0].jid, phoneJid)
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • Nova conversa usa o DDI do idioma e região do navegador', async t => {
+  const { page, openChat, errors } = await setup(t, { locale: 'pt-BR' })
+  await openChat()
+  await page.click('.chat-new')
+  await page.waitForSelector('.chat-new-backdrop:not([hidden])')
+  await page.fill('.chat-new-search input', '11 91234-5678')
+  const manual = page.locator('.chat-new-item.is-manual')
+  await manual.waitFor()
+  assert.match(await manual.innerText(), /\+5511912345678/)
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • Nova conversa ignora cliques repetidos e Enter até poder tentar novamente', async t => {
   const { page, openChat } = await setup(t)
   await openChat()
