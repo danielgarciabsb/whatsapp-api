@@ -16489,6 +16489,26 @@
               }
             }
           },
+          "502": {
+            "description": "Falha ao descarregar a multimédia do WhatsApp. Tente novamente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Conta ou armazenamento indisponível. Tente novamente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
           "default": {
             "description": "Falha no pedido. Consulte o campo error.",
             "content": {

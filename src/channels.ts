@@ -310,9 +310,12 @@ export class Channels {
     scheduledFrom, scheduledUntil, messageKey, scheduleIndex }: HistoryQuery) {
     const owner = this.wa.account().owner
     const byResult = activity === 'sent' || activity === 'failed'
+    const scheduledStart = scheduledFrom === undefined ? null : Date.parse(scheduledFrom)
+    const scheduledEnd = scheduledUntil === undefined ? null : Date.parse(scheduledUntil)
     if ((order && status !== 'scheduled') || (!byResult && (from || until))) throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
     if (((scheduledFrom || scheduledUntil || messageKey || scheduleIndex) && status !== 'scheduled') ||
-        (scheduledFrom && scheduledUntil && Date.parse(scheduledFrom) >= Date.parse(scheduledUntil))) {
+        Number.isNaN(scheduledStart) || Number.isNaN(scheduledEnd) ||
+        (scheduledStart !== null && scheduledEnd !== null && scheduledStart >= scheduledEnd)) {
       throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
     }
     const period = byResult ? periodParams({ from, until }) : {}
@@ -359,8 +362,8 @@ export class Channels {
       ...period, ':owner': owner, ':mode': mode ?? null, ':status': status ?? null,
       ':raw': raw || null, ':term': term, ':phone': phone, ':offset': indexed ? 0 : Number(offset ?? 0),
       ':limit': indexed ? -1 : 31,
-      ':scheduledFrom': scheduledFrom ? new Date(scheduledFrom).toISOString() : null,
-      ':scheduledUntil': scheduledUntil ? new Date(scheduledUntil).toISOString() : null
+      ':scheduledFrom': scheduledStart === null ? null : new Date(scheduledStart).toISOString(),
+      ':scheduledUntil': scheduledEnd === null ? null : new Date(scheduledEnd).toISOString()
     })
     const revisionOf = scheduleIndex && this.scheduleRevisions(owner)
     const messages = new Map<string, { key: string, message: string, count: number }>()

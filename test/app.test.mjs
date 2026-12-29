@@ -2,7 +2,8 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -3073,6 +3074,30 @@ test('agendamentos • filtra antes de paginar e cancela a seleção inteira ou 
   assert.deepEqual(sent, [])
 })
 
+test('agendamentos • valida cada limite de data e respeita os desvios UTC', async t => {
+  const { app, socket, get } = await setup(t)
+  socket.open()
+  const times = ['2035-01-01T10:00:00.000Z', '2035-01-01T11:00:00.000Z', '2035-01-01T12:00:00.000Z']
+  const response = await app.inject({ method: 'POST', url: '/api/messages/async', headers,
+    payload: { to: phone, message, scheduledAts: times } })
+  assert.equal(response.statusCode, 202, response.body)
+  const query = filters => get('/api/history?' + new URLSearchParams({ status: 'scheduled', order: 'scheduled', ...filters }))
+  const leapSecond = '2035-06-30T23:59:60Z'
+  const invalid = await Promise.all(['scheduledFrom', 'scheduledUntil'].map(key => query({ [key]: leapSecond })))
+  assert.deepEqual(invalid.map(result => result.statusCode), [400, 400])
+  for (const result of invalid) assert.match(result.json().error, /Pedido inválido/)
+  const filtered = async filters => {
+    const result = await query(filters)
+    assert.equal(result.statusCode, 200, result.body)
+    return result.json().items.map(row => row.scheduledAt)
+  }
+  assert.deepEqual(await filtered({ scheduledFrom: times[1] }), times.slice(1))
+  assert.deepEqual(await filtered({ scheduledUntil: times[1] }), times.slice(0, 1))
+  assert.deepEqual(await filtered({ scheduledFrom: '2035-01-01T12:00:00+02:00', scheduledUntil: '2035-01-01T07:00:00-05:00' }), times.slice(0, 2))
+  assert.equal((await query({ scheduledFrom: times[2], scheduledUntil: times[0] })).statusCode, 400)
+  assert.equal((await query({ scheduledFrom: times[1], scheduledUntil: '2035-01-01T12:00:00+01:00' })).statusCode, 400)
+})
+
 test('agendamentos • uma edição invalida a seleção de pessoa, grupo, canal e lote', async t => {
   const { app, socket, get, sent } = await setup(t)
   socket.open()
@@ -3139,6 +3164,39 @@ test('duas bases partilham a diretoria do cache e preservam anexos antigos regis
   assert.deepEqual(new ImageCache(a, directory, 2).get('owner', 'a', 0)?.data, image.data)
   assert.equal(existsSync(join(directory, orphan)), false)
   assert.deepEqual(other.get('owner', 'b', 0)?.data, image.data)
+})
+
+test('cache de reenvio • uma escrita parcial e uma reversão SQLite preservam a imagem anterior', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'whatsapp-image-rollback-'))
+  const db = new DatabaseSync(':memory:')
+  const { ImageCache } = await import('../dist/image-cache.js')
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const cache = new ImageCache(db, dir, 10)
+  const image = text => ({ data: Buffer.from(text), mimetype: 'image/png' })
+  const old = image('imagem anterior')
+  const replacement = image('imagem nova completa')
+  cache.put('owner', 'send', [old])
+  const files = readdirSync(dir)
+  const write = fs.writeFileSync
+  const partial = t.mock.method(fs, 'writeFileSync', (file, data, options) => {
+    write(file, data.subarray(0, 3), options)
+    throw Object.assign(new Error('Escrita parcial simulada'), { code: 'ENOSPC' })
+  })
+  syncBuiltinESMExports()
+  try { assert.throws(() => cache.put('owner', 'send', [replacement]), { code: 'ENOSPC' }) }
+  finally { partial.mock.restore(); syncBuiltinESMExports() }
+  assert.equal(partial.mock.callCount(), 1)
+  assert.deepEqual(readdirSync(dir), files)
+  assert.deepEqual(cache.get('owner', 'send', 0), old)
+  db.exec(`CREATE TRIGGER reject_second_image BEFORE INSERT ON image_cache
+    WHEN NEW.position=1 BEGIN SELECT RAISE(ABORT, 'reversão simulada'); END`)
+  assert.throws(() => cache.put('owner', 'send', [replacement, replacement]), /reversão simulada/)
+  assert.deepEqual(readdirSync(dir), files)
+  assert.deepEqual(cache.get('owner', 'send', 0), old)
+  db.exec('DROP TRIGGER reject_second_image')
+  cache.put('owner', 'send', [replacement])
+  assert.deepEqual(cache.get('owner', 'send', 0), replacement)
+  assert.equal(readdirSync(dir).length, 1)
 })
 
 test('o arranque falhado liberta a fila e os bloqueios para nova tentativa', async t => {

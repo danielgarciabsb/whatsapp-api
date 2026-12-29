@@ -684,7 +684,8 @@ export class WhatsApp {
       return buffer
     } catch (error) {
       if (error instanceof ApiError) throw error
-      throw new ApiError(404, 'Multimédia indisponível.')
+      if ([404, 410].includes(statusCode(error) ?? 0)) throw new ApiError(404, 'Multimédia indisponível.')
+      throw new ApiError(502, 'Não foi possível descarregar a multimédia. Tente novamente.')
     }
   }
 

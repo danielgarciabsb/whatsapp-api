@@ -1139,7 +1139,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       if (!sessionId) throw new ApiError(503, 'Sessão indisponível.')
       return { owner, sessionId }
     }
-    const confirmWebhookSession = ({ owner, sessionId }: ReturnType<typeof webhookSession>) => {
+    const confirmChatSession = ({ owner, sessionId }: { owner: string, sessionId: string | null }) => {
       if (wa.getStatus().sessionId !== sessionId || chat.owner() !== owner) {
         const error = new ApiError(409, 'A sessão mudou.')
         error.sessionChanged = true
@@ -1165,7 +1165,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const { url: rawUrl, enabled, delivery } = req.body
       const url = await chat.webhook.validate(current.owner, { url: rawUrl, enabled })
       const result = await retryBusy(() => {
-        confirmWebhookSession(current)
+        confirmChatSession(current)
         return chat.webhook.save(current.owner, { url, enabled, delivery })
       })
       return reply.header('Cache-Control', 'no-store').send(result)
@@ -1178,7 +1178,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       if (typeof expected !== 'string' || !expected) throw new ApiError(400, 'Indique o cabeçalho X-WhatsApp-Session.')
       const current = webhookSession()
       return retryBusy(() => {
-        confirmWebhookSession({ owner: current.owner, sessionId: expected })
+        confirmChatSession({ owner: current.owner, sessionId: expected })
         return write(current.owner)
       })
     }
@@ -1431,17 +1431,20 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       querystring: optional({ jid: chatJid, id: chatId, thumbnail: { ...string, enum: ['1'],
         description: 'Use 1 para obter uma miniatura JPEG de uma imagem.' } }, ['thumbnail']),
       response: { ...chatResponses({ description: 'Ficheiro binário ou miniatura JPEG.',
-        content: binaryContent('image/jpeg', 'image/*', 'audio/*', 'video/*', 'application/octet-stream', '*/*') }), 404: chatNotFound }
+        content: binaryContent('image/jpeg', 'image/*', 'audio/*', 'video/*', 'application/octet-stream', '*/*') }),
+        404: chatNotFound, 502: chatError('Falha ao descarregar a multimédia do WhatsApp. Tente novamente.'),
+        503: chatError('Conta ou armazenamento indisponível. Tente novamente.') }
     }), async (req, reply) => {
       const owner = chatOwner()
+      const current = { owner, sessionId: wa.getStatus().sessionId }
       const jid = typeof req.query.jid === 'string' ? req.query.jid : ''
       const id = typeof req.query.id === 'string' ? req.query.id : ''
       if (!jid || !id || id.length > 200) throw new ApiError(400, 'Pedido inválido.')
       if (req.query.thumbnail === '1') {
-        const thumbnail = await chat.imageThumbnail(owner, jid, id)
+        const thumbnail = await chat.imageThumbnail(owner, jid, id).finally(() => confirmChatSession(current))
         return reply.type('image/jpeg').header('Cache-Control', 'no-store').send(thumbnail)
       }
-      const media = await chat.media(owner, jid, id)
+      const media = await chat.media(owner, jid, id).finally(() => confirmChatSession(current))
       const safe = (media.name || 'multimedia').replace(/[^\w.,() -]/g, '_').slice(0, 120) || 'multimedia'
       const mime = /^[\w.+-]+\/[\w.+-]+$/.test(media.mime) ? media.mime : 'application/octet-stream'
       const inline = /^(image|audio|video)\//i.test(mime)

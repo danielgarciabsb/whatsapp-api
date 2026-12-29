@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SendImage } from './images.ts'
 import { transaction } from './storage.ts'
+import { writePrivateFileAtomically } from './atomic-file.ts'
 
 export type CachedImage = { position: number, mimetype: string }
 const extension: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
@@ -43,7 +44,7 @@ export class ImageCache {
         const insert = this.db.prepare('INSERT INTO image_cache(owner,send_id,position,mimetype,file) VALUES (?,?,?,?,?)')
         for (const [position, image] of images.entries()) {
           const file = this.filePrefix + randomUUID() + '.' + (extension[image.mimetype] ?? 'img')
-          writeFileSync(join(this.directory, file), image.data, { mode: 0o600 })
+          writePrivateFileAtomically(join(this.directory, file), image.data)
           written.push(file)
           insert.run(owner, sendId, position, image.mimetype, file)
         }

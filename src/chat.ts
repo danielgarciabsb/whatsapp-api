@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,6 +12,8 @@ import {
 } from '@whiskeysockets/baileys'
 import { ApiError } from './whatsapp.ts'
 import { instanceLock, transaction } from './storage.ts'
+import { writePrivateFileAtomically } from './atomic-file.ts'
+import { isStorageError } from './resilience.ts'
 import type { WhatsApp } from './whatsapp.ts'
 import { decodeImage, type SendImage } from './images.ts'
 import { phoneOf } from './contacts.ts'
@@ -200,12 +202,17 @@ function uncertainSend() {
   return error
 }
 
+class MediaStorageError extends ApiError {
+  constructor(message: string) { super(503, message) }
+}
+
 export class ChatService {
   private db!: DatabaseSync
   private lock?: DatabaseSync
   readonly webhook: ChatWebhook
   private mediaDir: string
   private temporaryMedia?: string
+  private mediaAfterCommit?: (() => void)[]
   private listeners = new Set<(event: any) => void>()
   private sessionHandler = () => this.emit({ type: 'connection', online: true })
   private offlineHandler = () => this.emit({ type: 'connection', online: false })
@@ -215,7 +222,7 @@ export class ChatService {
   }
   private queue = Promise.resolve()
   private unsub?: () => void
-  private downloading = new Map<string, Promise<{ file: string, mime: string, name: string | null }>>()
+  private downloading = new Map<string, Promise<{ buffer: Buffer, mime: string, name: string }>>()
   private activeSends = new Map<string, number>()
   private readBatches = new Map<string, Promise<{ read: number, unread: number }>>()
   private archiving = new Set<string>()
@@ -423,7 +430,13 @@ export class ChatService {
   }
 
   private transaction<T>(work: () => T) {
-    return transaction(this.db, work)
+    const mediaChanges: (() => void)[] = []
+    this.mediaAfterCommit = mediaChanges
+    let result: T
+    try { result = transaction(this.db, work) }
+    finally { this.mediaAfterCommit = undefined }
+    for (const change of mediaChanges) change()
+    return result
   }
 
   private settingRow(owner: string) {
@@ -446,10 +459,11 @@ export class ChatService {
     return this.resolveJid(owner, jid)
   }
 
-  private learnAlias(owner: string, lidValue: unknown, pnValue: unknown, merge = true) {
+  private learnAlias(owner: string, lidValue: unknown, pnValue: unknown, merge = true): void {
     const lid = normalizeJid(lidValue)
     const pn = normalizeJid(pnValue)
     if (!lid.endsWith('@lid') || !pn.endsWith('@s.whatsapp.net')) return
+    if (!this.mediaAfterCommit) return this.transaction(() => this.learnAlias(owner, lid, pn, merge))
     this.db.prepare('INSERT OR REPLACE INTO chat_aliases(owner,jid,canonical) VALUES (?,?,?)').run(owner, lid, pn)
     this.db.prepare('INSERT OR REPLACE INTO chat_aliases(owner,jid,canonical) VALUES (?,?,?)').run(owner, pn, pn)
     if (merge && lid !== pn) this.mergeJid(owner, lid, pn)
@@ -480,16 +494,19 @@ export class ChatService {
         .run(name, newer.last_at, newer.last_text, newer.last_type, newer.last_from_me, old.archived, owner, newJid)
       this.db.prepare('DELETE FROM chat_conversations WHERE owner=? AND jid=?').run(owner, oldJid)
     }
-    const oldMedia = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=? AND media_status IS NOT NULL').all(owner, oldJid) as Row[]
-    for (const row of oldMedia) {
-      const from = join(this.mediaDir, this.mediaKey(owner, oldJid, String(row.id)))
-      const to = join(this.mediaDir, this.mediaKey(owner, newJid, String(row.id)))
-      try { if (existsSync(from)) renameSync(from, to) } catch {}
-    }
+    const oldMedia = this.db.prepare('SELECT id,media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND media_status IS NOT NULL')
+      .all(owner, oldJid)
     this.db.prepare('UPDATE OR IGNORE chat_messages SET chat_jid=? WHERE owner=? AND chat_jid=?').run(newJid, owner, oldJid)
     this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=? AND id IN (SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?)')
       .run(owner, oldJid, owner, newJid)
     this.db.prepare('UPDATE chat_aliases SET canonical=? WHERE owner=? AND canonical=?').run(newJid, owner, oldJid)
+    for (const row of oldMedia) {
+      const id = String(row.id)
+      this.mediaAfterCommit!.push(() => {
+        if (row.media_status === 'ready') this.moveReadyMedia(owner, oldJid, newJid, id)
+        else this.removeMediaFile(owner, oldJid, id)
+      })
+    }
   }
 
   private saveReceipt(owner: string, jid: string, id: string, receipt?: proto.IUserReceipt | null, confirmedState?: number) {
@@ -674,7 +691,8 @@ export class ChatService {
       .run(latest?.timestamp ?? 0, !latest || latest.deleted ? '' : latest.text, latest?.type ?? 'text', latest?.from_me ?? 0, owner, jid)
   }
 
-  private removeMessage(owner: string, jid: string, id: string, forMe = false) {
+  private removeMessage(owner: string, jid: string, id: string, forMe = false): void {
+    if (!this.mediaAfterCommit) return this.transaction(() => this.removeMessage(owner, jid, id, forMe))
     const row = this.db.prepare('SELECT 1 FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
       .get(owner, jid, id)
     if (!row) return
@@ -684,9 +702,11 @@ export class ChatService {
       raw=NULL, edited_mentions=NULL, media_mime=NULL, media_name=NULL, starred=0, reactions='{}', is_read=1
       WHERE owner=? AND chat_jid=? AND (id=? OR hd_image_parent=?)`)
       .run(forMe ? deletedForMe : 1, owner, jid, id, id)
-    this.removeMediaFile(owner, jid, id)
-    for (const variant of variants) this.removeMediaFile(owner, jid, String(variant.id))
     this.refreshConversationPreview(owner, jid)
+    this.mediaAfterCommit.push(() => {
+      this.removeMediaFile(owner, jid, id)
+      for (const variant of variants) this.removeMediaFile(owner, jid, String(variant.id))
+    })
   }
 
   private saveReactions(owner: string, jid: string, id: string, updates: readonly proto.IReaction[]) {
@@ -1607,7 +1627,7 @@ export class ChatService {
     return this.submitMessage(owner, sessionId, jid, requestKey, [fingerprint], content, fallback, quoted, image)
   }
 
-  private assertSession(owner: string, sessionId: string) {
+  private assertSession(owner: string, sessionId: string | null) {
     if (this.wa.getStatus().sessionId !== sessionId || this.owner() !== owner) {
       const error = new ApiError(409, 'A sessão mudou.')
       error.sessionChanged = true
@@ -1669,11 +1689,8 @@ export class ChatService {
       })
       if (image) {
         try {
-          const file = join(this.mediaDir, this.mediaKey(owner, savedJid, String(result.key.id)))
-          writeFileSync(file, image.data, { mode: 0o600 })
           const extension = image.mimetype === 'image/png' ? 'png' : image.mimetype === 'image/webp' ? 'webp' : 'jpg'
-          this.db.prepare('UPDATE chat_messages SET media_status=\'ready\', media_mime=?, media_name=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
-            .run(image.mimetype, 'imagem.' + extension, owner, savedJid, String(result.key.id))
+          this.cacheMedia(owner, savedJid, String(result.key.id), image.data, { mime: image.mimetype, name: 'imagem.' + extension })
         } catch {}
       }
       this.emit({ type: 'message', jid: savedJid, sent: true })
@@ -1682,10 +1699,12 @@ export class ChatService {
       if (!row) throw new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
       return this.rowToMessage(row)
     } catch (error) {
-      const notSubmitted = !submitted || error instanceof ApiError && (error.submission === 'not_submitted' || error.statusCode === 503)
-      this.db.prepare('UPDATE chat_sends SET status=? WHERE owner=? AND key=?').run(notSubmitted ? 'not_submitted' : 'unknown', owner, requestKey)
-      if (error instanceof ApiError) throw error
-      throw new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
+      const failure = error instanceof ApiError ? error
+        : new ApiError(502, 'Resultado incerto. Verifique a conversa antes de tentar novamente.')
+      const submission = !submitted || failure.submission === 'not_submitted' ? 'not_submitted' : 'unknown'
+      this.db.prepare('UPDATE chat_sends SET status=? WHERE owner=? AND key=?').run(submission, owner, requestKey)
+      failure.submission = submission
+      throw failure
     }
   }
 
@@ -1769,7 +1788,43 @@ export class ChatService {
     try { rmSync(file, { force: true }) } catch {}
   }
 
+  private cacheMedia(owner: string, jid: string, id: string, buffer: Buffer, metadata?: { mime: string, name: string }) {
+    const file = join(this.mediaDir, this.mediaKey(owner, jid, id))
+    try { writePrivateFileAtomically(file, buffer) }
+    catch { throw new MediaStorageError('Não foi possível guardar a multimédia. Tente novamente.') }
+    try {
+      const saved = this.db.prepare(`UPDATE chat_messages SET media_status='ready',
+        media_mime=COALESCE(?,media_mime), media_name=COALESCE(?,media_name)
+        WHERE owner=? AND chat_jid=? AND id=? AND deleted=0`)
+        .run(metadata?.mime ?? null, metadata?.name ?? null, owner, jid, id)
+      if (!saved.changes) throw new ApiError(404, 'Multimédia indisponível.')
+    } catch (error) {
+      this.removeMediaFile(owner, jid, id)
+      throw error
+    }
+  }
+
+  private moveReadyMedia(owner: string, fromJid: string, toJid: string, id: string) {
+    const from = join(this.mediaDir, this.mediaKey(owner, fromJid, id))
+    const to = join(this.mediaDir, this.mediaKey(owner, toJid, id))
+    try {
+      const target = this.db.prepare('SELECT media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+        .get(owner, toJid, id)
+      const needsReady = target?.media_status === 'pending' || target?.media_status === 'gone'
+      if (needsReady || (target?.media_status === 'ready' && !existsSync(to))) {
+        renameSync(from, to)
+        if (needsReady) {
+          this.db.prepare("UPDATE chat_messages SET media_status='ready' WHERE owner=? AND chat_jid=? AND id=?")
+            .run(owner, toJid, id)
+        }
+      } else {
+        this.removeMediaFile(owner, fromJid, id)
+      }
+    } catch {}
+  }
+
   async imageThumbnail(owner: string, jidValue: string, id: string) {
+    const { sessionId } = this.wa.getStatus()
     const jid = this.resolveJid(owner, jidValue)
     const row = this.db.prepare("SELECT raw, forwardable FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND type='image' AND deleted=0")
       .get(owner, jid, id)
@@ -1782,11 +1837,14 @@ export class ChatService {
     if (embedded?.length) {
       try { return await resize(Buffer.from(embedded)) } catch {}
     }
+    this.assertSession(owner, sessionId)
     const { buffer } = await this.media(owner, jid, id)
     try { return await resize(buffer) } catch { throw new ApiError(404, 'Miniatura indisponível.') }
   }
 
   async media(owner: string, jidValue: string, id: string) {
+    const { sessionId } = this.wa.getStatus()
+    this.assertSession(owner, sessionId)
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     const find = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
     const row = find.get(owner, jid, id) as Row | undefined
@@ -1797,15 +1855,26 @@ export class ChatService {
         .get(owner, jid, id, row.from_me) as Row | undefined
       if (variant && this.resolveJid(owner, variant.sender) === this.resolveJid(owner, row.sender)) {
         const preferred = await this.readMedia(owner, jid, variant).catch(error => {
-          if (error instanceof ApiError && error.statusCode === 409) throw error
+          if (error instanceof MediaStorageError || isStorageError(error) ||
+              (error instanceof ApiError && error.statusCode === 409)) throw error
           return null
         })
+        this.assertSession(owner, sessionId)
         const current = find.get(owner, jid, id)
         if (!current || current.deleted) throw new ApiError(404, 'Multimédia indisponível.')
         if (preferred) return preferred
+        return this.readMedia(owner, jid, current)
       }
     }
     return this.readMedia(owner, jid, row)
+  }
+
+  private readMediaFile(file: string) {
+    try { return readFileSync(file) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw new MediaStorageError('Não foi possível ler a cópia local da multimédia. Tente novamente.')
+    }
   }
 
   private async readMedia(owner: string, jid: string, row: Row) {
@@ -1813,7 +1882,10 @@ export class ChatService {
     const file = join(this.mediaDir, this.mediaKey(owner, jid, id))
     const mime = typeof row.media_mime === 'string' ? row.media_mime : 'application/octet-stream'
     const name = typeof row.media_name === 'string' ? row.media_name : 'multimedia'
-    if (existsSync(file)) return { buffer: readFileSync(file), mime, name }
+    if (row.media_status === 'ready') {
+      const buffer = this.readMediaFile(file)
+      if (buffer) return { buffer, mime, name }
+    }
     if (row.media_status === 'gone' || !row.raw) {
       this.db.prepare('UPDATE chat_messages SET media_status=\'gone\' WHERE owner=? AND chat_jid=? AND id=?').run(owner, jid, id)
       throw new ApiError(404, 'Multimédia indisponível.')
@@ -1826,13 +1898,16 @@ export class ChatService {
           const buffer = await this.wa.chatMedia!(jid, id, !!row.from_me, String(row.raw))
           const current = this.db.prepare('SELECT deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
           if (!current || current.deleted) throw new ApiError(404, 'Multimédia indisponível.')
-          writeFileSync(file, buffer, { mode: 0o600 })
-          this.db.prepare('UPDATE chat_messages SET media_status=\'ready\' WHERE owner=? AND chat_jid=? AND id=? AND deleted=0').run(owner, jid, id)
-          const saved = this.db.prepare('SELECT media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
-          if (saved?.media_status !== 'ready') { rmSync(file, { force: true }); throw new ApiError(404, 'Multimédia indisponível.') }
-          return { file, mime, name }
+          this.cacheMedia(owner, jid, id, buffer)
+          return { buffer, mime, name }
         } catch (error) {
           if (error instanceof ApiError && error.statusCode === 404) {
+            const current = this.db.prepare('SELECT media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+              .get(owner, jid, id)
+            if (current?.media_status === 'ready') {
+              const buffer = this.readMediaFile(file)
+              if (buffer) return { buffer, mime, name }
+            }
             this.db.prepare('UPDATE chat_messages SET media_status=\'gone\' WHERE owner=? AND chat_jid=? AND id=?').run(owner, jid, id)
           }
           throw error
@@ -1840,8 +1915,7 @@ export class ChatService {
       })()
       this.downloading.set(cacheKey, pending)
     }
-    const ready = await pending
-    return { buffer: readFileSync(ready.file), mime: ready.mime, name: ready.name }
+    return pending
   }
 
   deleteConversation(owner: string, jidValue: string) {
