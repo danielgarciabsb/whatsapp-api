@@ -206,18 +206,28 @@ export class Channels {
     return current
   }
 
+  private changeHistory<T>(owner: string, work: () => { result: T, removed: string[] }) {
+    const { result, cleanup } = transaction(this.db, () => {
+      const { result, removed } = work()
+      return { result, cleanup: this.images.detach(owner, removed) }
+    })
+    cleanup()
+    return result
+  }
+
   save(input: ChannelInput, existing?: string) {
     const id = existing ?? randomUUID()
     const now = new Date().toISOString()
     const name = input.name.trim()
     if (input.sendWindow && !validWindow(input.sendWindow)) throw new ApiError(400, 'Horário de envio inválido.')
-    return transaction(this.db, () => {
+    const { owner } = this.wa.account()
+    return this.changeHistory(owner, () => {
       const previous = existing ? new Set(this.checkRevision(id, input.revision).recipients) : null
       if (existing) {
         this.db.prepare('UPDATE channels SET name=?, updated_at=? WHERE id=?').run(name, now, id)
         this.db.prepare('DELETE FROM channel_recipients WHERE channel_id=?').run(id)
       } else {
-        this.db.prepare('INSERT INTO channels(id,owner,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, this.wa.account().owner, name, now, now)
+        this.db.prepare('INSERT INTO channels(id,owner,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, owner, name, now, now)
       }
       if (input.sendWindow !== undefined) {
         this.db.prepare('UPDATE channels SET send_window=? WHERE id=?')
@@ -226,31 +236,30 @@ export class Channels {
       }
       const insert = this.db.prepare('INSERT INTO channel_recipients(channel_id,type,recipient) VALUES (?,?,?)')
       for (const to of input.recipients) insert.run(id, to.endsWith('@g.us') ? 'group' : 'person', to)
+      let deleted: string[] = []
       if (previous) {
+        const current = new Set(input.recipients)
         const added = input.recipients.filter(to => !previous.has(to))
-        const removed = [...previous].filter(to => !input.recipients.includes(to))
-        this.queue.addScheduledMembers(this.wa.account().owner, id, added)
-        this.queue.removeScheduledMembers(this.wa.account().owner, id, removed)
+        const removed = [...previous].filter(to => !current.has(to))
+        deleted = this.queue.updateScheduledMembers(owner, id, added, removed)
       }
-      return this.get(id)
+      return { result: this.get(id), removed: deleted }
     })
   }
 
   remove(id: string, revision?: string) {
     const owner = this.wa.account().owner
-    const sends = this.db.prepare('SELECT id FROM channel_sends WHERE channel_id=?').all(id) as { id: string }[]
-    const result = transaction(this.db, () => {
+    return this.changeHistory(owner, () => {
       this.checkRevision(id, revision)
+      const sends = this.db.prepare('SELECT id FROM channel_sends WHERE channel_id=?').all(id)
       const active = this.db.prepare(`SELECT 1 FROM channel_sends s WHERE (finished_at IS NULL OR submission_pending(s.id))
         AND (channel_id=? OR EXISTS (SELECT 1 FROM send_sources WHERE id=s.id AND channel=?))`).get(id, id)
       if (active) throw new ApiError(409, 'O canal tem envios ativos.')
       this.setFavorite({ type: 'channel', id, favorite: false })
       this.queue.blocks.remove(owner, { type: 'channel', id })
       this.db.prepare('DELETE FROM channels WHERE id=?').run(id)
-      return { deleted: true }
+      return { result: { deleted: true }, removed: sends.map(row => String(row.id)) }
     })
-    this.images.remove(owner, sends.map(row => String(row.id)))
-    return result
   }
 
   private progress(id: string) {
@@ -393,38 +402,34 @@ export class Channels {
 
   clearHistory() {
     const owner = this.wa.account().owner
-    const directIds = this.db.prepare(`SELECT id FROM direct_sends WHERE ${clearableDirect}`).all(owner) as { id: string }[]
-    const channelIds = this.db.prepare(`SELECT s.id FROM channel_sends s JOIN channels c ON c.id=s.channel_id
-      WHERE c.owner=? AND s.finished_at IS NOT NULL AND NOT submission_pending(s.id)`).all(owner) as { id: string }[]
-    const result = transaction(this.db, () => {
-      const direct = this.db.prepare(`DELETE FROM direct_sends WHERE ${clearableDirect}`).run(owner)
-      const channels = this.db.prepare(`DELETE FROM channel_sends WHERE ${clearableChannel}`).run(owner)
+    return this.changeHistory(owner, () => {
+      const direct = this.db.prepare(`DELETE FROM direct_sends WHERE ${clearableDirect} RETURNING id`).all(owner)
+      const channels = this.db.prepare(`DELETE FROM channel_sends WHERE ${clearableChannel} RETURNING id`).all(owner)
       this.db.prepare(`DELETE FROM channels WHERE owner=? AND is_batch=1
         AND NOT EXISTS (SELECT 1 FROM channel_sends WHERE channel_id=channels.id)`).run(owner)
-      return { deleted: Number(direct.changes) + Number(channels.changes) }
+      const removed = [...direct, ...channels].map(row => String(row.id))
+      return { result: { deleted: removed.length }, removed }
     })
-    this.images.remove(owner, [...directIds, ...channelIds].map(row => String(row.id)))
-    return result
   }
 
   deleteSend(id: string, cancelOnly = false) {
     const owner = this.wa.account().owner
-    transaction(this.db, () => this.removeSend(owner, id, cancelOnly))
-    this.images.remove(owner, [id])
-    return { deleted: true }
+    return this.changeHistory(owner, () => {
+      this.removeSend(owner, id, cancelOnly)
+      return { result: { deleted: true }, removed: [id] }
+    })
   }
 
   cancelSchedules(selection: ScheduleSelection[]) {
     const owner = this.wa.account().owner
-    transaction(this.db, () => {
+    return this.changeHistory(owner, () => {
       const revisionOf = this.scheduleRevisions(owner)
       for (const { sendId, revision } of selection) {
         if (revision !== revisionOf(sendId)) throw new ApiError(409, 'Os agendamentos mudaram. Reveja a seleção.')
         this.removeSend(owner, sendId, true)
       }
+      return { result: { deleted: selection.length }, removed: selection.map(item => item.sendId) }
     })
-    this.images.remove(owner, selection.map(item => item.sendId))
-    return { deleted: selection.length }
   }
 
   private removeSend(owner: string, id: string, cancelOnly: boolean) {

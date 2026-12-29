@@ -73,17 +73,20 @@ export class ImageCache {
   }
 
   remove(owner: string, sendIds: string[]) {
-    if (!sendIds.length) return
+    const cleanup = transaction(this.db, () => this.detach(owner, sendIds))
+    cleanup()
+  }
+
+  // A alteração do histórico e a remoção dos registos da cache são atómicas.
+  // O chamador executa a limpeza física após o commit.
+  detach(owner: string, sendIds: string[]) {
+    if (!sendIds.length) return () => {}
     const obsolete: string[] = []
-    transaction(this.db, () => {
-      const select = this.db.prepare('SELECT file FROM image_cache WHERE owner=? AND send_id=?')
-      const drop = this.db.prepare('DELETE FROM image_cache WHERE owner=? AND send_id=?')
-      for (const sendId of sendIds) {
-        for (const row of select.all(owner, sendId) as { file: string }[]) obsolete.push(row.file)
-        drop.run(owner, sendId)
-      }
-    })
-    for (const file of obsolete) this.unlink(file)
+    const drop = this.db.prepare('DELETE FROM image_cache WHERE owner=? AND send_id=? RETURNING file')
+    for (const sendId of sendIds) {
+      for (const row of drop.all(owner, sendId)) obsolete.push(String(row.file))
+    }
+    return () => { for (const file of obsolete) this.unlink(file) }
   }
 
   // Remover os ficheiros só depois de confirmar a transação.

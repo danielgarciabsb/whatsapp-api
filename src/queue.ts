@@ -304,7 +304,25 @@ export class SendQueue {
 
   // Executado na mesma transação que guarda o canal. A seleção pode incluir
   // o mesmo destino diretamente e através de vários canais.
-  addScheduledMembers(owner: string, channel: string, added: string[]) {
+  updateScheduledMembers(owner: string, channel: string, added: string[], removed: string[]) {
+    const leaving = removed.length ? this.db.prepare(`SELECT id,recipient,origins FROM tasks
+      WHERE owner=? AND phase='queued' AND recipient IN (SELECT value FROM json_each(?))
+      AND EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=?)`)
+      .all(owner, JSON.stringify(removed), channel) : []
+    // Contar apenas vagas que ficam livres. Uma tarefa com outra origem continua na fila.
+    const freed = new Map<string, number>()
+    const changes = leaving.map(row => {
+      const id = String(row.id)
+      const origins = (JSON.parse(String(row.origins)) as string[]).filter(origin => origin !== channel)
+      if (!origins.length) freed.set(id, (freed.get(id) ?? 0) + 1)
+      return { id, recipient: String(row.recipient), origins }
+    })
+    // Adicionar primeiro para manter os anexos e a pausa ao trocar todos os membros.
+    this.addScheduledMembers(owner, channel, added, freed)
+    return this.removeScheduledMembers(changes)
+  }
+
+  private addScheduledMembers(owner: string, channel: string, added: string[], freed: Map<string, number>) {
     if (!added.length) return
     const db = this.db
     const now = Date.now()
@@ -326,6 +344,7 @@ export class SendQueue {
       FROM tasks WHERE owner=? AND id=? AND recipient=?`)
     const updateTotal = db.prepare('UPDATE channel_sends SET total=total+? WHERE id=?')
     let available = this.config.capacity - Number(db.prepare('SELECT count(*) AS n FROM tasks WHERE owner=?').get(owner)!.n)
+    for (const count of freed.values()) available += count
     for (const send of sends) {
       const queued = tasks.all(owner, send.id)
       const first = queued[0]
@@ -343,7 +362,7 @@ export class SendQueue {
         updateOrigins.run(origins, send.id, to)
       }
       if (!fresh.length) continue
-      if (Number(send.total) + fresh.length > this.config.batchSize) {
+      if (Number(send.total) + fresh.length - (freed.get(String(send.id)) ?? 0) > this.config.batchSize) {
         throw new ApiError(400, `Máximo de ${this.config.batchSize} destinos por envio.`)
       }
       available -= fresh.length
@@ -362,14 +381,10 @@ export class SendQueue {
     this.wake()
   }
 
-  // Executado na mesma transação que guarda o canal. Retira o destinatário removido
-  // das tarefas ainda por recolher, sem tocar em submissões já em curso. Numa seleção
-  // múltipla, remove apenas a origem deste canal e mantém os restantes.
-  removeScheduledMembers(owner: string, channel: string, removed: string[]) {
-    if (!removed.length) return
+  private removeScheduledMembers(changes: { id: string, recipient: string, origins: string[] }[]) {
+    const deleted: string[] = []
+    if (!changes.length) return deleted
     const db = this.db
-    const tasks = db.prepare(`SELECT * FROM tasks WHERE owner=? AND recipient=? AND phase='queued'
-      AND EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=?)`)
     const strip = db.prepare('UPDATE tasks SET origins=? WHERE id=? AND recipient=?')
     const removeTask = db.prepare('DELETE FROM tasks WHERE id=? AND recipient=?')
     const removeResult = db.prepare('DELETE FROM channel_send_results WHERE send_id=? AND recipient=?')
@@ -378,28 +393,26 @@ export class SendQueue {
     const wipe = db.prepare('DELETE FROM channel_sends WHERE id=?')
     const wipeBatch = db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?')
     const finalize = new Set<string>()
-    for (const to of removed) {
-      for (const task of tasks.all(owner, to, channel) as Task[]) {
-        const ids: string[] = JSON.parse(String(task.origins))
-        const remaining = ids.filter(id => id !== channel)
-        if (remaining.length) {
-          strip.run(JSON.stringify(remaining), task.id, task.recipient)
-          continue
-        }
-        removeTask.run(task.id, task.recipient)
-        removeResult.run(task.id, task.recipient)
-        shrink.run(task.id)
-        const row = empty.get(task.id) as { total: number, is_batch: number } | undefined
-        if (row && Number(row.total) <= 0) {
-          wipe.run(task.id)
-          if (Number(row.is_batch)) wipeBatch.run(task.id)
-        } else {
-          finalize.add(task.id)
-        }
+    for (const { id, recipient, origins } of changes) {
+      if (origins.length) {
+        strip.run(JSON.stringify(origins), id, recipient)
+        continue
+      }
+      removeTask.run(id, recipient)
+      removeResult.run(id, recipient)
+      shrink.run(id)
+      const row = empty.get(id)
+      if (row && Number(row.total) <= 0) {
+        wipe.run(id)
+        if (row.is_batch) wipeBatch.run(id)
+        deleted.push(id)
+      } else {
+        finalize.add(id)
       }
     }
     for (const id of finalize) this.closeChannelSend(id)
     this.wake()
+    return deleted
   }
 
   private pendingSchedule(owner: string, id: string) {

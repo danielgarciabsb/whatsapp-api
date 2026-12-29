@@ -3195,3 +3195,71 @@ test('cache • ficheiros ausentes não ocupam vagas após reiniciar', async t =
   restored.put('A', 'new', [image])
   assert.deepEqual(restored.get('A', 'album', 0)?.data, image.data)
 })
+
+for (const limit of ['capacity', 'batchSize']) {
+  test('canal • substituir o único membro no limite de ' + limit + ' preserva o agendamento', async t => {
+    const { app, socket, get, sent } = await setup(t, { [limit]: 1 })
+    socket.open()
+    const { post } = blockRequests(app)
+    const name = 'Equipa'
+    const { id } = (await post('channels', { name, recipients: [phone] })).json()
+    const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+    const image = (await sampleImage('png')).url
+    const { sendId } = (await post('channels/' + id + '/send', { message, image, scheduledAt })).json()
+    await putControl(app, 'history/' + sendId + '/control', { action: 'pause' })
+    const save = recipients => call(app, 'PUT', '/' + id, { name, recipients })
+    const changed = await save([groupId])
+    assert.equal(changed.statusCode, 200, changed.body)
+    assert.equal((await save([groupId, phone])).statusCode, limit === 'capacity' ? 429 : 400)
+    assert.deepEqual((await get('/api/channels/' + id)).json().recipients, [groupId])
+    const draft = (await get('/api/history/' + sendId + '/schedule')).json()
+    assert.deepEqual(draft.recipients, [groupId])
+    assert.deepEqual(draft.images, [image])
+    assert.equal(draft.scheduledAt, scheduledAt)
+    assert.equal((await get('/api/queues')).json().items[0].paused, true)
+    assert.deepEqual(sent, [])
+  })
+}
+
+test('canal • retira a imagem da cache quando desaparece o último destino em espera', async t => {
+  const { app, socket, get, sent, path } = await setup(t, { interval: 60000 })
+  socket.open()
+  const { post } = blockRequests(app)
+  await post('messages/send', { to: phone, message })
+  const name = 'Equipa'
+  const { id } = (await post('channels', { name, recipients: [phone] })).json()
+  const image = (await sampleImage('png')).url
+  const { sendId } = (await post('channels/' + id + '/send', { image })).json()
+  const read = () => get('/api/history/' + sendId + '/images/0')
+  assert.equal((await read()).statusCode, 200)
+  const db = new DatabaseSync(path)
+  t.after(() => db.close())
+  db.exec(`CREATE TRIGGER fail_cache BEFORE DELETE ON image_cache
+    BEGIN SELECT RAISE(ABORT, 'cache unavailable'); END`)
+  const replace = () => call(app, 'PUT', '/' + id, { name, recipients: [groupId] })
+  assert.equal((await replace()).statusCode, 503)
+  assert.deepEqual((await get('/api/channels/' + id)).json().recipients, [phone])
+  assert.equal((await read()).statusCode, 200)
+  db.exec('DROP TRIGGER fail_cache')
+  assert.equal((await replace()).statusCode, 200)
+  assert.equal((await get('/api/channels/' + id + '/sends/' + sendId)).statusCode, 404)
+  assert.equal((await read()).statusCode, 404)
+  assert.deepEqual(readdirSync(join(dirname(path), 'image-cache')), [])
+  assert.equal(sent.length, 1)
+})
+
+test('canal • uma segunda origem mantém a vaga ocupada ao substituir um membro', async t => {
+  const { app, socket, get } = await setup(t, { capacity: 1 })
+  socket.open()
+  const { post } = blockRequests(app)
+  const create = async name => (await post('channels', { name, recipients: [phone] })).json().id
+  const id = await create('A')
+  const selection = { recipients: [], channelIds: [id, await create('B')] }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const { sendId } = (await post('messages/batch', { ...selection, version, message, scheduledAt })).json()
+  const update = await call(app, 'PUT', '/' + id, { name: 'A', recipients: [groupId] })
+  assert.equal(update.statusCode, 429)
+  assert.deepEqual((await get('/api/channels/' + id)).json().recipients, [phone])
+  assert.deepEqual((await get('/api/history/' + sendId + '/schedule')).json().recipients, [phone])
+})
