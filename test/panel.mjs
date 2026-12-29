@@ -770,13 +770,13 @@ test('configurações • atalhos, descrições acessíveis e largura em ambos o
   await page.fill('#window-start', '10:15')
 
   const client = await page.context().newCDPSession(page)
-  for (const [locale, direction] of [['pt-PT', 'ltr'], ['ar', 'rtl']]) {
+  for (const [locale, direction] of [['pt-PT', 'ltr'], ['ar', 'rtl'], ['ur', 'rtl']]) {
     await page.selectOption('#language', locale)
     assert.equal(await page.getAttribute('html', 'dir'), direction)
     for (const theme of ['light', 'dark']) {
       if (await page.getAttribute('html', 'data-theme') !== theme) await page.click('#theme-toggle')
       assert.equal(await page.getAttribute('html', 'data-theme'), theme)
-      for (const width of [320, 768, 1440]) {
+      for (const width of [320, 360, 390, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 800 })
         await checkWidth(page)
         const shortcut = shortcuts.nth(2)
