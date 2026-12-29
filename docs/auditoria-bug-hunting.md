@@ -62,3 +62,31 @@ O p95 da revisão corrigida ficou dentro da variação observada na base. A amos
 ## Publicação
 
 O histórico da [branch bug_hunting](https://github.com/danielgarciabsb/whatsapp-api/commits/bug_hunting) reúne a implementação, os testes e o relatório. A revisão antes do push abrangeu os ficheiros rastreados e as árvores de todos os commits a publicar, incluindo ficheiros substituídos ou removidos em commits posteriores.
+
+## Continuação da auditoria
+
+Base `0014942`. Os testes de regressão reproduziram as falhas com sockets simulados, bases temporárias e um recetor HTTP local. As correções estão em `fe7cef3`.
+
+| Prioridade | Causa e comportamento reproduzido | Correção e evidência | Ficheiros |
+| --- | --- | --- | --- |
+| P1 | Um destinatário selecionado individualmente e através de um canal tinha apenas o canal como origem persistida. Ao retirar o contacto do canal, o agendamento perdia-o. | A origem individual fica registada na tarefa. O teste reinicia com o agendamento em pausa, altera o canal e confirma um envio para cada destinatário quando chega a hora. A migração conserva os destinos individuais que já eram identificáveis em bases anteriores. | [channels.ts](../src/channels.ts), [queue.ts](../src/queue.ts), [app.test.mjs](../test/app.test.mjs) |
+| P2 | O download de anexos reconstruía uma chave sem o participante do grupo e usava o número canónico após associar um LID. A recuperação devolvia HTTP 404. | O pedido usa a chave original e guarda também o participante quando este vem fora da chave. A migração permite repetir uma vez o download de anexos antigos afetados. Foram comparados os bytes do grupo e da conversa associada por LID depois de reiniciar. | [chat.ts](../src/chat.ts), [whatsapp.ts](../src/whatsapp.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P2 | Se a associação de um LID recuperasse uma cópia durante outro download, a resposta concorrente podia substituí-la. Uma falha SQLite ao marcar a substituição como pronta eliminava a cópia recuperada. | O download volta a consultar o estado antes de publicar os bytes. O teste simula uma falha SQLite se houver substituição e confirma que ambos os pedidos recebem a cópia que já estava pronta. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P2 | Quando o SQLite ficava bloqueado depois de o recetor devolver 204, a fila podia repetir o POST. Alterar cabeçalhos durante a espera também descartava a confirmação. | A fila repete a gravação local e conserva a confirmação ao alterar cabeçalhos. Uma gravação atrasada mantém visível o resultado de uma tentativa mais recente. Os testes confirmam um POST por evento com e sem alteração de cabeçalhos. | [chat-webhook.ts](../src/chat-webhook.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P2 | Um pedido de logout que aguardava uma reconexão devolvia o erro dessa reconexão e interrompia a limpeza das credenciais locais. | Após a falha de reconexão, o logout remove as credenciais e as chaves locais e abre uma nova sessão por associar. O teste verifica `remoteLogoutRequested: false` e a ausência das chaves simuladas. | [whatsapp.ts](../src/whatsapp.ts), [app.test.mjs](../test/app.test.mjs) |
+
+Em lotes antigos com origem individual e de canal sobrepostas, a escolha individual não era guardada e pode não ser recuperável após a migração. Uma paragem entre a resposta do recetor e a gravação no SQLite ainda pode exigir nova entrega com o mesmo `Idempotency-Key`.
+
+As verificações de reinício passaram nas bases temporárias de sessão, canais e Conversas, com `integrity_check` igual a `ok` e zero violações em `foreign_key_check`. O OpenAPI servido coincide com o artefacto versionado. A configuração Compose e os manifestos Kubernetes 1.37 voltaram a passar a validação. A entrega real pelo WhatsApp e a execução em Docker e Kubernetes continuam por validar.
+
+| Comando | Resultado nesta revisão |
+| --- | ---: |
+| `npm test` | 203 testes aprovados |
+| `npm run test:panel` | 240 testes aprovados |
+| `npm run test:chat` | 35 testes aprovados |
+| `npm run test:load` | 52 testes aprovados |
+| `npm audit` | 0 vulnerabilidades |
+
+Os 240 testes do painel foram também repetidos sobre a compilação final em quatro grupos de 60. Os testes direcionados incluem a migração de agendamentos e anexos, a reconexão interrompida e as duas variantes do bloqueio SQLite no webhook.
+
+Nos testes de admissão e carga continuada executados em sequência com a mesma afinidade de CPU, o p95 de 100 pedidos foi 125,3 ms na base e 131,0 ms na revisão corrigida. O aumento máximo de heap após aquecimento foi de 1,2 MiB e 1,1 MiB, respetivamente. Cada versão concluiu 3 000 envios e atingiu um pico de quatro submissões simultâneas. Uma execução por versão permite verificar o volume e os limites, com amostra insuficiente para concluir uma tendência de desempenho.
