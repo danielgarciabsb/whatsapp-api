@@ -6,6 +6,7 @@ services:
     environment:
       API_TOKEN: ${API_TOKEN:?Execute npm run setup ou configure .env}
       UI_AUTH_RECOVERY: "${UI_AUTH_RECOVERY:-false}"
+      LOG_HTTP: "${LOG_HTTP:-false}"
       HTTP_PER_MINUTE: "${HTTP_PER_MINUTE:-600}"
       CHAT_WEBHOOK_ALLOWED_ORIGINS: "${CHAT_WEBHOOK_ALLOWED_ORIGINS:-}"
       SEND_IP_PER_MINUTE: "${SEND_IP_PER_MINUTE:-10}"
