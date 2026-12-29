@@ -6661,3 +6661,43 @@ test('agendamentos • mensagens distintas e seleção entre páginas com confir
   assert.ok(await page.isHidden('#schedule-selection'))
   assert.deepEqual(sent, [])
 })
+
+test('Histórico • uma imagem atrasada não substitui o novo rascunho nem reabre o compositor', async t => {
+  const { page, sent } = await setup(t)
+  const item = { ...historyFixture(), imageCount: 1, cachedImages: [{ position: 0, mimetype: 'image/png' }] }
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: { items: [item] } }))
+  await page.click('#history-tab')
+  const resend = page.locator('#history-items [data-history-action=resend]')
+  for (const close of [false, true]) {
+    const gate = Promise.withResolvers()
+    await page.route('**/api/history/item-0/images/0', route => gate.resolve(route), { times: 1 })
+    await resend.click()
+    const route = await gate.promise
+    await page.click('#new-message')
+    await page.fill('#message', 'Rascunho atual')
+    if (close) await page.click('#composer-close')
+    await route.fulfill({ status: 404, json: {} })
+    await page.waitForSelector('#history-items [data-history-action=resend]:enabled')
+    assert.equal(await page.isVisible('#composer'), !close)
+    assert.equal(await page.inputValue('#message'), 'Rascunho atual')
+    assert.ok(await page.isHidden('#resend-warning'))
+    if (!close) await page.click('#composer-close')
+  }
+  assert.deepEqual(sent, [])
+})
+
+test('Histórico • mudar de separador invalida uma edição de agendamento pendente', async t => {
+  const { page } = await setup(t)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const item = { ...historyFixture(), scheduledAt, status: 'pending', finishedAt: null }
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: { items: [item] } }))
+  const gate = Promise.withResolvers()
+  await page.route('**/api/history/item-0/schedule', route => gate.resolve(route))
+  await page.click('#history-tab')
+  await page.click('#history-items [data-history-action=edit]')
+  const route = await gate.promise
+  await page.click('#people-tab')
+  await route.fulfill({ json: { scheduledAt, recipients: [phone], revision: 'r', images: [], message: item.message } })
+  await page.waitForSelector('#history-items [data-history-action=edit]:enabled', { state: 'attached' })
+  assert.ok(await page.isHidden('#composer'))
+})

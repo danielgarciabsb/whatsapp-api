@@ -963,6 +963,7 @@ function initPanel() {
     $('#history-tab').focus()
   }
   initTabs($('#panel .tabs'), tab => {
+    historyActionRevision++
     if (tab.id === 'queues-tab') void loadQueues(true)
     if (online && tab.id === 'people-tab' && (directory.contacts.error || Date.now() >= directory.contacts.next)) void loadContacts()
     if (online && tab.id === 'groups-tab' && directory.groups.error) void loadGroups()
@@ -6215,7 +6216,20 @@ function sendContent(send, names, { history = false } = {}) {
   return info
 }
 
-async function loadResendImages(send) {
+// Só a última ação pode preencher o compositor. Abrir outro rascunho
+// altera pickerRevision mesmo que o utilizador já o tenha fechado.
+let historyActionRevision = 0
+
+function beginHistoryAction() {
+  const action = ++historyActionRevision
+  const page = generation
+  const account = session
+  const revision = pickerRevision
+  return () => action === historyActionRevision && page === generation && account === session &&
+    revision === pickerRevision && online && sessionId && !sending && !document.querySelector('dialog[open]')
+}
+
+async function loadResendImages(send, current) {
   const total = send.imageCount ?? 0
   if (!total) return { images: [], missing: false }
   const cached = send.cachedImages ?? []
@@ -6224,6 +6238,7 @@ async function loadResendImages(send) {
     const images = []
     for (const item of [...cached].sort((a, b) => a.position - b.position)) {
       const { image } = await (await request('/api/history/' + encodeURIComponent(send.sendId) + '/images/' + item.position)).json()
+      if (!current()) return
       if (typeof image !== 'string') throw new Error('invalid')
       images.push(image)
     }
@@ -6235,13 +6250,14 @@ async function loadResendImages(send) {
 
 async function resendHistory(send, button) {
   if (!online || sending || !sessionId) return
-  const current = session
+  const current = beginHistoryAction()
   const label = button.querySelector('span')
   if (label) label.textContent = tr('loading')
   button.disabled = true
   try {
-    const { images, missing } = await loadResendImages(send)
-    if (session !== current || !online || sending || !sessionId) return
+    const result = await loadResendImages(send, current)
+    if (!result || !current()) return
+    const { images, missing } = result
     let group = null, person = null, channel = null
     if (send.mode === 'person') {
       const contact = contacts.find(item => item.phone === send.target)
@@ -6250,7 +6266,7 @@ async function resendHistory(send, button) {
       let found = groups.find(item => item.id === send.target)
       if (!found) {
         await loadGroups()
-        if (session !== current) return
+        if (!current()) return
         found = groups.find(item => item.id === send.target)
       }
       if (found?.canSend) group = found
@@ -6258,7 +6274,7 @@ async function resendHistory(send, button) {
       let found = channels.find(item => item.id === send.target)
       if (!channelsLoaded || !found) {
         await loadChannels()
-        if (session !== current) return
+        if (!current()) return
         found = channels.find(item => item.id === send.target) ?? found
       }
       if (found?.version) channel = found
@@ -6277,18 +6293,18 @@ async function resendHistory(send, button) {
 
 async function editSchedule(send, button) {
   if (!online || sending || !sessionId) return
-  const current = session
+  const current = beginHistoryAction()
   const path = '/api/history/' + encodeURIComponent(send.sendId) + '/schedule'
   button.disabled = true
   try {
     const { message, images, revision, scheduledAt, recipients } = await (await request(path)).json()
-    if (current !== session || !online || sending || $('#composer').open) return
+    if (!current()) return
     const name = send.name || historyNames().get(send.target) || send.target
     const person = send.mode === 'person' ? { phone: send.target, name } : null
     let group = null
     if (send.mode === 'group') {
       if (!groups.some(item => item.id === send.target)) await loadGroups()
-      if (current !== session || !online || sending || $('#composer').open) return
+      if (!current()) return
       group = groups.find(item => item.id === send.target)
       if (!group?.canSend) throw new Error(tr('groupUnavailableOrPermissionToSendDenied'))
     }
@@ -6303,7 +6319,7 @@ async function editSchedule(send, button) {
       $('#resend-warning').hidden = false
     }
   } catch (error) {
-    if (current !== session) return
+    if (!current()) return
     showNotice(error)
     if (!$('#schedules').hidden) void loadSchedules(scheduleOffset)
     if (!$('#history').hidden) void loadHistory(historyOffset)
