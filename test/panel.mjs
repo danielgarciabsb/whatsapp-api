@@ -6809,3 +6809,36 @@ test('intervalo • cancelar e reabrir no mesmo instante mantém as duas confirm
   await page.keyboard.press('Escape')
   assert.equal(await page.getAttribute('#toggle-interval', 'aria-checked'), 'true')
 })
+
+test('editar agendamento • mantém texto literal e dispensa a prévia numa mudança de horário', async t => {
+  const { page, token, sent } = await setup(t, true)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const message = 'Texto literal {identificador}'
+  const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message, scheduledAt }
+  })
+  assert.equal(response.status(), 202, await response.text())
+  const { sendId } = await response.json()
+  await page.click('#schedules-tab')
+  await page.click('#schedule-items [data-history-action="edit"]')
+  await page.waitForSelector('#composer[open]')
+  await page.waitForFunction(expected => document.querySelector('#preview-content').textContent === expected, message)
+  assert.ok(await page.locator('#preview-content').isVisible())
+  assert.ok(await page.locator('#preview-error').isHidden())
+  assert.ok(await page.locator('#send').isEnabled())
+  await page.click('.sp-trigger')
+  await page.click('.sp-preset[data-preset="1"]')
+  await page.click('.sp-confirm')
+  const saved = page.waitForResponse(item =>
+    item.request().method() === 'PUT' && item.url().endsWith('/' + sendId + '/schedule'))
+  await page.click('#send')
+  const edited = await saved
+  assert.equal(edited.status(), 200)
+  const body = edited.request().postDataJSON()
+  assert.equal(body.message, message)
+  assert.notEqual(body.scheduledAt, scheduledAt)
+  assert.equal(body.resolvePlaceholders, undefined)
+  await page.waitForSelector('#composer', { state: 'hidden' })
+  await checkWidth(page)
+  assert.deepEqual(sent, [])
+})

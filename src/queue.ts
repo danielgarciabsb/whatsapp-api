@@ -485,7 +485,13 @@ export class SendQueue {
       const opening = this.controls.schedule(owner)
       for (const key of origins) if (!Number.isFinite(opening(scheduled, key))) throw incompatible()
       const message = this.library.text(body)
-      const personalization = message === row.message ? row.personalization : this.personalize(message, body, recipients)
+      const sameText = message === row.message
+      const { templateId, resolvePlaceholders, placeholderRevisions, locale, timeZone } = body
+      const updatePersonalization = !sameText || [templateId, resolvePlaceholders, placeholderRevisions, locale, timeZone]
+        .some(value => value !== undefined)
+      const personalization = updatePersonalization ? this.personalize(message, {
+        ...body, resolvePlaceholders: resolvePlaceholders ?? (templateId !== undefined || (sameText && !!row.personalization))
+      }, recipients) : row.personalization
       const fingerprint = digest([message, imageHash])
       this.controls.admit(owner, recipients, scheduled, fingerprint, body.allowDuplicate, id)
       // Abrir o editor não altera a fila. Repor apenas ao guardar, após validar todos os destinos.

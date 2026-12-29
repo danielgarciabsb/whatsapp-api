@@ -419,10 +419,11 @@ function renderMessagePreview() {
   const version = ++previewVersion
   clearTimeout(previewTimer)
   const message = $('#message').value
+  const unchangedSchedule = message === scheduleDraft?.originalMessage
   const locale = i18n.locale
   const select = $('#preview-to')
   const targets = composerTargets()
-  select.hidden = !(targets?.length > 1)
+  select.hidden = unchangedSchedule || !(targets?.length > 1)
   if (!select.hidden && (select.length !== targets.length || targets.some((to, i) => select.options[i].value !== to))) {
     const names = historyNames()
     const previous = select.value
@@ -445,7 +446,7 @@ function renderMessagePreview() {
   const label = $('#preview-label')
   content.replaceChildren()
   $('#message-preview').hidden = !message.trim()
-  const personalized = hasPlaceholders(message)
+  const personalized = !unchangedSchedule && hasPlaceholders(message)
   if (!personalized && message.trim()) {
     messagePreview = { ...preview, revisions: {} }
   }

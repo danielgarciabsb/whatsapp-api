@@ -3323,7 +3323,7 @@ function updateComposer(skipPreview = false) {
   }
   const { phone: typed, choices } = phoneInput($('#target-search').value)
   const hasRecipient = !!(groupId || selectedPhone || targetChannel || batchDraft || typed)
-  const previewMissing = hasRecipient && !templateDraft && hasPlaceholders(field.value) &&
+  const previewMissing = hasRecipient && !templateDraft && field.value !== scheduleDraft?.originalMessage && hasPlaceholders(field.value) &&
     !previewIsCurrent(field.value)
   const pendingSearch = pickedTargets.size && $('#target-search').value.trim()
   const skipped = targetChannel?.skipped ?? batchDraft?.skipped ?? 0
@@ -3886,14 +3886,17 @@ async function sendMessage(event) {
   const messageValue = $('#message').value
   const message = messageValue.trim() ? messageValue : undefined
   const revisions = previewIsCurrent(messageValue) ? messagePreview.revisions : undefined
-  if (!templateDraft && hasPlaceholders(messageValue) && !revisions) {
+  const updatePersonalization = messageValue !== edit?.originalMessage
+  if (updatePersonalization && hasPlaceholders(messageValue) && !revisions) {
     showError($('#send-error'), new Error(tr('waitForPreviewBeforeSending')))
     if (typeof renderMessagePreview === 'function') renderMessagePreview()
     return
   }
   const media = attachedImages.length > 1 ? { images: attachedImages } : { image: attachedImages[0] }
-  const options = { message, ...media, locale: i18n.locale, resolvePlaceholders: true, timeZone: panelTime.zone(),
-    ...(revisions ? { placeholderRevisions: revisions } : {}) }
+  const options = { message, ...media, ...(updatePersonalization ? {
+    locale: i18n.locale, resolvePlaceholders: true, timeZone: panelTime.zone(),
+    ...(revisions ? { placeholderRevisions: revisions } : {})
+  } : {}) }
   const current = session
   sending = true
   $('#composer .send-success')?.remove()
@@ -6324,7 +6327,7 @@ async function editSchedule(send, button) {
       name: send.mode === 'channel' ? name : null, targets: recipients, total: recipients.length,
       version: revision, channelIds: []
     }
-    openComposer(group, person, null, batch, null, { message, images, schedule: { path, revision, scheduledAt } })
+    openComposer(group, person, null, batch, null, { message, images, schedule: { path, revision, scheduledAt, originalMessage: message } })
     if ($('#composer').open && send.destinations?.some(item => item.status === 'failed' && recipients.includes(item.recipient))) {
       $('#resend-warning').textContent = tr('restoreBlockedSchedule')
       $('#resend-warning').hidden = false

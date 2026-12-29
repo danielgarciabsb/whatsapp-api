@@ -3507,3 +3507,32 @@ test('OpenAPI • exporta esquemas 3.0 portáteis sem alterar a validação Unic
   assert.equal((await send({ to: phone, message: '\u200b' })).statusCode, 400)
   assert.deepEqual(sent, [])
 })
+
+test('editar agendamento • aplica a personalização explícita quando o texto é igual', async t => {
+  const { app, socket, get, path } = await setup(t)
+  socket.open()
+  const text = 'Olá {nome}'
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const initial = await app.inject({ method: 'POST', url: '/api/messages/async', headers,
+    payload: { to: phone, message: text, scheduledAt } })
+  assert.equal(initial.statusCode, 202)
+  const { sendId } = initial.json()
+  const url = '/api/history/' + sendId + '/schedule'
+  const draft = async () => (await get(url)).json()
+  const first = await draft()
+  const db = new DatabaseSync(path)
+  t.after(() => db.close())
+  const saved = () => db.prepare('SELECT personalization FROM direct_sends WHERE id=?').get(sendId).personalization
+  const edit = payload => app.inject({ method: 'PUT', url, headers, payload: { message: text, scheduledAt, ...payload } })
+  assert.equal(saved(), null)
+  const enabled = await edit({ revision: first.revision, resolvePlaceholders: true, locale: 'en', timeZone: 'UTC' })
+  assert.equal(enabled.statusCode, 200, enabled.body)
+  assert.equal(JSON.parse(saved() ?? '{}').locale, 'en')
+  const second = await draft()
+  assert.notEqual(second.revision, first.revision)
+  assert.equal((await edit({ revision: second.revision })).statusCode, 200)
+  assert.equal(JSON.parse(saved()).locale, 'en')
+  const disabled = await edit({ revision: (await draft()).revision, resolvePlaceholders: false })
+  assert.equal(disabled.statusCode, 200, disabled.body)
+  assert.equal(saved(), null)
+})
