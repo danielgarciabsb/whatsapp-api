@@ -156,6 +156,7 @@
   let newConversationRequest, newStarting = false
   let emoticonReplacement = null
   let autoLoadMedia = false
+  let retainBlockedDraft = false
   const pendingMessageActions = new Set()
   const blockedDrafts = new Map()
   const expandedMessages = new Set()
@@ -1132,6 +1133,7 @@
       currentJid = jid; resetHistory(); clearRemotePresence()
       historyState = 'loading'
       currentConversation = conversation
+      retainBlockedDraft = conversation.canSend === false
       clearQuote(); hintEl.textContent = ''; hintEl.classList.remove('is-error'); blockedKey = null; attemptKey = null
       emoticonReplacement = null
       textarea.value = ''; autoGrow(); clearAttachment(true); closeEmojiPicker(); updateComposer()
@@ -1307,6 +1309,7 @@
   function updateCurrentConversation(conversation) {
     const previous = currentConversation
     currentConversation = conversation
+    retainBlockedDraft ||= conversation.canSend === false
     if (previous?.archived !== conversation.archived && conversationMenuState) {
       renderArchiveAction(conversationMenuState.archiveButton)
     }
@@ -2793,7 +2796,7 @@
   }
 
   function saveBlockedDraft() {
-    if (!currentJid || !sessionId || sending || currentConversation?.canSend !== false || (!textarea.value && !attachment)) return
+    if (!currentJid || !sessionId || sending || !retainBlockedDraft || (!textarea.value && !attachment)) return
     blockedDrafts.set(currentConversation.jid, {
       sessionId, text: textarea.value, attachment, quote: quoteTarget, blockedKey, attemptKey, hint: hintEl.textContent
     })
@@ -2803,6 +2806,7 @@
     const draft = blockedDrafts.get(jid)
     if (!draft || draft.sessionId !== sessionId) return
     blockedDrafts.delete(jid)
+    retainBlockedDraft = true
     textarea.value = draft.text
     if (draft.attachment) {
       attachment = { ...draft.attachment, previewUrl: URL.createObjectURL(draft.attachment.file) }
@@ -3024,6 +3028,7 @@
           mediaUrls.set(jid + '\n' + saved.id, outgoingAttachment.previewUrl)
         }
         attemptKey = null; blockedKey = null; clearQuote()
+        retainBlockedDraft = currentConversation?.canSend === false
         renderMessages(); scrollToBottom()
       } else if (outgoingAttachment) {
         mediaUrls.delete(localMediaKey)

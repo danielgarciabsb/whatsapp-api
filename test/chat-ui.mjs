@@ -1760,10 +1760,41 @@ test('Conversas • atualiza o bloqueio em tempo real e preserva o rascunho', as
   await page.click('#confirmation [value=confirm]')
   await page.waitForSelector('#block-count:text("0")')
   await page.click('#chat-link')
-  await page.locator('.chat-conversation-item').filter({ hasText: 'Destino do encaminhamento' }).click()
+  const destination = page.locator('.chat-conversation-item').filter({ hasText: 'Destino do encaminhamento' })
+  await destination.click()
+  await destination.and(page.locator('[aria-current=true]')).waitFor()
   assert.equal(await draft.inputValue(), 'Rascunho do grupo')
   assert.ok(await send.isEnabled())
   assert.equal(sent.length, 1)
+})
+
+test('Conversas • retoma o rascunho após desbloqueio em tempo real e passagem pelo painel', async t => {
+  const { page, url, token, sent, receive, openChat } = await setup(t)
+  await openChat()
+  receive('Conversa com rascunho', 'blocked-draft')
+  const conversation = page.locator('.chat-conversation-item').filter({ hasText: 'Conversa com rascunho' })
+  await conversation.click()
+  const draft = page.locator('.chat-composer textarea')
+  const notice = page.getByText('Envio bloqueado para esta conversa', { exact: true })
+  const block = async blocked => {
+    const response = await page.request.put(url + '/api/blocks', {
+      headers: { Authorization: 'Bearer ' + token }, data: { type: 'person', id: phone, blocked }
+    })
+    assert.equal(response.status(), 200)
+  }
+  await block(true)
+  await notice.waitFor()
+  await draft.fill('Rascunho a retomar')
+  await block(false)
+  await notice.waitFor({ state: 'hidden' })
+  await page.waitForSelector('.chat-send:enabled')
+  await draft.fill('Rascunho a retomar com alteração')
+  await page.click('#send-link')
+  await page.click('#chat-link')
+  await conversation.click()
+  await conversation.and(page.locator('[aria-current=true]')).waitFor()
+  assert.equal(await draft.inputValue(), 'Rascunho a retomar com alteração')
+  assert.deepEqual(sent, [])
 })
 
 test('Conversas • repete a paginação falhada e preserva a leitura quando chegam mais de 50 mensagens', async t => {
