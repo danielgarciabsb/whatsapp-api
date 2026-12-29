@@ -308,6 +308,7 @@ test('mostra o QR e os links de configuração e documentação enquanto aguarda
     json: { qrcode: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/%3E' }
   }))
   await page.waitForSelector('#qr:visible')
+  assert.ok(await page.isHidden('#activity-error'))
   for (const selector of ['#chat-link', '#library-links', '#new-message', '#queues-tab', '#queues']) {
     assert.ok(await page.isHidden(selector), selector)
   }
@@ -327,6 +328,47 @@ test('mostra o QR e os links de configuração e documentação enquanto aguarda
   assert.ok(await page.isVisible('#queues-tab'))
   assert.ok(await page.isHidden('#pairing'))
 })
+
+for (const [platform, width, locale] of [['desktop', 1440, 'pt-PT'], ['móvel', 320, 'pt-PT'], ['RTL', 320, 'ar']]) {
+  test(`painel offline • mostra aviso, atualiza e recupera o rascunho em ${platform}`, async t => {
+    const { page, wa, sent } = await setup(t, width === 320, {}, locale)
+    await page.setViewportSize({ width, height: 640 })
+    if (locale === 'ar') assert.equal(await page.locator('html').getAttribute('dir'), 'rtl')
+    await page.click('#new-message')
+    await page.fill('#target-search', phone)
+    await page.fill('#message', 'Rascunho da mesma conta')
+    await saveFullpageDraft(page)
+
+    wa.status = 'disconnected'
+    await page.waitForSelector('body[data-whatsapp-offline]', { state: 'attached' })
+    const notice = page.locator('#activity-error')
+    assert.ok(await notice.isVisible())
+    assert.match(await notice.locator('[role=status]').innerText(), locale === 'ar' ? /غير متوفر مؤقتاً/ : /WhatsApp temporariamente indisponível/)
+    for (const selector of ['#pairing', '#new-message', '#queues-tab', '#draft-recovery']) {
+      assert.ok(await page.isHidden(selector), selector)
+    }
+    await checkWidth(page)
+
+    const refresh = page.locator('#activity-retry')
+    wa.status = 'reconnecting'
+    const getStatus = wa.getStatus
+    wa.getStatus = () => ({ ...getStatus.call(wa), paired: wa.status !== 'reconnecting' })
+    const reconnecting = page.waitForResponse('**/api/status')
+    await refresh.click()
+    assert.equal((await (await reconnecting).json()).status, 'reconnecting')
+    assert.ok(await notice.isVisible())
+    assert.ok(await page.isHidden('#pairing'))
+    await checkWidth(page)
+    wa.status = 'connected'
+    await refresh.click()
+    await page.waitForSelector('#new-message:enabled')
+    await notice.waitFor({ state: 'hidden' })
+    await page.click('#draft-resume')
+    assert.equal(await page.inputValue('#message'), 'Rascunho da mesma conta')
+    assert.equal(await page.inputValue('#target-search'), phone)
+    assert.deepEqual(sent, [])
+  })
+}
 
 test('preserva o texto após erros e bloqueia o envio se a ligação cair', async t => {
   const { page, wa, sent } = await setup(t)

@@ -4166,7 +4166,7 @@ function renderConnection(state) {
   document.body.toggleAttribute('data-whatsapp-offline', state.status !== 'connected')
   $('#status').textContent = labels()[state.status]
   $('#status').classList.toggle('connected', state.status === 'connected')
-  const canDisconnect = state.paired || (state.status === 'disconnected' && !state.qrAvailable)
+  const canDisconnect = state.paired || !!state.sessionId || (state.status === 'disconnected' && !state.qrAvailable)
   $('#pairing').hidden = canDisconnect
   $('#logout').hidden = !canDisconnect
   $('#account-status').textContent = state.paired ? tr('linkedAccount')
