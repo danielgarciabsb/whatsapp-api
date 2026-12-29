@@ -527,6 +527,27 @@ test('falha no logout remoto apaga a sessão local e sinaliza a verificação no
   assert.equal(socket.destroyed, true)
 })
 
+test('logout • conclui a desvinculação local mesmo se a reconexão em curso falhar', async t => {
+  const { wa, sockets, socket } = await setup(t)
+  socket.open()
+  await socket.options.auth.keys.set({ session: { test: Buffer.from([1, 2, 3]) } })
+  const destroy = Promise.withResolvers()
+  socket.destroy = () => destroy.promise
+  const makeSocket = wa.makeSocket
+  wa.makeSocket = options => {
+    wa.makeSocket = makeSocket
+    throw new Error('Falha simulada ao criar socket')
+  }
+  const reconnect = assert.rejects(wa.reconnect(), /Falha simulada ao criar socket/)
+  const logout = wa.logout()
+  destroy.resolve()
+  await reconnect
+  assert.deepEqual(await logout, { remoteLogoutRequested: false })
+  assert.equal(sockets.at(-1).user, undefined)
+  assert.deepEqual(await sockets.at(-1).options.auth.keys.get('session', ['test']), {})
+  assert.equal(wa.getStatus().sessionId, null)
+})
+
 test('mudança de conta cancela o envio que ainda aguarda a verificação do contacto', async t => {
   const { socket, wa, sent, sockets } = await setup(t)
   socket.open()
@@ -1229,6 +1250,68 @@ test('canal • remover um membro de uma seleção múltipla conserva as outras 
   assert.equal((await call(app, 'PUT', '/' + other, { name: 'Outro', recipients: [groupId] })).statusCode, 200)
   assert.deepEqual((await draft()).recipients, [groupId])
   assert.deepEqual(sent, [])
+})
+
+test('canal • uma seleção individual mantém-se após reiniciar e retirar a origem do canal', async t => {
+  const { app, wa, path, socket, sent } = await setup(t)
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  socket.open()
+  const { post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
+  const due = now + 3600000
+  const scheduledAt = new Date(due).toISOString()
+  const selection = { recipients: [phone], channelIds: [id] }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const receipt = await post('messages/batch', { ...selection, version, message, scheduledAt })
+  assert.equal(receipt.statusCode, 202, receipt.body)
+  const { sendId } = receipt.json()
+  const control = '/api/history/' + sendId + '/control'
+  assert.equal((await app.inject({ method: 'PUT', url: control, headers, payload: { action: 'pause' } })).statusCode, 200)
+
+  await app.close()
+  const restarted = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, interval: 0 })
+  try {
+    const updated = await call(restarted, 'PUT', '/' + id, { name: 'Equipa', recipients: [groupId] })
+    assert.equal(updated.statusCode, 200, updated.body)
+    const draft = await restarted.inject({ url: '/api/history/' + sendId + '/schedule', headers })
+    assert.equal(draft.statusCode, 200, draft.body)
+    assert.deepEqual(draft.json().recipients, [phone, groupId])
+    assert.equal(draft.json().scheduledAt, scheduledAt)
+
+    t.mock.timers.setTime(due)
+    assert.equal((await restarted.inject({ method: 'PUT', url: control, headers, payload: { action: 'resume' } })).statusCode, 200)
+    for (let i = 0; i < 80 && sent.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.deepEqual(sent.map(row => row.jid), [phone + '@s.whatsapp.net', groupId])
+  } finally { await restarted.close() }
+})
+
+test('canal • a migração conserva um destino agendado que já estava selecionado individualmente', async t => {
+  const { app, wa, path, socket } = await setup(t)
+  socket.open()
+  const { post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [groupId] })).json()
+  const selection = { recipients: [phone], channelIds: [id] }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const receipt = await post('messages/batch', { ...selection, version, message, scheduledAt })
+  assert.equal(receipt.statusCode, 202, receipt.body)
+  const { sendId } = receipt.json()
+  await app.close()
+  const legacy = new DatabaseSync(path)
+  try {
+    legacy.exec('ALTER TABLE tasks DROP COLUMN selected_direct')
+  } finally { legacy.close() }
+
+  const restarted = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, interval: 0 })
+  try {
+    const save = recipients => call(restarted, 'PUT', '/' + id, { name: 'Equipa', recipients })
+    assert.equal((await save([groupId, phone])).statusCode, 200)
+    assert.equal((await save([groupId])).statusCode, 200)
+    const draft = await restarted.inject({ url: '/api/history/' + sendId + '/schedule', headers })
+    assert.equal(draft.statusCode, 200, draft.body)
+    assert.deepEqual(draft.json().recipients, [phone, groupId])
+  } finally { await restarted.close() }
 })
 
 test('canal • o novo contacto recebe uma vez na hora agendada e o histórico concluído mantém-se', async t => {

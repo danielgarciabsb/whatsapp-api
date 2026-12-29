@@ -5,8 +5,9 @@ import { request as httpRequest } from 'node:http'
 import { request as httpsRequest, type RequestOptions } from 'node:https'
 import { BlockList, isIP } from 'node:net'
 import type { DatabaseSync } from 'node:sqlite'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { ChatMessage } from './chat.ts'
-import { retryBusy, transaction } from './storage.ts'
+import { isBusy, retryBusy, transaction } from './storage.ts'
 import { ApiError } from './resilience.ts'
 import { WebhookCredentials, WebhookCredentialsUnavailable, webhookDeliveryMetadata, type WebhookDeliveryInput } from './chat-webhook-delivery.ts'
 
@@ -15,6 +16,7 @@ type Delivery = {
   id: string, owner: string, url: string, body: string, config: string | null,
   attempts: number, next_at: number, expires_at: number
 }
+type ActiveDelivery = { owner: string, controller: AbortController, acknowledged: boolean }
 type DeliveryResult = { status: number | null, error: 'network' | 'timeout' | 'destination' | 'credentials' | null }
 type Attempt = DeliveryResult & { at: number, result: 'delivered' | 'failed' }
 type QueueRow = Pick<Delivery, 'id' | 'attempts' | 'next_at' | 'expires_at'> & {
@@ -134,7 +136,7 @@ async function post(delivery: Delivery, allowedOrigins: Set<string>, headers: Re
 export class ChatWebhook {
   private allowedOrigins: Set<string>
   private credentials: WebhookCredentials
-  private active = new Map<string, { owner: string, controller: AbortController }>()
+  private active = new Map<string, ActiveDelivery>()
   private timer?: NodeJS.Timeout
   private closed = false
 
@@ -245,13 +247,14 @@ export class ChatWebhook {
   }
 
   save(owner: string, { url, enabled, delivery }: WebhookSettings) {
-    const cancelled = transaction(this.db, () => {
+    const { discardQueue, changedCredentials } = transaction(this.db, () => {
       const previous = this.db.prepare(`SELECT s.url, d.config FROM chat_webhook_settings s
         LEFT JOIN chat_webhook_delivery d ON d.owner=s.owner WHERE s.owner=?`).get(owner) as
         Pick<SettingsRow, 'url' | 'config'> | undefined
       const previousConfig = previous?.config ?? null
       const config = this.credentials.save(owner, previous?.url ?? '', url, previousConfig, delivery)
       const changedUrl = (previous?.url ?? '') !== url
+      const discardQueue = changedUrl || !enabled
       const changedCredentials = config !== previousConfig
       this.db.prepare(`INSERT INTO chat_webhook_settings(owner,url,enabled) VALUES (?,?,?)
         ON CONFLICT(owner) DO UPDATE SET url=excluded.url, enabled=excluded.enabled,
@@ -261,11 +264,13 @@ export class ChatWebhook {
         this.db.prepare(`INSERT INTO chat_webhook_delivery(owner,config) VALUES (?,?)
           ON CONFLICT(owner) DO UPDATE SET config=excluded.config`).run(owner, config)
       }
-      if (changedUrl || !enabled) this.db.prepare('DELETE FROM chat_webhook_queue WHERE owner=?').run(owner)
-      return changedUrl || !enabled || changedCredentials
+      if (discardQueue) this.db.prepare('DELETE FROM chat_webhook_queue WHERE owner=?').run(owner)
+      return { discardQueue, changedCredentials }
     })
-    if (cancelled) {
-      for (const active of this.active.values()) if (active.owner === owner) active.controller.abort()
+    if (discardQueue || changedCredentials) {
+      for (const active of this.active.values()) {
+        if (active.owner === owner && (discardQueue || !active.acknowledged)) active.controller.abort()
+      }
       this.wake()
     }
     return this.get(owner)
@@ -316,9 +321,9 @@ export class ChatWebhook {
         continue
       }
       if (this.active.size >= parallel) return
-      const controller = new AbortController()
-      this.active.set(delivery.id, { owner: delivery.owner, controller })
-      void this.deliver(delivery, controller.signal).then(() => {
+      const active = { owner: delivery.owner, controller: new AbortController(), acknowledged: false }
+      this.active.set(delivery.id, active)
+      void this.deliver(delivery, active).then(() => {
         this.active.delete(delivery.id)
         this.wake()
       }, () => {
@@ -330,7 +335,8 @@ export class ChatWebhook {
     if (rows.length === parallel * 2 && this.active.size < parallel) this.wake()
   }
 
-  private async deliver(delivery: Delivery, cancelled: AbortSignal) {
+  private async deliver(delivery: Delivery, active: ActiveDelivery) {
+    const cancelled = active.controller.signal
     const duration = Math.max(1, Math.min(timeout, delivery.expires_at - Date.now()))
     const deadline = AbortSignal.timeout(duration)
     const signal = AbortSignal.any([cancelled, deadline])
@@ -345,11 +351,12 @@ export class ChatWebhook {
         : failure instanceof InvalidDestination ? 'destination' : deadline.aborted ? 'timeout' : 'network'
     }
     const delivered = status !== null && status >= 200 && status < 300
+    active.acknowledged = delivered
     const retry = error === 'network' || error === 'timeout' ||
       status === 408 || status === 429 || (status !== null && status >= 500 && status <= 599)
     const at = Date.now()
     const attempt: Attempt = { at, result: delivered ? 'delivered' : 'failed', status, error }
-    await retryBusy(() => {
+    const persist = () => {
       if (cancelled.aborted) return
       transaction(this.db, () => {
         if (retry && at < delivery.expires_at) {
@@ -359,9 +366,20 @@ export class ChatWebhook {
         } else {
           this.db.prepare('DELETE FROM chat_webhook_queue WHERE id=?').run(delivery.id)
         }
-        this.db.prepare('UPDATE chat_webhook_settings SET last_attempt=? WHERE owner=?')
-          .run(JSON.stringify(attempt), delivery.owner)
+        this.db.prepare(`UPDATE chat_webhook_settings SET last_attempt=?
+          WHERE owner=? AND (last_attempt IS NULL OR json_extract(last_attempt,'$.at')<=?)`)
+          .run(JSON.stringify(attempt), delivery.owner, at)
       })
-    })
+    }
+    // O recetor já respondeu. Um bloqueio local deve repetir apenas a gravação.
+    while (!cancelled.aborted) {
+      try {
+        await retryBusy(persist)
+        return
+      } catch (failure) {
+        if (!isBusy(failure)) throw failure
+        await sleep(1000, undefined, { signal: cancelled, ref: false }).catch(() => {})
+      }
+    }
   }
 }

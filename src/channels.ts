@@ -531,7 +531,8 @@ export class Channels {
       expand: () => {
         const preview = this.preview(body)
         if (preview.version !== version) throw new ApiError(409, 'Os destinatários mudaram. Feche e reveja a seleção.')
-        return { recipients: preview.recipients, sources: preview.sources, origins: preview.origins }
+        return { recipients: preview.recipients, sources: preview.sources, origins: preview.origins,
+          individuallySelected: new Set(recipients) }
       }
     })
   }

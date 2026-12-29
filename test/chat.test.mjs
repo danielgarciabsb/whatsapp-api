@@ -730,6 +730,74 @@ test('multimédia é descarregada apenas a pedido e fica em cache local', async 
   assert.equal((await request('/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=nao-existe', { session: null })).statusCode, 404)
 })
 
+test('multimédia • recupera anexos com a chave original do grupo e da conversa associada por LID', async t => {
+  const { sockets, request, restart, tick } = await setup(t)
+  const socket = sockets[0]
+  const groupKey = { remoteJid: groupId, participant: '987654321:2@lid', id: 'group-media', fromMe: false }
+  const lidKey = { remoteJid: '70000000000009@lid', remoteJidAlt: phoneJid, id: 'lid-media', fromMe: false }
+  const envelopeKey = { remoteJid: groupId, id: 'envelope-media', fromMe: false }
+  const participant = '987654321:3@lid'
+  const expected = new Map([groupKey, lidKey, { ...envelopeKey, participant }].map(key => [key.id, key]))
+  const downloads = []
+  const data = Buffer.from('imagem recuperada com a chave original')
+  socket.downloadMediaMessage = async ({ key }) => {
+    downloads.push(key)
+    const original = expected.get(key.id)
+    if (key.remoteJid !== original?.remoteJid || key.participant !== original?.participant) {
+      throw { output: { statusCode: 410 } }
+    }
+    return data
+  }
+  const photo = { imageMessage: { mimetype: 'image/png' } }
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [
+    message({ key: groupKey, message: photo }),
+    message({ key: lidKey, message: photo }),
+    message({ key: envelopeKey, participant, message: photo })
+  ] })
+  await tick()
+  await restart()
+  const media = (jid, id) => request('/api/chat/media?jid=' + encodeURIComponent(jid) + '&id=' + id)
+  for (const response of [await media(groupId, groupKey.id), await media(phoneJid, lidKey.id), await media(groupId, envelopeKey.id)]) {
+    assert.equal(response.statusCode, 200, response.body)
+    assert.deepEqual(response.rawPayload, data)
+  }
+  assert.deepEqual(downloads, [...expected.values()])
+})
+
+test('multimédia • a migração permite recuperar uma vez anexos de grupo marcados como indisponíveis', async t => {
+  const { dir, sockets, request, restart, tick } = await setup(t)
+  const socket = sockets[0]
+  const ids = ['recover-group-media', 'expired-group-media', 'expired-direct-media']
+  const bytes = Buffer.from('imagem de grupo recuperada')
+  const downloads = []
+  socket.downloadMediaMessage = async ({ key }) => {
+    downloads.push(key.id)
+    if (key.id !== ids[0] || key.participant !== phoneJid) throw { output: { statusCode: 410 } }
+    return bytes
+  }
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: ids.map((id, index) => message({
+    key: { id, ...(index < 2 && { remoteJid: groupId, participant: phoneJid }) },
+    message: { imageMessage: { mimetype: 'image/png' } }
+  })) })
+  await tick()
+  const legacy = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    legacy.exec(`PRAGMA user_version=1;
+      UPDATE chat_messages SET media_status='gone',wa_key=json_remove(wa_key,'$.participant')`)
+  }
+  finally { legacy.close() }
+  await restart()
+  const media = (jid, id) => request('/api/chat/media?jid=' + encodeURIComponent(jid) + '&id=' + id)
+  const recovered = await media(groupId, ids[0])
+  assert.equal(recovered.statusCode, 200, recovered.body)
+  assert.deepEqual(recovered.rawPayload, bytes)
+  assert.equal((await media(groupId, ids[1])).statusCode, 404)
+  assert.equal((await media(phoneJid, ids[2])).statusCode, 404)
+  await restart()
+  assert.equal((await media(groupId, ids[1])).statusCode, 404)
+  assert.deepEqual(downloads, ids.slice(0, 2))
+})
+
 test('multimédia • confirma a sessão após aguardar a variante HD', async t => {
   const { sockets, request, tick, wa } = await setup(t)
   const socket = sockets[0]
@@ -986,20 +1054,21 @@ test('multimédia • a associação de um LID preserva a cópia se SQLite rever
   assert.equal(readdirSync(join(dir, 'chat-media')).length, 1)
 })
 
-test('multimédia • um erro remoto tardio preserva a cópia recuperada por associação de LID', async t => {
-  const { sockets, request, tick } = await setup(t)
+for (const remoteFailure of [true, false]) test(`multimédia • preserva a cópia recuperada por associação de LID após ${remoteFailure ? 'erro remoto tardio' : 'resposta remota concorrente'}`, async t => {
+  const { dir, sockets, request, tick } = await setup(t)
   const socket = sockets[0]
   const lid = '70000000000003@lid'
   const id = 'alias-pending'
   const bytes = Buffer.from('imagem guardada antes da falha tardia')
   const started = Promise.withResolvers()
-  const expire = Promise.withResolvers()
-  t.after(() => expire.resolve())
+  const finish = Promise.withResolvers()
+  t.after(() => finish.resolve())
   socket.downloadMediaMessage = async ({ key }) => {
     if (key.remoteJid === lid) return bytes
     started.resolve()
-    await expire.promise
-    throw { output: { statusCode: 410 } }
+    await finish.promise
+    if (remoteFailure) throw { output: { statusCode: 410 } }
+    return Buffer.from('segunda versão descarregada')
   }
   socket.ev.emit('messages.upsert', { type: 'notify', messages: [lid, phoneJid].map(remoteJid => message({
     key: { remoteJid, id }, message: { imageMessage: { mimetype: 'image/png' } }
@@ -1009,9 +1078,17 @@ test('multimédia • um erro remoto tardio preserva a cópia recuperada por ass
   assert.deepEqual((await media(lid)).rawPayload, bytes)
   const pending = media(phoneJid)
   await started.promise
+  if (!remoteFailure) {
+    const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+    try {
+      db.exec(`CREATE TRIGGER reject_cache_replacement BEFORE UPDATE OF media_status ON chat_messages
+        WHEN OLD.id='alias-pending' AND OLD.media_status='ready'
+        BEGIN SELECT RAISE(ABORT, 'reversão simulada'); END`)
+    } finally { db.close() }
+  }
   socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
   await tick()
-  expire.resolve()
+  finish.resolve()
   for (const response of [await pending, await media(phoneJid)]) {
     assert.equal(response.statusCode, 200, response.body)
     assert.deepEqual(response.rawPayload, bytes)
@@ -1743,6 +1820,44 @@ test('webhook entrega as mensagens novas individuais e de grupo, incluindo as re
   const chat = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json().messages
   for (const id of ['disabled', 'individual', 'imported', 'offline']) assert.ok(chat.some(item => item.id === id), id)
   assert.equal(chat.find(item => item.id === 'individual').text, 'Editada')
+})
+
+for (const rotateHeader of [false, true]) test(`webhook conserva a resposta recebida durante um bloqueio SQLite ${rotateHeader ? 'mesmo ao alterar os cabeçalhos' : 'sem repetir o POST'}`, async t => {
+  let lock
+  let blockedWrites = 0
+  const { origin, deliveries } = await webhookReceiver(t, (delivery, response) => {
+    if (delivery.body.message.id !== 'first-ack') return response.writeHead(202).end()
+    if (deliveries.length === 1) lock.exec('BEGIN IMMEDIATE')
+    response.writeHead(204).end()
+  })
+  const { dir, sockets, request } = await setup(t, { webhookOrigins: [origin] })
+  assert.equal((await setWebhook(request, origin)).statusCode, 200)
+  lock = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => lock.close())
+  const exec = DatabaseSync.prototype.exec
+  t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+    try { return exec.call(this, sql) }
+    catch (error) {
+      if (this !== lock && sql === 'BEGIN IMMEDIATE' && error.errcode === 5) blockedWrites++
+      throw error
+    }
+  })
+  incoming(sockets[0], message({ key: { id: 'first-ack' } }))
+  await waitForWebhook(() => blockedWrites >= 6)
+  lock.exec('ROLLBACK')
+  if (rotateHeader) {
+    const changed = await setWebhookDelivery(request, origin, { enabledTypes: [], credentials: [],
+      headers: [{ name: 'X-Fixture', enabled: true, value: 'novo-valor-de-teste' }] })
+    assert.equal(changed.statusCode, 200, changed.body)
+  }
+  incoming(sockets[0], message({ key: { id: 'later-ack' } }))
+  const state = await waitForWebhook(async () => {
+    const state = (await request(webhookPath)).json()
+    return state.pending === 0 && state.lastAttempt?.result === 'delivered' && state
+  })
+  assert.deepEqual(deliveries.map(delivery => delivery.body.message.id), ['first-ack', 'later-ack'])
+  if (rotateHeader) assert.equal(deliveries[1].headers['x-fixture'], 'novo-valor-de-teste')
+  assert.equal(state.lastAttempt.status, 202)
 })
 
 test('webhook limita o tempo do POST, mantém o chat disponível e retoma a tentativa após reiniciar', async t => {

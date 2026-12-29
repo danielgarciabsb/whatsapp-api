@@ -304,11 +304,12 @@ O download usa a conta ligada. Se a conta mudar durante a operação, a API devo
 | Situação | Comportamento |
 | --- | --- |
 | HTTP `2xx` | Termina a entrega. O recetor do exemplo responde `204`. |
+| SQLite temporariamente bloqueado ao guardar a resposta | Volta a tentar guardar a resposta do recetor. A entrega mantém-se em curso durante essa espera. |
 | Rede, timeout, HTTP `408`, `429` ou `5xx` | Repete com o mesmo `Idempotency-Key`. A espera começa em 5 segundos, duplica até ao limite de uma hora e termina 24 horas após a entrada na fila. Cada pedido tem até 10 segundos. |
 | Redirecionamento, destino barrado ou outro erro HTTP | Termina a entrega com falha. A aplicação valida o destino em cada tentativa. |
 | Valor ativo indisponível (`credentials`) | Termina a entrega com falha sem fazer o POST. Verifique a chave privada ou substitua os valores das entradas ativas. |
 | A aplicação reinicia | Retoma as entregas ainda válidas em `data/chat.sqlite`. |
-| Credenciais ou cabeçalhos mudam | Cancela os pedidos em curso e usa a nova configuração nas entregas pendentes com o mesmo `Idempotency-Key`. |
+| Credenciais ou cabeçalhos mudam | Cancela os pedidos em curso e usa a nova configuração nas entregas pendentes com o mesmo `Idempotency-Key`. Uma resposta `2xx` já recebida continua a ser gravada. |
 | O webhook é desativado ou o URL muda | Cancela as entregas pendentes do destino anterior. Um pedido que já chegou ao recetor pode ainda ser processado. |
 
 Em **Configurações → Conversas**, use o contador e o resultado da última tentativa para localizar o problema. Pela API, `pending` é o número de entregas pendentes e `lastAttempt` contém `result`, `status`, `error` e `at` em milissegundos Unix. O valor `null` em `lastAttempt` indica que ainda não houve uma tentativa para o destino atual.

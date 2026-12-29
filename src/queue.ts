@@ -34,7 +34,8 @@ type Outcome = { status: 'sent' | 'interrupted' | 'failed', result?: Result, err
 type Admission = {
   key?: string, replayOnly?: boolean, content: unknown[], body: SendBody, direct?: boolean, deadline?: number,
   scheduledAt?: number | number[],
-  expand: () => { recipients: string[], channel?: string, sources?: string[], origins?: Map<string, string[]> }
+  expand: () => { recipients: string[], channel?: string, sources?: string[], origins?: Map<string, string[]>,
+    individuallySelected?: ReadonlySet<string> }
 }
 // A chave continua válida enquanto qualquer ocorrência estiver pendente.
 const receiptActive = `(EXISTS (SELECT 1 FROM tasks WHERE tasks.id=receipts.id) OR submission_pending(id)
@@ -184,6 +185,10 @@ export class SendQueue {
             FROM channel_sends s JOIN channels c ON c.id=s.channel_id WHERE s.id=tasks.id
           ) WHERE direct=0`)
       }
+      if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'selected_direct')) {
+        db.exec(`ALTER TABLE tasks ADD COLUMN selected_direct INTEGER NOT NULL DEFAULT 0;
+          UPDATE tasks SET selected_direct=1 WHERE origins='[]'`)
+      }
       // Históricos anteriores à fila não permitem distinguir uma tentativa já submetida.
       db.exec(`UPDATE channel_send_results SET status='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='pending'
           AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=send_id AND t.recipient=channel_send_results.recipient);
@@ -305,7 +310,7 @@ export class SendQueue {
   // Executado na mesma transação que guarda o canal. A seleção pode incluir
   // o mesmo destino diretamente e através de vários canais.
   updateScheduledMembers(owner: string, channel: string, added: string[], removed: string[]) {
-    const leaving = removed.length ? this.db.prepare(`SELECT id,recipient,origins FROM tasks
+    const leaving = removed.length ? this.db.prepare(`SELECT id,recipient,origins,selected_direct FROM tasks
       WHERE owner=? AND phase='queued' AND recipient IN (SELECT value FROM json_each(?))
       AND EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=?)`)
       .all(owner, JSON.stringify(removed), channel) : []
@@ -314,8 +319,9 @@ export class SendQueue {
     const changes = leaving.map(row => {
       const id = String(row.id)
       const origins = (JSON.parse(String(row.origins)) as string[]).filter(origin => origin !== channel)
-      if (!origins.length) freed.set(id, (freed.get(id) ?? 0) + 1)
-      return { id, recipient: String(row.recipient), origins }
+      const keep = !!row.selected_direct || origins.length > 0
+      if (!keep) freed.set(id, (freed.get(id) ?? 0) + 1)
+      return { id, recipient: String(row.recipient), origins, keep }
     })
     // Adicionar primeiro para manter os anexos e a pausa ao trocar todos os membros.
     this.addScheduledMembers(owner, channel, added, freed)
@@ -381,7 +387,7 @@ export class SendQueue {
     this.wake()
   }
 
-  private removeScheduledMembers(changes: { id: string, recipient: string, origins: string[] }[]) {
+  private removeScheduledMembers(changes: { id: string, recipient: string, origins: string[], keep: boolean }[]) {
     const deleted: string[] = []
     if (!changes.length) return deleted
     const db = this.db
@@ -393,8 +399,8 @@ export class SendQueue {
     const wipe = db.prepare('DELETE FROM channel_sends WHERE id=?')
     const wipeBatch = db.prepare('DELETE FROM channels WHERE is_batch=1 AND id=?')
     const finalize = new Set<string>()
-    for (const { id, recipient, origins } of changes) {
-      if (origins.length) {
+    for (const { id, recipient, origins, keep } of changes) {
+      if (keep) {
         strip.run(JSON.stringify(origins), id, recipient)
         continue
       }
@@ -837,7 +843,7 @@ export class SendQueue {
       if (input.replayOnly) throw new ApiError(409, 'Recibo indisponível. Confirme a conversa.')
       requireFuture(times, now)
       const message = this.library.text(body)
-      const { recipients, channel, sources, origins } = input.expand()
+      const { recipients, channel, sources, origins, individuallySelected } = input.expand()
       this.blocks.check(owner, recipients, channel ? [channel] : sources)
       const total = recipients.length
       if (total > config.batchSize) {
@@ -901,8 +907,12 @@ export class SendQueue {
         // Zero significa que a espera assíncrona não expira. O prazo de execução
         // só começa quando o destino é retirado da fila para verificação.
         const expires = deadline ?? 0
-        const insert = db.prepare('INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,session_id,fingerprint,origins,allow_duplicate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-        for (const [index, to] of recipients.entries()) insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId, fingerprint, originKeys[index], Number(allowDuplicate))
+        const insert = db.prepare(`INSERT INTO tasks(id,owner,recipient,direct,sync,created,expires,scheduled,
+          session_id,fingerprint,origins,allow_duplicate,selected_direct) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        for (const [index, to] of recipients.entries()) {
+          insert.run(id, owner, to, +direct, Number(!!deadline), now, expires, schedule ?? null, sessionId,
+            fingerprint, originKeys[index], Number(allowDuplicate), Number(direct || individuallySelected?.has(to) === true))
+        }
         return { sendId: id, status: 'pending', total, ...(scheduledDate ? { scheduledAt: scheduledDate } : {}) }
       })
       const id = occurrences[0].sendId

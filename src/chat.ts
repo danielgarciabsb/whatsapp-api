@@ -309,7 +309,7 @@ export class ChatService {
           ON chat_messages(owner, chat_jid, hd_image_parent) WHERE hd_image_parent IS NOT NULL;
           CREATE INDEX IF NOT EXISTS chat_messages_unread ON chat_messages(owner,chat_jid,timestamp DESC,id DESC)
             WHERE ${unreadMessages};`)
-        this.migrateUnread()
+        this.migrateMessages()
       })
       const sendColumns = this.db.prepare('PRAGMA table_info(chat_sends)').all() as Row[]
       if (!sendColumns.some(column => column.name === 'text_hash')) {
@@ -351,9 +351,22 @@ export class ChatService {
     }
   }
 
-  private migrateUnread() {
+  private migrateMessages() {
     const version = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
-    if (version.user_version >= 1) return
+    if (version.user_version < 1) this.migrateUnread()
+    if (version.user_version < 2) {
+      // Reabrir apenas anexos cuja chave podia ter sido alterada pelo download anterior.
+      this.db.exec(`UPDATE chat_messages SET media_status='pending'
+        WHERE media_status='gone' AND deleted=0 AND raw IS NOT NULL AND (
+          CASE WHEN json_valid(wa_key) THEN
+            json_extract(wa_key,'$.remoteJid')<>chat_jid OR NULLIF(json_extract(wa_key,'$.participant'),'') IS NOT NULL
+          END OR (chat_jid LIKE '%@g.us' AND from_me=0 AND (sender LIKE '%@s.whatsapp.net' OR sender LIKE '%@lid'))
+        );
+        PRAGMA user_version=2`)
+    }
+  }
+
+  private migrateUnread() {
     const oldCounts = this.db.prepare('SELECT owner,jid,unread FROM chat_conversations WHERE unread>0').all() as Row[]
     const recover = this.db.prepare(`UPDATE chat_messages SET is_read=0 WHERE rowid IN (
       SELECT rowid FROM chat_messages WHERE owner=? AND chat_jid=? AND from_me=0 AND is_read=1
@@ -363,7 +376,6 @@ export class ChatService {
       const missing = Number(unread) - this.unreadCount(owner, jid)
       if (missing > 0) recover.run(owner, jid, missing)
     }
-    this.db.exec('PRAGMA user_version=1')
   }
 
   close() {
@@ -560,8 +572,11 @@ export class ChatService {
   }
 
   private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' | 'append' = 'live', quoted?: WAMessage, locallyForwarded = false) {
-    const key: any = message.key
-    if (!key?.id || !key.remoteJid) return null
+    const original = message.key
+    if (!original?.id || !original.remoteJid) return null
+    const key: any = !original.participant && message.participant && original.remoteJid.endsWith('@g.us')
+      ? { ...original, participant: message.participant }
+      : original
     if (message.messageStubType === proto.WebMessageInfo.StubType.GROUP_CHANGE_ICON) return null
     const chatJid = this.resolveMessageJid(owner, key.remoteJid, key.remoteJidAlt ?? key.senderPn)
     if (ignoredJid(chatJid)) return null
@@ -1215,9 +1230,11 @@ export class ChatService {
   }
 
   private messageActionKey(row: Row): WAMessageKey {
-    if (row.wa_key) return JSON.parse(row.wa_key) as WAMessageKey
-    return { remoteJid: row.chat_jid, id: row.id, fromMe: !!row.from_me,
-      participant: row.chat_jid.endsWith('@g.us') && !row.from_me ? row.sender : undefined }
+    const key: WAMessageKey = row.wa_key ? JSON.parse(row.wa_key) : { remoteJid: row.chat_jid, id: row.id, fromMe: !!row.from_me }
+    if (!key.participant && !row.from_me && row.chat_jid.endsWith('@g.us') && typeof row.sender === 'string' && isOneToOne(row.sender)) {
+      return { ...key, participant: row.sender }
+    }
+    return key
   }
 
   private hasActionKey(row: Row) {
@@ -1893,17 +1910,19 @@ export class ChatService {
     const cacheKey = file
     let pending = this.downloading.get(cacheKey)
     if (!pending) {
+      const active = this.db.prepare('SELECT media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
       pending = (async () => {
         try {
-          const buffer = await this.wa.chatMedia!(jid, id, !!row.from_me, String(row.raw))
-          const current = this.db.prepare('SELECT deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?').get(owner, jid, id) as Row | undefined
-          if (!current || current.deleted) throw new ApiError(404, 'Multimédia indisponível.')
+          const buffer = await this.wa.chatMedia(this.messageActionKey(row), String(row.raw))
+          const current = active.get(owner, jid, id)
+          if (!current) throw new ApiError(404, 'Multimédia indisponível.')
+          const cached = current.media_status === 'ready' && this.readMediaFile(file)
+          if (cached) return { buffer: cached, mime, name }
           this.cacheMedia(owner, jid, id, buffer)
           return { buffer, mime, name }
         } catch (error) {
           if (error instanceof ApiError && error.statusCode === 404) {
-            const current = this.db.prepare('SELECT media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
-              .get(owner, jid, id)
+            const current = active.get(owner, jid, id)
             if (current?.media_status === 'ready') {
               const buffer = this.readMediaFile(file)
               if (buffer) return { buffer, mime, name }

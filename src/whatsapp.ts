@@ -667,12 +667,12 @@ export class WhatsApp {
     }
   }
 
-  async chatMedia(chatJid: string, id: string, fromMe: boolean, raw: string) {
+  async chatMedia(key: WAMessageKey, raw: string) {
     const { socket, account } = this.chatAccount()
     try {
       const message = JSON.parse(raw, BufferJSON.reviver) as proto.IMessage
-      const waMessage = { key: { remoteJid: chatJid, id, fromMe }, message } as proto.IWebMessageInfo
-      const buffer = await bounded(() => socket.downloadMediaMessage(waMessage as any, 'buffer', {},
+      const waMessage: WAMessage = { key, message }
+      const buffer = await bounded(() => socket.downloadMediaMessage(waMessage, 'buffer', {},
         { logger: pino({ level: 'silent' }), reuploadRequest: socket.updateMediaMessage }),
       this.timeout, account.signal) as Buffer
       if (account.signal.aborted || this.socket !== socket || this.account().owner !== account.owner) {
@@ -761,7 +761,8 @@ export class WhatsApp {
   }
 
   async logout() {
-    await this.reconnecting
+    // A falha ao reabrir a ligação não dispensa a limpeza da sessão local.
+    await this.reconnecting?.catch(() => {})
     if (this.resetting) throw new ApiError(409, 'Desconexão em curso.')
     const remoteLogoutRequested = await this.reset(this.status === 'connected')
     return { remoteLogoutRequested }
