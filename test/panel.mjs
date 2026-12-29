@@ -6701,3 +6701,22 @@ test('Histórico • mudar de separador invalida uma edição de agendamento pen
   await page.waitForSelector('#history-items [data-history-action=edit]:enabled', { state: 'attached' })
   assert.ok(await page.isHidden('#composer'))
 })
+
+test('intervalo • cancelar e reabrir no mesmo instante mantém as duas confirmações independentes', async t => {
+  const { page } = await setup(t, false, { interval: 73000 })
+  await page.click('#settings')
+  await page.click('#toggle-interval:enabled')
+  await page.waitForSelector('#confirmation[open]')
+  await page.evaluate(() => new Promise(resolve => {
+    const dialog = document.querySelector('#confirmation')
+    dialog.addEventListener('close', () => requestAnimationFrame(() => resolve()), { once: true })
+    dialog.querySelector('.plain').click()
+    document.querySelector('#toggle-interval').click()
+  }))
+  const confirm = page.locator('#confirmation[open] [value=confirm]')
+  assert.equal(await confirm.innerText(), 'Continuar')
+  await confirm.click()
+  await page.waitForSelector('#confirmation[open] [value=confirm]:text("Confirmar desativação")', { timeout: 2000 })
+  await page.keyboard.press('Escape')
+  assert.equal(await page.getAttribute('#toggle-interval', 'aria-checked'), 'true')
+})

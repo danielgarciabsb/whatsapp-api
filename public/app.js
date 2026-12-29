@@ -341,8 +341,21 @@ function showNotice(error, action = null) {
   $('#notice').showModal()
 }
 
-function askConfirmation(title, description, action, requiresConnection = false, details = null, confirmFirst = false, cancelLabel = null) {
+let pendingConfirmation
+
+async function askConfirmation(title, description, action, requiresConnection = false, details = null,
+    { confirmFirst = false, cancelLabel, interval = false } = {}) {
   const dialog = $('#confirmation')
+  // O evento close chega depois de o diálogo deixar de estar aberto.
+  // Nunca reutilizar o mesmo returnValue entre duas confirmações.
+  if (pendingConfirmation) {
+    if (dialog.open) return false
+    const page = generation
+    const current = session
+    await pendingConfirmation
+    if (page !== generation || current !== session || dialog.open) return false
+  }
+  dialog.classList.toggle('interval-confirmation', interval)
   $('#confirmation-title').textContent = title
   $('#confirmation-description').textContent = description
   $('#confirmation-details').replaceChildren(...(details ? [details] : []))
@@ -355,12 +368,15 @@ function askConfirmation(title, description, action, requiresConnection = false,
   dialog.toggleAttribute('data-requires-connection', requiresConnection)
   dialog.returnValue = 'cancel'
   dialog.showModal()
-  return new Promise(resolve => {
+  pendingConfirmation = new Promise(resolve => {
     dialog.addEventListener('close', () => {
+      pendingConfirmation = null
+      dialog.classList.remove('interval-confirmation')
       $('#confirmation-details').replaceChildren()
       resolve(dialog.returnValue === 'confirm')
     }, { once: true })
   })
+  return pendingConfirmation
 }
 
 function loginView() {
@@ -3083,16 +3099,10 @@ function initSendControls() {
     const current = session
     const enabled = sendControls.intervalEnabled
     if (enabled) {
-      const dialog = $('#confirmation')
-      dialog.classList.add('interval-confirmation')
-      try {
-        if (!await askConfirmation(tr('disableIntervalTitle'), tr('intervalRisk'), tr('continue'), true)
-          || current !== session || !sendControls?.intervalEnabled) return
-        if (!await askConfirmation(tr('confirmIntervalTitle'), tr('intervalConsequence'),
-          tr('confirmIntervalOff'), true, null, true)) return
-      } finally {
-        dialog.classList.remove('interval-confirmation')
-      }
+      if (!await askConfirmation(tr('disableIntervalTitle'), tr('intervalRisk'), tr('continue'), true, null,
+        { interval: true }) || current !== session || !sendControls?.intervalEnabled) return
+      if (!await askConfirmation(tr('confirmIntervalTitle'), tr('intervalConsequence'),
+        tr('confirmIntervalOff'), true, null, { interval: true, confirmFirst: true })) return
     }
     if (current === session && enabled === sendControls?.intervalEnabled) {
       await updateControls('send-controls/interval', { intervalEnabled: !enabled })
@@ -5677,7 +5687,7 @@ async function cancelSelectedSchedules() {
     details.append(row)
   }
   const confirmed = await askConfirmation(tr('cancelSelectedSchedules'), tr('confirmSchedules', { count: selection.length }),
-    tr('cancelSelectedSchedules'), true, details, false, tr('back'))
+    tr('cancelSelectedSchedules'), true, details, { cancelLabel: tr('back') })
   if (!confirmed || !online || current !== session) return
   scheduleBusy = true
   $('#schedules').inert = true
@@ -5946,7 +5956,7 @@ async function clearHistory() {
     tr('continue'), true) || !active()) return
   if (!await askConfirmation(tr('confirmPermanentDeletion'),
     tr('deletedLocalHistoryCannotBeRecovered'),
-    tr('deletePermanently'), true, null, true) || !active()) return
+    tr('deletePermanently'), true, null, { confirmFirst: true }) || !active()) return
   ++clearHistoryVersion
   button.hidden = true
   try {
@@ -5992,8 +6002,8 @@ async function deleteHistory(send, label, reportSource) {
       tr('theRecordAndResultsWillBeDeleted')
   const confirmed = await askConfirmation(scheduled ? tr('cancelScheduledMessage') : tr('deleteThisSend'),
     description, scheduled ? tr('cancelScheduledMessageLabel') : tr('deleteSendHistory'), true,
-    scheduled ? scheduledConfirmationDetails(send) : historyTargets(send, historyNames()), false,
-    scheduled ? tr('back') : null)
+    scheduled ? scheduledConfirmationDetails(send) : historyTargets(send, historyNames()),
+    { cancelLabel: scheduled ? tr('back') : null })
   if (!confirmed || !online || session !== current) return false
   try {
     await request('/api/history/' + send.sendId + (scheduled ? '?cancel=1' : ''), 'DELETE')
