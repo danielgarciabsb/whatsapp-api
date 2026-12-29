@@ -3140,3 +3140,25 @@ test('o arranque falhado liberta a fila e os bloqueios para nova tentativa', asy
   try { assert.equal((await app.inject('/health/live')).statusCode, 200) }
   finally { await app.close() }
 })
+
+test('estimativa • GET e POST rejeitam datas passadas ou iguais ao instante atual', async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const now = Date.UTC(2030, 0, 10)
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const post = schedule => app.inject({ method: 'POST', url: '/api/queues/estimate', headers,
+    payload: { recipients: [phone], channelIds: [], direct: true, ...schedule } })
+  const future = new Date(now + 60000).toISOString()
+  for (const ms of [now - 1000, now]) {
+    const scheduledAt = new Date(ms).toISOString()
+    const responses = await Promise.all([
+      get('/api/queues/estimate?total=1&scheduledAt=' + scheduledAt),
+      post({ scheduledAt }), post({ scheduledAts: [future, scheduledAt] })
+    ])
+    assert.deepEqual(responses.map(r => r.statusCode), [400, 400, 400])
+    for (const response of responses) assert.match(response.json().error, /futuro/)
+  }
+  assert.equal((await post({})).json().nextAt, new Date(now).toISOString())
+  assert.equal((await post({ scheduledAt: future })).json().nextAt, future)
+  assert.deepEqual(sent, [])
+})

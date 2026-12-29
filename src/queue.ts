@@ -15,6 +15,12 @@ import type { WhatsApp } from './whatsapp.ts'
 
 export type SendBody = MessageSource & Personalization & { images?: SendImage[], allowDuplicate?: boolean }
 const incompatible = () => new ApiError(409, 'Sem horário comum. Reveja as janelas de envio da conta e dos canais.')
+function requireFuture(times: (number | undefined)[], now: number) {
+  if (times.some(time => time !== undefined && time <= now)) {
+    throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
+  }
+}
+
 type Task = {
   origins: string,
   id: string, owner: string, recipient: string, direct: number, sync: number,
@@ -453,7 +459,7 @@ export class SendQueue {
     const result = transaction(db, () => {
       const current = this.pendingSchedule(owner, id)
       if (revision !== current.revision) throw new ApiError(409, 'O registo mudou. Atualize e reveja os dados.')
-      if (scheduled <= Date.now()) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
+      requireFuture([scheduled], Date.now())
       const { row, recipients, tasks, restore } = current
       const origins = new Set(tasks.map(task => String(task.origins)))
       this.blocks.check(owner, recipients, [...origins].flatMap(key => JSON.parse(key)))
@@ -737,12 +743,12 @@ export class SendQueue {
 
   estimate(total: number, direct: boolean, scheduled?: number | number[], origins?: string[][]) {
     const { owner } = this.wa.account()
-    const count = Array.isArray(scheduled) ? scheduled.length : 1
-    if (Array.isArray(scheduled)) {
-      if (scheduled[0] <= Date.now()) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
-      if (count * total > this.config.capacity || count > this.config.accountSends) throw busy()
-    }
-    const jobs = this.timeline(owner, Date.now(), { total, direct, scheduled, origins }).slice(-count)
+    const now = Date.now()
+    const times = Array.isArray(scheduled) ? scheduled : [scheduled]
+    requireFuture(times, now)
+    const count = times.length
+    if (Array.isArray(scheduled) && (count * total > this.config.capacity || count > this.config.accountSends)) throw busy()
+    const jobs = this.timeline(owner, now, { total, direct, scheduled, origins }).slice(-count)
     if (jobs.some(job => job.incompatible)) throw incompatible()
     return { nextAt: new Date(Math.min(...jobs.map(job => job.next))).toISOString(),
       estimatedAt: new Date(Math.max(...jobs.map(job => job.end))).toISOString() }
@@ -814,7 +820,7 @@ export class SendQueue {
         }
       }
       if (input.replayOnly) throw new ApiError(409, 'Recibo indisponível. Confirme a conversa.')
-      if (times.some(time => time !== undefined && time <= now)) throw new ApiError(400, 'A data de agendamento tem de ser no futuro.')
+      requireFuture(times, now)
       const message = this.library.text(body)
       const { recipients, channel, sources, origins } = input.expand()
       this.blocks.check(owner, recipients, channel ? [channel] : sources)
