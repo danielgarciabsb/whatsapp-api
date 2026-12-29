@@ -699,8 +699,17 @@ test('acesso ao painel • desativa e reativa Basic Auth com as credenciais guar
   assert.match((await (await login).allHeaders())['x-panel-entry'], /^[\w-]{43}$/)
   await basicToggle.uncheck()
   await save.click()
-  await page.locator('#panel-auth-error').getByText('Mantenha pelo menos um método de acesso ao painel ativo.').waitFor()
-  assert.equal((await fetch(base + '/settings')).status, 401)
+  await page.waitForSelector('#panel-auth-save:enabled')
+  assert.ok(await page.isHidden('#login'))
+  assert.ok(await page.isHidden('#exit'))
+  const freshPage = await page.context().browser().newPage()
+  try {
+    await freshPage.goto(base + '/docs')
+    await freshPage.waitForSelector('#docs:visible')
+    assert.ok(await freshPage.isHidden('#login'))
+  } finally {
+    await freshPage.close()
+  }
 
   await page.locator('[data-panel-method="apiKey"]').getByLabel('Ativar método').check()
   await page.fill('#panel-api-key', apiKey)

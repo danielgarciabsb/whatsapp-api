@@ -26,7 +26,7 @@ npm start
 ```
 
 1. Abra [o painel local](http://localhost:3000) e entre com o valor de `API_TOKEN` definido na instalação. O comando `npm run setup` cria um token aleatório em `.env` e preserva um ficheiro existente.
-2. Em **Configurações → Acesso ao painel**, configure pelo menos um método de acesso e guarde. Ao ativar **Basic Auth**, use as respetivas credenciais na janela nativa do navegador.
+2. Em **Configurações → Acesso ao painel**, escolha os métodos de acesso e guarde. Ao ativar **Basic Auth**, use as respetivas credenciais na janela nativa do navegador.
 3. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
 4. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
 5. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
@@ -37,9 +37,9 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 
 ### Acesso ao painel
 
-Com **Basic Auth** ativo, o navegador pede as credenciais na janela nativa, incluindo nos acessos diretos a Configurações, Conversas e Documentação. Se Basic Auth for o único método ativo, o painel abre logo a seguir. Se também ativar **Chave de API** ou **Bearer Token**, o painel mostra a escolha do método. Selecionar Basic Auth aproveita a validação do navegador. Pode desativar Basic Auth para abrir diretamente o formulário, desde que mantenha outro método ativo. As credenciais guardadas ficam disponíveis para reativação.
+Com **Basic Auth** ativo, o navegador pede as credenciais na janela nativa, incluindo nos acessos diretos a Configurações, Conversas e Documentação. Se Basic Auth for o único método ativo, o painel abre logo a seguir. Se também ativar **Chave de API** ou **Bearer Token**, o painel mostra a escolha do método. Selecionar Basic Auth aproveita a validação do navegador. Para abrir o painel sem autenticação, desative todos os métodos e guarde. As credenciais guardadas ficam disponíveis para reativação.
 
-A configuração pode ser feita antes do emparelhamento e aplica-se a toda a instalação. **Sair** revoga a sessão e abre a seleção dos métodos ativos. Escolha um método e introduza a respetiva credencial. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe no formulário. A validação da janela nativa é usada no acesso normal.
+A configuração pode ser feita antes do emparelhamento e aplica-se a toda a instalação. Quando a autenticação está ativa, **Sair** revoga a sessão e abre a seleção dos métodos ativos. Escolha um método e introduza a respetiva credencial. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe no formulário. A validação da janela nativa é usada no acesso normal.
 
 Se perder o acesso, defina temporariamente `UI_AUTH_RECOVERY=true` e volte a iniciar o serviço para suspender o pedido de Basic Auth. Escolha **Token da API** no formulário, entre com `API_TOKEN` e atualize as credenciais em **Configurações → Acesso ao painel**. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração. [Recuperação por tipo de implantação](docs/sistema.md#recuperar-o-acesso-ao-painel)
 
@@ -147,7 +147,7 @@ Consulte o [guia do sistema](docs/sistema.md) para [variáveis de ambiente](docs
 
 ## API REST
 
-As sondas públicas `GET /health/live` e `GET /health/ready` verificam o processo e a disponibilidade do servidor com SQLite, mesmo sem ligação ao WhatsApp. Os clientes REST usam `Authorization: Bearer <API_TOKEN>`. O conteúdo do painel, o QR Code e a especificação OpenAPI exigem autenticação. Com Basic Auth ativo, `/docs` pede a mesma autenticação nativa que as outras páginas do painel. Os clientes REST podem obter a especificação em `/docs/json`.
+As sondas públicas `GET /health/live` e `GET /health/ready` verificam o processo e a disponibilidade do servidor com SQLite, mesmo sem ligação ao WhatsApp. Os clientes REST usam `Authorization: Bearer <API_TOKEN>`. Com o acesso livre ativo, qualquer pessoa com acesso ao endereço do painel pode consultar o QR Code e usar as funções do painel. Com Basic Auth ativo, `/docs` pede a mesma autenticação nativa que as outras páginas do painel. Os clientes REST podem obter a especificação em `/docs/json`.
 
 | Método | Caminho | Resposta |
 | --- | --- | --- |
@@ -281,7 +281,7 @@ Nenhum intervalo garante que a conta ficará livre de restrições. Os [respons�
 
 ### Falhas e limites
 
-Os erros seguem o formato `{"error":"…"}`. Por minuto e por IP, há 120 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
+Os erros seguem o formato `{"error":"…"}`. Por minuto e por IP, há 600 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
 
 Para verificar a sessão, envie o `sessionId` de `GET /api/status` no cabeçalho `X-WhatsApp-Session`. Para enviar a um canal, inclua no corpo a `version` da lista revista. Para uma seleção com vários canais, pode incluir as versões de cada canal em `channelVersions` na prévia. O painel também valida as permissões dos grupos incluídos nos canais. A API REST aceita pedidos sem estes campos por compatibilidade. Uma divergência devolve HTTP 409.
 

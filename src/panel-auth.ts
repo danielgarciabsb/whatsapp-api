@@ -58,7 +58,14 @@ export class PanelCredentials {
   constructor(private db: DatabaseSync) {
     db.exec(`CREATE TABLE IF NOT EXISTS panel_credentials (
       method TEXT PRIMARY KEY, credential TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS panel_access_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1)
     )`)
+  }
+
+  hasSavedSettings() {
+    return !!this.db.prepare('SELECT id FROM panel_access_settings WHERE id = 1').get()
   }
 
   read(): Credentials {
@@ -71,6 +78,7 @@ export class PanelCredentials {
       const upsert = this.db.prepare(`INSERT INTO panel_credentials(method, credential) VALUES (?, ?)
         ON CONFLICT(method) DO UPDATE SET credential = excluded.credential`)
       for (const [method, credential] of Object.entries(credentials)) upsert.run(method, JSON.stringify(credential))
+      this.db.exec('INSERT OR IGNORE INTO panel_access_settings (id) VALUES (1)')
     })
   }
 }
@@ -79,6 +87,7 @@ type Session = { expiresAt: number, controller: AbortController, timer: ReturnTy
 
 export class PanelAuth {
   private credentials: Credentials
+  private savedSettings: boolean
   private sessions = new Map<string, Session>()
   private entries = new Map<string, number>()
   private hashing = 0
@@ -87,6 +96,7 @@ export class PanelAuth {
 
   constructor(private store: PanelCredentials, apiToken: string, private recovery: boolean) {
     this.credentials = store.read()
+    this.savedSettings = store.hasSavedSettings() || Object.keys(this.credentials).length > 0
     this.restAuthorization = Buffer.from('Bearer ' + apiToken)
   }
 
@@ -97,8 +107,13 @@ export class PanelAuth {
 
   methods() {
     const methods: (Method | 'apiToken')[] = panelMethods.filter(method => this.credentials[method]?.enabled)
+    if (this.isOpen()) return methods
     if (!methods.length || this.recovery) methods.push('apiToken')
     return methods
+  }
+
+  isOpen() {
+    return this.savedSettings && !panelMethods.some(method => this.credentials[method]?.enabled)
   }
 
   status() {
@@ -171,11 +186,12 @@ export class PanelAuth {
 
     const bootstrap = apiKey === undefined && scheme === 'bearer' &&
       this.methods().includes('apiToken') && this.restAuthorized('Bearer ' + value)
+    const anonymous = this.isOpen() && authorization === undefined && apiKey === undefined && entry === undefined
     const basicGate = this.requiresBasicGate() && !signedOut
     let verifiedEntry: string | undefined
     if (entry !== undefined && authorization === undefined && apiKey === undefined && basicGate) {
       verifiedEntry = this.requireEntry(entry)
-    } else if (!bootstrap) {
+    } else if (!bootstrap && !anonymous) {
       const method = typeof apiKey === 'string' ? 'apiKey'
         : scheme === 'basic' || scheme === 'bearer' ? scheme : undefined
       if (!method || !current[method]?.enabled) throw invalidCredentials()
@@ -224,9 +240,6 @@ export class PanelAuth {
 
   async update(input: PanelAuthInput, authorization: string | undefined) {
     if (!this.session(authorization)) throw invalidPanelSession()
-    if (!panelMethods.some(method => input[method].enabled)) {
-      throw new ApiError(400, 'Mantenha pelo menos um método de acesso ao painel ativo.')
-    }
     const current = this.credentials
     for (const method of panelMethods) {
       const { enabled, secret, username } = input[method]
@@ -248,7 +261,7 @@ export class PanelAuth {
       const { enabled, secret, username } = input[method]
       return secret || username || enabled !== (current[method]?.enabled ?? false)
     })
-    if (!changes.length) return false
+    if (!changes.length && this.savedSettings) return false
     const updated = { ...current }
     const prepare = async () => {
       for (const method of changes) {
@@ -266,6 +279,7 @@ export class PanelAuth {
       if (current !== this.credentials || !this.session(authorization)) throw invalidPanelSession()
       this.store.save(updated)
       this.credentials = updated
+      this.savedSettings = true
       this.revokeAll()
     })
     return true

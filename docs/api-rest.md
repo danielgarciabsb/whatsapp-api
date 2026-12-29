@@ -753,6 +753,6 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 503 | Verifique a ligação, o circuito e a escrita no SQLite. Respeite `Retry-After` quando presente. |
 | 504 | Prazo esgotado. Verifique se houve submissão antes de iniciar outro envio. |
 
-Por minuto e por IP, há 120 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
+Por minuto e por IP, há 600 pedidos gerais, 15 consultas de grupos, 10 pedidos de envio partilhados entre rotas, 30 operações administrativas (criar, editar e excluir) e 5 desconexões. Pedidos inválidos contam para a quota do IP. A conta admite até 30 novos pedidos de envio por minuto entre todos os IPs.
 
 Os limites iniciais são ajustáveis em [Configuração](sistema.md#configuração). O servidor recusa o pedido inteiro quando o lote ultrapassa 1000 destinos únicos, quando a fila excederia 1000 destinos pendentes ou quando o intervalo entre envios impede o início síncrono no prazo. Reduza lotes demasiado grandes antes de repetir.

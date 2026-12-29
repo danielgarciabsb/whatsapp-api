@@ -16,7 +16,7 @@ npm start
 ```
 
 1. Abra [o painel local](http://localhost:3000) e entre com o valor de `API_TOKEN` definido na instalação. O comando `npm run setup` cria um token aleatório em `.env` e preserva um ficheiro existente.
-2. Em **Configurações → Acesso ao painel**, configure pelo menos um método de acesso e guarde. Ao ativar **Basic Auth**, introduza o utilizador e a palavra-passe na janela nativa do navegador para entrar.
+2. Em **Configurações → Acesso ao painel**, escolha os métodos de acesso e guarde. Ao ativar **Basic Auth**, introduza o utilizador e a palavra-passe na janela nativa do navegador para entrar.
 3. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
 4. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
 5. Abra **Documentação** para consultar o guia do sistema ou usar o Swagger. Os botões de execução do Swagger fazem pedidos reais, incluindo envio e desconexão.
@@ -31,11 +31,11 @@ Em **Configurações → Acesso ao painel**, escolha os métodos de acesso. Com 
 
 Com apenas **Basic Auth** ativo, o painel abre após a janela nativa. Se também ativar **Chave de API** ou **Bearer Token**, escolha o método no formulário. A opção **Basic Auth** usa a autenticação já validada pelo navegador. Os métodos alternativos pedem as respetivas credenciais.
 
-Para desligar a janela nativa, desmarque **Ativar método** em **Basic Auth**, deixe pelo menos um dos outros métodos ativo e guarde. Pode trocar de método numa única gravação. Desativar qualquer método conserva as credenciais guardadas. Para reativar um método com os mesmos dados, deixe os campos das credenciais em branco. Escolha credenciais diferentes de `API_TOKEN`. O servidor aplica limites separados de dez tentativas por minuto por endereço IP à janela nativa e à criação de sessões.
+Para desligar a janela nativa, desmarque **Ativar método** em **Basic Auth** e guarde. Se guardar todos os métodos desativados, qualquer pessoa com acesso ao endereço pode abrir e usar o painel. Pode trocar de método numa única gravação. Desativar qualquer método conserva as credenciais guardadas. Para reativar um método com os mesmos dados, deixe os campos das credenciais em branco. Escolha credenciais diferentes de `API_TOKEN`. O servidor aplica limites separados de dez tentativas por minuto por endereço IP à janela nativa e à criação de sessões.
 
 A configuração aplica-se a toda a instalação, incluindo antes de associar uma conta e depois de mudar de conta WhatsApp. Os verificadores scrypt com salt ficam na base `data/channels.sqlite`. As credenciais do webhook pertencem à conta associada e são usadas para entregar eventos ao recetor. [Armazenamento de credenciais da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
-A sessão do painel dura até oito horas. O token da sessão fica em memória no servidor e no separador. Num acesso normal, o navegador pode reutilizar as credenciais Basic da janela nativa. **Sair** revoga a sessão e mostra a seleção dos métodos ativos, mesmo se houver só um. A marca de saída continua válida ao recarregar ou abrir outro endereço do painel. Para voltar a entrar, envie a credencial do método escolhido pelo formulário. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe na página. Guardar alterações nos métodos ou nas credenciais revoga as sessões do painel e encerra os fluxos de eventos. Para acesso remoto, sirva o painel por HTTPS. **Desconectar**, em **Configurações → Conta WhatsApp**, desassocia a conta WhatsApp. [Basic Auth no navegador](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#basic_authentication_scheme) · [Gestão de sessões da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+A sessão do painel dura até oito horas. O token da sessão fica em memória no servidor e no separador. Num acesso normal, o navegador pode reutilizar as credenciais Basic da janela nativa. Quando a autenticação está ativa, **Sair** revoga a sessão e mostra a seleção dos métodos ativos, mesmo se houver só um. A marca de saída continua válida ao recarregar ou abrir outro endereço do painel. Para voltar a entrar, envie a credencial do método escolhido pelo formulário. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe na página. Guardar alterações nos métodos ou nas credenciais revoga as sessões do painel e encerra os fluxos de eventos. Para acesso remoto, sirva o painel por HTTPS. **Desconectar**, em **Configurações → Conta WhatsApp**, desassocia a conta WhatsApp. [Basic Auth no navegador](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#basic_authentication_scheme) · [Gestão de sessões da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 
 ### Recuperar o acesso ao painel
 
@@ -248,7 +248,7 @@ Para ligar um recetor local ao webhook e acompanhar as entregas, consulte o [gui
 | `UI_AUTH_RECOVERY` | `false` por omissão. Use `true` temporariamente para suspender a janela Basic Auth e voltar a entrar no painel com `API_TOKEN`. |
 | `PORT` | Porta HTTP local, por omissão `3000`. |
 | `LOG_HTTP` | `true` mostra os registos HTTP estruturados por pedido; por omissão ocultos. Também se ativa com `--http-log`. Erros internos inesperados são sempre registados (no stderr quando `LOG_HTTP` está oculto). |
-| `HTTP_PER_MINUTE`, `GROUPS_PER_MINUTE` | 120 pedidos gerais e 15 consultas de grupos por IP. |
+| `HTTP_PER_MINUTE`, `GROUPS_PER_MINUTE` | 600 pedidos gerais e 15 consultas de grupos por IP. |
 | `CHAT_WEBHOOK_ALLOWED_ORIGINS` | Lista opcional, separada por vírgulas, de origens exatas autorizadas para o webhook. Inclua esquema, anfitrião e porta quando aplicável, como `http://integracao.internal:8080,https://outro.internal`. Configure caminho e parâmetros no URL do painel. Vazia por omissão, aceita apenas HTTPS público. |
 | `ADMIN_PER_MINUTE`, `LOGOUT_PER_MINUTE` | 30 alterações administrativas e 5 desconexões por IP. |
 | `SEND_IP_PER_MINUTE`, `SEND_ACCOUNT_PER_MINUTE` | 10 pedidos por IP e 30 admissões por conta entre todas as rotas de envio. |

@@ -591,7 +591,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
   await app.register(async protectedApp => {
     protectedApp.addHook('onRequest', async (request, reply) => {
       const { authorization } = request.headers
-      if (request.routeOptions.url === '/docs' && (panelAuth.requiresBasicGate() || hasSignedOutCookie(request))) return
+      if (request.routeOptions.url === '/docs' &&
+          (panelAuth.isOpen() || panelAuth.requiresBasicGate() || hasSignedOutCookie(request))) return
       if (panelAuth.restAuthorized(authorization) || getPanelSession(request)) return
       if (/^Panel /i.test(authorization ?? '')) throw invalidPanelSession()
       reply.code(401).header('WWW-Authenticate', 'Bearer')

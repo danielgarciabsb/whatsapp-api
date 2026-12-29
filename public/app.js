@@ -468,14 +468,14 @@ async function ensurePanelScripts() {
   if (!components.every(([, ready, optional]) => optional || ready())) throw new Error(tr('couldNotReachTheServer'))
 }
 
-async function signIn() {
-  const method = $('#login-method').value
+async function signIn({ anonymous = false } = {}) {
+  const method = anonymous ? '' : $('#login-method').value
   const submit = $('#access .primary')
-  if (!method || submit.disabled) return
+  if (!anonymous && (!method || submit.disabled)) return
   const verifiedBasic = method === 'basic' && !!panelEntry && !needsSignIn
   const username = $('#login-username').value
   const secret = method === 'basic' ? $('#token').value : $('#token').value.trim()
-  if (!verifiedBasic && (!secret || (method === 'basic' && !username))) {
+  if (!anonymous && !verifiedBasic && (!secret || (method === 'basic' && !username))) {
     return showNotice(new Error(tr(method === 'apiToken' ? 'enterTheApiToken' : 'panelMissingLogin')))
   }
   submit.disabled = true
@@ -486,12 +486,12 @@ async function signIn() {
   try {
     // O cabeçalho explícito impede que o navegador envie credenciais Basic guardadas.
     const headers = { Authorization: '' }
-    if (panelEntry && (method !== 'basic' || verifiedBasic)) headers['X-Panel-Entry'] = panelEntry
+    if (!anonymous && panelEntry && (method !== 'basic' || verifiedBasic)) headers['X-Panel-Entry'] = panelEntry
     if (method === 'apiKey') headers['X-API-Key'] = secret
     else if (method === 'basic' && !verifiedBasic) {
       headers.Authorization = 'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(username + ':' + secret)))
       headers['X-Panel-Login'] = 'password'
-    } else if (method !== 'basic') headers.Authorization = 'Bearer ' + secret
+    } else if (method && method !== 'basic') headers.Authorization = 'Bearer ' + secret
     const response = await fetch('/auth/session', {
       method: 'POST', headers, credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(15000)
     })
@@ -512,7 +512,7 @@ async function signIn() {
     $('#login-username').value = ''
     $('#login').hidden = true
     $('#status').hidden = false
-    $('#exit').hidden = false
+    $('#exit').hidden = anonymous
     const url = new URL(location.href)
     if (url.searchParams.has('signed-out')) {
       url.searchParams.delete('signed-out')
@@ -522,7 +522,7 @@ async function signIn() {
     try { sessionStorage.removeItem(signedOutKey) } catch {}
     await render()
   } catch (error) {
-    const reload = error.errorKey === 'panelEntryExpired' || (token && panelEntry)
+    const reload = anonymous || error.errorKey === 'panelEntryExpired' || (token && panelEntry)
     if (token) void panelFetch('/auth/session', { method: 'DELETE', keepalive: true }).catch(() => {})
     token = ''
     $('#panel').hidden = $('#status').hidden = $('#exit').hidden = true
@@ -6643,9 +6643,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     loginMethods = methods
     needsSignIn ||= signedOut === true
     await render()
-    if (panelEntry && methods.length === 1 && methods[0] === 'basic' && !needsSignIn) {
+    if (!methods.length || (panelEntry && methods.length === 1 && methods[0] === 'basic' && !needsSignIn)) {
       $('#startup').firstChild.textContent = tr('panelCheckingLogin') + ' '
-      await signIn()
+      await signIn({ anonymous: !methods.length })
     }
     $('#startup').hidden = true
     $('#access').hidden = false

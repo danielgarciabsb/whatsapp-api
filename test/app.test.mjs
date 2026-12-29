@@ -139,7 +139,6 @@ test('acesso ao painel • primeiro acesso, métodos, revogação, persistência
   assert.equal((await read(settingsPath, headers)).statusCode, 401)
   assert.equal((await save(headers, configuration)).statusCode, 401)
   const first = await panelSession(headers)
-  assert.equal((await save(first, { ...blank, apiKey: { enabled: false }, basic: { enabled: false }, bearer: { enabled: false } })).statusCode, 400)
   assert.equal((await save(first, blank)).statusCode, 400)
   for (const method of Object.keys(configuration)) {
     const reused = { ...configuration, [method]: { ...configuration[method], secret: token } }
@@ -179,8 +178,6 @@ test('acesso ao painel • primeiro acesso, métodos, revogação, persistência
   } finally { db.close() }
 
   assert.deepEqual((await save(keySession, blank)).json(), { changed: false })
-  const allDisabled = { apiKey: { enabled: false }, basic: { enabled: false }, bearer: { enabled: false } }
-  assert.equal((await save(keySession, allDisabled)).json().errorKey, 'panelRequireMethod')
   const address = await app.listen({ port: 0, host: '127.0.0.1' })
   const stream = async auth => {
     const response = await fetch(address + '/api/chat/events', { headers: auth, signal: AbortSignal.timeout(10000) })
@@ -229,6 +226,33 @@ test('acesso ao painel • primeiro acesso, métodos, revogação, persistência
     const clock = t.mock.method(Date, 'now', () => now + 8 * 60 * 60 * 1000)
     assert.equal((await read('/panel', enabledAgain, restored)).statusCode, 401)
     clock.mock.restore()
+  } finally { await restored.close() }
+})
+
+test('acesso ao painel • guarda o acesso livre mesmo sem credenciais configuradas', async t => {
+  const { app, wa, path } = await setup(t, { uiAuthRecovery: false })
+  const openSession = (server, headers) => server.inject({ method: 'POST', url: '/auth/session', headers })
+  assert.equal((await openSession(app)).statusCode, 401)
+  const initial = await openSession(app, headers)
+  assert.equal(initial.statusCode, 200)
+  const initialSession = { authorization: 'Panel ' + initial.json().token }
+  const result = await app.inject({
+    method: 'PUT', url: '/auth/settings', headers: initialSession,
+    payload: { apiKey: { enabled: false }, basic: { enabled: false }, bearer: { enabled: false } }
+  })
+  assert.deepEqual(result.json(), { changed: true })
+  assert.equal((await app.inject({ url: '/panel', headers: initialSession })).statusCode, 401)
+  await app.close()
+
+  const restored = await buildApp(wa, token, path, { ...testSettings(), uiAuthRecovery: false })
+  try {
+    assert.deepEqual((await restored.inject({ url: '/auth/methods' })).json(), { methods: [] })
+    const anonymous = await openSession(restored)
+    assert.equal(anonymous.statusCode, 200)
+    const panelHeaders = { authorization: 'Panel ' + anonymous.json().token }
+    assert.equal((await restored.inject({ url: '/panel', headers: panelHeaders })).statusCode, 200)
+    assert.equal((await restored.inject({ url: '/api/status' })).statusCode, 401)
+    assert.equal((await restored.inject({ url: '/api/status', headers })).statusCode, 200)
   } finally { await restored.close() }
 })
 
