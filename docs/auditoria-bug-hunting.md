@@ -1,0 +1,64 @@
+# Auditoria da branch bug_hunting
+
+Base `639b475`. As correções estão em `7a816a3`, `2706e1e` e `ae16776`. A validação usou contas simuladas, bases temporárias e um recetor HTTP local. A [auditoria anterior](auditoria.md) descreve as correções que já faziam parte da base.
+
+## Correções previstas
+
+| Prioridade | Causa e comportamento reproduzido | Correção e evidência | Ficheiros e commit |
+| --- | --- | --- | --- |
+| P1 | Conversas aceitava a existência do ficheiro como prova de um download completo. Após uma falha de escrita, o pedido seguinte devolvia 200 com três bytes. A cache de uma imagem enviada tinha o mesmo problema. | A escrita usa um temporário privado e renomeação atómica. O download falhado devolve 503, incluindo na variante HD. O pedido seguinte devolve todos os bytes e a cópia pronta é servida depois de reiniciar. O envio devolve o mesmo recibo em pedidos repetidos, com uma única submissão. | [chat.ts](../src/chat.ts), [atomic-file.ts](../src/atomic-file.ts), [chat.test.mjs](../test/chat.test.mjs), `2706e1e` |
+| P2 | O seletor CSS dos controlos offline também ocultava o aviso e a ação **Atualizar** quando uma conta associada perdia a ligação. | O aviso fica visível durante a interrupção e a reconexão. O QR aparece na primeira associação. A ação consulta o estado e deixa retomar o rascunho quando a mesma conta volta a ligar. Verificado a 1440 e a 320 píxeis, incluindo árabe em RTL. | [app.js](../public/app.js), [style.css](../public/style.css), [panel.mjs](../test/panel.mjs), `7a816a3` |
+| P2 | O esquema aceitava um segundo intercalar e a conversão para ISO lançava uma exceção. Cada um dos dois filtros devolvia 500 quando usado isoladamente. | Cada limite inválido devolve 400 no formato habitual. Os testes confirmam intervalos invertidos, instantes equivalentes com desvios UTC diferentes e os limites inclusivo de início e exclusivo de fim. | [channels.ts](../src/channels.ts), [app.test.mjs](../test/app.test.mjs), `2706e1e` |
+| P2 | A escrita na cache de reenvio criava o ficheiro antes de o registar para limpeza. Uma falha após três bytes deixava-o órfão. | A cache reutiliza a escrita atómica. O temporário desaparece após a falha. Uma reversão SQLite preserva o ficheiro anterior. Uma nova tentativa guarda integralmente os bytes da imagem nova. | [image-cache.ts](../src/image-cache.ts), [atomic-file.ts](../src/atomic-file.ts), [app.test.mjs](../test/app.test.mjs), `2706e1e` |
+
+## Falhas adicionais
+
+| Prioridade | Causa e comportamento reproduzido | Correção e evidência | Ficheiros e commit |
+| --- | --- | --- | --- |
+| P1 | Uma queda após o início do envio em Conversas gerava 503 e era registada como anterior à submissão. Depois de reconectar e reiniciar, a mesma chave devolvia 201 e submetia a mensagem outra vez. | O estado segue a fase do envio. Após perda de confirmação, o pedido repetido devolve 409 com `submission=unknown` e continua a haver uma única submissão. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs), `2706e1e` |
+| P1 | Durante a espera pela variante HD, uma troca de conta permitia devolver a cópia original ou iniciar outro download para a operação anterior. | O serviço confirma a sessão antes de tentar a alternativa e a API confirma-a novamente antes de devolver os bytes. Os testes com e sem cópia original verificam 409, o cabeçalho de mudança de sessão e a ausência de uma segunda consulta. | [chat.ts](../src/chat.ts), [api.ts](../src/api.ts), [chat.test.mjs](../test/chat.test.mjs), `2706e1e` |
+| P2 | Um erro de rede no download era interpretado como expiração. O anexo devolvia 404 mesmo depois de reiniciar. | A falha transitória devolve 502 e permite retomar. Uma expiração confirmada continua a devolver 404. Os testes comparam os bytes recuperados após reinício. | [whatsapp.ts](../src/whatsapp.ts), [api.ts](../src/api.ts), [chat.test.mjs](../test/chat.test.mjs), `2706e1e` |
+| P2 | Associar um LID ao número movia o anexo antes do commit. Uma reversão deixava a mensagem na morada anterior, sem o ficheiro. Uma falha remota tardia também invalidava a cópia recuperada. | A cópia é movida após a confirmação SQLite. Uma cópia pronta recupera também o registo canónico expirado e prevalece sobre um 410 tardio. Os testes verificam a reversão, o acesso pelos dois identificadores e a igualdade dos bytes. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs), `2706e1e` |
+| P2 | Apagar uma mensagem removia o ficheiro antes de a alteração SQLite ficar confirmada. Uma falha ao atualizar a pré-visualização repunha a mensagem, mas deixava-a sem anexo. | A eliminação física espera pelo commit. O teste verifica a cópia após reversão e confirma 404 e diretoria vazia após apagar com sucesso. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs), `2706e1e` |
+| P2 | Uma falha SQLite ao marcar a cópia como pronta deixava o ficheiro publicado sem metadados válidos. | A falha devolve 503 e remove a cópia. O pedido seguinte guarda e devolve os bytes completos. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs), `2706e1e` |
+| P2 | Quando o bloqueio desaparecia antes de sair de Conversas, a condição de salvaguarda do rascunho passava a falsa e o compositor era limpo. | A conversa conserva o rascunho associado ao bloqueio até à retoma. O teste edita o texto depois do desbloqueio, passa pelo painel e recupera a versão mais recente sem submeter uma mensagem. | [chat.js](../public/chat.js), [chat-ui.mjs](../test/chat-ui.mjs), `ae16776` |
+
+## Evidência e cobertura
+
+- Os 14 testes direcionados de API e armazenamento falharam em `639b475` e passaram na revisão corrigida. O caso de leitura antiga usa uma cópia truncada com o estado pendente e pedidos concorrentes. Os testes de metadados e LID também forçam reversões SQLite.
+- Os três testes de aviso e retoma do painel falharam na base. O ecrã inicial de QR passou. A revisão corrigida passou os quatro cenários.
+- O caso adicional do rascunho após desbloqueio falhou antes da alteração e passou depois. Uma execução intermédia de Conversas apresentou uma falha intermitente no teste anterior de rascunho de grupo. O cenário original passou dez repetições isoladas. O teste agora aguarda a seleção da conversa antes de conferir o texto.
+- A auditoria percorreu associação, autenticação do painel e REST, envio, agendamento, Conversas e webhooks. As baterias exercitam pedidos simultâneos, associação e troca de conta, expiração da autenticação, recuperação de resultados incertos, reinício e abertura de bases anteriores. Após uma resposta HTTP 503 do recetor local, foi antecipada a segunda tentativa na base temporária. O reinício restaurou sessão e conversa e o recetor devolveu 204 para o mesmo identificador e conteúdo.
+- As bases de sessão, canais e Conversas devolveram `ok` em `integrity_check` e zero violações em `foreign_key_check` antes e depois do reinício. O teste de contrato comparou integralmente `/docs/json` com [openapi.json](openapi.json). O validador OpenAPI também aprovou o artefacto.
+- O Compose passou a validação de configuração com um valor fictício. Os dois Services e o StatefulSet passaram o esquema estrito Kubernetes 1.37. O daemon Docker estava indisponível e o servidor Minikube excedeu o tempo de ligação. A construção e execução da imagem, o arranque num cluster e a entrega pelo WhatsApp real ficaram por validar.
+- Numa cópia isolada, a instalação pelo ficheiro de bloqueio, a compilação e a remoção das dependências de desenvolvimento seguiram os comandos do Dockerfile. A verificação de reinício também passou com essas dependências de produção.
+- O reinício com anexos persistidos foi verificado. A interrupção abrupta durante a publicação de um anexo ficou por exercitar.
+
+## Testes e carga
+
+Node.js 22.22.2, npm 12.0.0, Playwright 1.60.0 e Chromium.
+
+| Comando | Resultado na revisão corrigida |
+| --- | ---: |
+| `npm test` | 195 testes aprovados |
+| `npm run test:panel` | 240 testes aprovados |
+| `npm run test:chat` | 35 testes aprovados |
+| `npm run test:load` | 52 testes aprovados por execução |
+| `npm audit` | 0 vulnerabilidades |
+
+A comparação usa SQLite em disco, 40 rondas de 75 envios e a mesma afinidade de CPU. Foram feitas duas execuções por versão na sequência base, corrigida, corrigida e base.
+
+| Medição por execução | Base `639b475` | Revisão `ae16776` |
+| --- | ---: | ---: |
+| p95 de admissão de 100 pedidos simultâneos | 120,4 e 145,3 ms | 129,5 e 127,6 ms |
+| Aumento máximo de heap após aquecimento | 1,7 e 1,4 MiB | 1,6 e 1,4 MiB |
+| Pico de RSS de um processo filho, incluindo compilação | 831,0 e 892,0 MiB | 824,5 e 817,2 MiB |
+| Volume concluído | 3 000 em cada execução | 3 000 em cada execução |
+| Pico de submissões simultâneas | 4 | 4 |
+| Rajada de 1 000 com 100 lugares ocupados de 500 | 400 aceites, 600 recusados | 400 aceites, 600 recusados |
+
+O p95 da revisão corrigida ficou dentro da variação observada na base. A amostra de duas execuções por versão limita a comparação. O heap corresponde ao processo de teste após recolha de lixo e o RSS inclui a compilação.
+
+## Publicação
+
+O histórico da [branch bug_hunting](https://github.com/danielgarciabsb/whatsapp-api/commits/bug_hunting) reúne a implementação, os testes e o relatório. A revisão antes do push abrangeu os ficheiros rastreados e as árvores de todos os commits a publicar, incluindo ficheiros substituídos ou removidos em commits posteriores.
