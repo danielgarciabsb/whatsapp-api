@@ -132,3 +132,23 @@ test('horários múltiplos • três aberturas comuns, fim excluído e mudança 
     assert.equal(SendControls.nextCommon(Date.parse(from), [sunday, sunday]), Date.parse(to))
   }
 })
+
+test('previsão • respeita o intervalo desde a submissão efetiva mesmo após um commit lento', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const controls = new SendControls(db, settings())
+  const start = Date.parse('2026-03-27T17:57:59.950Z')
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  controls.record('A', '351910000000', 'fp')
+  t.mock.timers.tick(100)
+  controls.submitted('A')
+  const now = Date.now()
+  const reserve = controls.projection('A', now)
+  const available = controls.availability('A').at
+  assert.equal(available, Date.parse('2026-03-30T08:00:00Z'))
+  assert.equal(reserve(now, false), available)
+  assert.equal(reserve(now), available)
+  assert.equal(reserve(now), available + 120000)
+  assert.equal(controls.projection('B', now)(now), now)
+  assert.equal(controls.availability('A').at, available)
+})

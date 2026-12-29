@@ -208,6 +208,10 @@ export class SendControls {
     this.latest = { owner, time: Date.now() }
   }
 
+  private submittedUntil(owner: string, intervalMs: number) {
+    return this.latest?.owner === owner ? this.latest.time + intervalMs : 0
+  }
+
   // A tentativa N mais recente liberta uma vaga quando sai da janela móvel.
   // O índice evita carregar todo o dia de atividade em cada passagem da fila.
   availability(owner: string, limits = this.limits(owner), now = Date.now()) {
@@ -217,8 +221,7 @@ export class SendControls {
       return row ? Number(row.started) + duration : 0
     }
     const intervalMs = SendControls.effectiveInterval(limits)
-    const interval = Math.max(after(1, intervalMs),
-      this.latest?.owner === owner ? this.latest.time + intervalMs : 0)
+    const interval = Math.max(after(1, intervalMs), this.submittedUntil(owner, intervalMs))
     const hourly = after(limits.hourly, hour)
     const daily = after(limits.daily, day)
     const at = SendControls.nextAllowed(Math.max(now, interval, hourly, daily),
@@ -231,12 +234,13 @@ export class SendControls {
     const limits = this.limits(owner)
     const intervalMs = SendControls.effectiveInterval(limits)
     const { hourly, daily, sendWindow } = limits
+    const submittedUntil = this.submittedUntil(owner, intervalMs)
     const starts = this.db.prepare('SELECT started FROM send_usage WHERE owner=? AND started>? ORDER BY started')
-      .all(owner, now - day).map(row => Number(row.started))
+      .all(owner, now - Math.max(day, intervalMs)).map(row => Number(row.started))
     return (earliest: number, commit = true) => {
       const after = (n: number, duration: number) => starts.length < n ? 0 : starts[starts.length - n] + duration
       const next = SendControls.nextAllowed(
-        Math.max(earliest, after(1, intervalMs), after(hourly, hour), after(daily, day)), sendWindow)
+        Math.max(earliest, submittedUntil, after(1, intervalMs), after(hourly, hour), after(daily, day)), sendWindow)
       if (commit) starts.push(next)
       return next
     }

@@ -1250,3 +1250,30 @@ test('fila • vários horários, pausa às 10h e retoma automática às 12h ap�
   assert.deepEqual(sent, recipients)
   assert.equal((await queues()).dailyUsed, 2)
 })
+
+test('fila • previsão e espera coincidem após duas preparações concorrentes', async t => {
+  const { wa, post, request } = await setup(t, { concurrency: 2, readConcurrency: 2, interval: 1000 })
+  const start = Date.UTC(2030, 0, 10)
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  const ready = Promise.withResolvers()
+  let checking = 0
+  wa.prepare = async () => {
+    if (++checking === 2) ready.resolve()
+    await ready.promise
+    return async () => {
+      t.mock.timers.tick(100)
+      return { id: 'first' }
+    }
+  }
+  const replies = await many(2, () => post(asyncPath, payload))
+  assert.ok(replies.every(r => r.statusCode === 202))
+  await ready.promise
+  await new Promise(resolve => setImmediate(resolve))
+  const { waitMs } = (await request('/api/send-controls')).json()
+  const { items } = (await request('/api/queues')).json()
+  assert.equal(items.length, 1)
+  assert.equal(waitMs, 1000)
+  assert.equal(Date.parse(items[0].nextAt), Date.now() + waitMs)
+  const estimate = (await request('/api/queues/estimate?total=1&direct=true')).json()
+  assert.equal(Date.parse(estimate.nextAt), Date.now() + waitMs + 1000)
+})
