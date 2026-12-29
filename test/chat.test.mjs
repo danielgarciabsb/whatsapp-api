@@ -2216,3 +2216,168 @@ test('webhook cancela pedidos em curso e repete com as credenciais atualizadas e
   }
   await waitForWebhook(async () => (await request(webhookPath)).json().pending === 0)
 })
+
+test('Conversas • o histórico em curso descarta a resposta quando muda a conta', async t => {
+  const { sockets, request, tick, wa } = await setup(t)
+  const socket = sockets[0]
+  incoming(socket, message({ key: { remoteJid: groupId, id: 'group-old-account', fromMe: true },
+    message: { conversation: 'Histórico da conta anterior' } }))
+  await tick()
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  socket.groupMetadata = async () => {
+    started.resolve()
+    return release.promise
+  }
+  t.after(() => release.resolve())
+  const path = '/api/chat/conversations/' + encodeURIComponent(groupId) + '/messages'
+  const pending = request(path)
+  await started.promise
+  await wa.logout()
+  sockets.at(-1).open({ id: '987654321:3@s.whatsapp.net' })
+  release.resolve({ id: groupId, participants: [] })
+  const stale = await pending
+  assert.equal(stale.statusCode, 409, stale.body)
+  assert.equal(stale.headers['x-session-changed'], '1')
+  assert.deepEqual((await request(path)).json().messages, [])
+})
+
+test('Conversas • uma escrita SQLite ocupada conserva a mensagem recebida e evita duplicação', async t => {
+  const { dir, sockets, request } = await setup(t)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec('BEGIN IMMEDIATE')
+  const item = message({ key: { id: 'during-sqlite-lock' } })
+  try {
+    incoming(sockets[0], item)
+    await sleep(45)
+  } finally { db.exec('ROLLBACK') }
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  let rows = []
+  for (let i = 0; i < 30 && !rows.length; i++) {
+    await sleep(15)
+    rows = (await request(path)).json().messages
+  }
+  assert.deepEqual(rows.map(row => row.id), [item.key.id])
+  incoming(sockets[0], item)
+  await setImmediate()
+  const saved = (await request(path)).json()
+  assert.deepEqual(saved.messages.map(row => row.id), [item.key.id])
+  assert.equal(saved.conversation.unread, 1)
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
+})
+
+test('Conversas • mantém o progresso global em importações parciais e termina com o último bloco', async t => {
+  const { sockets, request, tick } = await setup(t)
+  assert.equal((await request('/api/chat/activate', { method: 'POST', payload: {} })).statusCode, 200)
+  for (let i = 0; i < 100 && sockets.length < 2; i++) await sleep(10)
+  const socket = sockets.at(-1)
+  socket.open()
+  const status = async () => {
+    const { syncing, progress } = (await request('/api/chat/status')).json()
+    return { syncing, progress }
+  }
+  const history = async (data, phase) => {
+    socket.ev.emit('messaging-history.set', { chats: [], messages: [], syncType: phase, ...data })
+    await tick()
+  }
+  const types = proto.HistorySync.HistorySyncType
+  await history({ progress: 50, isLatest: true }, types.FULL)
+  assert.deepEqual(await status(), { syncing: true, progress: 50 })
+  await history({ progress: 100 }, types.ON_DEMAND)
+  await history({}, undefined)
+  assert.deepEqual(await status(), { syncing: true, progress: 50 })
+  await history({ progress: 100 }, types.FULL)
+  assert.deepEqual(await status(), { syncing: false, progress: 100 })
+})
+
+test('Conversas • confirma o envio após um bloqueio SQLite sem submeter outra vez', async t => {
+  const { dir, sockets, request, sent } = await setup(t)
+  const socket = sockets[0]
+  const send = socket.sendMessage.bind(socket)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  socket.sendMessage = async (...args) => {
+    const result = await send(...args)
+    started.resolve()
+    await release.promise
+    return result
+  }
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  const options = { method: 'POST', payload: { text: 'Envio com confirmação tardia', key: 'sqlite-send-receipt' } }
+  const pending = request(path, options)
+  await started.promise
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    release.resolve()
+    await sleep(45)
+  } finally { db.exec('ROLLBACK') }
+  const result = await pending
+  assert.equal(result.statusCode, 201, result.body)
+  assert.equal(result.json().id, 'out-1')
+  const replay = await request(path, options)
+  assert.equal(replay.statusCode, 201, replay.body)
+  assert.equal(replay.json().id, result.json().id)
+  assert.equal(sent.length, 1)
+})
+
+test('Conversas • guarda as marcas de leitura após desbloquear o SQLite', async t => {
+  const { dir, sockets, request, read, tick } = await setup(t)
+  incoming(sockets[0], message())
+  await tick()
+  const socket = sockets[0]
+  const mark = socket.readMessages.bind(socket)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  socket.readMessages = async keys => {
+    await mark(keys)
+    started.resolve()
+    await release.promise
+  }
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/read'
+  const options = { method: 'POST', payload: {} }
+  const pending = request(path, options)
+  await started.promise
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    release.resolve()
+    await sleep(45)
+  } finally { db.exec('ROLLBACK') }
+  const result = await pending
+  assert.equal(result.statusCode, 200, result.body)
+  assert.deepEqual(result.json(), { read: 1, unread: 0 })
+  assert.deepEqual((await request(path, options)).json(), { read: 0, unread: 0 })
+  assert.equal(read.length, 1)
+})
+
+test('Conversas • a listagem indexa ativas e arquivadas, incluindo registos legados', async t => {
+  const { dir, request, restart, wa } = await setup(t)
+  const { owner } = wa.account()
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec('BEGIN')
+  const insert = db.prepare('INSERT INTO chat_conversations(owner,jid,name,kind,last_at,archived) VALUES (?,?,?,?,?,?)')
+  const jid = index => String(351900000000 + index) + '@s.whatsapp.net'
+  for (let i = 0; i < 1100; i++) insert.run(owner, jid(i), 'Contacto ' + i, 'person', i, i >= 550 ? 1 : null)
+  db.exec('COMMIT')
+  await restart()
+  const result = await request('/api/chat/conversations')
+  assert.equal(result.statusCode, 200, result.body)
+  const rows = result.json()
+  assert.equal(rows.length, 1000)
+  assert.deepEqual(rows.filter(row => row.archived).map(row => row.jid),
+    Array.from({ length: 500 }, (_, i) => jid(1099 - i)))
+  assert.deepEqual(rows.filter(row => !row.archived).map(row => row.jid),
+    Array.from({ length: 500 }, (_, i) => jid(549 - i)))
+  const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM chat_conversations
+    WHERE owner=? AND COALESCE(archived,0)=? ORDER BY last_at DESC LIMIT 500`)
+  for (const archived of [0, 1]) {
+    const details = plan.all(owner, archived).map(row => row.detail).join(' ')
+    assert.match(details, /owner=\? AND <expr>=\?/, details)
+    assert.doesNotMatch(details, /TEMP B-TREE/)
+  }
+})

@@ -1146,6 +1146,10 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         throw error
       }
     }
+    const readChat = <T>(owner: string, read: () => Promise<T>) => {
+      const current = { owner, sessionId: wa.getStatus().sessionId }
+      return read().finally(() => confirmChatSession(current))
+    }
     const webhookResponses = { ...chatResponses(webhookStatus), 503: chatError('Conta ou sessão indisponível.') }
     protectedApp.get(webhookPath, chatRoute({
       summary: 'Consultar o webhook das mensagens recebidas',
@@ -1247,8 +1251,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const owner = chat.owner()
       if (!owner) return []
       const { q, locale } = req.query
-      return chat.conversations(owner, typeof q === 'string' ? q.slice(0, 200) : '',
-        typeof locale === 'string' ? catalog(locale).chat.group : undefined)
+      return readChat(owner, () => chat.conversations(owner, typeof q === 'string' ? q.slice(0, 200) : '',
+        typeof locale === 'string' ? catalog(locale).chat.group : undefined))
     })
     protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', chatRoute({
       summary: 'Abrir uma conversa por número ou ID de grupo',
@@ -1284,7 +1288,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         if (limit !== undefined && (typeof limit !== 'string' || /\D/.test(limit) || size < 1 || size > 100)) {
           throw new ApiError(400, 'Limite inválido. Escolha um inteiro entre 1 e 100.')
         }
-        return chat.messages(chatOwner(), req.params.jid, typeof before === 'string' ? before : undefined, size, filter)
+        const owner = chatOwner()
+        return readChat(owner, () => chat.messages(owner, req.params.jid, before, size, filter))
       })
     const mentionSource = ({ chat, message }: { chat?: string, message?: string }) =>
       typeof chat === 'string' && typeof message === 'string' ? { chat, message } : undefined
@@ -1322,8 +1327,11 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         params: chatMessageParams,
         response: { ...chatResponses(object({ status: chatMessage.properties.status,
           delivered: chatReceipt, read: chatReceipt, played: chatReceipt })), 404: chatNotFound }
-      }), async (req, reply) =>
-        reply.header('Cache-Control', 'no-store').send(await chat.receipts(chatOwner(), req.params.jid, req.params.id)))
+      }), async (req, reply) => {
+        const owner = chatOwner()
+        const receipts = await readChat(owner, () => chat.receipts(owner, req.params.jid, req.params.id))
+        return reply.header('Cache-Control', 'no-store').send(receipts)
+      })
     protectedApp.post<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>(
       '/api/chat/conversations/:jid/open', chatRoute({
         summary: 'Abrir uma conversa individual a partir de um perfil',
@@ -1356,9 +1364,11 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       description: 'Devolve informações de contacto e, num grupo, os membros quando disponíveis. Use chat e message para consultar o perfil de uma menção.',
       params: chatParams, querystring: chatMention,
       response: { ...chatResponses(chatProfile), 404: chatNotFound }
-    }),
-      async (req, reply) => reply.header('Cache-Control', 'no-store')
-        .send(await chat.profile(chatOwner(), req.params.jid, mentionSource(req.query))))
+    }), async (req, reply) => {
+      const owner = chatOwner()
+      const profile = await readChat(owner, () => chat.profile(owner, req.params.jid, mentionSource(req.query)))
+      return reply.header('Cache-Control', 'no-store').send(profile)
+    })
     protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/presence', chatRoute({
       summary: 'Subscrever a presença de uma conversa',
       description: 'Os estados disponíveis chegam como eventos de presença em GET /api/chat/events.',
@@ -1376,7 +1386,9 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       }, ['size', 'group', 'chat', 'message']),
       response: { ...chatResponses({ description: 'Imagem do perfil.', content: binaryContent('image/jpeg', 'image/png', 'image/webp') }), 404: chatNotFound }
     }), async (req, reply) => {
-      const avatar = await chat.avatar(chatOwner(), req.params.jid, req.query.size === 'full' ? 'image' : 'preview', req.query.group, mentionSource(req.query))
+      const owner = chatOwner()
+      const avatar = await readChat(owner, () => chat.avatar(owner, req.params.jid,
+        req.query.size === 'full' ? 'image' : 'preview', req.query.group, mentionSource(req.query)))
       reply.header('Vary', 'Authorization, X-WhatsApp-Session')
       if (req.headers['x-whatsapp-session']) reply.header('Cache-Control', 'private, max-age=3600')
       return reply.type(avatar.mime).send(avatar.buffer)
@@ -1436,15 +1448,14 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         503: chatError('Conta ou armazenamento indisponível. Tente novamente.') }
     }), async (req, reply) => {
       const owner = chatOwner()
-      const current = { owner, sessionId: wa.getStatus().sessionId }
       const jid = typeof req.query.jid === 'string' ? req.query.jid : ''
       const id = typeof req.query.id === 'string' ? req.query.id : ''
       if (!jid || !id || id.length > 200) throw new ApiError(400, 'Pedido inválido.')
       if (req.query.thumbnail === '1') {
-        const thumbnail = await chat.imageThumbnail(owner, jid, id).finally(() => confirmChatSession(current))
+        const thumbnail = await readChat(owner, () => chat.imageThumbnail(owner, jid, id))
         return reply.type('image/jpeg').header('Cache-Control', 'no-store').send(thumbnail)
       }
-      const media = await chat.media(owner, jid, id).finally(() => confirmChatSession(current))
+      const media = await readChat(owner, () => chat.media(owner, jid, id))
       const safe = (media.name || 'multimedia').replace(/[^\w.,() -]/g, '_').slice(0, 120) || 'multimedia'
       const mime = /^[\w.+-]+\/[\w.+-]+$/.test(media.mime) ? media.mime : 'application/octet-stream'
       const inline = /^(image|audio|video)\//i.test(mime)

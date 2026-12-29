@@ -1747,6 +1747,7 @@ test('Conversas • atualiza o bloqueio em tempo real e preserva o rascunho', as
   assert.equal(sent[0].content.text, 'Rascunho preservado')
 
   await page.locator('.chat-conversation-item').filter({ hasText: 'Destino do encaminhamento' }).click()
+  await page.locator('[data-id="destination"]').waitFor()
   await notice.waitFor()
   await draft.fill('Rascunho do grupo')
   assert.ok(await send.isDisabled())
@@ -2000,5 +2001,83 @@ test('Conversas • disponibiliza as páginas mais antigas recebidas numa import
   await page.locator('.chat-older').click()
   await page.locator('[data-id="import-0"]').waitFor({ state: 'attached' })
   assert.equal(await page.locator('.chat-message').count(), 61)
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • uma falha de envio anterior não substitui o rascunho após regressar ao chat', async t => {
+  const { page, openChat, receive, sent, errors } = await setup(t)
+  await openChat()
+  receive('Conversa para retomar', 'return-after-send')
+  const conversation = page.locator('.chat-conversation-item').filter({ hasText: 'Conversa para retomar' })
+  const composer = page.locator('.chat-composer textarea')
+  await conversation.click()
+  await page.locator('[data-id="return-after-send"]').waitFor()
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const responded = Promise.withResolvers()
+  t.after(() => release.resolve())
+  await page.evaluate(() => {
+    const readJson = Response.prototype.json
+    Response.prototype.json = async function () {
+      const body = await readJson.call(this)
+      if (this.status === 503 && this.url.endsWith('/messages')) {
+        setTimeout(() => { window.previousSendHandled = true }, 0)
+      }
+      return body
+    }
+  })
+  const path = '**/api/chat/conversations/*/messages'
+  await page.route(path, async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    started.resolve()
+    await release.promise
+    await route.fulfill({ status: 503, json: { submission: 'not_submitted' } })
+    responded.resolve()
+  })
+  await composer.fill('Envio anterior')
+  await composer.press('Enter')
+  await started.promise
+  assert.equal(await composer.isEditable(), false)
+  assert.equal(await page.locator('.chat-attach').isDisabled(), true)
+  await page.click('#send-link')
+  await page.click('#chat-link')
+  await conversation.click()
+  await page.locator('[data-id="return-after-send"]').waitFor()
+  await composer.fill('Rascunho novo')
+  release.resolve()
+  await responded.promise
+  await page.waitForFunction(() => window.previousSendHandled)
+  assert.equal(await composer.inputValue(), 'Rascunho novo')
+  await page.unroute(path)
+  await composer.press('Enter')
+  await page.locator('[data-id="out-1"]').waitFor()
+  assert.deepEqual(sent.map(entry => entry.content.text), ['Rascunho novo'])
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • uma edição recebida atualiza também uma página antiga já aberta', async t => {
+  const { page, openChat, sockets, errors } = await setup(t)
+  await openChat()
+  const socket = sockets.at(-1)
+  const now = Math.floor(Date.now() / 1000)
+  socket.ev.emit('messages.upsert', {
+    type: 'notify',
+    messages: Array.from({ length: 55 }, (_, i) => ({
+      key: { remoteJid: phoneJid, id: 'old-edit-' + i, fromMe: false },
+      message: { conversation: 'Mensagem ' + i }, messageTimestamp: now - 60 + i
+    }))
+  })
+  await page.locator('.chat-conversation-item').click()
+  const old = page.locator('[data-id="old-edit-0"]')
+  await page.locator('.chat-older:not(:disabled)').click()
+  await old.getByText('Mensagem 0', { exact: true }).waitFor()
+  socket.ev.emit('messages.update', [{
+    key: { remoteJid: phoneJid, id: 'old-edit-0', fromMe: false },
+    update: { message: { conversation: 'Mensagem antiga editada' } }
+  }])
+  await old.getByText('Mensagem antiga editada', { exact: true }).waitFor({ timeout: 3000 })
+  socket.ev.emit('messages.delete', { keys: [{ remoteJid: phoneJid, id: 'old-edit-0', fromMe: false }] })
+  await old.waitFor({ state: 'detached' })
+  assert.equal(await page.locator('[data-id="old-edit-54"]').count(), 1)
   assert.deepEqual(errors, [])
 })

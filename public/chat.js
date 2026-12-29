@@ -147,8 +147,8 @@
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let latestPageStart = null, latestLoad, olderLoad, reading
   let historyState = 'idle', switchTimer, pendingHeadPhoto
-  let oldestPage, historyImported = false
-  let sending = false, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
+  let oldestPage, historyImported = false, historyUpdates = false
+  let sending = null, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
   let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null, remotePresenceKnown = false
   let presenceRenewTimer
   let followBottom = true
@@ -758,7 +758,8 @@
     const blocked = currentConversation?.canSend === false
     const notice = blocked ? i18n.text('chatSendBlocked') : ''
     if (sendBlockedNotice.textContent !== notice) sendBlockedNotice.textContent = notice
-    sendBtn.disabled = !online || !currentJid || sending || blocked || !!blockedKey || (!textarea.value.trim() && !attachment)
+    textarea.readOnly = attachBtn.disabled = emojiBtn.disabled = quoteEl.querySelector('button').disabled = !!sending
+    sendBtn.disabled = !online || !currentJid || !!sending || blocked || !!blockedKey || (!textarea.value.trim() && !attachment)
     updateMessageSelection()
   }
 
@@ -1170,7 +1171,8 @@
     pendingHeadPhoto = null
     historyState = 'idle'
     messages = []; nextCursor = null; latestPageStart = null; messageSeq++
-    oldestPage = undefined; historyImported = false
+    sending = null
+    oldestPage = undefined; historyImported = false; historyUpdates = false
   }
 
   function currentHistory(jid, seq) {
@@ -1238,12 +1240,14 @@
     const load = { seq, again: false }
     if (before) olderLoad = load
     else latestLoad = load
+    const refreshLoaded = !before && historyUpdates
+    if (refreshLoaded) historyUpdates = false
     try {
       let data = await messagePage(jid, before)
       if (!currentHistory(jid, seq)) return
       let incoming = [...(data.messages ?? [])]
       if (!before) {
-        const previousStart = latestPageStart
+        const previousStart = refreshLoaded ? oldestPage?.first.timestamp ?? latestPageStart : latestPageStart
         let page = data
         // Os IDs não seguem a ordem de chegada. Incluir todos os empates
         // no início da página anterior antes de parar.
@@ -1275,6 +1279,7 @@
       }
       if (!before) void markRead()
     } catch (error) {
+      if (refreshLoaded && currentHistory(jid, seq)) historyUpdates = true
       if (currentHistory(jid, seq) && historyState === 'loading') {
         historyState = 'failed'
         renderConversation()
@@ -2777,7 +2782,7 @@
   }
 
   function startQuote(message) {
-    if (!message || message.deleted) return
+    if (sending || !message || message.deleted) return
     clearQuote()
     quoteTarget = message
     quoteText.textContent = message.displayText || message.text || mediaLabel(message.type)
@@ -2851,15 +2856,18 @@
   }
 
   async function handleFileSelected() {
-    const file = fileInput.files?.[0]
-    if (!file) return
+    const input = fileInput
+    const file = input.files?.[0]
+    if (!file || sending) return
+    input.value = ''
     const jid = currentJid
-    const started = generation
+    const seq = messageSeq
+    const current = () => currentHistory(jid, seq) && !sending
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
-      hintEl.textContent = t('invalidImage'); hintEl.classList.add('is-error'); fileInput.value = ''; return
+      hintEl.textContent = t('invalidImage'); hintEl.classList.add('is-error'); return
     }
     if (file.size > 5 * 1024 * 1024) {
-      hintEl.textContent = t('imageTooLarge'); hintEl.classList.add('is-error'); fileInput.value = ''; return
+      hintEl.textContent = t('imageTooLarge'); hintEl.classList.add('is-error'); return
     }
     try {
       const dataUrl = await new Promise((resolve, reject) => {
@@ -2868,7 +2876,7 @@
         reader.onerror = () => reject(new Error(t('invalidImage')))
         reader.readAsDataURL(file)
       })
-      if (!opened || started !== generation || currentJid !== jid) return
+      if (!current()) return
       clearAttachment(true)
       attachment = { dataUrl, mime: file.type, name: file.name || 'imagem', file, previewUrl: URL.createObjectURL(file) }
       hintEl.textContent = ''; hintEl.classList.remove('is-error')
@@ -2877,8 +2885,8 @@
       updateComposer()
       textarea.focus()
     } catch (error) {
-      if (opened && started === generation) { hintEl.textContent = error.message || t('invalidImage'); hintEl.classList.add('is-error') }
-    } finally { if (fileInput) fileInput.value = '' }
+      if (current()) { hintEl.textContent = error.message || t('invalidImage'); hintEl.classList.add('is-error') }
+    }
   }
 
   function normalizeEmojiQuery(value) {
@@ -2994,10 +3002,12 @@
       hintEl.textContent = t('invalid'); hintEl.classList.add('is-error'); return
     }
     const jid = currentJid
+    const seq = messageSeq
     const key = attemptKey || makeKey()
     const quoted = quoteTarget
     attemptKey = key
-    sending = true
+    const operation = sending = {}
+    const stillCurrent = () => sending === operation && currentHistory(jid, seq)
     hintEl.textContent = ''; hintEl.classList.remove('is-error')
     stopTyping(); closeEmojiPicker()
     updateComposer()
@@ -3018,7 +3028,7 @@
     try {
       const body = { text, key, ...(quoted ? { replyTo: quoted.id } : {}), ...(outgoingAttachment ? { image: outgoingAttachment.dataUrl } : {}) }
       const saved = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages', { method: 'POST', body })
-      if (currentJid === jid) {
+      if (stillCurrent()) {
         messages = messages.filter(message => message.id !== optimistic.id)
         const index = messages.findIndex(message => message.id === saved.id)
         if (index >= 0) messages[index] = saved; else messages.push(saved)
@@ -3034,10 +3044,10 @@
         mediaUrls.delete(localMediaKey)
         URL.revokeObjectURL(outgoingAttachment.previewUrl)
       }
-      void loadConversations()
+      if (stillCurrent()) void loadConversations()
     } catch (error) {
       mediaUrls.delete(localMediaKey)
-      if (currentJid === jid) {
+      if (stillCurrent()) {
         messages = messages.filter(message => message.id !== optimistic.id)
         textarea.value = text; autoGrow()
         if (outgoingAttachment) { attachment = outgoingAttachment; renderAttachment() }
@@ -3061,8 +3071,10 @@
         void loadMessages(jid)
       } else if (outgoingAttachment) URL.revokeObjectURL(outgoingAttachment.previewUrl)
     } finally {
-      sending = false
-      if (opened) updateComposer()
+      if (stillCurrent()) {
+        sending = null
+        updateComposer()
+      }
     }
   }
 
@@ -3172,6 +3184,10 @@
       return
     }
     if (event?.type === 'message' && (event.jid === currentJid || event.jid === currentConversation?.jid)) {
+      if (event.update) {
+        const ids = event.receiptIds ?? (event.id ? [event.id] : null)
+        historyUpdates ||= !ids || messages.some(message => message.timestamp < latestPageStart && ids.includes(message.id))
+      }
       if (messageDataTarget) {
         const id = messageDataTarget.message.id
         if (event.receiptIds ? event.receiptIds.includes(id) : !event.id || event.id === id) void refreshMessageData()
@@ -3198,6 +3214,7 @@
         const response = await panelFetch('/api/chat/events', { signal: controller.signal })
         if (!response.ok || !response.body) throw new Error('stream')
         subscribePresence()
+        if (oldestPage) historyUpdates = true
         if (root._chatStatus?.historyRequested) void refreshAll()
         messageDialogTarget?.refresh?.()
         void refreshMessageData()
@@ -3274,7 +3291,7 @@
     document.removeEventListener('click', dismissConversationMenu, true)
     document.removeEventListener('keydown', dismissConversationMenu, true)
     conversations = []; showingArchived = false; resetHistory(); currentJid = null; currentConversation = null; sessionId = null; online = false
-    sending = false; blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; pollBusy = false; pollAgain = false; activationAsked = false
+    blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; pollBusy = false; pollAgain = false; activationAsked = false
     if (root) root.replaceChildren()
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }
   }
