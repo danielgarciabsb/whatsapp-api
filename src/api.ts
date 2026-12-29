@@ -1282,13 +1282,16 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       return readChat(owner, () => chat.conversations(owner, q ? q.slice(0, 200) : '',
         locale ? catalog(locale).chat.group : undefined))
     })
-    protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', chatRoute({
-      summary: 'Abrir uma conversa por número ou ID de grupo',
-      description: 'Cria ou devolve a conversa existente.',
-      body: object({ to: { ...string, pattern: '^(?:[1-9][0-9]{7,14}|[0-9-]+@g[.]us)$',
-        description: 'Número internacional sem +, com 8 a 15 dígitos, ou ID de grupo.', examples: ['351912345678'] } }),
-      response: { ...chatResponses(chatSchema('ChatConversation'), 201), 404: chatNotFound }
-    }), async (req, reply) => {
+    protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', {
+      ...chatRoute({
+        summary: 'Abrir uma conversa por número ou ID de grupo',
+        description: 'Cria ou devolve a conversa existente.',
+        body: object({ to: { ...string, pattern: '^(?:[1-9][0-9]{7,14}|[0-9-]+@g[.]us)$',
+          description: 'Número internacional sem +, com 8 a 15 dígitos, ou ID de grupo.', examples: ['351912345678'] } }),
+        response: { ...chatResponses(chatSchema('ChatConversation'), 201), 404: chatNotFound }
+      }),
+      schema: { ...hidden, body: object({ to: string }) }
+    }, async (req, reply) => {
       const { owner, sessionId } = wa.account()
       const to = req.body && typeof req.body === 'object' && typeof req.body.to === 'string' ? req.body.to : ''
       const conversation = await chat.start(owner, sessionId, to)
@@ -1338,21 +1341,27 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const { owner, sessionId } = wa.account()
       return reply.header('Cache-Control', 'no-store').send(await chat.contactBlock(owner, sessionId, req.params.jid))
     })
-    protectedApp.put<{ Params: { jid: string }, Body: { blocked?: unknown } }>(chatBlockPath, chatRoute({
-      summary: 'Bloquear ou desbloquear um contacto no WhatsApp',
-      params: chatParams, body: object({ blocked: boolean }), response: chatResponses(object({ blocked: boolean }))
-    }), async req => {
+    protectedApp.put<{ Params: { jid: string }, Body: { blocked?: unknown } }>(chatBlockPath, {
+      ...chatRoute({
+        summary: 'Bloquear ou desbloquear um contacto no WhatsApp',
+        params: chatParams, body: object({ blocked: boolean }), response: chatResponses(object({ blocked: boolean }))
+      }),
+      schema: { ...hidden, body: object({ blocked: boolean }) }
+    }, async req => {
       if (typeof req.body?.blocked !== 'boolean') throw new ApiError(400, 'Indique se o contacto deve ser bloqueado.')
       const { owner, sessionId } = wa.account()
       return chat.contactBlock(owner, sessionId, req.params.jid, req.body.blocked)
     })
     protectedApp.put<{ Params: { jid: string }, Body: { archived?: unknown } }>(
-      '/api/chat/conversations/:jid/archive', chatRoute({
-        summary: 'Arquivar ou desarquivar uma conversa',
-        description: 'Para alterar o arquivo, é necessária a mensagem mais recente da conversa. Sincronize o histórico se estiver indisponível.',
-        params: chatParams, body: object({ archived: boolean }),
-        response: { ...chatResponses(object({ jid: chatJid, archived: boolean })), 404: chatNotFound }
-      }), async req => {
+      '/api/chat/conversations/:jid/archive', {
+        ...chatRoute({
+          summary: 'Arquivar ou desarquivar uma conversa',
+          description: 'Para alterar o arquivo, é necessária a mensagem mais recente da conversa. Sincronize o histórico se estiver indisponível.',
+          params: chatParams, body: object({ archived: boolean }),
+          response: { ...chatResponses(object({ jid: chatJid, archived: boolean })), 404: chatNotFound }
+        }),
+        schema: { ...hidden, body: object({ archived: boolean }) }
+      }, async req => {
         if (typeof req.body?.archived !== 'boolean') throw new ApiError(400, 'Indique o estado de arquivo da conversa.')
         const { owner, sessionId } = wa.account()
         return chat.archiveConversation(owner, sessionId, req.params.jid, req.body.archived)

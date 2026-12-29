@@ -3250,3 +3250,45 @@ test('Conversas • presença deteta a mudança de sessão durante a chamada', a
   assert.equal(response.statusCode, 409, response.body)
   assert.equal(response.headers['x-session-changed'], '1')
 })
+
+test('Conversas • nomes de LID ficam disponíveis após associação ao número', async t => {
+  const { dir, sockets, request, tick, wa } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000047@lid'
+  incoming(socket, message({
+    key: { remoteJid: lid, id: 'name-lid' }, pushName: 'Maria Pessoal'
+  }))
+  await tick()
+  socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  await tick()
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  const owner = wa.account().owner
+  const names = db.prepare('SELECT jid,name FROM chat_names WHERE owner=? ORDER BY jid').all(owner)
+  assert.ok(names.some(row => row.jid === phoneJid && row.name === 'Maria Pessoal'))
+  const direct = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json()
+  assert.equal(direct.conversation.name, 'Maria Pessoal')
+  incoming(socket, message({
+    key: { remoteJid: groupId, participant: phoneJid, id: 'group-after-name' },
+    message: { conversation: 'No grupo' }, pushName: ''
+  }))
+  await tick()
+  const group = (await request('/api/chat/conversations/' + encodeURIComponent(groupId) + '/messages')).json()
+  assert.equal(group.messages.find(row => row.id === 'group-after-name').senderName, 'Maria Pessoal')
+})
+
+test('Conversas • rejeita campos extra em bloqueio, arquivo e nova conversa', async t => {
+  const { sockets, request, tick } = await setup(t)
+  incoming(sockets[0], message())
+  await tick()
+  const conversation = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  for (const [url, method, payload] of [
+    [conversation + '/block', 'PUT', { blocked: true, extra: true }],
+    [conversation + '/archive', 'PUT', { archived: true, extra: true }],
+    ['/api/chat/conversations', 'POST', { to: phone, extra: true }],
+    ['/api/chat/conversations', 'POST', { to: 351912345678 }]
+  ]) {
+    const response = await request(url, { method, payload })
+    assert.equal(response.statusCode, 400, url + ' ' + response.body)
+  }
+})

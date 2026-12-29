@@ -644,6 +644,9 @@ export class ChatService {
     this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=? AND id IN (SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?)')
       .run(owner, oldJid, owner, newJid)
     this.db.prepare('UPDATE chat_aliases SET canonical=? WHERE owner=? AND canonical=?').run(newJid, owner, oldJid)
+    const oldName = this.db.prepare('SELECT name FROM chat_names WHERE owner=? AND jid=?').get(owner, oldJid) as Row | undefined
+    if (oldName) this.db.prepare('INSERT OR IGNORE INTO chat_names(owner,jid,name) VALUES (?,?,?)')
+      .run(owner, newJid, String(oldName.name))
     this.refreshConversationPreview(owner, newJid)
     for (const row of oldMedia) {
       const id = String(row.id)
@@ -713,11 +716,14 @@ export class ChatService {
     const jid = normalizeJid(jidValue)
     const name = typeof nameValue === 'string' ? nameValue.trim() : ''
     if (!jid || !name || ignoredJid(jid) || jid.endsWith('@g.us')) return
-    if (overwrite) this.db.prepare('INSERT INTO chat_names(owner,jid,name) VALUES (?,?,?) ON CONFLICT(owner,jid) DO UPDATE SET name=excluded.name')
-      .run(owner, jid, name)
-    else this.db.prepare('INSERT OR IGNORE INTO chat_names(owner,jid,name) VALUES (?,?,?)').run(owner, jid, name)
+    const canonical = this.resolveJid(owner, jid)
+    const targets = canonical === jid ? [jid] : [jid, canonical]
+    for (const target of targets) {
+      if (overwrite) this.db.prepare('INSERT INTO chat_names(owner,jid,name) VALUES (?,?,?) ON CONFLICT(owner,jid) DO UPDATE SET name=excluded.name')
+        .run(owner, target, name)
+      else this.db.prepare('INSERT OR IGNORE INTO chat_names(owner,jid,name) VALUES (?,?,?)').run(owner, target, name)
+    }
     if (overwrite) {
-      const canonical = this.resolveJid(owner, jid)
       const conversation = this.db.prepare('SELECT kind FROM chat_conversations WHERE owner=? AND jid=?').get(owner, canonical) as Row | undefined
       if (conversation?.kind === 'person') {
         this.db.prepare('UPDATE chat_conversations SET name=? WHERE owner=? AND jid=?').run(name, owner, canonical)
@@ -738,8 +744,13 @@ export class ChatService {
     if (!jid) return null
     const saved = this.savedName(owner, jid)
     if (saved) return saved
-    const row = this.db.prepare('SELECT name FROM chat_names WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
-    return row ? String(row.name) : null
+    const find = this.db.prepare('SELECT name FROM chat_names WHERE owner=? AND jid=?')
+    const row = find.get(owner, jid) as Row | undefined
+    if (row) return String(row.name)
+    const canonical = this.resolveJid(owner, jid)
+    if (canonical === jid) return null
+    const alias = find.get(owner, canonical) as Row | undefined
+    return alias ? String(alias.name) : null
   }
 
   private upsertMessage(owner: string, message: WAMessage, source: 'live' | 'history' | 'self' | 'append' = 'live', quoted?: WAMessage, locallyForwarded = false) {
