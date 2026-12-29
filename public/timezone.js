@@ -39,13 +39,17 @@ const panelTime = (() => {
     const zones = [...new Set(['UTC', browserZone(), zone(), 'Europe/Lisbon', 'America/Sao_Paulo',
       ...(Intl.supportedValuesOf?.('timeZone') ?? [])])].sort()
     const automatic = new Option('', '')
-    const label = () => { automatic.text = tr('browserTime') + ' · ' + browserZone() }
+    const label = () => {
+      automatic.text = tr('browserTime') + ' · ' + browserZone()
+      select.title = selected || automatic.text
+    }
     label()
     document.addEventListener('localechange', label)
     select.replaceChildren(automatic, ...zones.map(id => new Option(id, id)))
     select.value = selected
     select.onchange = () => {
       selected = select.value
+      label()
       try {
         if (selected) localStorage.setItem('whatsapp.timeZone', selected)
         else localStorage.removeItem('whatsapp.timeZone')

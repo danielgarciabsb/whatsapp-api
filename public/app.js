@@ -3051,7 +3051,8 @@ function initSendControls() {
   $('#limits-form').onsubmit = event => {
     event.preventDefault()
     if (controlsBusy || !sendControls) return
-    const [firstInvalid] = numberFields.filter(field => !validateLimit(field))
+    const changed = new Set(numberFields.filter(field => !field.disabled && field.value !== field.defaultValue))
+    const [firstInvalid] = [...changed].filter(field => !validateLimit(field))
     if (firstInvalid) {
       revealError(firstInvalid)
       return
@@ -3069,10 +3070,11 @@ function initSendControls() {
       return
     }
     $('#limits-error').hidden = true
-    const intervalMs = $('#interval').disabled ? sendControls.intervalMs
-      : Math.round($('#interval').valueAsNumber * Number($('#interval-unit').value))
+    const interval = $('#interval'), hourly = $('#hourly'), daily = $('#daily')
+    const intervalMs = changed.has(interval) ? Math.round(interval.valueAsNumber * Number($('#interval-unit').value)) : undefined
     void updateControls('send-controls', { intervalMs,
-      hourly: $('#hourly').valueAsNumber, daily: $('#daily').valueAsNumber, sendWindow: draft,
+      hourly: changed.has(hourly) ? hourly.valueAsNumber : undefined,
+      daily: changed.has(daily) ? daily.valueAsNumber : undefined, sendWindow: draft,
       duplicateAlert: $('#duplicate-alert').checked, partialChannelSend: $('#partial-channel-send').checked })
   }
   const toggle = $('#toggle-interval')

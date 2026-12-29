@@ -3923,9 +3923,15 @@ test('fuso horário • guarda a preferência, converte o agendamento e permite 
   const { page, token } = await setup(t)
   const client = await page.context().newCDPSession(page)
   await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Lisbon' })
+  await page.setViewportSize({ width: 320, height: 640 })
   await page.click('#settings')
   assert.equal(await page.inputValue('#timezone'), '')
+  assert.match(await page.getAttribute('#timezone', 'title'), /Europe\/Lisbon/)
+  assert.equal(await page.locator('#timezone').evaluate(select => getComputedStyle(select).textOverflow), 'ellipsis')
   await page.selectOption('#timezone', 'America/Sao_Paulo')
+  assert.equal(await page.getAttribute('#timezone', 'title'), 'America/Sao_Paulo')
+  await checkWidth(page)
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.reload()
   await page.fill('#token', token)
   await page.click('#access button[type=submit]')
@@ -5358,6 +5364,21 @@ test('imagens • modelo só de texto, legenda numa seleção e agendamento sem 
   await page.click('#go-schedules')
   await page.waitForSelector('#schedule-items .report-message:text("📷 Imagem")')
   assert.equal(sent.length, 2)
+})
+
+test('controlos • guarda quotas no telemóvel com um intervalo de arranque de zero', async t => {
+  const { page } = await setup(t, true, { interval: 0, hourly: 20, daily: 50 })
+  await page.click('#settings')
+  await page.waitForSelector('#limits-form button[type=submit]:enabled')
+  await page.fill('#hourly', '15')
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/send-controls') && r.request().method() === 'PUT', { timeout: 3500 })
+  await page.click('#limits-form button[type=submit]')
+  const response = await saved
+  assert.equal(response.status(), 200)
+  assert.equal((await response.json()).intervalMs, 0)
+  assert.equal(await page.inputValue('#interval'), '0')
+  assert.equal(await page.inputValue('#hourly'), '15')
+  await checkWidth(page)
 })
 
 test('controlos • limites, estimativa, pausa e cancelamento no telemóvel', async t => {

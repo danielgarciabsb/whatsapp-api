@@ -144,6 +144,7 @@
   let conversations = [], currentJid = null, currentConversation = null, messages = [], nextCursor = null
   let profileParticipant = null
   let pollTimer = null, pollBusy = false, pollAgain = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
+  let activationRetryTimer
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let listLoad
   let latestPageStart = null, latestLoad, olderLoad, reading
@@ -842,6 +843,7 @@
     closeNewConversation()
     showingArchived = false
     sessionId = null; conversations = []; currentJid = null; resetHistory(); listSeq++
+    clearTimeout(activationRetryTimer)
     activationAsked = false; convLoadedFor = null; clearMedia()
     renderList(); renderConversation(); void pollStatus(true)
   }
@@ -856,6 +858,7 @@
         if (draft.sessionId !== status.sessionId) blockedDrafts.delete(jid)
       }
       sessionId = status.sessionId || null; currentJid = null; resetHistory(); conversations = []
+      clearTimeout(activationRetryTimer)
       activationAsked = false; convLoadedFor = null; listSeq++; clearMedia()
       renderList(); renderConversation()
     }
@@ -876,8 +879,19 @@
   }
 
   async function activateHistory() {
-    try { await request('/api/chat/activate', { method: 'POST', body: {} }) } catch { activationAsked = false }
-    await pollStatus(true)
+    const context = generation, session = sessionId
+    const active = () => opened && generation === context && sessionId === session
+    try {
+      await request('/api/chat/activate', { method: 'POST', body: {} })
+      if (active()) await pollStatus(true)
+    } catch {
+      if (!active()) return
+      activationRetryTimer = setTimeout(() => {
+        if (!active()) return
+        activationAsked = false
+        void pollStatus(true)
+      }, 5000)
+    }
   }
 
   async function pollStatus(force = false) {
@@ -1169,9 +1183,11 @@
       switchTimer = setTimeout(renderConversation, 150)
     } else renderConversation()
     subscribePresence()
+    const focused = document.activeElement
     await loadMessages(jid)
     if (currentHistory(jid, seq) && shell.dataset.mobileView === 'chat' && profileEl.hidden &&
-        !messageDataTarget && !conversationMenuState && !messageSelection && document.activeElement !== profileToggle) {
+        !messageDataTarget && !conversationMenuState && !messageSelection &&
+        document.activeElement === focused && focused !== profileToggle) {
       textarea.focus()
     }
   }
@@ -3284,6 +3300,7 @@
     continueStream = false
     generation++; listSeq++
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(pollTimer)
+    clearTimeout(activationRetryTimer)
     eventTimer = null
     clearTimeout(presenceRenewTimer)
     clearRemotePresence()

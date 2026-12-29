@@ -2060,6 +2060,55 @@ test('Conversas • uma falha de envio anterior não substitui o rascunho após 
   assert.deepEqual(errors, [])
 })
 
+test('Conversas • histórico atrasado respeita o foco da pesquisa', async t => {
+  const { page, openChat, receive, errors } = await setup(t)
+  await openChat()
+  receive('Mensagem antes da pesquisa')
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/api/chat/conversations/*/messages?*', async route => {
+    started.resolve()
+    await release.promise
+    await route.continue()
+  })
+  const search = page.locator('.chat-search input')
+  try {
+    await page.locator('.chat-conversation-item').click()
+    await started.promise
+    await search.focus()
+    await search.fill('Maria')
+  } finally { release.resolve() }
+  await page.locator('.chat-message').filter({ hasText: 'Mensagem antes da pesquisa' }).waitFor()
+  assert.equal(await search.evaluate(node => document.activeElement === node), true)
+  assert.equal(await search.inputValue(), 'Maria')
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • espera antes de repetir uma ativação de histórico indisponível', async t => {
+  const { page, sockets, errors } = await setup(t)
+  let attempts = 0
+  await page.route('**/api/chat/activate', route => ++attempts === 1
+    ? route.fulfill({ status: 503, json: { error: 'Indisponível' } })
+    : route.continue())
+  await page.waitForSelector('#new-message:enabled')
+  const first = page.waitForResponse(response => response.url().endsWith('/api/chat/activate'))
+  await page.click('#chat-link')
+  assert.equal((await first).status(), 503)
+  await page.waitForTimeout(600)
+  assert.equal(attempts, 1)
+  await page.waitForResponse(response => response.url().endsWith('/api/chat/activate') && response.ok())
+  assert.equal(attempts, 2)
+  for (let i = 0; i < 200 && sockets.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(sockets.length, 2)
+  sockets[1].open()
+  sockets[1].ev.emit('messaging-history.status', { status: 'complete', syncType: 3 })
+  await page.waitForFunction(() => {
+    const status = document.querySelector('#chat-view')._chatStatus
+    return status?.status === 'connected' && status.historyRequested && !status.syncing
+  })
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • uma edição recebida atualiza também uma página antiga já aberta', async t => {
   const { page, openChat, sockets, errors } = await setup(t)
   await openChat()
