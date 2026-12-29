@@ -163,6 +163,7 @@
   const blockedDrafts = new Map()
   const expandedMessages = new Set()
   const reactionChoices = ['👍', '❤️', '😂', '😮', '😢', '🙌']
+  const chatVisible = /^(?![\s\S]*[\u0000\p{Cs}])[\s\S]*[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u
   const emoticonBoundary = /(?:[\s([{]|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|[\u{E0020}-\u{E007E}]+\u{E007F})?|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)$/u
   const emoticonShortcuts = Object.entries({
     ':)': '🙂', ':-)': '🙂', ':(': '🙁', ':-(': '🙁',
@@ -3027,7 +3028,7 @@
     const outgoingAttachment = attachment
     if (sending || blockedKey || !online || !currentJid || currentConversation?.canSend === false) return
     if (!text.trim() && !outgoingAttachment) return
-    if (text.length > 4096 || text.includes('\u0000') || (text.trim() && !/[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E]/u.test(text))) {
+    if (text.length > 4096 || (text.trim() && !chatVisible.test(text))) {
       hintEl.textContent = t('invalid'); hintEl.classList.add('is-error'); return
     }
     const jid = currentJid

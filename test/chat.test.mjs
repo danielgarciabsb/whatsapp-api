@@ -3107,3 +3107,146 @@ test('Conversas • eventos com um LID já associado não repetem a fusão SQLit
   assert.equal(db.prepare('SELECT count(*) AS n FROM alias_writes WHERE jid=?').get(lid).n, 1)
   assert.equal(db.prepare('SELECT count(*) AS n FROM alias_writes WHERE jid=?').get(phoneJid).n, 1)
 })
+
+test('Conversas • valida consultas de menção e identificadores de recibo', async t => {
+  const { sockets, request, tick } = await setup(t)
+  incoming(sockets[0], message())
+  await tick()
+  const conversation = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const pair = 'chat=' + encodeURIComponent(phoneJid) + '&message=m1'
+  for (const query of [
+    'chat=' + encodeURIComponent(phoneJid), 'message=m1',
+    'chat=' + encodeURIComponent(phoneJid) + '&chat=' + encodeURIComponent(phoneJid) + '&message=m1',
+    'chat=' + encodeURIComponent(phoneJid) + '&message=m1&message=m1',
+    'chat=&message=m1', 'chat=' + encodeURIComponent(phoneJid) + '&message='
+  ]) {
+    assert.equal((await request(conversation + '/profile?' + query)).statusCode, 400, query)
+    assert.equal((await request(conversation + '/avatar?' + query)).statusCode, 400, query)
+    assert.equal((await request(conversation + '/open?' + query, { method: 'POST', payload: {} })).statusCode, 400, query)
+  }
+  assert.equal((await request(conversation + '/profile?' + pair)).statusCode, 404)
+  assert.ok([400, 414].includes((await request(conversation + '/messages/' + 'x'.repeat(201) + '/receipts')).statusCode))
+})
+
+test('Conversas • rejeita texto invisível e Unicode inválido sem enviar', async t => {
+  const { sockets, request, tick, sent } = await setup(t)
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  for (const [index, text] of ['\u2800', '\u034f', 'a\ud800', '\u200b'].entries()) {
+    const response = await request(path, { method: 'POST', payload: { text, key: 'unicode-' + index } })
+    assert.equal(response.statusCode, 400, JSON.stringify(text))
+  }
+  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#00aa55' } }).png().toBuffer()
+  const image = 'data:image/png;base64,' + png.toString('base64')
+  const caption = await request(path, { method: 'POST', payload: { key: 'unicode-caption', image, text: '\u200b' } })
+  assert.equal(caption.statusCode, 400, caption.body)
+  assert.deepEqual(sent, [])
+  const imageOnly = await request(path, { method: 'POST', payload: { key: 'unicode-image', image } })
+  assert.equal(imageOnly.statusCode, 201, imageOnly.body)
+  assert.equal(sent.length, 1)
+})
+
+test('Conversas • a exclusão para todos prevalece na fusão e em novas exclusões', async t => {
+  const { dir, sockets, request, tick, wa } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000046@lid'
+  incoming(socket, message({ key: { id: 'merge-seed' } }))
+  await tick()
+  const owner = wa.account().owner
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  const insert = db.prepare(`INSERT INTO chat_messages
+    (owner,chat_jid,id,from_me,sender,timestamp,type,text,status,deleted,is_read,media_status)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+  insert.run(owner, lid, 'merge-everyone', 0, lid, 100000, 'text', '', 4, 1, 1, 'gone')
+  insert.run(owner, phoneJid, 'merge-everyone', 0, phoneJid, 100000, 'text', '', 4, 2, 1, 'gone')
+  insert.run(owner, lid, 'merge-me', 0, lid, 101000, 'text', '', 4, 2, 1, 'gone')
+  insert.run(owner, phoneJid, 'merge-me', 0, phoneJid, 101000, 'text', 'Visível', 4, 0, 1, null)
+  socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  await tick()
+  const merged = db.prepare('SELECT id,deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id IN (?,?) ORDER BY id')
+    .all(owner, phoneJid, 'merge-everyone', 'merge-me')
+  assert.deepEqual(merged.map(row => [row.id, row.deleted]), [['merge-everyone', 1], ['merge-me', 2]])
+  const page = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')
+  const everyone = page.json().messages.find(row => row.id === 'merge-everyone')
+  assert.equal(everyone.deleted, true)
+  assert.equal(everyone.hidden, false)
+  assert.equal(page.json().messages.find(row => row.id === 'merge-me').hidden, true)
+
+  incoming(socket, message({ key: { id: 'revoke-then-delete' } }))
+  await tick()
+  socket.ev.emit('messages.update', [{
+    key: { remoteJid: phoneJid, id: 'revoke-then-delete' },
+    update: { messageStubType: proto.WebMessageInfo.StubType.REVOKE }
+  }])
+  await tick()
+  socket.ev.emit('messages.delete', { keys: [{ remoteJid: phoneJid, id: 'revoke-then-delete' }] })
+  await tick()
+  const after = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json()
+  const revoked = after.messages.find(row => row.id === 'revoke-then-delete')
+  assert.equal(revoked.deleted, true)
+  assert.equal(revoked.hidden, false)
+})
+
+test('Conversas • visualização única recebida depois redige citações já guardadas', async t => {
+  const { dir, sockets, request, tick, wa } = await setup(t)
+  const socket = sockets[0]
+  const photo = { imageMessage: { caption: 'Legenda privada', mimetype: 'image/png' } }
+  incoming(socket, message({
+    key: { id: 'late-quote' },
+    message: { extendedTextMessage: { text: 'Resposta', contextInfo: {
+      stanzaId: 'late-once', quotedMessage: photo
+    } } }
+  }))
+  await tick()
+  incoming(socket, message({ key: { id: 'late-once' }, message: { viewOnceMessage: { message: photo } } }))
+  await tick()
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  const owner = wa.account().owner
+  const quote = db.prepare('SELECT quoted_text,raw FROM chat_messages WHERE owner=? AND id=?').get(owner, 'late-quote')
+  assert.equal(quote.quoted_text, null)
+  assert.equal(JSON.parse(quote.raw).extendedTextMessage.contextInfo.quotedMessage, undefined)
+  const original = db.prepare('SELECT text,raw,media_status FROM chat_messages WHERE owner=? AND id=?').get(owner, 'late-once')
+  assert.deepEqual({ ...original }, { text: '', raw: null, media_status: 'view_once' })
+  const page = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')
+  assert.equal(page.json().messages.find(row => row.id === 'late-quote').quotedText, null)
+})
+
+test('Conversas • digitação deteta a mudança de sessão durante a chamada', async t => {
+  const { sockets, wa, request } = await setup(t)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  t.after(() => release.resolve())
+  sockets[0].sendPresenceUpdate = async () => { started.resolve(); await release.promise }
+  const session = wa.account().sessionId
+  const pending = request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/typing', {
+    method: 'POST', payload: { typing: true }, session
+  })
+  await started.promise
+  await wa.logout()
+  sockets.at(-1).open()
+  release.resolve()
+  const response = await pending
+  assert.equal(response.statusCode, 409, response.body)
+  assert.equal(response.headers['x-session-changed'], '1')
+})
+
+test('Conversas • presença deteta a mudança de sessão durante a chamada', async t => {
+  const { sockets, wa, request } = await setup(t)
+  assert.equal((await request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })).statusCode, 201)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  t.after(() => release.resolve())
+  sockets[0].presenceSubscribe = async () => { started.resolve(); await release.promise }
+  const session = wa.account().sessionId
+  const pending = request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/presence', {
+    method: 'POST', payload: {}, session
+  })
+  await started.promise
+  await wa.logout()
+  sockets.at(-1).open()
+  release.resolve()
+  const response = await pending
+  assert.equal(response.statusCode, 409, response.body)
+  assert.equal(response.headers['x-session-changed'], '1')
+})

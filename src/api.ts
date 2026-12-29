@@ -1323,8 +1323,13 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         const owner = chatOwner()
         return readChat(owner, () => chat.messages(owner, req.params.jid, before, size, filter))
       })
-    const mentionSource = ({ chat, message }: { chat?: string, message?: string }) =>
-      typeof chat === 'string' && typeof message === 'string' ? { chat, message } : undefined
+    const mentionSource = ({ chat, message }: { chat?: unknown, message?: unknown }) => {
+      if (chat === undefined && message === undefined) return undefined
+      if (typeof chat !== 'string' || typeof message !== 'string' || !chat || !message || message.length > 200) {
+        throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+      }
+      return { chat, message }
+    }
     const chatBlockPath = '/api/chat/conversations/:jid/block'
     protectedApp.get<{ Params: { jid: string } }>(chatBlockPath, chatRoute({
       summary: 'Consultar o bloqueio de um contacto no WhatsApp',
@@ -1360,6 +1365,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         response: { ...chatResponses(object({ status: chatMessage.properties.status,
           delivered: chatReceipt, read: chatReceipt, played: chatReceipt })), 404: chatNotFound }
       }), async (req, reply) => {
+        if (!req.params.id || req.params.id.length > 200) throw new ApiError(400, 'Mensagem inválida.')
         const owner = chatOwner()
         const receipts = await readChat(owner, () => chat.receipts(owner, req.params.jid, req.params.id))
         return reply.header('Cache-Control', 'no-store').send(receipts)
@@ -1407,7 +1413,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       params: chatParams,
       response: { ...chatResponses({ type: 'null', description: 'Subscrição aceite.' }, 204), 404: chatNotFound }
     }), async (req, reply) => {
-      await chat.subscribePresence(chatOwner(), req.params.jid)
+      const { owner, sessionId } = wa.account()
+      await chat.subscribePresence(owner, req.params.jid, sessionId)
       return reply.code(204).send()
     })
     protectedApp.get<{ Params: { jid: string }, Querystring: { size?: string, group?: string, chat?: string, message?: string } }>(chatAvatarRoute, chatRoute({
@@ -1473,8 +1480,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       schema: { ...hidden, body: chatTypingBody },
       preValidation: async req => { if (req.body === undefined) req.body = { typing: false } }
     }, async req => {
-      const { owner } = wa.account()
-      return chat.typing(owner, req.params.jid, req.body.typing)
+      const { owner, sessionId } = wa.account()
+      return chat.typing(owner, req.params.jid, req.body.typing, sessionId)
     })
     protectedApp.get<{ Querystring: { jid?: string, id?: string, thumbnail?: string } }>('/api/chat/media', chatRoute({
       summary: 'Descarregar multimédia de uma mensagem',

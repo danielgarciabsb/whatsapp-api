@@ -13,11 +13,10 @@ function phoneCandidates(text) {
     const parsed = lib.parsePhoneNumberFromString('+' + internationalDigits)
     return [parsed?.number ? parsed.number.slice(1) : internationalDigits]
   }
-  if (digits.startsWith('0')) return []
   const national = phoneCountry && lib.isSupportedCountry(phoneCountry)
     ? lib.parsePhoneNumberFromString(digits, phoneCountry) : null
   const international = lib.parsePhoneNumberFromString('+' + digits)
-  if (national?.isPossible()) {
+  if (national?.isPossible() && (!digits.startsWith('0') || national.isValid())) {
     // Sem + ou 00, os mesmos dígitos podem identificar duas pessoas diferentes.
     const local = national.number.slice(1)
     if (local !== digits && contacts.some(person => person.phone === digits)) return [digits, local]

@@ -2011,6 +2011,11 @@ test('localidade • Brasil acrescenta 55 ao DDD e número sem duplicar o indica
   await page.click('#send')
   await page.waitForSelector('#receipt:text("msg-2")')
   assert.equal(sent[1].to, '5511912345678')
+  await page.fill('#target-search', '011 91234-5678')
+  await page.fill('#message', 'Com prefixo nacional')
+  await page.click('#send')
+  await page.waitForSelector('#receipt:text("msg-3")')
+  assert.equal(sent[2].to, '5511912345678')
 })
 
 test('localidade • Portugal acrescenta 351 e respeita indicativo explícito', async t => {

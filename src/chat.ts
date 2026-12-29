@@ -19,6 +19,7 @@ import { decodeImage, type SendImage } from './images.ts'
 import { phoneOf } from './contacts.ts'
 import { blockedError, type Blocks } from './blocks.ts'
 import { ChatWebhook } from './chat-webhook.ts'
+import { visibleText } from './placeholders.ts'
 
 type Row = Record<string, any>
 type HistoryUnread = { total: number, seen: ReadonlySet<string> }
@@ -60,7 +61,7 @@ const revokeWindowMs = 2 * 24 * 60 * 60 * 1000
 const emojiGraphemes = new Intl.Segmenter()
 const forwardTypes = new Set(['conversation', 'extendedTextMessage', 'imageMessage', 'videoMessage',
   'audioMessage', 'documentMessage', 'stickerMessage', 'locationMessage', 'contactMessage', 'contactsArrayMessage'])
-const visible = /[^\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/u
+const visible = new RegExp(visibleText, 'u')
 const mentionToken = /(?<![\p{L}\p{N}@])@(\d+)(?![\p{L}\p{N}@])/gu
 
 type Reactions = Record<string, { text: string, timestamp: number }>
@@ -101,6 +102,35 @@ function containsQuotedViewOnce(value: unknown, depth = 0): boolean {
     if (containsQuotedViewOnce(child, depth + 1)) return true
   }
   return false
+}
+function wellFormed(text: string) {
+  for (let index = 0; index < text.length; index++) {
+    const unit = text.charCodeAt(index)
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = text.charCodeAt(index + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false
+      index++
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) return false
+  }
+  return true
+}
+
+function stripQuotedMessage(value: unknown, id: string, depth = 0): boolean {
+  if (!value || typeof value !== 'object' || depth > 12 || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return false
+  if (Array.isArray(value)) {
+    let changed = false
+    for (const item of value) changed = stripQuotedMessage(item, id, depth + 1) || changed
+    return changed
+  }
+  let changed = false
+  const record = value as Record<string, unknown>
+  for (const [key, child] of Object.entries(record)) {
+    if (key === 'quotedMessage' && record.stanzaId === id) {
+      delete record[key]
+      changed = true
+    } else if (stripQuotedMessage(child, id, depth + 1)) changed = true
+  }
+  return changed
 }
 
 function normalizeJid(value: unknown) {
@@ -599,7 +629,8 @@ export class ChatService {
       .all(owner, oldJid)
     const deletedCopies = this.db.prepare(`SELECT old.id,old.deleted FROM chat_messages old
       JOIN chat_messages current ON current.owner=old.owner AND current.chat_jid=? AND current.id=old.id
-      WHERE old.owner=? AND old.chat_jid=? AND old.deleted>current.deleted`).all(newJid, owner, oldJid)
+      WHERE old.owner=? AND old.chat_jid=? AND old.deleted<>0 AND (
+        (old.deleted=1 AND current.deleted<>1) OR (old.deleted=2 AND current.deleted=0))`).all(newJid, owner, oldJid)
     for (const copy of deletedCopies) this.removeMessage(owner, newJid, String(copy.id), copy.deleted === deletedForMe)
     for (const row of oldMedia) {
       if (row.media_status !== viewOnceMedia) continue
@@ -817,6 +848,7 @@ export class ChatService {
         timestamp, parsed.type, parsed.text, status, quotedId, quotedText,
         parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, (source === 'live' || source === 'append') && !fromMe && !hdParent ? 0 : 1,
         JSON.stringify(key), Number(forwardable), starred ?? 0, hdParent, Number(forwarded))
+    if (viewOnce) this.redactViewOnce(owner, chatJid, String(key.id))
     if (hdParent) return { jid: chatJid, id: hdParent }
     if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
     const existingConv = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, chatJid) as Row | undefined
@@ -861,9 +893,17 @@ export class ChatService {
       .all(viewOnceMedia, owner, jid, id, id)
     if (!rows.length) return
     const clearQuote = this.db.prepare('UPDATE chat_messages SET quoted_text=NULL WHERE owner=? AND chat_jid=? AND quoted_id=?')
+    const clearRaw = this.db.prepare('UPDATE chat_messages SET raw=? WHERE owner=? AND chat_jid=? AND id=?')
     for (const row of rows) {
       const messageId = String(row.id)
       clearQuote.run(owner, jid, messageId)
+      for (const quoting of this.db.prepare(`SELECT id,raw FROM chat_messages
+        WHERE owner=? AND chat_jid=? AND quoted_id=? AND raw IS NOT NULL`).all(owner, jid, messageId)) {
+        try {
+          const parsed = JSON.parse(String(quoting.raw), BufferJSON.reviver) as proto.IMessage
+          if (stripQuotedMessage(parsed, messageId)) clearRaw.run(storedContent(parsed), owner, jid, String(quoting.id))
+        } catch {}
+      }
       this.webhook.redactMessage(owner, jid, messageId)
       this.afterCommit!.push(() => this.removeMediaFile(owner, jid, messageId))
     }
@@ -882,10 +922,12 @@ export class ChatService {
     }
     const variants = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=? AND hd_image_parent=?')
       .all(owner, jid, id)
-    this.db.prepare(`UPDATE chat_messages SET deleted=MAX(deleted,?), text='', quoted_text=NULL, media_status='gone',
-      raw=NULL, edited_mentions=NULL, media_mime=NULL, media_name=NULL, starred=0, reactions='{}', is_read=1
+    const deletion = forMe ? deletedForMe : 1
+    this.db.prepare(`UPDATE chat_messages SET deleted=CASE WHEN deleted=1 OR ?=1 THEN 1 ELSE MAX(deleted,?) END,
+      text='', quoted_text=NULL, media_status='gone', raw=NULL, edited_mentions=NULL, media_mime=NULL,
+      media_name=NULL, starred=0, reactions='{}', is_read=1
       WHERE owner=? AND chat_jid=? AND (id=? OR hd_image_parent=?)`)
-      .run(forMe ? deletedForMe : 1, owner, jid, id, id)
+      .run(deletion, deletion, owner, jid, id, id)
     this.refreshConversationPreview(owner, jid)
     this.afterCommit.push(() => {
       this.removeMediaFile(owner, jid, id)
@@ -1619,13 +1661,18 @@ export class ChatService {
     return { ...info, lastMessageAt, ...(source ? { jid } : {}) }
   }
 
-  async subscribePresence(owner: string, jidValue: string) {
+  async subscribePresence(owner: string, jidValue: string, sessionId?: string) {
+    if (sessionId) this.assertSession(owner, sessionId)
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid) || !this.conversation(owner, jid)) throw new ApiError(404, 'Conversa indisponível.')
     const alias = jid.endsWith('@s.whatsapp.net')
       ? this.db.prepare("SELECT jid FROM chat_aliases WHERE owner=? AND canonical=? AND jid LIKE '%@lid' LIMIT 1").get(owner, jid)
       : undefined
-    await this.wa.subscribeChatPresence(owner, alias ? String(alias.jid) : jid, jid)
+    try {
+      await this.wa.subscribeChatPresence(owner, alias ? String(alias.jid) : jid, jid)
+    } finally {
+      if (sessionId) this.assertSession(owner, sessionId)
+    }
   }
 
   async messages(owner: string, jidValue: string, before?: string, limit = 50, filter?: string) {
@@ -1762,10 +1809,15 @@ export class ChatService {
     return { read, unread: this.unreadCount(owner, canonical) }
   }
 
-  async typing(owner: string, jidValue: string, value: boolean) {
+  async typing(owner: string, jidValue: string, value: boolean, sessionId?: string) {
+    if (sessionId) this.assertSession(owner, sessionId)
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
-    await this.wa.chatPresence?.(jid, value ? 'composing' : 'paused')
+    try {
+      await this.wa.chatPresence?.(jid, value ? 'composing' : 'paused')
+    } finally {
+      if (sessionId) this.assertSession(owner, sessionId)
+    }
     return { ok: true }
   }
 
@@ -1833,10 +1885,10 @@ export class ChatService {
   private async sendMessage(owner: string, sessionId: string, jidValue: string, rawText: string, requestKey: string, replyTo?: string, image?: SendImage) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
-    let text = typeof rawText === 'string' ? rawText : ''
+    if (typeof rawText !== 'string') throw new ApiError(400, 'Mensagem inválida. Verifique o texto e os limites.')
+    let text = rawText
     if (image && !text.trim()) text = ''
-    if (typeof rawText !== 'string' || text.length > maxText || text.includes('\u0000') ||
-        (!image && !visible.test(text))) {
+    if (text.length > maxText || !wellFormed(text) || (text ? !visible.test(text) : !image)) {
       throw new ApiError(400, 'Mensagem inválida. Verifique o texto e os limites.')
     }
     const imageHash = image ? createHash('sha256').update(image.mimetype).update(image.data).digest('hex') : ''
