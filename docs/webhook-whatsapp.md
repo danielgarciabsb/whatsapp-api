@@ -297,7 +297,7 @@ download_last_jpeg
 unset API_TOKEN
 ```
 
-O download usa a conta ligada. Se a conta mudar durante a operação, a API devolve HTTP 409 com `X-Session-Changed: 1`. Confirme a conta antes de repetir. HTTP 404 indica que a multimédia está indisponível para o par de identificadores indicado. Os códigos 502 e 503 indicam que pode tentar descarregar a multimédia novamente. Ao automatizar o download, grave o evento e confirme a sua receção antes de processar os ficheiros em segundo plano.
+O download usa a conta ligada. Se a conta mudar durante a operação, a API devolve HTTP 409 com `X-Session-Changed: 1`. Confirme a conta antes de repetir. HTTP 404 indica que a multimédia está indisponível para o par de identificadores indicado. O download é interrompido ao exceder 25 MiB, com HTTP 413, ou ao atingir o prazo `EXTERNAL_TIMEOUT_MS`, com HTTP 504. Pode repetir o download após uma resposta 502, 503 ou 504. Ao automatizar o download, grave o evento e confirme a sua receção antes de processar os ficheiros em segundo plano.
 
 ## Fila e diagnóstico
 

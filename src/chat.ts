@@ -144,7 +144,7 @@ function parseMessageContent(message: Pick<WAMessage, 'message'>, includeQuote =
     case 'locationMessage': {
       type = 'location'
       const name = content?.name || content?.address || ''
-      text = name || [content?.degreesLatitude, content?.degreesLongitude].filter(Boolean).join(', ')
+      text = name || [content?.degreesLatitude, content?.degreesLongitude].filter(Number.isFinite).join(', ')
       break
     }
     case 'contactMessage': case 'contactsArrayMessage':
@@ -1513,13 +1513,16 @@ export class ChatService {
     }
     let cursorTime: number | null = null
     let cursorId: string | null = null
-    if (before) {
-      try {
-        const [time, ...rest] = Buffer.from(before, 'base64url').toString('utf8').split(':')
-        cursorTime = Number(time)
-        cursorId = rest.join(':')
-        if (!Number.isFinite(cursorTime) || !cursorId) throw new Error()
-      } catch { throw new ApiError(400, 'Cursor inválido.') }
+    if (before !== undefined) {
+      const decoded = Buffer.from(before, 'base64url').toString('utf8')
+      const separator = decoded.indexOf(':')
+      const time = decoded.slice(0, separator)
+      cursorTime = Number(time)
+      cursorId = decoded.slice(separator + 1)
+      if (separator <= 0 || !cursorId || !Number.isFinite(cursorTime) || cursorTime <= 0 ||
+          String(cursorTime) !== time || Buffer.from(decoded).toString('base64url') !== before) {
+        throw new ApiError(400, 'Cursor inválido.')
+      }
     }
     if (filter !== undefined && !Object.hasOwn(historyFilters, filter)) throw new ApiError(400, 'Filtro inválido.')
     const where = filter === undefined ? '' : ' AND deleted=0 AND ' + historyFilters[filter as keyof typeof historyFilters]

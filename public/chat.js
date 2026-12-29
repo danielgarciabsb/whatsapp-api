@@ -145,6 +145,7 @@
   let profileParticipant = null
   let pollTimer = null, pollBusy = false, pollAgain = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
+  let listLoad
   let latestPageStart = null, latestLoad, olderLoad, reading
   let historyState = 'idle', switchTimer, pendingHeadPhoto
   let oldestPage, historyImported = false, historyUpdates = false
@@ -912,19 +913,28 @@
     if (currentJid) await loadMessages(currentJid)
   }
 
-  async function loadConversations() {
+  function loadConversations() {
     if (!opened || !sessionId) return
-    const seq = ++listSeq
     const query = searchEl.value.trim()
     const params = query ? '?' + new URLSearchParams({ q: query, locale: i18n.locale }) : ''
-    try {
-      const data = await request('/api/chat/conversations' + params)
-      if (seq !== listSeq || !opened) return
+    if (listLoad?.seq === listSeq && listLoad.params === params) {
+      listLoad.again = true
+      return listLoad.promise
+    }
+    const load = { seq: ++listSeq, params, again: false }
+    listLoad = load
+    load.promise = request('/api/chat/conversations' + params).then(data => {
+      if (load.seq !== listSeq || !opened) return
       conversations = Array.isArray(data) ? data : []
       const selected = conversations.find(conv => conv.jid === currentJid)
       if (selected) updateCurrentConversation(selected)
       renderList()
-    } catch {}
+    }).catch(() => {}).finally(() => {
+      if (listLoad !== load) return
+      listLoad = undefined
+      if (load.again && load.seq === listSeq) void loadConversations()
+    })
+    return load.promise
   }
 
   function createConversationItem(jid) {

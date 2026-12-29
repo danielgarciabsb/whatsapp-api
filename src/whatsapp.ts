@@ -1,6 +1,7 @@
 import { restricted } from './send-controls.ts'
 import type { SendImage } from './images.ts'
 import { EventEmitter } from 'node:events'
+import { addAbortSignal } from 'node:stream'
 import { Contacts, phoneOf } from './contacts.ts'
 import { rmSync, existsSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -669,21 +670,30 @@ export class WhatsApp {
 
   async chatMedia(key: WAMessageKey, raw: string) {
     const { socket, account } = this.chatAccount()
+    const deadline = AbortSignal.timeout(this.timeout)
+    const signal = AbortSignal.any([account.signal, deadline])
     try {
       const message = JSON.parse(raw, BufferJSON.reviver) as proto.IMessage
       const waMessage: WAMessage = { key, message }
-      const buffer = await bounded(() => socket.downloadMediaMessage(waMessage, 'buffer', {},
-        { logger: pino({ level: 'silent' }), reuploadRequest: socket.updateMediaMessage }),
-      this.timeout, account.signal) as Buffer
+      const buffer = await bounded(async () => {
+        const stream = await socket.downloadMediaMessage(waMessage, 'stream', { options: { signal } },
+          { logger: pino({ level: 'silent' }), reuploadRequest: socket.updateMediaMessage })
+        const chunks: Buffer[] = []
+        let size = 0
+        for await (const chunk of addAbortSignal(signal, stream)) {
+          size += chunk.length
+          if (size > 25 * 1024 * 1024) throw new ApiError(413, 'Multimédia demasiado grande.')
+          chunks.push(chunk)
+        }
+        return Buffer.concat(chunks, size)
+      }, this.timeout, account.signal)
       if (account.signal.aborted || this.socket !== socket || this.account().owner !== account.owner) {
         throw new ApiError(409, 'A conta mudou.')
-      }
-      if (!Buffer.isBuffer(buffer) || buffer.length > 25 * 1024 * 1024) {
-        throw new ApiError(413, 'Multimédia demasiado grande.')
       }
       return buffer
     } catch (error) {
       if (error instanceof ApiError) throw error
+      if (deadline.aborted) throw timeoutError()
       if ([404, 410].includes(statusCode(error) ?? 0)) throw new ApiError(404, 'Multimédia indisponível.')
       throw new ApiError(502, 'Não foi possível descarregar a multimédia. Tente novamente.')
     }

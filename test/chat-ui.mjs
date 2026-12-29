@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -49,7 +50,7 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
       async readMessages(keys) { reads.push(keys) },
       async sendPresenceUpdate() {},
       async presenceSubscribe() {},
-      async downloadMediaMessage({ message }) { return message.audioMessage?.mimetype === 'audio/wav' ? wav : png },
+      async downloadMediaMessage({ message }) { return Readable.from([message.audioMessage?.mimetype === 'audio/wav' ? wav : png]) },
       update(data) { this.ev.emit('connection.update', data) },
       open() {
         options.auth.creds.me = me
@@ -1088,7 +1089,7 @@ test('Conversas • mostra presença, recado, dados comerciais e atalhos do hist
   await openChat()
   const socket = sockets.at(-1)
   const portrait = await sharp({ create: { width: 600, height: 1800, channels: 3, background: '#00aa55' } }).png().toBuffer()
-  socket.downloadMediaMessage = async () => portrait
+  socket.downloadMediaMessage = async () => Readable.from([portrait])
   const subscriptions = []
   const sessionPresence = []
   const lidJid = '987654321@lid'
@@ -1259,8 +1260,10 @@ test('Conversas • mantém o perfil disponível durante a pesquisa e ajusta a c
   const listBox = await sidebar.boundingBox()
   const chatBox = await conversation.boundingBox()
   const profileBox = await profile.boundingBox()
-  assert.equal(listBox.x + listBox.width, chatBox.x)
-  assert.equal(chatBox.x + chatBox.width, profileBox.x)
+  // Os motores podem arredondar a posição e a largura separadamente.
+  const adjacent = (left, right) => Math.abs(left.x + left.width - right.x) < 0.1
+  assert.ok(adjacent(listBox, chatBox))
+  assert.ok(adjacent(chatBox, profileBox))
   assert.equal(profileBox.y, chatBox.y)
   assert.equal(profileBox.height, chatBox.height)
   const headers = await page.locator('.chat-sidebar-head, .chat-conversation-head, .chat-profile-head')
@@ -1272,7 +1275,7 @@ test('Conversas • mantém o perfil disponível durante a pesquisa e ajusta a c
   assert.equal(await conversation.isVisible(), false)
   const intermediateBox = await profile.boundingBox()
   const intermediateList = await sidebar.boundingBox()
-  assert.equal(intermediateBox.x, intermediateList.x + intermediateList.width)
+  assert.ok(adjacent(intermediateList, intermediateBox))
   await page.keyboard.press('Escape')
   await profile.waitFor({ state: 'hidden' })
   assert.deepEqual(intermediateBox, await conversation.boundingBox())
@@ -2084,12 +2087,22 @@ test('Conversas • uma edição recebida atualiza também uma página antiga j�
   assert.deepEqual(errors, [])
 })
 
-test('Conversas • atualiza a lista em tempo real durante uma sequência contínua de eventos', async t => {
+for (const latency of [0, 575]) test(`Conversas • atualiza a lista durante eventos contínuos ${latency ? 'com respostas lentas' : 'em tempo real'}`, async t => {
   const { page, openChat, receive } = await setup(t)
   await openChat()
   receive('Primeiro evento para confirmar o fluxo', 'prime-sse')
   await page.locator('.chat-conversation-item').filter({ hasText: 'Primeiro evento para confirmar o fluxo' }).waitFor()
   const groupJid = '120363012345678901@g.us'
+  let pending = 0, peak = 0
+  if (latency) await page.route('**/api/chat/conversations', async route => {
+    pending++
+    peak = Math.max(peak, pending)
+    try {
+      const response = await route.fetch()
+      await new Promise(resolve => setTimeout(resolve, latency))
+      await route.fulfill({ response })
+    } finally { pending-- }
+  })
   let number = 0
   const timer = setInterval(() => {
     number++
@@ -2098,4 +2111,5 @@ test('Conversas • atualiza a lista em tempo real durante uma sequência contí
   try {
     await page.locator('.chat-conversation-item').filter({ hasText: 'Atividade contínua' }).waitFor({ timeout: 2400 })
   } finally { clearInterval(timer) }
+  if (latency) assert.equal(peak, 1)
 })

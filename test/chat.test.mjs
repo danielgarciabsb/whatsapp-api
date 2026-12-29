@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
+import { PassThrough, Readable } from 'node:stream'
 import fs, { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { createServer } from 'node:http'
@@ -22,6 +23,7 @@ const phone = '351912345678'
 const phoneJid = phone + '@s.whatsapp.net'
 const groupId = '120363012345678901@g.us'
 const me = { id: '123456789:3@s.whatsapp.net', lid: '778899:3@lid' }
+const mediaStream = bytes => Readable.from([bytes])
 const settingsForChat = () => ({ ...settings(), sendWindow: { ...settings().sendWindow, enabled: false } })
 
 async function setup(t, { wireReceipts = false, webhookOrigins = [] } = {}) {
@@ -57,7 +59,7 @@ async function setup(t, { wireReceipts = false, webhookOrigins = [] } = {}) {
       async chatModify(modification, jid) { modified.push({ modification, jid }) },
       async readMessages(keys) { read.push(keys) },
       async sendPresenceUpdate(type, jid) { presence.push({ type, jid }) },
-      async downloadMediaMessage() { return media },
+      async downloadMediaMessage() { return mediaStream(media) },
       update(data) { this.ev.emit('connection.update', data) },
       open(account = me) {
         options.auth.creds.me = account
@@ -678,7 +680,7 @@ test('uma foto e a sua versão HD aparecem como uma única mensagem', async t =>
   socket.downloadMediaMessage = async ({ key }) => {
     downloads.push(key.id)
     if (key.id === 'unavailable-hd') throw new Error('Expirou')
-    return Buffer.from(key.id)
+    return mediaStream(Buffer.from(key.id))
   }
   const photo = { imageMessage: { caption: 'Foto', mimetype: 'image/jpeg' } }
   const image = (id, body = photo) => message({ key: { id }, message: body })
@@ -746,7 +748,7 @@ test('multimédia • recupera anexos com a chave original do grupo e da convers
     if (key.remoteJid !== original?.remoteJid || key.participant !== original?.participant) {
       throw { output: { statusCode: 410 } }
     }
-    return data
+    return mediaStream(data)
   }
   const photo = { imageMessage: { mimetype: 'image/png' } }
   socket.ev.emit('messages.upsert', { type: 'notify', messages: [
@@ -773,7 +775,7 @@ test('multimédia • a migração permite recuperar uma vez anexos de grupo mar
   socket.downloadMediaMessage = async ({ key }) => {
     downloads.push(key.id)
     if (key.id !== ids[0] || key.participant !== phoneJid) throw { output: { statusCode: 410 } }
-    return bytes
+    return mediaStream(bytes)
   }
   socket.ev.emit('messages.upsert', { type: 'notify', messages: ids.map((id, index) => message({
     key: { id, ...(index < 2 && { remoteJid: groupId, participant: phoneJid }) },
@@ -805,8 +807,8 @@ test('multimédia • confirma a sessão após aguardar a variante HD', async t 
   const finish = Promise.withResolvers()
   t.after(() => finish.resolve(Buffer.from('variante simulada')))
   socket.downloadMediaMessage = async ({ key }) => {
-    if (key.id === 'hd-session') { started.resolve(); return finish.promise }
-    return Buffer.from('cópia de teste original')
+    if (key.id === 'hd-session') { started.resolve(); return mediaStream(await finish.promise) }
+    return mediaStream(Buffer.from('cópia de teste original'))
   }
   const photo = { imageMessage: { mimetype: 'image/png' } }
   const receive = (...messages) => socket.ev.emit('messages.upsert', { type: 'notify', messages })
@@ -842,8 +844,8 @@ test('multimédia • a alternativa HD não inicia outro download após a troca 
   const downloads = []
   socket.downloadMediaMessage = async ({ key }) => {
     downloads.push(key.id)
-    if (key.id === 'hd-cold') { started.resolve(); return finish.promise }
-    return Buffer.from('imagem de teste')
+    if (key.id === 'hd-cold') { started.resolve(); return mediaStream(await finish.promise) }
+    return mediaStream(Buffer.from('imagem de teste'))
   }
   const photo = { imageMessage: { mimetype: 'image/png' } }
   socket.ev.emit('messages.upsert', { type: 'notify', messages: [
@@ -879,11 +881,63 @@ async function partialMediaWrite(t, directory, request) {
   finally { partial.mock.restore(); syncBuiltinESMExports() }
 }
 
+test('multimédia • interrompe anexos acima de 25 MiB e conserva todos os bytes no limite', async t => {
+  const { dir, sockets, request, tick } = await setup(t)
+  let produced = 0
+  const chunk = Buffer.alloc(1024 * 1024, 17)
+  sockets[0].downloadMediaMessage = async ({ key }, mode) => {
+    const count = key.id === 'media-too-large' ? 40 : 25
+    function* contents() {
+      for (let i = 0; i < count; i++) { produced++; yield chunk }
+    }
+    return mode === 'stream' ? Readable.from(contents()) : Buffer.concat([...contents()])
+  }
+  incoming(sockets[0], ...['media-too-large', 'media-at-limit'].map(id =>
+    message({ key: { id }, message: { documentMessage: { mimetype: 'application/octet-stream' } } })))
+  await tick()
+  const media = id => request('/api/chat/media?' + new URLSearchParams({ jid: phoneJid, id }))
+  const large = await media('media-too-large')
+  assert.equal(large.statusCode, 413, large.body)
+  assert.ok(produced >= 26 && produced <= 27, String(produced))
+  assert.deepEqual(readdirSync(join(dir, 'chat-media')), [])
+  const limit = await media('media-at-limit')
+  assert.equal(limit.statusCode, 200)
+  assert.deepEqual(limit.rawPayload, Buffer.concat(Array(25).fill(chunk)))
+})
+
+test('multimédia • cancela a ligação ao atingir o prazo e permite repetir o download', async t => {
+  const { sockets, request, tick, wa } = await setup(t)
+  wa.timeout = 100
+  let signal
+  const stream = new PassThrough()
+  const closed = new Promise(resolve => stream.once('close', resolve))
+  t.after(() => stream.destroy())
+  sockets[0].downloadMediaMessage = async (_, mode, options) => {
+    signal = options.options?.signal
+    if (mode === 'buffer') return new Promise(() => {})
+    stream.write(Buffer.from('prefixo'))
+    return stream
+  }
+  incoming(sockets[0], message({ key: { id: 'media-deadline' },
+    message: { documentMessage: { mimetype: 'application/octet-stream' } } }))
+  await tick()
+  const path = '/api/chat/media?' + new URLSearchParams({ jid: phoneJid, id: 'media-deadline' })
+  const expired = await request(path)
+  assert.equal(expired.statusCode, 504, expired.body)
+  assert.equal(signal?.aborted, true)
+  await closed
+  assert.equal(stream.destroyed, true)
+  sockets[0].downloadMediaMessage = async () => Readable.from([Buffer.from('ficheiro completo')])
+  const retried = await request(path)
+  assert.equal(retried.statusCode, 200, retried.body)
+  assert.equal(retried.body, 'ficheiro completo')
+})
+
 test('multimédia • a escrita parcial devolve 503 e o pedido seguinte recebe todos os bytes', async t => {
   const { sockets, request, tick, dir, wa, restart } = await setup(t)
   const bytes = Buffer.from('imagem completa')
   let downloads = 0
-  sockets[0].downloadMediaMessage = async () => { downloads++; return bytes }
+  sockets[0].downloadMediaMessage = async () => { downloads++; return mediaStream(bytes) }
   sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [message({
     key: { id: 'partial' }, message: { imageMessage: { mimetype: 'image/png' } }
   })] })
@@ -910,7 +964,7 @@ test('multimédia • a escrita parcial devolve 503 e o pedido seguinte recebe t
 test('multimédia • falha ao publicar a variante HD devolve 503 mesmo com cópia original', async t => {
   const { dir, sockets, request, tick } = await setup(t)
   const socket = sockets[0]
-  socket.downloadMediaMessage = async ({ key }) => Buffer.from(key.id)
+  socket.downloadMediaMessage = async ({ key }) => mediaStream(Buffer.from(key.id))
   const photo = { imageMessage: { mimetype: 'image/png' } }
   const receive = (id, body) => socket.ev.emit('messages.upsert', { type: 'notify', messages: [message({ key: { id }, message: body })] })
   receive('standard-file', photo)
@@ -946,7 +1000,7 @@ test('multimédia • ignora cópia antiga sem estado pronto e partilha a recupe
   let downloads = 0
   const started = Promise.withResolvers()
   const complete = Promise.withResolvers()
-  sockets[0].downloadMediaMessage = async () => { downloads++; started.resolve(); return complete.promise }
+  sockets[0].downloadMediaMessage = async () => { downloads++; started.resolve(); return mediaStream(await complete.promise) }
   const path = '/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=' + id
   const first = request(path)
   const second = request(path)
@@ -994,7 +1048,7 @@ test('multimédia • uma falha de rede permite retomar, um anexo expirado devol
     downloads.push(key.id)
     if (key.id === 'expired') throw { output: { statusCode: 410 } }
     if (first) throw Object.assign(new Error('Ligação interrompida'), { code: 'ECONNRESET' })
-    return bytes
+    return mediaStream(bytes)
   }
   socket.ev.emit('messages.upsert', { type: 'notify', messages: ['transient', 'expired'].map(id => message({
     key: { id }, message: { imageMessage: { mimetype: 'image/png' } }
@@ -1019,7 +1073,7 @@ test('multimédia • a associação de um LID preserva a cópia se SQLite rever
   const id = 'alias-media'
   const bytes = Buffer.from('imagem guardada antes da associação')
   const socket = sockets[0]
-  socket.downloadMediaMessage = async () => bytes
+  socket.downloadMediaMessage = async () => mediaStream(bytes)
   const mediaMessage = remoteJid => message({
     key: { remoteJid, id }, message: { imageMessage: { mimetype: 'image/png' } }
   })
@@ -1064,11 +1118,11 @@ for (const remoteFailure of [true, false]) test(`multimédia • preserva a cóp
   const finish = Promise.withResolvers()
   t.after(() => finish.resolve())
   socket.downloadMediaMessage = async ({ key }) => {
-    if (key.remoteJid === lid) return bytes
+    if (key.remoteJid === lid) return mediaStream(bytes)
     started.resolve()
     await finish.promise
     if (remoteFailure) throw { output: { statusCode: 410 } }
-    return Buffer.from('segunda versão descarregada')
+    return mediaStream(Buffer.from('segunda versão descarregada'))
   }
   socket.ev.emit('messages.upsert', { type: 'notify', messages: [lid, phoneJid].map(remoteJid => message({
     key: { remoteJid, id }, message: { imageMessage: { mimetype: 'image/png' } }
@@ -1100,7 +1154,7 @@ test('multimédia • apagar uma mensagem só apaga os bytes após a confirmaç�
   const socket = sockets[0]
   const id = 'delete-media'
   const bytes = Buffer.from('imagem ainda disponível após reversão')
-  socket.downloadMediaMessage = async () => bytes
+  socket.downloadMediaMessage = async () => mediaStream(bytes)
   socket.ev.emit('messages.upsert', { type: 'notify', messages: [message({
     key: { id }, message: { imageMessage: { mimetype: 'image/png' } }
   })] })
@@ -1128,7 +1182,7 @@ test('multimédia • apagar uma mensagem só apaga os bytes após a confirmaç�
 test('multimédia • falha na cache de uma imagem enviada preserva o recibo e permite descarregar a imagem', async t => {
   const { request, dir, sent, sockets } = await setup(t)
   const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#00aa55' } }).png().toBuffer()
-  sockets[0].downloadMediaMessage = async () => png
+  sockets[0].downloadMediaMessage = async () => mediaStream(png)
   const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
   const payload = { text: 'Foto enviada', key: 'chave-imagem-parcial', image: 'data:image/png;base64,' + png.toString('base64') }
   const send = () => request(path, { method: 'POST', payload })
@@ -1553,6 +1607,37 @@ test('a paginação aceita apenas limites inteiros entre 1 e 100 e usa 50 por om
   assert.equal((await request(path + '?limit=101', { session: null })).statusCode, 400)
 })
 
+test('a paginação de Conversas rejeita cursores malformados e percorre mensagens com a mesma data', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const messageTimestamp = 1700000000
+  incoming(sockets[0], ...['a:1', 'b', 'c'].map(id => message({ key: { id }, messageTimestamp })))
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages?limit=1'
+  const first = (await request(path)).json()
+  const page = before => request(path + '&before=' + encodeURIComponent(before))
+  for (const before of ['', first.next + '=', first.next + '!', Buffer.from(':b').toString('base64url'),
+    Buffer.from(' 1700000000000:b').toString('base64url')]) {
+    assert.equal((await page(before)).statusCode, 400, JSON.stringify(before))
+  }
+  const second = (await page(first.next)).json()
+  const last = (await page(second.next)).json()
+  assert.deepEqual([first, second, last].map(result => result.messages[0].id), ['c', 'b', 'a:1'])
+  assert.equal(last.next, null)
+})
+
+test('Conversas • conserva as coordenadas zero nas localizações recebidas', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const map = (id, locationMessage) => message({ key: { id }, message: { locationMessage } })
+  incoming(sockets[0], map('origin', { degreesLatitude: 0, degreesLongitude: 0 }),
+    map('meridian', { degreesLatitude: -12, degreesLongitude: 0 }),
+    map('named', { name: 'Local de teste', degreesLatitude: 0, degreesLongitude: 0 }))
+  await tick()
+  const { messages } = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json()
+  assert.deepEqual(messages.map(({ id, type, text }) => [id, type, text]), [
+    ['meridian', 'location', '-12, 0'], ['named', 'location', 'Local de teste'], ['origin', 'location', '0, 0']
+  ])
+})
+
 const webhookPath = '/api/chat/webhook'
 const webhookQueuePath = webhookPath + '/queue'
 const incoming = (socket, ...messages) => socket.ev.emit('messages.upsert', { type: 'notify', messages })
@@ -1858,6 +1943,27 @@ for (const rotateHeader of [false, true]) test(`webhook conserva a resposta rece
   assert.deepEqual(deliveries.map(delivery => delivery.body.message.id), ['first-ack', 'later-ack'])
   if (rotateHeader) assert.equal(deliveries[1].headers['x-fixture'], 'novo-valor-de-teste')
   assert.equal(state.lastAttempt.status, 202)
+})
+
+test('webhook conserva a confirmação HTTP quando o SQLite rejeita a gravação', async t => {
+  const { origin, deliveries } = await webhookReceiver(t)
+  const { dir, sockets, request, restart } = await setup(t, { webhookOrigins: [origin] })
+  assert.equal((await setWebhook(request, origin)).statusCode, 200)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec(`CREATE TRIGGER reject_webhook_ack BEFORE DELETE ON chat_webhook_queue
+    BEGIN SELECT RAISE(ABORT, 'falha local de teste'); END;`)
+  incoming(sockets[0], message({ key: { id: 'retain-http-ack' } }))
+  await waitForWebhook(() => deliveries.length === 1)
+  await sleep(1250)
+  assert.equal(deliveries.length, 1)
+  assert.equal((await request(webhookQueuePath)).json().items[0].state, 'in_flight')
+  db.exec('DROP TRIGGER reject_webhook_ack')
+  await waitForWebhook(async () => (await request(webhookPath)).json().lastAttempt?.status === 204)
+  await restart()
+  assert.equal((await request(webhookPath)).json().pending, 0)
+  assert.equal(deliveries.length, 1)
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
 })
 
 test('webhook limita o tempo do POST, mantém o chat disponível e retoma a tentativa após reiniciar', async t => {
@@ -2445,7 +2551,7 @@ test('Conversas • um download iniciado por LID termina na conversa canónica',
     calls++
     assert.equal(key.remoteJid, lid)
     started.resolve()
-    return finished.promise
+    return mediaStream(await finished.promise)
   }
   incoming(socket, message({ key: { remoteJid: lid, id },
     message: { imageMessage: { caption: 'Anexo', mimetype: 'image/png' } } }))

@@ -8,7 +8,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { ChatMessage } from './chat.ts'
 import { isBusy, retryBusy, transaction } from './storage.ts'
-import { ApiError } from './resilience.ts'
+import { ApiError, isStorageError } from './resilience.ts'
 import { WebhookCredentials, WebhookCredentialsUnavailable, webhookDeliveryMetadata, type WebhookDeliveryInput } from './chat-webhook-delivery.ts'
 
 type WebhookMessage = Pick<ChatMessage, 'id' | 'chatJid' | 'sender' | 'timestamp' | 'type' | 'text' | 'mediaMime' | 'mediaName'>
@@ -371,13 +371,18 @@ export class ChatWebhook {
           .run(JSON.stringify(attempt), delivery.owner, at)
       })
     }
-    // O recetor já respondeu. Um bloqueio local deve repetir apenas a gravação.
+    // O resultado HTTP já é conhecido. Repetir apenas a gravação local.
+    let logged = false
     while (!cancelled.aborted) {
       try {
         await retryBusy(persist)
         return
       } catch (failure) {
-        if (!isBusy(failure)) throw failure
+        if (!isStorageError(failure)) throw failure
+        if (!logged && !isBusy(failure)) {
+          logged = true
+          console.error('Falha ao guardar o resultado do webhook das conversas.')
+        }
         await sleep(1000, undefined, { signal: cancelled, ref: false }).catch(() => {})
       }
     }
