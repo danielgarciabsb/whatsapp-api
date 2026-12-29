@@ -469,7 +469,7 @@ export class SendQueue {
     const { db } = this
     const images = body.images ?? []
     const imageHash = imageFingerprint(images)
-    const result = transaction(db, () => {
+    const { result, cleanup } = transaction(db, () => {
       const current = this.pendingSchedule(owner, id)
       if (revision !== current.revision) throw new ApiError(409, 'O registo mudou. Atualize e reveja os dados.')
       requireFuture([scheduled], Date.now())
@@ -506,11 +506,13 @@ export class SendQueue {
         .run(scheduled, fingerprint, Number(body.allowDuplicate === true), owner, id)
       db.prepare('DELETE FROM send_images WHERE id=?').run(id)
       this.insertImages(id, images)
-      return { sendId: id, status: 'pending', total: recipients.length, scheduledAt }
+      // A imagem antiga deixa de ser válida mesmo que a nova cópia falhe.
+      const cleanup = this.images?.detach(owner, [id])
+      return { result: { sendId: id, status: 'pending', total: recipients.length, scheduledAt }, cleanup }
     })
+    cleanup?.()
     try {
       if (images.length) this.images?.put(owner, id, images)
-      else this.images?.remove(owner, [id])
     } catch { /* A fila conserva os anexos mesmo sem cache de reenvio. */ }
     this.wake()
     return result

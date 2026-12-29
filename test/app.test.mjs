@@ -3295,3 +3295,26 @@ test('OpenAPI • todas as operações documentadas exigem autenticação salvo 
   assert.equal(index, 84)
   assert.deepEqual(sent, [])
 })
+
+test('editar agendamento • uma falha ao repor a cache nunca recupera a imagem anterior', async t => {
+  const { app, socket, path, get } = await setup(t)
+  socket.open()
+  const { post } = blockRequests(app)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const original = (await sampleImage('png')).url
+  const replacement = (await sampleImage('jpeg')).url
+  const { sendId } = (await post('messages/async', { to: phone, scheduledAt, image: original })).json()
+  const url = '/api/history/' + sendId
+  assert.equal((await get(url + '/images/0')).json().image, original)
+  const { revision } = (await get(url + '/schedule')).json()
+  const db = new DatabaseSync(path)
+  t.after(() => db.close())
+  db.exec(`CREATE TRIGGER cache_full BEFORE INSERT ON image_cache
+    BEGIN SELECT RAISE(ABORT, 'cache full'); END`)
+  const result = await putControl(app, 'history/' + sendId + '/schedule', { revision, scheduledAt, image: replacement })
+  assert.equal(result.statusCode, 200)
+  assert.deepEqual((await get(url + '/schedule')).json().images, [replacement])
+  assert.equal((await get(url + '/images/0')).statusCode, 404)
+  assert.deepEqual((await get('/api/history')).json().items[0].cachedImages, [])
+  assert.deepEqual(readdirSync(join(dirname(path), 'image-cache')), [])
+})
