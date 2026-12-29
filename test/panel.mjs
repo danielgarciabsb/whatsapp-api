@@ -16,7 +16,7 @@ const testWindow = () => {
   return { ...base, sendWindow: { ...base.sendWindow, enabled: false } }
 }
 
-async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab = 'people') {
+async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab = 'people', httpCredentials) {
   const token = randomBytes(32).toString('hex')
   const sent = []
   const wa = {
@@ -46,7 +46,8 @@ async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab 
     ...(mobile
       ? { viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true }
       : { viewport: { width: 1280, height: 800 } }),
-    ...(locale ? { locale } : {})
+    ...(locale ? { locale } : {}),
+    httpCredentials
   })
   page.setDefaultTimeout(8000)
   await page.goto(url)
@@ -500,11 +501,266 @@ test('configurações • acesso direto, autenticação e regresso ao painel ap�
   assert.ok(await page.isHidden('#logout'))
 })
 
+test('acesso ao painel • responde ao Basic nativo antes de entrar em Configurações, Conversas e Swagger', async t => {
+  const username = 'utilizador-exemplo-ç'
+  const password = 'senha-exemplo-painel:ñ'
+  const { page, wa, token } = await setup(t, true, { uiAuthRecovery: false, queries: 250 }, 'pt-PT', 'people', { username, password })
+  await page.setViewportSize({ width: 320, height: 640 })
+  const getStatus = wa.getStatus
+  wa.getStatus = () => ({ status: 'connecting', paired: false, qrAvailable: false, sessionId: null })
+  const base = new URL(page.url()).origin
+  await page.goto(base + '/settings#panel-auth-title')
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#panel-auth-save:enabled')
+  assert.ok(await page.isHidden('#logout'))
+  await checkWidth(page)
+
+  const apiKey = 'chave-exemplo-painel'
+  const bearer = 'token-exemplo-painel'
+  for (const method of ['apiKey', 'basic', 'bearer']) {
+    await page.check('[data-panel-method="' + method + '"] input[name=enabled]')
+  }
+  await page.fill('#panel-api-key', apiKey)
+  await page.fill('#panel-basic-username', username)
+  await page.fill('#panel-basic-secret', password)
+  await page.fill('#panel-bearer-secret', bearer)
+  await page.click('#panel-auth-save')
+  await page.waitForSelector('#login-method')
+  const challenge = await fetch(base + '/settings')
+  assert.equal(challenge.status, 401)
+  assert.match(challenge.headers.get('www-authenticate'), /^Basic /)
+  assert.doesNotMatch(await challenge.text(), /id="access"/)
+  assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)),
+    ['apiKey', 'basic', 'bearer'])
+  assert.equal(await page.inputValue('#login-method'), 'basic')
+  assert.ok(await page.isHidden('#login-username'))
+  assert.ok(await page.isHidden('#token'))
+  await page.selectOption('#login-method', 'apiKey')
+  await page.fill('#token', 'invalida-de-teste')
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#notice[open]')
+  assert.equal(await page.textContent('#error'), 'Credenciais inválidas.')
+  await page.keyboard.press('Escape')
+  await page.fill('#token', apiKey)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#panel-auth-save:enabled')
+  assert.deepEqual(await page.locator('[data-panel-status]').allTextContents(),
+    ['Credencial guardada', 'Credencial guardada', 'Credencial guardada'])
+  for (const id of ['panel-api-key', 'panel-basic-username', 'panel-basic-secret', 'panel-bearer-secret']) {
+    assert.equal(await page.inputValue('#' + id), '')
+  }
+
+  wa.getStatus = getStatus
+  await page.goto(base + '/chat')
+  await page.waitForSelector('#login-method')
+  assert.equal(await page.inputValue('#login-method'), 'basic')
+  assert.ok(await page.isHidden('#login-username'))
+  assert.ok(await page.isHidden('#token'))
+  const nativeLogin = page.waitForRequest(req => req.url() === base + '/auth/session' && req.method() === 'POST')
+  const events = page.waitForRequest('**/api/chat/events')
+  await page.click('#access button[type=submit]')
+  const nativeHeaders = await (await nativeLogin).allHeaders()
+  assert.match(nativeHeaders['x-panel-entry'], /^[\w-]{43}$/)
+  assert.equal(nativeHeaders.authorization || '', '')
+  const panelAuthorization = (await events).headers().authorization
+  assert.match(panelAuthorization, /^Panel [\w-]{43}$/)
+
+  await page.click('#exit')
+  await page.waitForSelector('#login-method')
+  assert.equal(await page.inputValue('#login-method'), '')
+  assert.ok(await page.isHidden('#token'))
+  assert.ok(await page.isDisabled('#access button[type=submit]'))
+  assert.deepEqual(await page.locator('#login-method option:enabled').evaluateAll(options => options.map(option => option.value)),
+    ['apiKey', 'basic', 'bearer'])
+  await page.selectOption('#login-method', 'apiKey')
+  await page.fill('#token', apiKey)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#new-message:enabled')
+
+  await page.click('#exit')
+  await page.waitForSelector('#login-method')
+  await page.goto(base + '/docs#swagger')
+  await page.waitForSelector('#login-method')
+  assert.equal(await page.inputValue('#login-method'), '')
+  await page.selectOption('#login-method', 'bearer')
+  await page.fill('#token', bearer)
+  await page.click('#access button[type=submit]')
+  const status = page.locator('#swagger .opblock').filter({ has: page.locator('[data-path="/api/status"]') })
+  await status.locator('button.opblock-summary-control').click()
+  await status.getByRole('button', { name: 'Try it out' }).click()
+  await status.locator('.parameters input').fill(wa.sessionId)
+  const swaggerRequest = page.waitForRequest(req =>
+    req.url() === base + '/api/status' && req.headers()['x-whatsapp-session'] === wa.sessionId)
+  await status.getByRole('button', { name: 'Execute' }).click()
+  const swaggerAuth = (await swaggerRequest).headers().authorization
+  assert.match(swaggerAuth, /^Panel [\w-]{43}$/)
+  await status.locator('.live-responses-table .response-col_status', { hasText: '200' }).waitFor()
+  assert.equal((await status.innerText()).includes(swaggerAuth), false)
+  assert.equal(await page.evaluate(value => (JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).includes(value), swaggerAuth.slice(6)), false)
+})
+
+test('acesso ao painel • pede credenciais no formulário após sair, mesmo com Basic no cache', async t => {
+  const username = 'utilizador-exemplo'
+  const password = 'senha-exemplo-painel'
+  const { page } = await setup(t, false, { uiAuthRecovery: false })
+  const base = new URL(page.url()).origin
+  const client = await page.context().newCDPSession(page)
+  const { promise: logoutPaused, resolve: pauseLogout } = Promise.withResolvers()
+  await client.send('Fetch.enable', { handleAuthRequests: true, patterns: [
+    { urlPattern: base + '/*', resourceType: 'Document' },
+    { urlPattern: base + '/auth/session', requestStage: 'Response' }
+  ] })
+  client.on('Fetch.requestPaused', ({ requestId, request }) => {
+    if (request.method === 'DELETE' && request.url === base + '/auth/session') pauseLogout(requestId)
+    else void client.send('Fetch.continueRequest', { requestId }).catch(() => {})
+  })
+  const provideCredentials = requestId => client.send('Fetch.continueWithAuth', {
+    requestId, authChallengeResponse: { response: 'ProvideCredentials', username, password }
+  })
+  client.on('Fetch.authRequired', ({ requestId, authChallenge }) => {
+    if (authChallenge.realm === 'WhatsApp API') void provideCredentials(requestId).catch(() => {})
+  })
+  await page.click('#settings')
+  await page.waitForSelector('#panel-auth-save:enabled')
+  await page.check('[data-panel-method="basic"] input[name=enabled]')
+  await page.fill('#panel-basic-username', username)
+  await page.fill('#panel-basic-secret', password)
+  const forSession = () => page.waitForRequest(req => req.url() === base + '/auth/session' && req.method() === 'POST')
+  const initial = forSession()
+  await page.click('#panel-auth-save')
+  assert.equal((await (await initial).allHeaders()).authorization || '', '')
+  await page.waitForSelector('#panel-auth-save:enabled')
+  assert.ok(await page.isHidden('#access'))
+
+  const direct = forSession()
+  const events = page.waitForRequest('**/api/chat/events')
+  await page.goto(base + '/chat')
+  const directHeaders = await (await direct).allHeaders()
+  assert.match(directHeaders['x-panel-entry'], /^[\w-]{43}$/)
+  assert.equal(directHeaders.authorization || '', '')
+  const oldAuthorization = (await events).headers().authorization
+  let newLogins = 0
+  page.on('request', req => {
+    if (req.url() === base + '/auth/session' && req.method() === 'POST') newLogins++
+  })
+  const leaving = page.click('#exit')
+  const logoutRequestId = await logoutPaused
+  assert.equal(await page.evaluate(async () => (await panelFetch('/api/status')).status), 401)
+  await client.send('Fetch.continueRequest', { requestId: logoutRequestId })
+  await leaving
+  assert.equal((await page.request.get(base + '/api/status', { headers: { authorization: oldAuthorization } })).status(), 401)
+  await page.waitForSelector('#login-username:visible')
+  assert.ok(await page.isVisible('#login-method'))
+  assert.equal(await page.inputValue('#login-method'), 'basic')
+  assert.ok(await page.isHidden('#panel'))
+  await page.reload()
+  await page.waitForSelector('#login-username:visible')
+  assert.equal(await page.inputValue('#login-username'), '')
+  assert.equal(await page.inputValue('#token'), '')
+  const popup = page.waitForEvent('popup')
+  await page.evaluate(() => { window.open('/docs', '_blank') })
+  const anotherTab = await popup
+  await anotherTab.waitForSelector('#login-username:visible')
+  assert.ok(await page.isHidden('#panel'))
+  assert.equal(newLogins, 0)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#notice[open]')
+  assert.equal(newLogins, 0)
+  await page.keyboard.press('Escape')
+  await page.fill('#login-username', username)
+  await page.fill('#token', password)
+  const resumed = forSession()
+  await page.click('#access button[type=submit]')
+  const resumedHeaders = await (await resumed).allHeaders()
+  assert.match(resumedHeaders.authorization, /^Basic /)
+  assert.equal(resumedHeaders['x-panel-login'], 'password')
+  assert.match(resumedHeaders.cookie, /whatsapp-panel-reauth=[\w-]{22}\.[\w-]{43}/)
+  await page.waitForSelector('#new-message:enabled')
+  assert.equal(page.url(), base + '/')
+  assert.ok(await page.isHidden('#access'))
+})
+
+test('acesso ao painel • desativa e reativa Basic Auth com as credenciais guardadas', async t => {
+  const username = 'utilizador-exemplo'
+  const password = 'senha-exemplo-painel'
+  const apiKey = 'chave-exemplo-painel'
+  const { page } = await setup(t, false, { uiAuthRecovery: false }, 'pt-PT', 'people', { username, password })
+  const base = new URL(page.url()).origin
+  await page.click('#settings')
+  const basic = page.locator('[data-panel-method="basic"]')
+  const basicToggle = basic.getByLabel('Ativar método')
+  const save = page.locator('#panel-auth-save')
+  await basicToggle.check()
+  await page.fill('#panel-basic-username', username)
+  await page.fill('#panel-basic-secret', password)
+  const login = page.waitForRequest(req => req.url() === base + '/auth/session' && req.method() === 'POST')
+  await save.click()
+  assert.match((await (await login).allHeaders())['x-panel-entry'], /^[\w-]{43}$/)
+  await basicToggle.uncheck()
+  await save.click()
+  await page.locator('#panel-auth-error').getByText('Mantenha pelo menos um método de acesso ao painel ativo.').waitFor()
+  assert.equal((await fetch(base + '/settings')).status, 401)
+
+  await page.locator('[data-panel-method="apiKey"]').getByLabel('Ativar método').check()
+  await page.fill('#panel-api-key', apiKey)
+  await save.click()
+  await page.waitForSelector('#token')
+  const form = await fetch(base + '/settings')
+  assert.equal(form.status, 200)
+  assert.equal(form.headers.get('www-authenticate'), null)
+  assert.doesNotMatch(await form.text(), /name="panel-entry"/)
+  assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)), ['apiKey'])
+  await page.fill('#token', apiKey)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#panel-auth-save:enabled')
+  assert.equal(await basicToggle.isChecked(), false)
+  assert.equal(await basic.locator('[data-panel-status]').textContent(), 'Credencial guardada')
+  assert.equal(await page.inputValue('#panel-basic-username'), '')
+  assert.equal(await page.inputValue('#panel-basic-secret'), '')
+
+  await page.click('#exit')
+  await page.waitForSelector('#login-method')
+  assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)), ['apiKey'])
+  await page.fill('#token', apiKey)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#new-message:enabled')
+  await page.click('#settings')
+  await basicToggle.check()
+  await save.click()
+  await page.waitForSelector('#login-method')
+  assert.equal(await page.inputValue('#login-method'), 'basic')
+  assert.ok(await page.isHidden('#token'))
+  assert.match((await fetch(base + '/settings')).headers.get('www-authenticate'), /^Basic /)
+})
+
+test('acesso ao painel • usa o Token da API no formulário durante a recuperação', async t => {
+  const { page, token } = await setup(t, false, { uiAuthRecovery: true })
+  const base = new URL(page.url()).origin
+  await page.click('#settings')
+  await page.check('[data-panel-method="basic"] input[name=enabled]')
+  await page.fill('#panel-basic-username', 'utilizador-exemplo')
+  await page.fill('#panel-basic-secret', 'senha-exemplo-painel')
+  await page.click('#panel-auth-save')
+  await page.waitForSelector('#login-method')
+
+  const form = await fetch(base + '/settings')
+  assert.equal(form.status, 200)
+  assert.equal(form.headers.get('www-authenticate'), null)
+  assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)),
+    ['basic', 'apiToken'])
+  await page.selectOption('#login-method', 'apiToken')
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#panel-auth-save:enabled')
+  assert.ok(await page.isHidden('#login'))
+})
+
 test('configurações • atalhos, descrições acessíveis e largura em ambos os temas', async t => {
   const { page } = await setup(t, false, { interval: 30000 })
   await page.click('#settings')
   const shortcuts = page.locator('.settings-shortcuts a')
-  const sections = ['preferences-title', 'send-settings-title', 'chat-settings-title', 'account-title', 'history-settings-title', 'diagnostics-title']
+  const sections = ['preferences-title', 'panel-auth-title', 'send-settings-title', 'chat-settings-title', 'account-title', 'history-settings-title', 'diagnostics-title']
   assert.deepEqual(await shortcuts.evaluateAll(links => links.map(link => link.hash.slice(1))), sections)
   assert.deepEqual(await page.locator('#settings-page section > h2').evaluateAll(headings => headings.map(h => h.id)), sections)
   assert.ok(await page.isHidden('#queue'))
@@ -523,8 +779,8 @@ test('configurações • atalhos, descrições acessíveis e largura em ambos o
       for (const width of [320, 768, 1440]) {
         await page.setViewportSize({ width, height: 800 })
         await checkWidth(page)
-        const shortcut = shortcuts.nth(1)
-        await shortcuts.nth(0).focus()
+        const shortcut = shortcuts.nth(2)
+        await shortcuts.nth(1).focus()
         await page.keyboard.press('Tab')
         assert.ok(await shortcut.evaluate(link => link.matches(':focus-visible') && getComputedStyle(link).outlineStyle === 'solid'))
         await page.keyboard.press('Enter')
@@ -615,6 +871,189 @@ test('configurações • o webhook guarda por conta e mantém o rascunho ao con
   wa.sessionId = 'session-A-again'
   await page.waitForFunction(value => document.querySelector('#chat-webhook-url:enabled')?.value === value, endpoint)
   assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+})
+
+test('fila do webhook • pagina, atualiza e permite gerir entregas a 320 px sem perder o rascunho', async t => {
+  const { page, token } = await setup(t, true)
+  await page.setViewportSize({ width: 320, height: 640 })
+  const queuePath = '/api/chat/webhook/queue'
+  const url = page.locator('#chat-webhook-url')
+  const toggle = page.getByRole('switch', { name: 'Ativar webhook' })
+  const first = '00000000-0000-4000-8000-000000000001'
+  const second = '00000000-0000-4000-8000-000000000002'
+  const third = '00000000-0000-4000-8000-000000000003'
+  const item = (id, state = 'waiting') => ({
+    id, state, messageType: 'document', attempts: 2, nextAttemptAt: state === 'in_flight' ? null : Date.now() + 60000,
+    lastError: { status: 503, error: null }
+  })
+  let items = [item(first), item(second, 'in_flight')]
+  let firstReads = 0, laterReads = 0
+  const writes = []
+  await page.route('**/api/chat/webhook/queue**', async route => {
+    const request = route.request()
+    const { pathname, searchParams } = new URL(request.url())
+    const method = request.method()
+    if (method === 'GET') {
+      const later = searchParams.has('after')
+      if (later) laterReads++
+      else firstReads++
+      return route.fulfill({ json: {
+        total: items.length, items: later ? items.slice(1) : items.slice(0, 1),
+        next: !later && items.length > 1 ? 'cursor' : null
+      } })
+    }
+    writes.push({ path: pathname, method, session: request.headers()['x-whatsapp-session'] })
+    if (method === 'PUT') {
+      items = items.map(entry => entry.id === first ? { ...entry, state: 'ready' } : entry)
+      return route.fulfill({ json: { nextAttemptAt: Date.now() } })
+    }
+    const previous = items.length
+    items = pathname === queuePath ? [] : items.filter(entry => !pathname.endsWith('/' + entry.id))
+    return route.fulfill({ json: { cancelled: previous - items.length } })
+  })
+
+  await page.click('#settings')
+  await page.waitForSelector('#chat-webhook-url:enabled')
+  await url.fill('https://integracao.example.com/rascunho')
+  await toggle.click()
+  await page.getByRole('link', { name: 'Fila do webhook' }).click()
+  await page.waitForURL('**/settings/webhook-queue')
+  await page.getByRole('heading', { name: 'Fila do webhook' }).waitFor()
+  const list = page.locator('#webhook-queue-items')
+  await list.getByText(first, { exact: true }).waitFor()
+  for (const value of ['Documento', '2', 'HTTP 503', 'A aguardar nova tentativa']) {
+    await list.getByText(value, { exact: true }).waitFor()
+  }
+  await checkWidth(page)
+  items.push(item(third))
+  await page.getByText('Entregas pendentes: 3', { exact: true }).waitFor()
+  assert.ok(firstReads >= 2)
+
+  await page.locator('#webhook-queue-next').click()
+  await list.getByText(second, { exact: true }).waitFor()
+  await list.getByText(third, { exact: true }).waitFor()
+  const priorReads = firstReads
+  await page.clock.install()
+  await page.clock.fastForward(3500)
+  assert.equal(firstReads, priorReads)
+  assert.equal(laterReads, 1)
+  assert.ok(await list.locator('li').filter({ hasText: second }).getByRole('button', { name: 'Tentar agora' }).isDisabled())
+  await page.locator('#webhook-queue-previous').click()
+  await list.getByText(first, { exact: true }).waitFor()
+
+  await list.getByRole('button', { name: 'Tentar agora' }).click()
+  await page.getByText('Próxima tentativa antecipada.').waitFor()
+  await list.getByText('Pronta para envio').waitFor()
+  const confirm = page.locator('#confirmation')
+  await list.getByRole('button', { name: 'Cancelar entrega' }).click()
+  await confirm.getByText(/recetor ainda pode processar/).waitFor()
+  await checkWidth(page)
+  await confirm.getByRole('button', { name: 'Cancelar', exact: true }).click()
+  assert.equal(writes.length, 1)
+  await list.getByRole('button', { name: 'Cancelar entrega' }).click()
+  await confirm.getByRole('button', { name: 'Cancelar entrega' }).click()
+  await list.getByText(second, { exact: true }).waitFor()
+  await page.locator('#webhook-queue-clear').click()
+  await confirm.getByText(/incluindo pedidos em curso/).waitFor()
+  await checkWidth(page)
+  await confirm.getByRole('button', { name: 'Limpar fila' }).click()
+  await page.locator('#webhook-queue-total:text-is("Entregas pendentes: 0")').waitFor()
+  assert.deepEqual(writes, [
+    { path: queuePath + '/' + first + '/retry', method: 'PUT', session: 'session-A' },
+    { path: queuePath + '/' + first, method: 'DELETE', session: 'session-A' },
+    { path: queuePath, method: 'DELETE', session: 'session-A' }
+  ])
+  await page.locator('#settings-back').click()
+  await page.waitForURL('**/settings#chat-settings-title')
+  assert.equal(await url.inputValue(), 'https://integracao.example.com/rascunho')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+
+  await page.unroute('**/api/chat/webhook/queue**')
+  await page.goto(new URL('/settings/webhook-queue', page.url()).href)
+  await page.getByRole('heading', { name: 'Fila do webhook' }).waitFor()
+  await page.fill('#token', token)
+  await page.locator('#access button[type=submit]').click()
+  await page.locator('#webhook-queue-total:text-is("Entregas pendentes: 0")').waitFor()
+})
+
+test('configurações • credenciais do webhook num ecrã estreito mantêm o rascunho e ocultam os valores guardados', async t => {
+  const origin = 'http://localhost:9900'
+  const endpoint = origin + '/recebidos'
+  const alternate = 'http://localhost:9901'
+  const { page, wa } = await setup(t, true, { chatWebhookAllowedOrigins: [origin, alternate] })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.click('#settings')
+  await page.click('a[href="#chat-settings-title"]')
+  const url = page.locator('#chat-webhook-url')
+  await url.fill(endpoint)
+  await page.getByText('Credenciais e cabeçalhos', { exact: true }).click()
+  const apiKey = page.getByRole('group', { name: 'API Key / Header Auth' })
+  const basic = page.locator('#chat-webhook-delivery').getByRole('group', { name: 'Basic Auth' })
+  const bearer = page.locator('#chat-webhook-delivery').getByRole('group', { name: 'Bearer Token' })
+  const header = page.getByRole('group', { name: 'Cabeçalhos personalizados' })
+  const key = apiKey.getByLabel('Chave de API', { exact: true })
+  const save = page.locator('#chat-webhook-save')
+  for (const group of [apiKey, basic, bearer]) assert.equal(await group.getByLabel('Ativar tipo').isChecked(), false)
+  for (const group of [apiKey, basic, header]) await group.getByRole('button', { name: 'Adicionar' }).click()
+  for (const group of [apiKey, basic, bearer]) assert.equal(await group.getByLabel('Ativar tipo').isChecked(), false)
+  await basic.getByLabel('Ativar tipo').check()
+  await apiKey.getByLabel('Nome do cabeçalho').fill('X-Test-Key')
+  await apiKey.getByRole('button', { name: 'Gerar chave' }).click()
+  const generated = await key.inputValue()
+  assert.match(generated, /^[a-f0-9]{64}$/)
+  await apiKey.getByRole('button', { name: 'Copiar', exact: true }).click()
+  await apiKey.getByText('Copiado!', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), generated)
+  await basic.getByLabel('Nome de utilizador').fill('utilizador-de-teste')
+  await basic.getByLabel('Palavra-passe').fill('palavra-passe-de-teste')
+  await header.getByLabel('Nome do cabeçalho').fill('X-Extra')
+  await header.getByLabel('Valor', { exact: true }).fill('valor-de-teste')
+  await header.getByLabel('Ativar entrada').uncheck()
+  await checkWidth(page)
+
+  await save.click()
+  await page.waitForSelector('#chat-webhook-feedback:text("Alterações guardadas.")')
+  for (const input of [key, basic.getByLabel('Nome de utilizador'), basic.getByLabel('Palavra-passe'), header.getByLabel('Valor')]) {
+    assert.equal(await input.inputValue(), '')
+    assert.equal(await input.getAttribute('placeholder'), '••••••••')
+  }
+  assert.equal(await apiKey.getByRole('button', { name: 'Copiar', exact: true }).isEnabled(), false)
+  assert.equal(await header.getByLabel('Ativar entrada').isChecked(), false)
+  await url.fill(alternate)
+  await page.locator('#chat-webhook-origin').waitFor({ state: 'visible' })
+  await save.click()
+  await page.locator('#chat-webhook-error').getByText(/substitua todos os valores/).waitFor()
+  assert.equal(await url.inputValue(), alternate)
+  await url.fill(endpoint)
+
+  await key.fill('chave-de-substituicao-de-teste')
+  await basic.getByLabel('Ativar tipo').uncheck()
+  await header.getByRole('button', { name: 'Remover' }).click()
+  await page.route('**/api/chat/webhook', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), pending: 3 } })
+  })
+  await page.waitForSelector('#chat-webhook-pending:text("Entregas pendentes: 3")')
+  assert.equal(await key.inputValue(), 'chave-de-substituicao-de-teste')
+  assert.equal(await basic.getByLabel('Ativar tipo').isChecked(), false)
+  assert.equal(await header.getByLabel('Valor').count(), 0)
+  await checkWidth(page)
+  await page.unroute('**/api/chat/webhook')
+
+  wa.owner = 'B'
+  wa.sessionId = 'session-B'
+  await page.waitForFunction(() => document.querySelector('#chat-webhook-url:enabled')?.value === '')
+  assert.equal(await key.count(), 0)
+  wa.owner = 'A'
+  wa.sessionId = 'session-A-again'
+  await page.waitForFunction(value => document.querySelector('#chat-webhook-url:enabled')?.value === value, endpoint)
+  await page.getByText('Credenciais e cabeçalhos', { exact: true }).click()
+  assert.equal(await key.inputValue(), '')
+  assert.equal(await basic.getByLabel('Ativar tipo').isChecked(), true)
+  assert.equal(await apiKey.getByLabel('Ativar tipo').isChecked(), false)
+  assert.equal(await bearer.getByLabel('Ativar tipo').isChecked(), false)
+  assert.equal(await header.getByLabel('Valor').count(), 1)
 })
 
 test('configurações • erros mantêm o formulário e a gravação tem feedback textual', async t => {
@@ -1053,7 +1492,7 @@ test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia 
   const chatOperations = page.locator('#swagger .opblock-tag-section').filter({
     has: page.locator('.opblock-tag[data-tag="Conversas"]')
   })
-  assert.equal(await chatOperations.locator('.opblock').count(), 22)
+  assert.equal(await chatOperations.locator('.opblock').count(), 26)
   const events = chatOperations.locator('.opblock').filter({
     has: page.locator('[data-path="/api/chat/events"]')
   })
@@ -3005,6 +3444,7 @@ test('arranque • recupera componentes em falta e permite repetir um painel inc
   await page.waitForSelector('#notice[open]')
   assert.ok(await page.isVisible('#login'))
   await page.click('#notice .modal-close')
+  await page.fill('#token', token)
   await page.click('#access button[type=submit]')
   await page.click('#people-tab')
   await page.waitForSelector('#contacts li')

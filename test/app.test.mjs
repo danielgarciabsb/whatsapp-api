@@ -94,12 +94,270 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 61)
-  assert.equal(Object.values(spec.paths).flatMap(Object.keys).length, 80)
+  assert.equal(Object.keys(spec.paths).length, 64)
+  assert.equal(Object.values(spec.paths).flatMap(Object.keys).length, 84)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ bearerAuth: [] }])
   assert.ok(!JSON.stringify(spec).includes(token))
+})
+
+test('acesso ao painel • primeiro acesso, métodos, revogação, persistência e recuperação', async t => {
+  const { app, wa, path, sockets } = await setup(t, { uiAuthRecovery: false })
+  const settingsPath = '/auth/settings'
+  const sessionPath = '/auth/session'
+  const methodsPath = '/auth/methods'
+  const login = (credentials, server = app) => server.inject({ method: 'POST', url: sessionPath, headers: credentials })
+  const panelSession = async (credentials, server = app) => {
+    const response = await login(credentials, server)
+    assert.equal(response.statusCode, 200)
+    const { token: sessionToken, expiresAt } = response.json()
+    assert.match(sessionToken, /^[\w-]{43}$/)
+    assert.ok(expiresAt > Date.now() && expiresAt <= Date.now() + 8 * 60 * 60 * 1000)
+    return { authorization: 'Panel ' + sessionToken }
+  }
+  const read = (url, auth, server = app) => server.inject({ url, headers: auth })
+  const save = (auth, payload, server = app) => server.inject({ url: settingsPath, method: 'PUT', headers: auth, payload })
+  const configuration = {
+    apiKey: { enabled: true, secret: 'chave-exemplo-painel' },
+    basic: { enabled: true, username: 'utilizador-exemplo-ç', secret: 'senha-exemplo-painel:ñ' },
+    bearer: { enabled: true, secret: 'token-exemplo-painel' }
+  }
+  const blank = { apiKey: { enabled: true }, basic: { enabled: true }, bearer: { enabled: true } }
+  const key = { 'x-api-key': configuration.apiKey.secret }
+  const basic = { authorization: 'Basic ' + Buffer.from(configuration.basic.username + ':' + configuration.basic.secret).toString('base64') }
+  const bearer = { authorization: 'Bearer ' + configuration.bearer.secret }
+  const withBasicGate = async credential => {
+    const response = await read('/', basic)
+    assert.equal(response.statusCode, 200)
+    const entry = response.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
+    assert.ok(entry)
+    return { ...credential, 'x-panel-entry': entry }
+  }
+  assert.equal(wa.getStatus().paired, false)
+  assert.deepEqual((await read(methodsPath)).json(), { methods: ['apiToken'] })
+  assert.equal((await read(settingsPath, headers)).statusCode, 401)
+  assert.equal((await save(headers, configuration)).statusCode, 401)
+  const first = await panelSession(headers)
+  assert.equal((await save(first, { ...blank, apiKey: { enabled: false }, basic: { enabled: false }, bearer: { enabled: false } })).statusCode, 400)
+  assert.equal((await save(first, blank)).statusCode, 400)
+  for (const method of Object.keys(configuration)) {
+    const reused = { ...configuration, [method]: { ...configuration[method], secret: token } }
+    assert.equal((await save(first, reused)).statusCode, 400)
+  }
+  assert.deepEqual((await save(first, configuration)).json(), { changed: true })
+  assert.equal((await read('/panel', first)).statusCode, 401)
+  assert.deepEqual((await read(methodsPath)).json(), { methods: ['apiKey', 'basic', 'bearer'] })
+  const invalid = await login(await withBasicGate({ 'x-api-key': 'outro-valor-de-teste' }))
+  assert.equal(invalid.statusCode, 401)
+  for (const credential of [await withBasicGate(headers), { authorization: 'Basic inválido' }, { ...key, ...bearer }]) {
+    const response = await login(credential)
+    assert.equal(response.statusCode, 401)
+    assert.deepEqual(response.json(), invalid.json())
+  }
+  const keySession = await panelSession(await withBasicGate(key))
+  const basicSession = await panelSession(basic)
+  const bearerSession = await panelSession(await withBasicGate(bearer))
+  assert.equal((await read('/api/status', headers)).statusCode, 200)
+  for (const credential of [key, basic, bearer]) assert.equal((await read('/api/status', credential)).statusCode, 401)
+  for (const auth of [keySession, basicSession, bearerSession]) assert.equal((await read('/panel', auth)).statusCode, 200)
+  const status = (await read(settingsPath, keySession)).json()
+  assert.deepEqual(status, Object.fromEntries(Object.keys(blank).map(method => [method, { enabled: true, configured: true }])))
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const values = JSON.stringify(db.prepare('SELECT credential FROM panel_credentials').all())
+    for (const value of [...Object.values(configuration).map(method => method.secret), configuration.basic.username]) {
+      assert.equal(values.includes(value), false)
+    }
+    const verifiers = db.prepare('SELECT credential FROM panel_credentials').all()
+      .flatMap(row => {
+        const { secret, username } = JSON.parse(row.credential)
+        return username ? [secret, username] : [secret]
+      })
+    assert.equal(new Set(verifiers.map(verifier => verifier.salt)).size, 4)
+    assert.ok(verifiers.every(({ salt, hash }) => /^[a-f0-9]{32}$/.test(salt) && /^[a-f0-9]{64}$/.test(hash)))
+  } finally { db.close() }
+
+  assert.deepEqual((await save(keySession, blank)).json(), { changed: false })
+  const allDisabled = { apiKey: { enabled: false }, basic: { enabled: false }, bearer: { enabled: false } }
+  assert.equal((await save(keySession, allDisabled)).json().errorKey, 'panelRequireMethod')
+  const address = await app.listen({ port: 0, host: '127.0.0.1' })
+  const stream = async auth => {
+    const response = await fetch(address + '/api/chat/events', { headers: auth, signal: AbortSignal.timeout(10000) })
+    assert.equal(response.status, 200)
+    const reader = response.body.getReader()
+    assert.match(Buffer.from((await reader.read()).value).toString(), /connected/)
+    return reader
+  }
+  const keyEvents = await stream(keySession)
+  const basicEvents = await stream(basicSession)
+  const bearerEvents = await stream(bearerSession)
+  const restEvents = await stream(headers)
+  const loggedOut = await app.inject({ method: 'DELETE', url: sessionPath, headers: keySession })
+  assert.equal(loggedOut.statusCode, 204)
+  assert.match(loggedOut.headers['set-cookie'], /^whatsapp-panel-reauth=[\w-]{22}\.[\w-]{43};/)
+  assert.equal((await keyEvents.read()).done, true)
+  assert.equal((await read('/panel', keySession)).statusCode, 401)
+  assert.equal((await read('/panel', basicSession)).statusCode, 200)
+  assert.deepEqual((await save(basicSession, { ...blank, bearer: { enabled: false } })).json(), { changed: true })
+  assert.equal((await basicEvents.read()).done, true)
+  assert.equal((await bearerEvents.read()).done, true)
+  wa.session.emit('offline')
+  assert.match(Buffer.from((await restEvents.read()).value).toString(), /"online":false/)
+  await restEvents.cancel()
+  assert.equal((await read('/panel', bearerSession)).statusCode, 401)
+  assert.deepEqual((await login(bearer)).json(), invalid.json())
+
+  sockets[0].open()
+  await wa.logout()
+  sockets.at(-1).options.auth.creds.me = { id: '222222222@s.whatsapp.net' }
+  sockets.at(-1).update({ connection: 'open' })
+  const switched = await panelSession(await withBasicGate(key))
+  assert.deepEqual((await read(settingsPath, switched)).json().bearer, { enabled: false, configured: true })
+  await app.close()
+  const restored = await buildApp(wa, token, path, { ...testSettings(), uiAuthRecovery: true })
+  try {
+    const recoveryPage = await read('/', {}, restored)
+    assert.equal(recoveryPage.statusCode, 200)
+    assert.equal(recoveryPage.headers['www-authenticate'], undefined)
+    const recovered = await panelSession(headers, restored)
+    const rotated = await panelSession(basic, restored)
+    assert.equal((await read(settingsPath, rotated, restored)).json().bearer.configured, true)
+    assert.deepEqual((await save(recovered, blank, restored)).json(), { changed: true })
+    const enabledAgain = await panelSession(bearer, restored)
+    const now = Date.now()
+    const clock = t.mock.method(Date, 'now', () => now + 8 * 60 * 60 * 1000)
+    assert.equal((await read('/panel', enabledAgain, restored)).statusCode, 401)
+    clock.mock.restore()
+  } finally { await restored.close() }
+})
+
+test('acesso ao painel • permite escolher métodos ativos e exige credenciais depois de sair', async t => {
+  const { app } = await setup(t, { uiAuthRecovery: false })
+  const login = headers => app.inject({ method: 'POST', url: '/auth/session', headers })
+  const basic = { enabled: true, username: 'nome-exemplo', secret: 'senha-ficticia-de-teste' }
+  const basicHeader = { authorization: 'Basic ' + Buffer.from(basic.username + ':' + basic.secret).toString('base64') }
+  const apiKey = 'chave-ficticia-de-teste'
+  const bearer = 'bearer-ficticio-de-teste'
+  const bootstrap = await login(headers)
+  assert.equal(bootstrap.statusCode, 200)
+  const saved = await app.inject({
+    method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + bootstrap.json().token },
+    payload: { basic, apiKey: { enabled: true, secret: apiKey }, bearer: { enabled: true, secret: bearer } }
+  })
+  assert.equal(saved.statusCode, 200)
+
+  const authorized = await login(basicHeader)
+  const page = await app.inject({ url: '/', headers: basicHeader })
+  const oldEntry = page.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
+  assert.ok(oldEntry)
+  const oldSession = { authorization: 'Panel ' + authorized.json().token }
+  const logout = await app.inject({ method: 'DELETE', url: '/auth/session', headers: oldSession })
+  assert.equal(logout.statusCode, 204)
+  assert.match(logout.headers['set-cookie'], /HttpOnly; SameSite=Lax/)
+  const cookie = logout.headers['set-cookie'].split(';')[0]
+  assert.equal((await app.inject({ url: '/panel', headers: { ...oldSession, cookie } })).statusCode, 401)
+  for (const url of ['/', '/settings', '/chat', '/docs']) {
+    const form = await app.inject({ url, headers: { ...basicHeader, cookie } })
+    assert.equal(form.statusCode, 200, url)
+    assert.equal(form.headers['www-authenticate'], undefined)
+    assert.match(form.body, /id="login-username"/)
+    assert.doesNotMatch(form.body, /name="panel-entry"/)
+  }
+  assert.deepEqual((await app.inject({ url: '/auth/methods', headers: { cookie } })).json(),
+    { methods: ['apiKey', 'basic', 'bearer'], signedOut: true })
+  assert.equal((await login({ cookie, 'x-panel-entry': oldEntry })).statusCode, 401)
+  assert.equal((await login({ cookie, ...basicHeader })).statusCode, 401)
+  assert.equal((await login({ cookie, 'x-api-key': 'valor-incorreto' })).statusCode, 401)
+  const forged = cookie.slice(0, -2) + (cookie.at(-2) === 'A' ? 'B' : 'A') + cookie.at(-1)
+  assert.equal((await login({ cookie: forged, 'x-api-key': apiKey })).json().errorKey, 'panelEntryExpired')
+  assert.equal((await login({ cookie, 'x-api-key': apiKey })).statusCode, 200)
+  assert.equal((await login({ cookie, authorization: 'Bearer ' + bearer })).statusCode, 200)
+  const resumed = await login({ cookie, ...basicHeader, 'x-panel-login': 'password' })
+  assert.equal(resumed.statusCode, 200)
+  assert.match(resumed.headers['set-cookie'], /^whatsapp-panel-reauth=; Max-Age=0;/)
+  assert.equal((await app.inject({ url: '/panel', headers: { authorization: 'Panel ' + resumed.json().token } })).statusCode, 200)
+  assert.equal((await app.inject({ url: '/api/status', headers: { ...headers, cookie } })).statusCode, 200)
+})
+
+test('acesso ao painel • o desafio Basic precede o formulário e protege a troca de credenciais', async t => {
+  const { app, get } = await setup(t, { uiAuthRecovery: false })
+  const login = headers => app.inject({ method: 'POST', url: '/auth/session', headers })
+  assert.match((await app.inject('/')).body, /id="access"/)
+  const bootstrap = await login(headers)
+  assert.equal(bootstrap.statusCode, 200)
+  const key = 'chave-exemplo-painel'
+  const bearer = 'bearer-exemplo-painel'
+  const basic = { enabled: true, username: 'utilizador-exemplo', secret: 'senha-exemplo-painel' }
+  const setupResult = await app.inject({
+    method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + bootstrap.json().token },
+    payload: { apiKey: { enabled: true, secret: key }, basic, bearer: { enabled: true, secret: bearer } }
+  })
+  assert.equal(setupResult.statusCode, 200)
+  for (const url of ['/', '/settings', '/settings/webhook-queue', '/compose', '/templates', '/placeholders', '/chat', '/docs']) {
+    const response = await app.inject({ url, headers: { accept: 'text/html' } })
+    assert.equal(response.statusCode, 401, url)
+    assert.equal(response.headers['www-authenticate'], 'Basic realm="WhatsApp API", charset="UTF-8"')
+    assert.doesNotMatch(response.body, /id="access"/)
+  }
+  assert.equal((await get('/docs')).statusCode, 401)
+  assert.equal((await get('/docs/json')).statusCode, 200)
+  assert.equal((await get('/api/status')).statusCode, 200)
+  assert.equal((await app.inject('/health/live')).statusCode, 200)
+  const wrongBasic = { authorization: 'Basic ' + Buffer.from('utilizador:senha-incorreta').toString('base64') }
+  const wrong = await app.inject({ url: '/chat', headers: wrongBasic })
+  assert.equal(wrong.statusCode, 401)
+  assert.match(wrong.headers['www-authenticate'], /^Basic /)
+  assert.doesNotMatch(wrong.body, /id="access"/)
+  const correctBasic = { authorization: 'Basic ' + Buffer.from(basic.username + ':' + basic.secret).toString('base64') }
+  const page = await app.inject({ url: '/docs', headers: correctBasic })
+  assert.equal(page.statusCode, 200)
+  assert.equal(page.headers['cache-control'], 'no-store')
+  assert.match(page.body, /id="access"/)
+  const entry = page.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
+  assert.ok(entry)
+  assert.equal((await login({ 'x-api-key': key })).json().errorKey, 'panelEntryExpired')
+  assert.equal((await login({ authorization: 'Bearer ' + bearer })).json().errorKey, 'panelEntryExpired')
+  assert.equal((await login({ 'x-api-key': key, 'x-panel-entry': 'prova-invalida' })).statusCode, 401)
+  assert.equal((await login({ 'x-api-key': 'chave-incorreta', 'x-panel-entry': entry })).json().errorKey, 'panelInvalidCredentials')
+  const entered = await login({ 'x-api-key': key, 'x-panel-entry': entry })
+  assert.equal(entered.statusCode, 200)
+  assert.equal((await login({ 'x-api-key': key, 'x-panel-entry': entry })).json().errorKey, 'panelEntryExpired')
+  const nativePage = await app.inject({ url: '/settings', headers: correctBasic })
+  const nativeEntry = nativePage.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
+  assert.ok(nativeEntry)
+  const nativeSession = await login({ 'x-panel-entry': nativeEntry })
+  assert.equal(nativeSession.statusCode, 200)
+  assert.equal((await app.inject({ url: '/panel', headers: { authorization: 'Panel ' + nativeSession.json().token } })).statusCode, 200)
+  assert.equal((await login({ 'x-panel-entry': nativeEntry })).json().errorKey, 'panelEntryExpired')
+
+  const otherPage = await app.inject({ url: '/chat', headers: correctBasic })
+  const otherEntry = otherPage.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
+  assert.ok(otherEntry)
+  const updated = await app.inject({
+    method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + entered.json().token },
+    payload: { apiKey: { enabled: true }, basic: { enabled: true, secret: 'nova-senha-exemplo-painel' }, bearer: { enabled: true } }
+  })
+  assert.equal(updated.statusCode, 200)
+  assert.equal((await login({ 'x-panel-entry': otherEntry })).json().errorKey, 'panelEntryExpired')
+  for (let i = 0; i < 6; i++) {
+    assert.equal((await app.inject({ url: '/settings', headers: wrongBasic })).statusCode, 401)
+  }
+  const limited = await app.inject({ url: '/', headers: correctBasic })
+  assert.equal(limited.statusCode, 429)
+  assert.ok(Number(limited.headers['retry-after']) > 0)
+  assert.equal((await get('/api/status')).statusCode, 200)
+})
+
+test('acesso ao painel • limita as tentativas sem consumir a quota de consultas REST', async t => {
+  const { app, get } = await setup(t, { queries: 1 })
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await app.inject({ url: '/auth/session', method: 'POST' })).statusCode, 401)
+  }
+  const blocked = await app.inject({ url: '/auth/session', method: 'POST', headers })
+  assert.equal(blocked.statusCode, 429)
+  assert.ok(Number(blocked.headers['retry-after']) > 0)
+  assert.equal((await get('/api/status')).statusCode, 200)
 })
 
 test('Conversas • o limite de fotos não consome a quota de consultas do painel', async t => {

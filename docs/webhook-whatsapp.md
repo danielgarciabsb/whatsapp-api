@@ -30,7 +30,7 @@ http://127.0.0.1:8787/webhooks/whatsapp?origem=teste-real
 
 A origem contém o esquema, o anfitrião e a porta. O caminho e os parâmetros fixos pertencem ao URL guardado no painel. Por omissão, a aplicação aceita destinos HTTPS públicos. A lista permite origens exatas para HTTP ou destinos internos. Numa instalação em contentor, use uma origem acessível a partir do contentor. O endereço `127.0.0.1` aponta para o próprio contentor.
 
-A configuração é por conta e começa desativada. `GET /api/chat/webhook` consulta o estado e `PUT /api/chat/webhook` guarda `enabled` e `url`. As duas operações usam o token da aplicação e aceitam `X-WhatsApp-Session` para confirmar a sessão da conta. Para desligar, guarde com o interruptor desativado. Para apagar o URL pela API, envie `{"enabled":false,"url":""}`.
+A configuração é por conta e começa desativada. `GET /api/chat/webhook` consulta o estado e `PUT /api/chat/webhook` guarda `enabled` e `url`. Os clientes REST autenticam-se com `Authorization: Bearer <API_TOKEN>` e o painel usa a sua própria sessão. As duas operações aceitam `X-WhatsApp-Session` para confirmar a sessão da conta. As credenciais de entrega da conta são enviadas ao recetor nas chamadas do webhook. Para desligar e conservar as credenciais, guarde com o interruptor desativado e o mesmo URL. Para limpar o URL, guarde o webhook desativado e remova as entradas guardadas.
 
 Para configurar pela API, envie o seguinte corpo a `PUT /api/chat/webhook` com `Content-Type: application/json`.
 
@@ -40,6 +40,31 @@ Para configurar pela API, envie o seguinte corpo a `PUT /api/chat/webhook` com `
   "url": "http://127.0.0.1:8787/webhooks/whatsapp?origem=teste-real"
 }
 ```
+
+## Autenticar o POST
+
+Em **Configurações → Conversas → Webhook de mensagens recebidas**, abra **Credenciais e cabeçalhos**. Use o método e os valores configurados no recetor. [Credenciais do Webhook no n8n](https://docs.n8n.io/integrations/builtin/credentials/webhook)
+
+| Opção | Configuração |
+| --- | --- |
+| API Key / Header Auth | Indique o nome do cabeçalho e cole a chave fornecida pelo recetor. **Gerar chave** cria um valor aleatório que pode copiar para o recetor antes de guardar. |
+| Basic Auth | Indique o nome de utilizador e a palavra-passe. O pedido inclui `Authorization: Basic …`. |
+| Bearer Token | Cole o token. O pedido inclui `Authorization: Bearer …`. |
+| Cabeçalhos personalizados | Indique um nome e um valor para cada cabeçalho que o recetor espera. |
+
+Use **Ativar entrada** para controlar cada entrada. Os tipos de credencial começam desativados. **Ativar tipo** controla todas as credenciais desse tipo e preserva as entradas. O POST inclui as entradas ativas cujos tipos também estão ativos. Cada cabeçalho ativo precisa de um nome distinto, independentemente de maiúsculas e minúsculas. Basic e Bearer partilham `Authorization`. A aplicação reserva `Content-Type`, `Idempotency-Key` e os cabeçalhos de transporte como `Host`, `Connection` e `Content-Length`.
+
+Depois de guardar, os valores aparecem mascarados. Deixe os campos em branco para conservar os valores ou preencha-os para os substituir. Ao mudar o esquema, o anfitrião ou a porta, substitua todos os valores das entradas existentes, incluindo as desativadas, ou remova essas entradas antes de guardar. Alterar apenas o caminho ou os parâmetros permite reutilizar os valores.
+
+Os valores são cifrados no SQLite com a chave privada `data/chat.sqlite.webhook-key`. Conserve esse ficheiro junto à base de dados ao restaurar a configuração e mantenha ambos no ambiente privado. Em sistemas POSIX, o ficheiro da chave é criado com permissões `0600`. Use HTTPS para proteger os cabeçalhos em trânsito. O recetor Python abaixo aceita entregas de teste sem autenticação e grava apenas os campos do evento listados no código.
+
+## Gerir as entregas pendentes
+
+Em **Configurações → Conversas → Webhook**, abra **Fila do webhook**. Também pode abrir a página em `/settings/webhook-queue`. A fila mostra o total de entregas pendentes, os estados, as tentativas e o último erro disponível por entrega. A primeira página atualiza-se enquanto está visível. Use **Anterior** e **Seguinte** para navegar e **Atualizar** para reler a página atual.
+
+**Tentar agora** adianta uma tentativa agendada. O pedido conserva o mesmo ID do evento e o mesmo `Idempotency-Key`, com a validade original e o limite de pedidos simultâneos.
+
+**Cancelar entrega** interrompe uma entrega, incluindo um pedido em curso. **Limpar fila** cancela as entregas pendentes da conta, e as mensagens novas continuam a entrar na fila. Ambas as ações pedem confirmação porque o recetor ainda pode processar um pedido que já recebeu. Use o ID do evento para deduplicar no recetor. [Operações da fila na API](api-rest.md#fila-do-webhook)
 
 ## Recetor Python local
 
@@ -281,7 +306,9 @@ O download usa a conta ligada. Se a conta mudar durante a operação, a API pode
 | HTTP `2xx` | Termina a entrega. O recetor do exemplo responde `204`. |
 | Rede, timeout, HTTP `408`, `429` ou `5xx` | Repete com o mesmo `Idempotency-Key`. A espera começa em 5 segundos, duplica até ao limite de uma hora e termina 24 horas após a entrada na fila. Cada pedido tem até 10 segundos. |
 | Redirecionamento, destino barrado ou outro erro HTTP | Termina a entrega com falha. A aplicação valida o destino em cada tentativa. |
+| Valor ativo indisponível (`credentials`) | Termina a entrega com falha sem fazer o POST. Verifique a chave privada ou substitua os valores das entradas ativas. |
 | A aplicação reinicia | Retoma as entregas ainda válidas em `data/chat.sqlite`. |
+| Credenciais ou cabeçalhos mudam | Cancela os pedidos em curso e usa a nova configuração nas entregas pendentes com o mesmo `Idempotency-Key`. |
 | O webhook é desativado ou o URL muda | Cancela as entregas pendentes do destino anterior. Um pedido que já chegou ao recetor pode ainda ser processado. |
 
 Em **Configurações → Conversas**, use o contador e o resultado da última tentativa para localizar o problema. Pela API, `pending` é o número de entregas pendentes e `lastAttempt` contém `result`, `status`, `error` e `at` em milissegundos Unix. O valor `null` em `lastAttempt` indica que ainda não houve uma tentativa para o destino atual.

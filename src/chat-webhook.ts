@@ -8,20 +8,37 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { ChatMessage } from './chat.ts'
 import { retryBusy, transaction } from './storage.ts'
 import { ApiError } from './resilience.ts'
+import { WebhookCredentials, WebhookCredentialsUnavailable, webhookDeliveryMetadata, type WebhookDeliveryInput } from './chat-webhook-delivery.ts'
 
 type WebhookMessage = Pick<ChatMessage, 'id' | 'chatJid' | 'sender' | 'timestamp' | 'type' | 'text' | 'mediaMime' | 'mediaName'>
 type Delivery = {
-  id: string, owner: string, url: string, body: string,
+  id: string, owner: string, url: string, body: string, config: string | null,
   attempts: number, next_at: number, expires_at: number
 }
-type Attempt = { at: number, result: 'delivered' | 'failed', status: number | null, error: 'network' | 'timeout' | 'destination' | null }
-type WebhookSettings = { url: string, enabled: boolean }
-type SettingsRow = { url: string, enabled: number, last_attempt: string | null, pending: number }
+type DeliveryResult = { status: number | null, error: 'network' | 'timeout' | 'destination' | 'credentials' | null }
+type Attempt = DeliveryResult & { at: number, result: 'delivered' | 'failed' }
+type QueueRow = Pick<Delivery, 'id' | 'attempts' | 'next_at' | 'expires_at'> & {
+  message_type: WebhookMessage['type'], last_error: string | null
+}
+export type WebhookSettings = { url: string, enabled: boolean, delivery?: WebhookDeliveryInput }
+type SettingsRow = { url: string, enabled: number, last_attempt: string | null, pending: number, config: string | null }
 
 const lifetime = 24 * 60 * 60 * 1000
 const timeout = 10000
 const parallel = 4
 export const webhookMaxUrl = 4096
+const webhookEventIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const queueCursorPattern = new RegExp(`^(\\d+):(${webhookEventIdPattern})$`)
+
+function queueCursor(value: string) {
+  const decoded = Buffer.from(value, 'base64url')
+  const match = queueCursorPattern.exec(decoded.toString('utf8'))
+  const expiresAt = Number(match?.[1])
+  if (!match || decoded.toString('base64url') !== value || !Number.isSafeInteger(expiresAt) || expiresAt <= 0) {
+    throw new ApiError(400, 'Cursor inválido.')
+  }
+  return { expiresAt, id: match[2] }
+}
 
 // IANA special-purpose, multicast and reserved ranges. Permit global IPv6 unicast only.
 const nonPublic = new BlockList()
@@ -85,7 +102,7 @@ async function addressesFor(url: URL, allowedOrigins: Set<string>, signal: Abort
   } finally { subscription[Symbol.dispose]() }
 }
 
-async function post(delivery: Delivery, allowedOrigins: Set<string>, signal: AbortSignal) {
+async function post(delivery: Delivery, allowedOrigins: Set<string>, headers: Record<string, string>, signal: AbortSignal) {
   const url = checkUrl(delivery.url, allowedOrigins)
   const addresses = await addressesFor(url, allowedOrigins, signal)
   signal.throwIfAborted()
@@ -99,6 +116,7 @@ async function post(delivery: Delivery, allowedOrigins: Set<string>, signal: Abo
         else done(null, addresses[0].address, addresses[0].family)
       },
       headers: {
+        ...headers,
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(delivery.body),
         'Idempotency-Key': delivery.id
@@ -115,11 +133,13 @@ async function post(delivery: Delivery, allowedOrigins: Set<string>, signal: Abo
 
 export class ChatWebhook {
   private allowedOrigins: Set<string>
+  private credentials: WebhookCredentials
   private active = new Map<string, { owner: string, controller: AbortController }>()
   private timer?: NodeJS.Timeout
   private closed = false
 
-  constructor(private db: DatabaseSync, origins: readonly string[]) {
+  constructor(private db: DatabaseSync, origins: readonly string[], databasePath: string) {
+    this.credentials = new WebhookCredentials(databasePath)
     try {
       this.allowedOrigins = new Set(origins.map(origin => {
         const url = parseUrl(origin)
@@ -131,21 +151,77 @@ export class ChatWebhook {
       CREATE TABLE IF NOT EXISTS chat_webhook_settings (
         owner TEXT PRIMARY KEY, url TEXT NOT NULL, enabled INTEGER NOT NULL, last_attempt TEXT
       );
+      CREATE TABLE IF NOT EXISTS chat_webhook_delivery (
+        owner TEXT PRIMARY KEY, config TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS chat_webhook_queue (
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, body TEXT NOT NULL,
-        attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+        attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_error TEXT
       );
       CREATE INDEX IF NOT EXISTS chat_webhook_due ON chat_webhook_queue(next_at);
-      CREATE INDEX IF NOT EXISTS chat_webhook_owner ON chat_webhook_queue(owner);
+      CREATE INDEX IF NOT EXISTS chat_webhook_owner_expiry ON chat_webhook_queue(owner,expires_at,id);
+      DROP INDEX IF EXISTS chat_webhook_owner;
     `)
+    if (!this.db.prepare('PRAGMA table_info(chat_webhook_queue)').all().some(column => column.name === 'last_error')) {
+      this.db.exec('ALTER TABLE chat_webhook_queue ADD COLUMN last_error TEXT')
+    }
   }
 
   get(owner: string) {
-    const row = this.db.prepare(`SELECT url,enabled,last_attempt,
+    const row = this.db.prepare(`SELECT s.url,s.enabled,s.last_attempt,d.config,
       (SELECT COUNT(*) FROM chat_webhook_queue WHERE owner=? AND expires_at>?) AS pending
-      FROM chat_webhook_settings WHERE owner=?`).get(owner, Date.now(), owner) as SettingsRow | undefined
+      FROM chat_webhook_settings s LEFT JOIN chat_webhook_delivery d ON d.owner=s.owner
+      WHERE s.owner=?`).get(owner, Date.now(), owner) as SettingsRow | undefined
+    const delivery = webhookDeliveryMetadata(row?.config ?? null)
     return { enabled: !!row?.enabled, url: row?.url ?? '', pending: row?.pending ?? 0,
-      lastAttempt: row?.last_attempt ? JSON.parse(row.last_attempt) as Attempt : null }
+      lastAttempt: row?.last_attempt ? JSON.parse(row.last_attempt) as Attempt : null,
+      ...(delivery && { delivery }) }
+  }
+
+  listQueue(owner: string, limit: number, after?: string) {
+    const now = Date.now()
+    const cursor = after === undefined ? { expiresAt: now, id: '' } : queueCursor(after)
+    const { total } = this.db.prepare('SELECT COUNT(*) AS total FROM chat_webhook_queue WHERE owner=? AND expires_at>?')
+      .get(owner, now) as { total: number }
+    const rows = this.db.prepare(`SELECT id, attempts, next_at, expires_at, last_error,
+      json_extract(body, '$.message.type') AS message_type FROM chat_webhook_queue
+      WHERE owner=? AND expires_at>? AND (expires_at,id)>(?,?) ORDER BY expires_at,id LIMIT ?`)
+      .all(owner, now, cursor.expiresAt, cursor.id, limit + 1) as unknown as QueueRow[]
+    const items = rows.slice(0, limit).map(row => {
+      const state = this.active.has(row.id) ? 'in_flight' : row.next_at > now ? 'waiting' : 'ready'
+      return { id: row.id, messageType: row.message_type, state, attempts: row.attempts,
+        nextAttemptAt: state === 'in_flight' ? null : row.next_at,
+        lastError: row.last_error ? JSON.parse(row.last_error) as DeliveryResult : null }
+    })
+    const last = rows[limit - 1]
+    return { total, items, next: rows.length > limit ? Buffer.from(`${last.expires_at}:${last.id}`).toString('base64url') : null }
+  }
+
+  cancelQueue(owner: string, id?: string) {
+    const now = Date.now()
+    const { changes } = id === undefined
+      ? this.db.prepare('DELETE FROM chat_webhook_queue WHERE owner=? AND expires_at>?').run(owner, now)
+      : this.db.prepare('DELETE FROM chat_webhook_queue WHERE owner=? AND id=? AND expires_at>?').run(owner, id, now)
+    if (id !== undefined && !changes) throw new ApiError(404, 'Entrega pendente indisponível.')
+    for (const [activeId, active] of this.active) {
+      if (active.owner === owner && (id === undefined || activeId === id)) active.controller.abort()
+    }
+    this.wake()
+    return { cancelled: Number(changes) }
+  }
+
+  retryDelivery(owner: string, id: string) {
+    const nextAttemptAt = transaction(this.db, () => {
+      const now = Date.now()
+      const row = this.db.prepare('SELECT next_at FROM chat_webhook_queue WHERE owner=? AND id=? AND expires_at>?')
+        .get(owner, id, now) as { next_at: number } | undefined
+      if (!row) throw new ApiError(404, 'Entrega pendente indisponível.')
+      if (this.active.has(id) || row.next_at <= now) throw new ApiError(409, 'A entrega já está pronta ou em curso.')
+      this.db.prepare('UPDATE chat_webhook_queue SET next_at=? WHERE owner=? AND id=?').run(now, owner, id)
+      return now
+    })
+    this.wake()
+    return { nextAttemptAt }
   }
 
   async validate(owner: string, { url, enabled }: WebhookSettings) {
@@ -168,16 +244,25 @@ export class ChatWebhook {
     }
   }
 
-  save(owner: string, { url, enabled }: WebhookSettings) {
+  save(owner: string, { url, enabled, delivery }: WebhookSettings) {
     const cancelled = transaction(this.db, () => {
-      const previous = this.get(owner)
-      const changedUrl = previous.url !== url
+      const previous = this.db.prepare(`SELECT s.url, d.config FROM chat_webhook_settings s
+        LEFT JOIN chat_webhook_delivery d ON d.owner=s.owner WHERE s.owner=?`).get(owner) as
+        Pick<SettingsRow, 'url' | 'config'> | undefined
+      const previousConfig = previous?.config ?? null
+      const config = this.credentials.save(owner, previous?.url ?? '', url, previousConfig, delivery)
+      const changedUrl = (previous?.url ?? '') !== url
+      const changedCredentials = config !== previousConfig
       this.db.prepare(`INSERT INTO chat_webhook_settings(owner,url,enabled) VALUES (?,?,?)
         ON CONFLICT(owner) DO UPDATE SET url=excluded.url, enabled=excluded.enabled,
         last_attempt=CASE WHEN chat_webhook_settings.url=excluded.url THEN last_attempt ELSE NULL END`)
         .run(owner, url, Number(enabled))
+      if (config !== null && changedCredentials) {
+        this.db.prepare(`INSERT INTO chat_webhook_delivery(owner,config) VALUES (?,?)
+          ON CONFLICT(owner) DO UPDATE SET config=excluded.config`).run(owner, config)
+      }
       if (changedUrl || !enabled) this.db.prepare('DELETE FROM chat_webhook_queue WHERE owner=?').run(owner)
-      return changedUrl || !enabled
+      return changedUrl || !enabled || changedCredentials
     })
     if (cancelled) {
       for (const active of this.active.values()) if (active.owner === owner) active.controller.abort()
@@ -216,8 +301,9 @@ export class ChatWebhook {
 
   private process() {
     const now = Date.now()
-    const rows = this.db.prepare(`SELECT q.*, s.url FROM chat_webhook_queue q
+    const rows = this.db.prepare(`SELECT q.id,q.owner,q.body,q.attempts,q.next_at,q.expires_at,s.url,d.config FROM chat_webhook_queue q
       JOIN chat_webhook_settings s ON s.owner=q.owner AND s.enabled=1
+      LEFT JOIN chat_webhook_delivery d ON d.owner=q.owner
       ORDER BY q.next_at, q.rowid LIMIT ?`).all(parallel * 2) as unknown as Delivery[]
     for (const delivery of rows) {
       if (this.active.has(delivery.id)) continue
@@ -250,9 +336,13 @@ export class ChatWebhook {
     const signal = AbortSignal.any([cancelled, deadline])
     let status: number | null = null
     let error: Attempt['error'] = null
-    try { status = await post(delivery, this.allowedOrigins, signal) } catch (failure) {
+    try {
+      const headers = this.credentials.headers(delivery.owner, delivery.url, delivery.config)
+      status = await post(delivery, this.allowedOrigins, headers, signal)
+    } catch (failure) {
       if (cancelled.aborted) return
-      error = failure instanceof InvalidDestination ? 'destination' : deadline.aborted ? 'timeout' : 'network'
+      error = failure instanceof WebhookCredentialsUnavailable ? 'credentials'
+        : failure instanceof InvalidDestination ? 'destination' : deadline.aborted ? 'timeout' : 'network'
     }
     const delivered = status !== null && status >= 200 && status < 300
     const retry = error === 'network' || error === 'timeout' ||
@@ -264,8 +354,8 @@ export class ChatWebhook {
       transaction(this.db, () => {
         if (retry && at < delivery.expires_at) {
           const next = at + Math.min(5000 * 2 ** delivery.attempts, 3600000)
-          this.db.prepare('UPDATE chat_webhook_queue SET attempts=attempts+1,next_at=? WHERE id=?')
-            .run(Math.min(next, delivery.expires_at), delivery.id)
+          this.db.prepare('UPDATE chat_webhook_queue SET attempts=attempts+1,next_at=?,last_error=? WHERE id=?')
+            .run(Math.min(next, delivery.expires_at), JSON.stringify({ status, error }), delivery.id)
         } else {
           this.db.prepare('DELETE FROM chat_webhook_queue WHERE id=?').run(delivery.id)
         }

@@ -6,7 +6,9 @@ A API gere uma conta WhatsApp por instância. Para enviar a uma pessoa ou grupo,
 
 ## Primeiro pedido
 
-O endereço local por omissão é `http://127.0.0.1:3000`. Use o cabeçalho `Authorization: Bearer <API_TOKEN>` em todos os pedidos exceto nas duas sondas públicas. O token dá acesso a todas as operações, incluindo leitura do histórico de envios, exclusão e desconexão. Nunca o inclua no URL.
+O endereço local por omissão é `http://127.0.0.1:3000`. Use `Authorization: Bearer <API_TOKEN>` nas operações REST autenticadas, incluindo a leitura do histórico, a exclusão e a desconexão. Mantenha o token fora dos URLs.
+
+O painel consulta `GET /auth/methods` e cria a sessão em `POST /auth/session`. Com Basic Auth ativo, as páginas pedem a autenticação nativa do navegador, e o pedido de sessão inclui uma confirmação temporária de uso único dessa autenticação. Se for escolhida Chave de API ou Bearer Token, o pedido inclui `X-API-Key` ou `Authorization: Bearer`, consoante o método. O painel usa `Authorization: Panel` nos pedidos autenticados, incluindo multimédia, SSE e Swagger. As credenciais de entrega do webhook são aplicadas nos pedidos enviados ao recetor. [Guia de acesso ao painel](sistema.md#acesso-ao-painel)
 
 Execute este bloco em Bash na raiz do projeto com o serviço iniciado e o ficheiro local de confiança gerado por `npm run setup`. A função passa o cabeçalho ao curl pela entrada padrão. Os exemplos seguintes usam a mesma sessão de terminal.
 
@@ -84,14 +86,18 @@ Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` p
 
 ## Conversas
 
-As 22 operações de Conversas exigem Bearer e aceitam o cabeçalho opcional `X-WhatsApp-Session`. Use o `sessionId` devolvido por `GET /api/chat/status` para confirmar a conta ao consultar ou alterar conversas. Se receber HTTP 409 com `X-Session-Changed: 1`, volte a consultar o estado e selecione novamente a conversa. Use os identificadores `jid` e `id` devolvidos pela API e codifique-os quando os inserir no URL.
+As operações de Conversas exigem Bearer e aceitam o cabeçalho `X-WhatsApp-Session`, obrigatório para alterar a fila do webhook. Use o `sessionId` devolvido por `GET /api/chat/status` para confirmar a conta. Se receber HTTP 409 com `X-Session-Changed: 1`, volte a consultar o estado antes de repetir a operação. Use os identificadores `jid` e `id` devolvidos pela API e codifique-os quando os inserir no URL.
 
 | Método | Caminho | HTTP | Resultado |
 | --- | --- | --- | --- |
 | GET | `/api/chat/status` | 200 | Ligação e estado da importação do histórico |
 | POST | `/api/chat/activate` | 200 | Ativa a importação e pode reconectar a conta na primeira chamada |
 | GET | `/api/chat/webhook` | 200 | Consulta a configuração do webhook, a fila e a última tentativa |
-| PUT | `/api/chat/webhook` | 200 | Guarda o URL e ativa ou desativa o webhook da conta |
+| PUT | `/api/chat/webhook` | 200 | Guarda o estado, o URL e as credenciais e cabeçalhos do webhook da conta |
+| GET | `/api/chat/webhook/queue` | 200 | Lista as entregas pendentes da conta, com paginação |
+| DELETE | `/api/chat/webhook/queue` | 200 | Limpa a fila da conta, incluindo pedidos em curso |
+| DELETE | `/api/chat/webhook/queue/{id}` | 200 | Cancela uma entrega pendente |
+| PUT | `/api/chat/webhook/queue/{id}/retry` | 200 | Antecipa a próxima tentativa de uma entrega |
 | GET | `/api/chat/conversations` | 200 | Lista de conversas ativas e arquivadas, com pesquisa opcional por `q` e idioma do nome genérico de grupo em `locale` |
 | POST | `/api/chat/conversations` | 201 | Cria ou abre a conversa de `to`, um número internacional sem `+` ou um ID de grupo |
 | POST | `/api/chat/conversations/{jid}/open` | 200 | Abre uma conversa individual a partir de um perfil ou de uma menção |
@@ -173,7 +179,11 @@ O webhook está desativado por omissão e é configurado por conta em **Configur
 }
 ```
 
-`GET` e `PUT` devolvem `enabled`, `url`, o número de entregas pendentes em `pending` e `lastAttempt` (`null` até à primeira tentativa). A última tentativa tem `at` em milissegundos Unix, `result` (`delivered` ou `failed`), o código HTTP em `status` quando disponível e `error` (`network`, `timeout` ou `destination`) para falhas sem resposta HTTP. Os campos indisponíveis são `null`. O URL aceita HTTPS público por omissão. O administrador pode autorizar origens específicas para HTTP e destinos internos. Consulte a [configuração do servidor](sistema.md#configuração).
+`GET` e `PUT` devolvem `enabled`, `url`, o número de entregas pendentes em `pending` e `lastAttempt` (`null` até à primeira tentativa). A última tentativa tem `at` em milissegundos Unix, `result` (`delivered` ou `failed`), o código HTTP em `status` quando disponível e `error` (`network`, `timeout`, `destination` ou `credentials`) para falhas sem resposta HTTP. Os campos indisponíveis são `null`. O URL aceita HTTPS público por omissão. O administrador pode autorizar origens específicas para HTTP e destinos internos. Consulte a [configuração do servidor](sistema.md#configuração).
+
+Inclua `delivery` no `PUT` para configurar `enabledTypes`, `credentials` e `headers`. Os tipos disponíveis para `enabledTypes` são `apiKey`, `basic` e `bearer`. Cada credencial tem `type` e `enabled`. API Key usa `name` e `value`, Basic usa `username` e `value` para a palavra-passe e Bearer usa `value` para o token. Cada cabeçalho personalizado tem `name`, `enabled` e `value`.
+
+As respostas incluem apenas os metadados em `delivery` quando configurado. Use o `id` devolvido para editar uma entrada e omita-o para criar uma. Omitir `delivery` preserva a configuração. Quando presente, as listas substituem as anteriores. Omitir um valor de uma entrada existente preserva esse valor, e retirar a entrada elimina-a. Ao mudar a origem do URL, forneça novos valores para todas as entradas que conservar, incluindo as desativadas.
 
 O servidor envia um `POST` com `Content-Type: application/json` por nova mensagem recebida numa conversa individual ou de grupo, incluindo mensagens entregues após reconexão. Apenas mensagens novas do fluxo normal entram na fila. O envio continua em segundo plano com o painel fechado.
 
@@ -196,7 +206,19 @@ O servidor envia um `POST` com `Content-Type: application/json` por nova mensage
 
 `timestamp` está em milissegundos Unix. `text` contém o texto ou a legenda quando disponível, ou uma cadeia vazia. `sender`, `mediaMime` e `mediaName` podem ser `null`. Os anexos seguem como metadados. O cabeçalho `Idempotency-Key` é igual ao `id` do evento. Use-o no recetor para reconhecer novas tentativas do mesmo evento.
 
-Uma resposta `2xx` conclui a entrega. Falhas de rede, timeouts e respostas `408`, `429` e `5xx` são repetidas com espera crescente até 24 horas após a entrada na fila. A fila retoma após reinício. O servidor valida o destino em cada tentativa e recusa redirecionamentos. Desativar o webhook ou alterar o URL cancela as entregas pendentes. Se um pedido já tiver chegado ao recetor, pode ainda ser processado pelo recetor. Para limpar o URL, guarde `enabled: false` e `url: ""`.
+Uma resposta `2xx` conclui a entrega. Falhas de rede, timeouts e respostas `408`, `429` e `5xx` são repetidas com espera crescente até 24 horas após a entrada na fila. A fila retoma após reinício. O servidor valida o destino em cada tentativa e recusa redirecionamentos. Se um valor ativo estiver indisponível, a tentativa termina com `credentials` sem fazer o POST. Alterar as credenciais ou os cabeçalhos cancela os pedidos em curso, e as entregas pendentes usam a nova configuração com o mesmo ID. Desativar o webhook ou alterar o URL cancela as entregas pendentes. Se um pedido já tiver chegado ao recetor, pode ainda ser processado pelo recetor.
+
+Para limpar o URL e remover as suas credenciais e cabeçalhos, envie `enabled: false`, `url: ""` e, se existirem entradas guardadas, `delivery: { "enabledTypes": [], "credentials": [], "headers": [] }`.
+
+### Fila do webhook
+
+`GET /api/chat/webhook/queue` devolve `total`, `items` e `next`. O limite por página é de 50 por omissão e 100 no máximo. A ordem vai da entrega mais antiga à mais recente, por expiração e ID do evento. Envie o cursor `next` em `after` para avançar. A última página devolve `next: null`.
+
+Cada entrada contém `id`, `messageType`, `state` (`ready`, `waiting` ou `in_flight`), `attempts`, `nextAttemptAt` e `lastError`. O horário usa milissegundos Unix e é `null` enquanto a entrega está em curso. O último erro contém o código HTTP em `status` ou a categoria da falha em `error` e é `null` enquanto não houver uma falha registada. A fila devolve apenas metadados das entregas válidas.
+
+As alterações exigem `X-WhatsApp-Session`. Cancelar uma entrega ou limpar a fila devolve `{ "cancelled": 1 }`, com o número efetivo de entregas canceladas. A limpeza permite que novas mensagens entrem na fila. O recetor ainda pode processar um pedido que já recebeu.
+
+Antecipar uma tentativa devolve `nextAttemptAt` e mantém o cabeçalho `Idempotency-Key`, a validade e o limite de concorrência. Uma entrega já concluída, expirada ou de outra conta devolve HTTP 404. Uma tentativa já elegível ou em curso devolve HTTP 409 ao tentar antecipá-la.
 
 ## Favoritos
 

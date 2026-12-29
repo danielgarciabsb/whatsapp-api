@@ -65,6 +65,54 @@ function applyPhoneLocale() {
   $('#manual').placeholder = tr('examplePrefix') + locale.example
 }
 let token = ''
+const entryMeta = $('meta[name=panel-entry]')
+const panelEntry = entryMeta?.content
+entryMeta?.remove()
+const signedOutKey = 'whatsapp.panel.signed-out'
+const loginUrl = new URL(location.href)
+if (loginUrl.searchParams.has('reauth')) {
+  loginUrl.searchParams.delete('reauth')
+  loginUrl.searchParams.set('signed-out', '1')
+  history.replaceState(history.state, '', loginUrl)
+}
+let needsSignIn = loginUrl.searchParams.has('signed-out')
+try { needsSignIn ||= sessionStorage.getItem(signedOutKey) === '1' } catch {}
+const panelMethodLabels = { apiToken: 'apiToken', apiKey: 'chatWebhookKey', basic: 'chatWebhookBasic', bearer: 'chatWebhookBearer' }
+const panelSecretLabels = { ...panelMethodLabels, basic: 'chatWebhookPassword', bearer: 'chatWebhookToken' }
+let loginMethods = []
+
+function leavePanel(path, { signedOut = false } = {}) {
+  token = ''
+  window.WhatsAppChat?.close()
+  const url = new URL(path, location.href)
+  if (signedOut) {
+    needsSignIn = true
+    try { sessionStorage.setItem(signedOutKey, '1') } catch {}
+    url.searchParams.set('signed-out', '1')
+    for (const id of ['panel', 'docs', 'chat-view', 'access', 'startup', 'status', 'exit', 'settings', 'chat-link', 'send-link']) {
+      $('#' + id).hidden = true
+    }
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close()
+    $('#login').hidden = $('#signed-out').hidden = false
+    location.replace(url)
+    return
+  }
+  history.replaceState(null, '', url)
+  location.reload()
+}
+
+async function panelFetch(path, options = {}) {
+  const activeToken = token
+  const response = await fetch(path, {
+    ...options, mode: 'same-origin', redirect: 'error',
+    headers: { ...options.headers, Authorization: 'Panel ' + activeToken }
+  })
+  if (response.status === 401 && activeToken === token && $('#login').hidden && !$('#exit').disabled && path !== '/auth/session') {
+    leavePanel(location.href, { signedOut: true })
+  }
+  return response
+}
+
 let timer
 let groups = []
 let contacts = []
@@ -182,7 +230,7 @@ async function request(path, method = 'GET', payload, lookupKey) {
   const signal = scoped ? session.signal : null
   const wait = remaining(scope)
   if (wait) throw Object.assign(new Error(tr('wait') + i18n.number(Math.ceil(wait / 1000)) + tr('seconds')), { status: 429 })
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = {}
   if (scoped && sessionId) headers['X-WhatsApp-Session'] = sessionId
   if (lookupKey) headers['Idempotency-Key'] = lookupKey
   if (payload) headers['Content-Type'] = 'application/json'
@@ -216,7 +264,7 @@ async function request(path, method = 'GET', payload, lookupKey) {
     writePendingKey(submission.key)
     headers['Idempotency-Key'] = submission.key
   }
-  const response = await fetch(path, {
+  const response = await panelFetch(path, {
     method, headers, body: JSON.stringify(payload),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000)
   })
@@ -226,7 +274,6 @@ async function request(path, method = 'GET', payload, lookupKey) {
       changeSession(null)
       throw new Error(tr('theSessionChangedCheckTheRecipients'))
     }
-    if (response.status === 401 && $('#login').hidden && !$('#composer')?.open) location.replace('/')
     const body = await response.json().catch(() => ({}))
     signal?.throwIfAborted()
     const error = new Error(i18n.error(body) || tr('couldNotCompleteTheRequest'))
@@ -318,23 +365,70 @@ function askConfirmation(title, description, action, requiresConnection = false,
 
 function loginView() {
   const docs = location.pathname === '/docs'
-  const settings = location.pathname === '/settings'
+  const queue = location.pathname === webhookQueuePage
+  const settings = location.pathname === '/settings' || queue
   const chat = location.pathname === '/chat'
-  $('#access h1').textContent = chat ? tr('conversations') : docs ? tr('documentation') : settings ? tr('settings') : tr('accessTheDashboard')
-  $('#intro').textContent = docs
-    ? tr('enterTheApiTokenToViewThe')
-    : settings ? tr('enterTheApiTokenToManageYour')
-    : tr('enterTheApiTokenToManageYourLabel')
-  $('.primary span').textContent = chat ? 'Abrir conversas' : docs ? tr('openDocumentation') : settings ? tr('openSettings') : tr('signIn')
+  $('#access h1').textContent = chat ? tr('conversations') : docs ? tr('documentation')
+    : queue ? tr('chatWebhookQueueTitle') : settings ? tr('settings') : tr('accessTheDashboard')
+  $('#access .primary span').textContent = docs ? tr('openDocumentation') : settings ? tr('openSettings') : tr('signIn')
+  const select = $('#login-method')
+  const previous = select.value
+  const options = loginMethods.map(method => new Option(tr(panelMethodLabels[method]), method))
+  const chooseMethod = needsSignIn && options.length > 1
+  if (chooseMethod) {
+    const placeholder = new Option(tr('panelChooseMethod'), '')
+    placeholder.disabled = true
+    options.unshift(placeholder)
+  }
+  select.replaceChildren(...options)
+  if (loginMethods.includes(previous)) select.value = previous
+  else if (chooseMethod) select.value = ''
+  else if (panelEntry && loginMethods.includes('basic')) select.value = 'basic'
+  $('#login-method-field').hidden = !needsSignIn && loginMethods.length < 2
+  showLoginFields()
 }
 
-$('#reveal').onclick = () => {
-  const show = $('#token').type === 'password'
+function showLoginFields() {
+  const method = $('#login-method').value
+  const verifiedBasic = method === 'basic' && !!panelEntry && !needsSignIn
+  const needsUsername = method === 'basic' && !verifiedBasic
+  $('#login-username-field').hidden = $('#login-username').disabled = !needsUsername
+  $('#login-secret-field').hidden = $('#token').disabled = !method || verifiedBasic
+  $('#access .primary').disabled = !method || $('#login-method').disabled
+  $('#login-secret-label').textContent = tr(panelSecretLabels[method] ?? 'apiToken')
+  $('#token').placeholder = method === 'apiKey' || method === 'basic' ? '' : tr('pasteYourToken')
+  $('#token-help').hidden = method !== 'apiToken'
+  if (method === 'apiToken') $('#token').setAttribute('aria-describedby', 'token-help')
+  else $('#token').removeAttribute('aria-describedby')
+  $('#token').autocomplete = method === 'basic' ? 'current-password' : 'off'
+  showLoginSecret($('#token').type === 'text')
+}
+
+function showLoginSecret(show) {
   $('#token').type = show ? 'text' : 'password'
   $('#reveal').setAttribute('aria-pressed', String(show))
-  $('#reveal').setAttribute('aria-label', show ? tr('hideToken') : tr('showToken'))
+  $('#reveal').setAttribute('aria-label', tr(show ? 'panelHideCredential' : 'panelShowCredential'))
 }
-$('#exit').onclick = () => location.replace('/')
+
+$('#reveal').onclick = () => showLoginSecret($('#token').type === 'password')
+$('#login-method').onchange = () => {
+  $('#token').value = $('#login-username').value = ''
+  showLoginSecret(false)
+  showLoginFields()
+}
+$('#exit').onclick = async () => {
+  const button = $('#exit')
+  button.disabled = true
+  try {
+    const response = await panelFetch('/auth/session', { method: 'DELETE', signal: AbortSignal.timeout(10000) })
+    if (response.ok || response.status === 401) leavePanel('/', { signedOut: true })
+    else throw new Error(tr('panelLogoutFailed'))
+  } catch (error) {
+    showNotice(error)
+  } finally {
+    button.disabled = false
+  }
+}
 // Os scripts defer já terminaram quando o formulário fica disponível.
 // Se um ficheiro falhou, pedir apenas esse componente de novo.
 async function ensurePanelScripts() {
@@ -358,14 +452,40 @@ async function ensurePanelScripts() {
   if (!components.every(([, ready, optional]) => optional || ready())) throw new Error(tr('couldNotReachTheServer'))
 }
 
-$('#access').onsubmit = async event => {
-  event.preventDefault()
-  if (!$('#token').value.trim()) return showNotice(new Error(tr('enterTheApiToken')))
+async function signIn() {
+  const method = $('#login-method').value
   const submit = $('#access .primary')
+  if (!method || submit.disabled) return
+  const verifiedBasic = method === 'basic' && !!panelEntry && !needsSignIn
+  const username = $('#login-username').value
+  const secret = method === 'basic' ? $('#token').value : $('#token').value.trim()
+  if (!verifiedBasic && (!secret || (method === 'basic' && !username))) {
+    return showNotice(new Error(tr(method === 'apiToken' ? 'enterTheApiToken' : 'panelMissingLogin')))
+  }
   submit.disabled = true
-  submit.querySelector('span').textContent = tr('validatingToken')
-  token = $('#token').value.trim()
+  $('#login-method').disabled = true
+  submit.querySelector('span').textContent = tr('panelCheckingLogin')
+  $('#token').value = ''
+  showLoginSecret(false)
   try {
+    // O cabeçalho explícito impede que o navegador envie credenciais Basic guardadas.
+    const headers = { Authorization: '' }
+    if (panelEntry && (method !== 'basic' || verifiedBasic)) headers['X-Panel-Entry'] = panelEntry
+    if (method === 'apiKey') headers['X-API-Key'] = secret
+    else if (method === 'basic' && !verifiedBasic) {
+      headers.Authorization = 'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(username + ':' + secret)))
+      headers['X-Panel-Login'] = 'password'
+    } else if (method !== 'basic') headers.Authorization = 'Bearer ' + secret
+    const response = await fetch('/auth/session', {
+      method: 'POST', headers, credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(15000)
+    })
+    const data = await response.json()
+    if (!response.ok) {
+      const seconds = Number(response.headers.get('Retry-After'))
+      const wait = seconds > 0 ? ' ' + tr('wait') + i18n.number(seconds) + tr('seconds') : ''
+      throw Object.assign(new Error((i18n.error(data) || tr('couldNotCompleteTheRequest')) + wait), { errorKey: data.errorKey })
+    }
+    token = data.token
     const html = await (await request('/panel')).text()
     await ensurePanelScripts()
     $('#panel').innerHTML = html
@@ -373,23 +493,37 @@ $('#access').onsubmit = async event => {
       throw new Error(tr('couldNotCompleteTheRequest'))
     }
     initPanel()
-    $('#token').value = ''
+    $('#login-username').value = ''
     $('#login').hidden = true
     $('#status').hidden = false
     $('#exit').hidden = false
+    const url = new URL(location.href)
+    if (url.searchParams.has('signed-out')) {
+      url.searchParams.delete('signed-out')
+      history.replaceState(history.state, '', url)
+    }
+    needsSignIn = false
+    try { sessionStorage.removeItem(signedOutKey) } catch {}
     await render()
   } catch (error) {
+    const reload = error.errorKey === 'panelEntryExpired' || (token && panelEntry)
+    if (token) void panelFetch('/auth/session', { method: 'DELETE', keepalive: true }).catch(() => {})
     token = ''
     $('#panel').hidden = $('#status').hidden = $('#exit').hidden = true
     $('#login').hidden = false
     loginView()
-    showNotice(error)
+    showNotice(error, reload ? { label: tr('refresh'), run: () => location.reload() } : null)
   } finally {
-    submit.disabled = false
+    $('#login-method').disabled = false
+    submit.disabled = !$('#login-method').value
   }
 }
+$('#access').onsubmit = event => {
+  event.preventDefault()
+  void signIn()
+}
 $('#notice').addEventListener('close', () => {
-  if (!$('#login').hidden) $('#token').focus()
+  if (!$('#login').hidden) ($('#token').disabled ? $('#access .primary') : $('#token')).focus()
 })
 
 function navigate(path, state = null) {
@@ -449,6 +583,7 @@ async function render() {
   // Ao recarregar ou avançar sem o modelo, nunca abrir o formulário de envio.
   if (templatePage) history.replaceState(null, '', '/templates')
   const entering = location.pathname
+  const returningFromQueue = lastRenderPath === webhookQueuePage && entering !== webhookQueuePage
   if (lastRenderPath === '/compose' && entering !== '/compose' && $('#composer').open && !sending) captureDraft()
   lastRenderPath = entering
   const current = ++generation
@@ -459,9 +594,12 @@ async function render() {
   if (!$('#login').hidden) return loginView()
   const chat = location.pathname === '/chat'
   const settings = location.pathname === '/settings'
+  const queue = location.pathname === webhookQueuePage
   $('#settings-page').hidden = !settings
+  $('#webhook-queue-page').hidden = !queue
+  if (returningFromQueue) resetWebhookQueue()
   if (!settings) $('#diagnostics').open = false
-  $('#settings').hidden = docs || settings
+  $('#settings').hidden = docs || settings || queue
   $('#chat-link').hidden = docs || chat
   $('#send-link').hidden = !chat
   if (chat) {
@@ -473,20 +611,26 @@ async function render() {
     $('#status').hidden = false
     document.title = tr('conversations') + ' — WhatsApp API'
     if (!window.WhatsAppChat) return showNotice(new Error(tr('couldNotReachTheServer')))
-    window.WhatsAppChat.open({ token, navigate, autoLoadMedia: $('#chat-auto-load-media').checked })
+    window.WhatsAppChat.open({ navigate, autoLoadMedia: $('#chat-auto-load-media').checked })
     return
   }
   $('#chat-view').hidden = true
   window.WhatsAppChat?.close()
-  $('#settings-back').hidden = !settings && !libraryTitle()
+  $('#settings-back').hidden = !settings && !queue && !libraryTitle()
+  $('#settings-back').textContent = tr(queue ? 'chatWebhookQueueBack' : 'backToDashboard')
   if (settings && sendControls) renderSendControls()
-  $('#dashboard').hidden = settings || !!libraryTitle()
-  $('#panel h1').textContent = settings ? tr('settings') : tr('connectionDashboard')
-  document.title = compose ? tr('newMessageWhatsappApi') : docs ? tr('documentationWhatsappApi') : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
+  $('#dashboard').hidden = settings || queue || !!libraryTitle()
+  $('#panel h1').textContent = tr(queue ? 'chatWebhookQueueTitle' : settings ? 'settings' : 'connectionDashboard')
+  document.title = compose ? tr('newMessageWhatsappApi') : docs ? tr('documentationWhatsappApi')
+    : queue ? tr('chatWebhookQueueTitle') + ' — WhatsApp API' : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
   for (const dialog of document.querySelectorAll('#panel dialog[open]')) {
     if (!(compose && dialog.id === 'composer')) dialog.close('cancel')
   }
   showLibraryPage()
+  if (queue) {
+    $('#library-links').hidden = $('#new-message').hidden = true
+    $('#panel h1').focus()
+  }
   updateDraftRecovery()
   $('#panel').hidden = docs
   $('#docs').hidden = !docs
@@ -498,7 +642,7 @@ async function render() {
     return
   }
   setComposerFullpage(false)
-  if (!docs && !settings) {
+  if (!docs && !settings && !queue) {
     void poll(current)
     return
   }
@@ -506,8 +650,10 @@ async function render() {
   $('#qr').removeAttribute('src')
   $('#qr').hidden = true
   $('#waiting').hidden = false
-  if (settings) {
-    focusSettingsSection()
+  if (settings || queue) {
+    if (settings) void loadPanelAuth()
+    if (settings && returningFromQueue) $('#chat-webhook-queue-link').focus()
+    else if (settings) focusSettingsSection()
     void poll(current)
     return
   }
@@ -632,11 +778,16 @@ async function loadSwagger() {
       requestInterceptor: req => {
         const url = new URL(req.url, location.href)
         if (url.origin === location.origin && (url.pathname.startsWith('/api/') || url.pathname === '/metrics')) {
-          req.headers.Authorization = 'Bearer ' + token
+          req.headers.Authorization = 'Panel ' + token
+          req.redirect = 'error'
         }
         return req
       },
-      showMutatedRequest: false
+      showMutatedRequest: false, persistAuthorization: false,
+      responseInterceptor: response => {
+        if (response.status === 401 && token && !$('#exit').disabled) leavePanel(location.href, { signedOut: true })
+        return response
+      }
     })
   } catch (error) {
     showError($('#swagger'), error)
@@ -661,6 +812,75 @@ function initSearchFields(root = $('#panel')) {
   }
 }
 
+let panelAuthStatus, loadingPanelAuth = false
+
+function renderPanelAuthStatus() {
+  for (const group of document.querySelectorAll('[data-panel-method]')) {
+    const state = panelAuthStatus?.[group.dataset.panelMethod]
+    group.querySelector('[data-panel-status]').textContent = state
+      ? tr(state.configured ? 'panelCredentialSaved' : 'panelCredentialMissing') : ''
+  }
+}
+
+async function loadPanelAuth() {
+  if (panelAuthStatus || loadingPanelAuth) return
+  const error = $('#panel-auth-error')
+  const retry = $('#panel-auth-retry')
+  loadingPanelAuth = true
+  error.hidden = retry.hidden = true
+  try {
+    panelAuthStatus = await (await request('/auth/settings')).json()
+    for (const group of document.querySelectorAll('[data-panel-method]')) {
+      group.querySelector('[name=enabled]').checked = panelAuthStatus[group.dataset.panelMethod].enabled
+      group.disabled = false
+    }
+    renderPanelAuthStatus()
+    $('#panel-auth-save').disabled = false
+  } catch (problem) {
+    showError(error, problem)
+    retry.hidden = false
+  } finally {
+    loadingPanelAuth = false
+  }
+}
+
+function initPanelAuth() {
+  const form = $('#panel-auth-form')
+  const save = $('#panel-auth-save')
+  const error = $('#panel-auth-error')
+  const feedback = $('#panel-auth-feedback')
+  $('#panel-auth-retry').onclick = loadPanelAuth
+  form.oninput = () => { error.hidden = feedback.hidden = true }
+  form.onsubmit = async event => {
+    event.preventDefault()
+    if (save.disabled) return
+    const groups = [...form.querySelectorAll('[data-panel-method]')]
+    const body = Object.fromEntries(groups.map(group => [group.dataset.panelMethod, {
+      enabled: group.querySelector('[name=enabled]').checked,
+      secret: group.querySelector('[name=secret]').value,
+      username: group.querySelector('[name=username]')?.value
+    }]))
+    error.hidden = feedback.hidden = true
+    save.disabled = true
+    for (const group of groups) group.disabled = true
+    try {
+      const { changed } = await (await request('/auth/settings', 'PUT', body)).json()
+      if (changed) {
+        form.reset()
+        leavePanel('/settings#panel-auth-title')
+        return
+      }
+      feedback.textContent = tr('settingsSaved')
+      feedback.hidden = false
+    } catch (problem) {
+      showError(error, problem)
+    } finally {
+      for (const group of groups) group.disabled = false
+      save.disabled = false
+    }
+  }
+}
+
 function initPanel() {
   $('.settings-shortcuts').onclick = event => {
     const link = event.target.closest('a')
@@ -670,6 +890,7 @@ function initPanel() {
     focusSettingsSection()
   }
   i18n.initLanguage($('#language'))
+  initPanelAuth()
   const autoLoadMedia = $('#chat-auto-load-media')
   const mediaPreference = 'whatsapp.chat.autoLoadMedia'
   try { autoLoadMedia.checked = localStorage.getItem(mediaPreference) === 'true' } catch {}
@@ -677,6 +898,7 @@ function initPanel() {
     try { localStorage.setItem(mediaPreference, String(autoLoadMedia.checked)) } catch {}
   }
   initChatWebhook()
+  initWebhookQueue()
   const custom = $('#send-window').cloneNode(true)
   custom.id = 'channel-send-window'
   custom.querySelector('legend').textContent = 'Janela de envio'
@@ -849,7 +1071,7 @@ function initPanel() {
     event.preventDefault()
     navigate('/settings')
   }
-  $('#settings-back').onclick = () => navigate('/')
+  $('#settings-back').onclick = () => navigate(location.pathname === webhookQueuePage ? '/settings#chat-settings-title' : '/')
   $('#clear-history').onclick = clearHistory
   $('#logout').onclick = async () => {
     const current = session
@@ -2784,6 +3006,7 @@ function initSendControls() {
   for (const input of numberFields) input.oninput = () => fieldError(input, '')
   const zones = panelTime.init($('#timezone'), () => {
     if (sendControls) renderSendControls()
+    renderWebhookQueueItems()
     if (queuesData) renderQueues(queuesData)
     if (lastQueue !== undefined) renderQueue(lastQueue)
     if (!$('#history').hidden) void loadHistory(historyOffset)
@@ -2897,9 +3120,9 @@ function resetQueues() {
   $('#queues-refresh').disabled = true
 }
 
-function queueTime(iso) {
+function queueTime(iso, timeStyle = 'short') {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString(i18n.locale, { timeZone: panelTime.zone(), dateStyle: 'medium', timeStyle: 'short' })
+  return new Date(iso).toLocaleString(i18n.locale, { timeZone: panelTime.zone(), dateStyle: 'medium', timeStyle })
 }
 
 function queueDuration(iso) {
@@ -3944,13 +4167,33 @@ function renderConnection(state) {
 }
 
 const webhookPath = '/api/chat/webhook'
+const webhookQueuePath = webhookPath + '/queue'
+const webhookQueuePage = '/settings/webhook-queue'
+const webhookTypes = {
+  apiKey: 'chatWebhookApiKey', basic: 'chatWebhookBasic', bearer: 'chatWebhookBearer', header: 'chatWebhookHeaders'
+}
 let webhookSettings, webhookFeedback
 let webhookReading = false, webhookSaving = false, webhookReadFailed = false
+let webhookDirty = false, webhookDeliveryDirty = false
 let webhookReadAt = 0
+
+function webhookResultDetail({ status, error }) {
+  const labels = {
+    network: 'chatWebhookNetworkError', timeout: 'chatWebhookTimeout', destination: 'chatWebhookDestinationBlocked',
+    credentials: 'chatWebhookSecretsUnavailable'
+  }
+  return status ? 'HTTP ' + i18n.number(status) : labels[error] ? tr(labels[error]) : '—'
+}
+
+function webhookOrigin(url) {
+  try { return new URL(url).origin } catch { return '' }
+}
 
 function renderChatWebhook() {
   const disabled = !webhookSettings || webhookSaving
-  for (const id of ['url', 'enabled', 'save']) $('#chat-webhook-' + id).disabled = disabled
+  for (const id of ['url', 'enabled', 'save', 'delivery']) $('#chat-webhook-' + id).disabled = disabled
+  $('#chat-webhook-origin').hidden = !$('#chat-webhook-delivery .webhook-entry[data-id]') ||
+    webhookOrigin($('#chat-webhook-url').value) === webhookOrigin(webhookSettings?.url)
   const pending = webhookReadFailed ? tr('chatWebhookStatusUnavailable')
     : webhookSettings ? tr('chatWebhookPending', { count: webhookSettings.pending })
     : tr(sessionId ? 'loading' : 'chatWebhookLinkAccount')
@@ -3959,9 +4202,7 @@ function renderChatWebhook() {
   if (webhookSettings && !webhookReadFailed) {
     if (last) {
       const result = tr(last.result === 'delivered' ? 'chatWebhookDelivered' : 'failed')
-      const detail = last.status ? 'HTTP ' + i18n.number(last.status) : tr({
-        network: 'chatWebhookNetworkError', timeout: 'chatWebhookTimeout', destination: 'chatWebhookDestinationBlocked'
-      }[last.error])
+      const detail = webhookResultDetail(last)
       summary = tr('chatWebhookLastAttempt', { time: queueTime(last.at), result, detail })
     } else summary = tr('chatWebhookNoAttempts')
   }
@@ -3972,9 +4213,154 @@ function renderChatWebhook() {
   }
 }
 
+function webhookLabel(key) {
+  const label = element('span', tr(key))
+  label.dataset.webhookLabel = key
+  return label
+}
+
+function webhookButton(key) {
+  const button = element('button', '', 'plain')
+  button.type = 'button'
+  button.append(webhookLabel(key))
+  return button
+}
+
+function webhookCheckbox(key, name, checked) {
+  const label = element('label', '', 'check')
+  const input = document.createElement('input')
+  input.type = 'checkbox'
+  input.name = name
+  input.checked = checked
+  label.append(input, webhookLabel(key))
+  return label
+}
+
+function appendWebhookEntry(group, entry = {}) {
+  const type = group.dataset.webhookType
+  const row = element('div', '', 'webhook-entry')
+  if (entry.id) row.dataset.id = entry.id
+  const fields = element('div', '', 'webhook-entry-fields')
+  const field = (name, key, initial = '') => {
+    const secret = name !== 'name'
+    const label = document.createElement('label')
+    const control = element('span', '', 'field')
+    const input = document.createElement('input')
+    input.name = name
+    input.type = secret ? 'password' : 'text'
+    input.dir = 'ltr'
+    input.spellcheck = false
+    input.autocomplete = secret ? 'new-password' : 'off'
+    input.maxLength = secret ? 4096 : 128
+    input.required = !secret || !entry.id
+    input.value = initial
+    if (secret && entry.id) input.placeholder = '••••••••'
+    control.append(input)
+    label.append(webhookLabel(key), control)
+    fields.append(label)
+    return input
+  }
+  if (type === 'apiKey' || type === 'header') {
+    field('name', 'chatWebhookHeaderName', entry.name ?? (type === 'apiKey' ? 'X-API-Key' : ''))
+  }
+  if (type === 'basic') field('username', 'chatWebhookUsername')
+  const value = field('value', { apiKey: 'chatWebhookKey', basic: 'chatWebhookPassword', bearer: 'chatWebhookToken', header: 'value' }[type])
+  const actions = element('div', '', 'row')
+  const remove = webhookButton('remove')
+  remove.onclick = () => {
+    for (const input of fields.querySelectorAll('input')) input.value = ''
+    row.remove()
+    group.querySelector('[data-add]').focus()
+    editChatWebhook(true)
+  }
+  if (type === 'apiKey') {
+    const generate = webhookButton('chatWebhookGenerate')
+    const copy = webhookButton('copy')
+    const feedback = element('span', '', 'settings-hint')
+    feedback.setAttribute('role', 'status')
+    copy.disabled = true
+    value.oninput = () => {
+      copy.disabled = !value.value
+      feedback.textContent = ''
+    }
+    generate.onclick = () => {
+      value.value = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')
+      value.type = 'password'
+      value.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(value.value)
+        feedback.textContent = tr('copied')
+      } catch {
+        value.type = 'text'
+        value.select()
+        feedback.textContent = tr('copyManually')
+      }
+    }
+    actions.append(generate, copy, feedback)
+  }
+  actions.append(remove)
+  row.append(webhookCheckbox('chatWebhookEnableEntry', 'enabled', entry.enabled ?? true), fields, actions)
+  group.querySelector('.webhook-entry-list').append(row)
+  return fields.querySelector('input')
+}
+
+function initChatWebhookDelivery() {
+  const delivery = $('#chat-webhook-delivery')
+  for (const [type, key] of Object.entries(webhookTypes)) {
+    const group = element('fieldset', '', 'webhook-group')
+    group.dataset.webhookType = type
+    const legend = document.createElement('legend')
+    legend.append(webhookLabel(key))
+    const controls = element('div', '', 'row')
+    if (type !== 'header') controls.append(webhookCheckbox('chatWebhookEnableType', 'typeEnabled', false))
+    const add = webhookButton('add')
+    add.dataset.add = ''
+    add.onclick = () => {
+      appendWebhookEntry(group).focus()
+      editChatWebhook(true)
+    }
+    controls.append(add)
+    group.append(legend, controls, element('div', '', 'webhook-entry-list'))
+    delivery.append(group)
+  }
+  delivery.oninput = () => editChatWebhook(true)
+  delivery.addEventListener('invalid', () => { $('#chat-webhook-options').open = true }, true)
+}
+
+function chatWebhookDeliveryPayload() {
+  const delivery = { enabledTypes: [], credentials: [], headers: [] }
+  for (const group of document.querySelectorAll('[data-webhook-type]')) {
+    const type = group.dataset.webhookType
+    if (group.querySelector('[name=typeEnabled]')?.checked) delivery.enabledTypes.push(type)
+    for (const row of group.querySelectorAll('.webhook-entry')) {
+      const { id } = row.dataset
+      const entry = { id, enabled: row.querySelector('[name=enabled]').checked }
+      for (const name of ['name', 'username', 'value']) {
+        const field = row.querySelector('[name=' + name + ']')
+        if (field && (name === 'name' || field.value)) entry[name] = field.value
+      }
+      if (type === 'header') delivery.headers.push(entry)
+      else delivery.credentials.push({ ...entry, type })
+    }
+  }
+  return delivery
+}
+
 function fillChatWebhook(data) {
   $('#chat-webhook-url').value = data?.url ?? ''
   $('#chat-webhook-enabled').setAttribute('aria-checked', String(!!data?.enabled))
+  const delivery = data?.delivery
+  for (const group of document.querySelectorAll('[data-webhook-type]')) {
+    const type = group.dataset.webhookType
+    for (const input of group.querySelectorAll('.webhook-entry-fields input')) input.value = ''
+    group.querySelector('.webhook-entry-list').replaceChildren()
+    if (type !== 'header') group.querySelector('[name=typeEnabled]').checked = delivery?.enabledTypes.includes(type) ?? false
+    const entries = type === 'header' ? delivery?.headers : delivery?.credentials.filter(entry => entry.type === type)
+    for (const entry of entries ?? []) appendWebhookEntry(group, entry)
+  }
+  webhookDirty = webhookDeliveryDirty = false
 }
 
 function clearChatWebhookError() {
@@ -3983,10 +4369,19 @@ function clearChatWebhookError() {
   $('#chat-webhook-error').textContent = ''
 }
 
+function editChatWebhook(delivery = false) {
+  webhookDirty = true
+  webhookDeliveryDirty ||= delivery
+  webhookFeedback = undefined
+  clearChatWebhookError()
+  renderChatWebhook()
+}
+
 function resetChatWebhook() {
   webhookSettings = webhookFeedback = undefined
   webhookReading = webhookSaving = webhookReadFailed = false
   webhookReadAt = 0
+  $('#chat-webhook-options').open = false
   fillChatWebhook()
   clearChatWebhookError()
   renderChatWebhook()
@@ -4001,9 +4396,8 @@ async function loadChatWebhook() {
   try {
     const data = await (await request(webhookPath)).json()
     if (session !== current || webhookSaving || webhookSettings !== previous) return
-    const dirty = previous && ($('#chat-webhook-url').value !== previous.url ||
-      ($('#chat-webhook-enabled').getAttribute('aria-checked') === 'true') !== previous.enabled)
-    if (!dirty && (!previous || previous.url !== data.url || previous.enabled !== data.enabled)) fillChatWebhook(data)
+    if (!webhookDirty && (!previous || previous.url !== data.url || previous.enabled !== data.enabled ||
+        JSON.stringify(previous.delivery) !== JSON.stringify(data.delivery))) fillChatWebhook(data)
     webhookSettings = data
     webhookReadFailed = false
   } catch {
@@ -4020,21 +4414,18 @@ function initChatWebhook() {
   const url = $('#chat-webhook-url')
   const toggle = $('#chat-webhook-enabled')
   const submit = $('#chat-webhook-save')
-  const edited = () => {
-    webhookFeedback = undefined
-    clearChatWebhookError()
-    renderChatWebhook()
-  }
-  url.oninput = edited
+  initChatWebhookDelivery()
+  url.oninput = () => editChatWebhook()
   toggle.onclick = () => {
     toggle.setAttribute('aria-checked', String(toggle.getAttribute('aria-checked') !== 'true'))
-    edited()
+    editChatWebhook()
   }
   $('#chat-webhook-form').onsubmit = async event => {
     event.preventDefault()
     if (!webhookSettings || webhookSaving || !sessionId) return
     const current = session
     const body = { url: url.value.trim(), enabled: toggle.getAttribute('aria-checked') === 'true' }
+    if (webhookDeliveryDirty) body.delivery = chatWebhookDeliveryPayload()
     webhookSaving = true
     webhookFeedback = 'saving'
     clearChatWebhookError()
@@ -4066,6 +4457,183 @@ function initChatWebhook() {
   resetChatWebhook()
 }
 
+let webhookQueueData, webhookQueueRead, webhookQueueAction, webhookQueueFeedback
+let webhookQueueLoadError, webhookQueueActionError
+let webhookQueueCursors = [null]
+
+function renderWebhookQueue() {
+  const total = $('#webhook-queue-total')
+  const data = webhookQueueData
+  const label = data ? tr('chatWebhookPending', { count: data.total })
+    : sessionId ? (webhookQueueLoadError ? '' : tr('loading')) : tr('chatWebhookQueueLinkAccount')
+  if (total.textContent !== label) total.textContent = label
+  const feedback = $('#webhook-queue-feedback')
+  const message = webhookQueueFeedback ? tr(webhookQueueFeedback.key, webhookQueueFeedback)
+    : data && !data.items.length ? tr('chatWebhookQueueEmpty') : ''
+  if (feedback.textContent !== message) feedback.textContent = message
+  feedback.hidden = !message
+  const error = $('#webhook-queue-error')
+  const problem = webhookQueueActionError || webhookQueueLoadError
+  if (problem) showError(error, problem)
+  else error.hidden = true
+  const page = webhookQueueCursors.length
+  const busy = !!(webhookQueueAction || (webhookQueueRead && !webhookQueueRead.automatic))
+  $('#webhook-queue-refresh').disabled = !sessionId || busy
+  $('#webhook-queue-clear').disabled = !data?.total || busy
+  $('#webhook-queue-pagination').hidden = !(page > 1 || data?.next)
+  $('#webhook-queue-previous').disabled = page === 1 || busy
+  $('#webhook-queue-next').disabled = !data?.next || busy
+  $('#webhook-queue-previous').textContent = tr('previous')
+  $('#webhook-queue-next').textContent = tr('next')
+  $('#webhook-queue-page-number').textContent = tr('page') + i18n.number(page)
+  for (const button of $('#webhook-queue-items').querySelectorAll('button[data-action]')) {
+    if (busy) button.setAttribute('aria-disabled', 'true')
+    else button.removeAttribute('aria-disabled')
+  }
+}
+
+function renderWebhookQueueItems() {
+  const list = $('#webhook-queue-items')
+  const active = document.activeElement
+  const focused = list.contains(active)
+    ? { id: active.closest('li').dataset.id, action: active.dataset.action } : null
+  const states = {
+    ready: 'chatWebhookQueueReady', waiting: 'chatWebhookQueueWaiting', in_flight: 'inProgress'
+  }
+  const rows = (webhookQueueData?.items ?? []).map(item => {
+    const row = element('li', '', 'webhook-queue-item')
+    row.dataset.id = item.id
+    const id = element('code', item.id)
+    id.dir = 'ltr'
+    id.id = 'webhook-event-' + item.id
+    const facts = element('dl', '', 'webhook-queue-facts')
+    for (const [label, value] of [
+      ['chatWebhookQueueEvent', id],
+      ['chatWebhookQueueType', item.messageType === 'text' ? tr('chatWebhookQueueText') : i18n.chatText(item.messageType)],
+      ['chatWebhookQueueState', tr(states[item.state])],
+      ['chatWebhookQueueAttempts', i18n.number(item.attempts)],
+      ['chatWebhookQueueNextAttempt', queueTime(item.nextAttemptAt, 'medium')],
+      ['chatWebhookQueueLastError', item.lastError ? webhookResultDetail(item.lastError) : '—']
+    ]) {
+      const field = element('div', '')
+      const description = element('dd', '')
+      description.append(value)
+      field.append(element('dt', tr(label)), description)
+      facts.append(field)
+    }
+    const actions = element('div', '', 'webhook-queue-actions')
+    for (const [action, key] of [['retry', 'chatWebhookQueueRetry'], ['cancel', 'chatWebhookQueueCancel']]) {
+      const button = element('button', tr(key), action === 'cancel' ? 'outline' : 'plain')
+      button.type = 'button'
+      button.dataset.action = action
+      button.setAttribute('aria-describedby', id.id)
+      button.disabled = action === 'retry' && item.state !== 'waiting'
+      button.onclick = () => updateWebhookQueue(action, item.id)
+      actions.append(button)
+    }
+    row.append(facts, actions)
+    return row
+  })
+  list.replaceChildren(...rows)
+  if (focused && !$('#webhook-queue-page').hidden) {
+    const row = rows.find(row => row.dataset.id === focused.id)
+    const button = row?.querySelector(`button[data-action="${focused.action}"]:enabled`) ||
+      row?.querySelector('button:enabled') || $('#panel h1')
+    button.focus({ preventScroll: true })
+  }
+}
+
+function resetWebhookQueue() {
+  webhookQueueData = webhookQueueRead = webhookQueueAction = webhookQueueFeedback = undefined
+  webhookQueueLoadError = webhookQueueActionError = undefined
+  webhookQueueCursors = [null]
+  renderWebhookQueueItems()
+  renderWebhookQueue()
+}
+
+async function loadWebhookQueue(cursors = webhookQueueCursors, automatic = false) {
+  if (!sessionId || location.pathname !== webhookQueuePage || webhookQueueAction ||
+      (webhookQueueRead && (automatic || !webhookQueueRead.automatic))) return
+  const read = webhookQueueRead = { automatic }
+  if (!automatic) {
+    webhookQueueLoadError = undefined
+    renderWebhookQueue()
+  }
+  const after = cursors.at(-1)
+  try {
+    const data = await (await request(webhookQueuePath + (after ? '?after=' + encodeURIComponent(after) : ''))).json()
+    if (webhookQueueRead !== read) return
+    const changed = JSON.stringify(webhookQueueData?.items) !== JSON.stringify(data.items)
+    webhookQueueData = data
+    webhookQueueCursors = cursors
+    webhookQueueLoadError = undefined
+    if (changed) renderWebhookQueueItems()
+  } catch (error) {
+    if (webhookQueueRead === read) webhookQueueLoadError = error
+  } finally {
+    if (webhookQueueRead === read) {
+      webhookQueueRead = undefined
+      renderWebhookQueue()
+    }
+  }
+}
+
+function refreshVisibleWebhookQueue() {
+  if (location.pathname === webhookQueuePage && !document.hidden && webhookQueueCursors.length === 1) {
+    void loadWebhookQueue(webhookQueueCursors, true)
+  }
+}
+
+async function updateWebhookQueue(action, id) {
+  if (!sessionId || webhookQueueAction || (webhookQueueRead && !webhookQueueRead.automatic)) return
+  const operation = webhookQueueAction = {}
+  const current = session
+  const active = () => webhookQueueAction === operation && session === current && location.pathname === webhookQueuePage
+  webhookQueueRead = undefined
+  let reload
+  try {
+    if (action !== 'retry') {
+      const key = action === 'clear' ? 'chatWebhookQueueClear' : 'chatWebhookQueueCancel'
+      const description = action === 'clear' ? 'chatWebhookQueueConfirmClear' : 'chatWebhookQueueConfirmCancel'
+      if (!await askConfirmation(tr(key), tr(description, { id }), tr(key)) || !active()) return
+    }
+    webhookQueueFeedback = webhookQueueActionError = undefined
+    renderWebhookQueue()
+    const path = id ? webhookQueuePath + '/' + encodeURIComponent(id) : webhookQueuePath
+    const result = await (await (action === 'retry' ? request(path + '/retry', 'PUT') : request(path, 'DELETE'))).json()
+    if (!active()) return
+    webhookQueueFeedback = action === 'retry' ? { key: 'chatWebhookQueueRetried' }
+      : { key: 'chatWebhookQueueCancelled', count: result.cancelled }
+    reload = action === 'clear' ? [null] : webhookQueueCursors
+  } catch (error) {
+    if (active()) webhookQueueActionError = error
+  } finally {
+    if (active()) {
+      webhookQueueAction = undefined
+      if (reload) void loadWebhookQueue(reload)
+      else renderWebhookQueue()
+    }
+  }
+}
+
+function initWebhookQueue() {
+  $('#chat-webhook-queue-link').onclick = event => {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    navigate(webhookQueuePage)
+  }
+  $('#webhook-queue-refresh').onclick = () => {
+    webhookQueueActionError = webhookQueueFeedback = undefined
+    void loadWebhookQueue()
+  }
+  $('#webhook-queue-previous').onclick = () => void loadWebhookQueue(webhookQueueCursors.slice(0, -1))
+  $('#webhook-queue-next').onclick = () => void loadWebhookQueue([...webhookQueueCursors, webhookQueueData.next])
+  $('#webhook-queue-clear').onclick = () => void updateWebhookQueue('clear')
+  resetWebhookQueue()
+}
+
+document.addEventListener('visibilitychange', refreshVisibleWebhookQueue)
+
 async function poll(current) {
   try {
     const state = await (await request('/api/status')).json()
@@ -4076,6 +4644,10 @@ async function poll(current) {
     if (location.pathname === '/docs') return
     if (state.status !== 'connected') resetSendControls()
     else if (Date.now() - controlsRead > 10000) void loadSendControls()
+    if (location.pathname === webhookQueuePage) {
+      refreshVisibleWebhookQueue()
+      return
+    }
     if (!$('#settings-page').hidden) {
       void loadChatWebhook()
       if ($('#diagnostics').open) void loadDiagnostics()
@@ -4187,6 +4759,7 @@ function changeSession(id) {
   sessionId = id
   resetSendControls()
   resetChatWebhook()
+  resetWebhookQueue()
   checkingReceipt = false
   $('#recovery').hidden = true
   $('#recovery').textContent = ''
@@ -6036,15 +6609,27 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   }
   await refresh()
 }
-document.addEventListener('DOMContentLoaded', () => {
-  $('#startup').hidden = true
-  $('#access').hidden = false
-  void render()
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    const response = await fetch('/auth/methods', { signal: AbortSignal.timeout(10000) })
+    if (!response.ok) throw new Error(tr('couldNotReachTheServer'))
+    const { methods, signedOut } = await response.json()
+    loginMethods = methods
+    needsSignIn ||= signedOut === true
+    await render()
+    if (panelEntry && methods.length === 1 && methods[0] === 'basic' && !needsSignIn) {
+      $('#startup').firstChild.textContent = tr('panelCheckingLogin') + ' '
+      await signIn()
+    }
+    $('#startup').hidden = true
+    $('#access').hidden = false
+  } catch {
+    $('#startup').firstChild.textContent = tr('couldNotReachTheServer') + ' '
+  }
 })
 
 // Refresh visible data in place. Navigation would reset dialogs, filters and drafts.
 document.addEventListener('localechange', () => {
-  $('#reveal').setAttribute('aria-label', $('#token').type === 'password' ? tr('showToken') : tr('hideToken'))
   if (!$('#login').hidden) return loginView()
   favoriteNames = new Intl.Collator(i18n.locale, { sensitivity: 'base' })
   recipientOrder = new Intl.Collator(i18n.locale, { sensitivity: 'base', numeric: true })
@@ -6062,7 +6647,13 @@ document.addEventListener('localechange', () => {
   $('#schedule').localize()
   if (lastState) renderConnection(lastState)
   if (sendControls) renderSendControls()
+  for (const label of document.querySelectorAll('[data-webhook-label]')) {
+    label.textContent = tr(label.dataset.webhookLabel)
+  }
+  renderPanelAuthStatus()
   renderChatWebhook()
+  renderWebhookQueueItems()
+  renderWebhookQueue()
   if (lastActivity) renderActivity(lastActivity)
   if (queuesData) renderQueues(queuesData)
   if (lastQueue !== undefined) renderQueue(lastQueue)
@@ -6074,10 +6665,13 @@ document.addEventListener('localechange', () => {
     $('#guide-search').oninput()
   }
   const settings = location.pathname === '/settings'
-  $('#panel h1').textContent = settings ? tr('settings') : tr('connectionDashboard')
+  const queue = location.pathname === webhookQueuePage
+  $('#panel h1').textContent = tr(queue ? 'chatWebhookQueueTitle' : settings ? 'settings' : 'connectionDashboard')
+  $('#settings-back').textContent = tr(queue ? 'chatWebhookQueueBack' : 'backToDashboard')
   document.title = location.pathname === '/docs' ? tr('documentationWhatsappApi')
     : location.pathname === '/chat' ? tr('conversations') + ' — WhatsApp API'
-    : location.pathname === '/compose' ? tr('newMessageWhatsappApi') : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
+    : location.pathname === '/compose' ? tr('newMessageWhatsappApi')
+    : queue ? tr('chatWebhookQueueTitle') + ' — WhatsApp API' : settings ? tr('settingsWhatsappApi') : 'WhatsApp API'
   if (libraryTitle()) showLibraryPage(true)
   if ($('#editor').open) $('#editor-title').textContent = tr(editing ? 'editChannel' : 'createChannel')
   if ($('#library-edit').open) {

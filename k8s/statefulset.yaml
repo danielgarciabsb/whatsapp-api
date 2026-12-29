@@ -67,6 +67,8 @@ spec:
                 secretKeyRef:
                   name: whatsapp-api
                   key: API_TOKEN
+            - name: UI_AUTH_RECOVERY
+              value: "false"
             - name: CONTAINER
               value: "true"
             - name: SEND_CONCURRENCY

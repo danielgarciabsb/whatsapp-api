@@ -15,23 +15,40 @@ npm run build
 npm start
 ```
 
-1. Abra [o painel local](http://localhost:3000). Copie o valor de `API_TOKEN` do ficheiro local `.env` para o campo de acesso. O comando de configuração cria um token aleatório e preserva um ficheiro existente.
-2. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
-3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
-4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
+1. Abra [o painel local](http://localhost:3000) e entre com o valor de `API_TOKEN` definido na instalação. O comando `npm run setup` cria um token aleatório em `.env` e preserva um ficheiro existente.
+2. Em **Configurações → Acesso ao painel**, configure pelo menos um método de acesso e guarde. Ao ativar **Basic Auth**, introduza o utilizador e a palavra-passe na janela nativa do navegador para entrar.
+3. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
+4. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
+5. Abra **Documentação** para consultar o guia do sistema ou usar o Swagger. Os botões de execução do Swagger fazem pedidos reais, incluindo envio e desconexão.
 
 Em **Configurações → Fuso horário**, escolha o fuso usado nas datas, nos agendamentos, nos totais diários e no preenchimento das mensagens. A preferência fica guardada neste navegador. Selecione **Fuso do navegador** para voltar à deteção automática. Os agendamentos já confirmados e as janelas de envio mantêm os respetivos fusos.
 
 No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
 
-**Sair** encerra o acesso ao painel. O token fica na memória da página e terá de ser introduzido ao recarregar. Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
+## Acesso ao painel
+
+Em **Configurações → Acesso ao painel**, escolha os métodos de acesso. Com **Basic Auth** ativo, o navegador pede essas credenciais na janela nativa, mesmo ao abrir diretamente Configurações, Conversas ou Documentação.
+
+Com apenas **Basic Auth** ativo, o painel abre após a janela nativa. Se também ativar **Chave de API** ou **Bearer Token**, escolha o método no formulário. A opção **Basic Auth** usa a autenticação já validada pelo navegador. Os métodos alternativos pedem as respetivas credenciais.
+
+Para desligar a janela nativa, desmarque **Ativar método** em **Basic Auth**, deixe pelo menos um dos outros métodos ativo e guarde. Pode trocar de método numa única gravação. Desativar qualquer método conserva as credenciais guardadas. Para reativar um método com os mesmos dados, deixe os campos das credenciais em branco. Escolha credenciais diferentes de `API_TOKEN`. O servidor aplica limites separados de dez tentativas por minuto por endereço IP à janela nativa e à criação de sessões.
+
+A configuração aplica-se a toda a instalação, incluindo antes de associar uma conta e depois de mudar de conta WhatsApp. Os verificadores scrypt com salt ficam na base `data/channels.sqlite`. As credenciais do webhook pertencem à conta associada e são usadas para entregar eventos ao recetor. [Armazenamento de credenciais da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+
+A sessão do painel dura até oito horas. O token da sessão fica em memória no servidor e no separador. Num acesso normal, o navegador pode reutilizar as credenciais Basic da janela nativa. **Sair** revoga a sessão e mostra a seleção dos métodos ativos, mesmo se houver só um. A marca de saída continua válida ao recarregar ou abrir outro endereço do painel. Para voltar a entrar, envie a credencial do método escolhido pelo formulário. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe na página. Guardar alterações nos métodos ou nas credenciais revoga as sessões do painel e encerra os fluxos de eventos. Para acesso remoto, sirva o painel por HTTPS. **Desconectar**, em **Configurações → Conta WhatsApp**, desassocia a conta WhatsApp. [Basic Auth no navegador](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#basic_authentication_scheme) · [Gestão de sessões da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+
+### Recuperar o acesso ao painel
+
+1. Defina temporariamente `UI_AUTH_RECOVERY=true` para suspender a janela de Basic Auth. No serviço local, edite `.env` ou o ambiente do processo e reinicie. No Compose, edite `.env` e execute `docker compose up -d` para recriar o contentor. No Kubernetes, execute `kubectl set env statefulset/whatsapp UI_AUTH_RECOVERY=true` e aguarde `kubectl rollout status statefulset/whatsapp`.
+2. No formulário de acesso, escolha **Token da API** e entre com o valor atual de `API_TOKEN`. Em **Configurações → Acesso ao painel**, guarde uma credencial nova e confirme que consegue entrar com ela.
+3. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração da mesma forma. Os clientes REST continuam a usar `Authorization: Bearer <API_TOKEN>` durante todo o processo.
 
 ## Usar o painel
 
 | Página | Acesso | O que fazer |
 | --- | --- | --- |
-| [Painel](http://localhost:3000/) | Após introduzir o token | Associar a conta, consultar o estado e enviar mensagens. |
-| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Gerir a conta, o idioma, o histórico e o webhook das conversas. Abra **Diagnóstico** para consultar o estado e a capacidade da fila de envios. |
+| [Painel](http://localhost:3000/) | Após iniciar sessão | Associar a conta, consultar o estado e enviar mensagens. |
+| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Gerir o acesso ao painel, a conta, o idioma, o histórico e o webhook das conversas. Abra **Diagnóstico** para consultar o estado e a capacidade da fila de envios. |
 | [Documentação](http://localhost:3000/docs) | Cabeçalho do painel | Pesquisar o guia do sistema ou executar pedidos autenticados no Swagger. |
 | [Conversas](http://localhost:3000/chat) | Cabeçalho do painel | Receber mensagens, consultar conversas e responder diretamente. A primeira abertura ativa o histórico e reconecta uma vez. |
 
@@ -228,6 +245,7 @@ Para ligar um recetor local ao webhook e acompanhar as entregas, consulte o [gui
 | Variável | Valor |
 | --- | --- |
 | `API_TOKEN` | Obrigatório. Use o gerador ou 32 a 256 caracteres aleatórios entre letras ASCII, dígitos, ponto, hífen, sublinhado e til. |
+| `UI_AUTH_RECOVERY` | `false` por omissão. Use `true` temporariamente para suspender a janela Basic Auth e voltar a entrar no painel com `API_TOKEN`. |
 | `PORT` | Porta HTTP local, por omissão `3000`. |
 | `LOG_HTTP` | `true` mostra os registos HTTP estruturados por pedido; por omissão ocultos. Também se ativa com `--http-log`. Erros internos inesperados são sempre registados (no stderr quando `LOG_HTTP` está oculto). |
 | `HTTP_PER_MINUTE`, `GROUPS_PER_MINUTE` | 120 pedidos gerais e 15 consultas de grupos por IP. |
@@ -336,7 +354,7 @@ Abra [o painel local](http://localhost:3000) enquanto o encaminhamento estiver a
 | Grupo sem permissão | Atualize **Grupos** e confirme participação e permissões de administrador. |
 | Canais ausentes após mudar de ambiente | Confirme que se ligou à mesma conta e montou o volume correto. O diretório local, o volume Compose e o PVC são independentes. |
 | Envio com falhas ou interrompido | Abra o detalhe do histórico. Confirme as conversas sem resultado antes de repetir para evitar mensagens duplicadas. |
-| Token recusado | Confirme a variável efetiva do processo. Reinicie após alterar o token e volte a entrar no painel. |
+| Acesso ao painel recusado | Confirme o método escolhido e as credenciais. Se tiver perdido o acesso, siga o procedimento de recuperação acima. |
 
 ## Desenvolvimento e validação
 

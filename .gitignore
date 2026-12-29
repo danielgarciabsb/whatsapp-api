@@ -4,6 +4,7 @@ dist/
 !.env.example
 data/
 *.sqlite*
+*.webhook-key*
 *.db*
 *.log
 coverage/

@@ -12764,6 +12764,148 @@
                       "description": "URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.",
                       "example": "https://integracao.example.com/webhooks/whatsapp?origem=chat"
                     },
+                    "delivery": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "enabledTypes",
+                        "credentials",
+                        "headers"
+                      ],
+                      "properties": {
+                        "enabledTypes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "apiKey",
+                              "basic",
+                              "bearer"
+                            ]
+                          },
+                          "uniqueItems": true,
+                          "description": "Tipos de credencial ativos. Desativar um tipo preserva as suas entradas."
+                        },
+                        "credentials": {
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "id",
+                                  "enabled",
+                                  "type",
+                                  "name"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                  },
+                                  "enabled": {
+                                    "type": "boolean"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "apiKey"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 128
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "id",
+                                  "enabled",
+                                  "type"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                  },
+                                  "enabled": {
+                                    "type": "boolean"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "basic"
+                                    ]
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "id",
+                                  "enabled",
+                                  "type"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                  },
+                                  "enabled": {
+                                    "type": "boolean"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "bearer"
+                                    ]
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          "maxItems": 32
+                        },
+                        "headers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "id",
+                              "enabled",
+                              "name"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              }
+                            }
+                          },
+                          "maxItems": 32
+                        }
+                      },
+                      "description": "Metadados das entradas guardadas."
+                    },
                     "pending": {
                       "type": "integer",
                       "minimum": 0
@@ -12801,6 +12943,7 @@
                             "network",
                             "timeout",
                             "destination",
+                            "credentials",
                             null
                           ]
                         }
@@ -12867,7 +13010,7 @@
         "tags": [
           "Conversas"
         ],
-        "description": "Configuração por conta. Desativar o webhook ou alterar o URL cancela as entregas pendentes. As falhas temporárias são repetidas durante até 24 horas.",
+        "description": "Configuração por conta. Desativar o webhook ou alterar o URL cancela as entregas pendentes. Alterar credenciais ou cabeçalhos aplica-se também às tentativas pendentes. As falhas temporárias são repetidas durante até 24 horas.",
         "requestBody": {
           "required": true,
           "content": {
@@ -12888,6 +13031,179 @@
                     "maxLength": 4096,
                     "description": "URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.",
                     "example": "https://integracao.example.com/webhooks/whatsapp?origem=chat"
+                  },
+                  "delivery": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "enabledTypes",
+                      "credentials",
+                      "headers"
+                    ],
+                    "properties": {
+                      "enabledTypes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "apiKey",
+                            "basic",
+                            "bearer"
+                          ]
+                        },
+                        "uniqueItems": true,
+                        "description": "Tipos de credencial ativos. Desativar um tipo preserva as suas entradas."
+                      },
+                      "credentials": {
+                        "type": "array",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "enabled",
+                                "type",
+                                "name"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                },
+                                "enabled": {
+                                  "type": "boolean"
+                                },
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "apiKey"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4096,
+                                  "writeOnly": true,
+                                  "description": "Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado."
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "enabled",
+                                "type"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                },
+                                "enabled": {
+                                  "type": "boolean"
+                                },
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "basic"
+                                  ]
+                                },
+                                "username": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4096,
+                                  "writeOnly": true,
+                                  "description": "Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado."
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4096,
+                                  "writeOnly": true,
+                                  "description": "Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado."
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "enabled",
+                                "type"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                },
+                                "enabled": {
+                                  "type": "boolean"
+                                },
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "bearer"
+                                  ]
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4096,
+                                  "writeOnly": true,
+                                  "description": "Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado."
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "maxItems": 32
+                      },
+                      "headers": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "enabled",
+                            "name"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 128
+                            },
+                            "value": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 4096,
+                              "writeOnly": true,
+                              "description": "Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado."
+                            }
+                          }
+                        },
+                        "maxItems": 32
+                      }
+                    },
+                    "description": "Omitir preserva a configuração. Quando presente, as listas substituem as anteriores. Retirar uma entrada elimina-a."
                   }
                 }
               }
@@ -12929,6 +13245,148 @@
                       "description": "URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.",
                       "example": "https://integracao.example.com/webhooks/whatsapp?origem=chat"
                     },
+                    "delivery": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "enabledTypes",
+                        "credentials",
+                        "headers"
+                      ],
+                      "properties": {
+                        "enabledTypes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "apiKey",
+                              "basic",
+                              "bearer"
+                            ]
+                          },
+                          "uniqueItems": true,
+                          "description": "Tipos de credencial ativos. Desativar um tipo preserva as suas entradas."
+                        },
+                        "credentials": {
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "id",
+                                  "enabled",
+                                  "type",
+                                  "name"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                  },
+                                  "enabled": {
+                                    "type": "boolean"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "apiKey"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 128
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "id",
+                                  "enabled",
+                                  "type"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                  },
+                                  "enabled": {
+                                    "type": "boolean"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "basic"
+                                    ]
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "id",
+                                  "enabled",
+                                  "type"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                                  },
+                                  "enabled": {
+                                    "type": "boolean"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "bearer"
+                                    ]
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          "maxItems": 32
+                        },
+                        "headers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "id",
+                              "enabled",
+                              "name"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "ID devolvido pela API. Omita-o para criar uma entrada."
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              }
+                            }
+                          },
+                          "maxItems": 32
+                        }
+                      },
+                      "description": "Metadados das entradas guardadas."
+                    },
                     "pending": {
                       "type": "integer",
                       "minimum": 0
@@ -12966,6 +13424,7 @@
                             "network",
                             "timeout",
                             "destination",
+                            "credentials",
                             null
                           ]
                         }
@@ -13016,7 +13475,7 @@
             }
           },
           "503": {
-            "description": "Conta ou sessão indisponível.",
+            "description": "Conta, sessão ou armazenamento de credenciais indisponível.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13041,6 +13500,7 @@
             "{$request.body#/url}": {
               "post": {
                 "summary": "Entregar uma nova mensagem recebida por POST",
+                "description": "Inclui os cabeçalhos das credenciais e das entradas personalizadas ativas na conta.",
                 "security": [],
                 "parameters": [
                   {
@@ -13159,6 +13619,555 @@
                   "default": {
                     "description": "Entrega terminada. Os redirecionamentos são recusados."
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/webhook/queue": {
+      "get": {
+        "summary": "Consultar a fila do webhook",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Devolve apenas metadados das entregas pendentes da conta, da mais antiga para a mais recente.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "description": "Cursor opaco devolvido em next da página anterior."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": false,
+            "description": "sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "total",
+                    "items",
+                    "next"
+                  ],
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "messageType",
+                          "state",
+                          "attempts",
+                          "nextAttemptAt",
+                          "lastError"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "ID estável do evento, usado também no cabeçalho Idempotency-Key."
+                          },
+                          "messageType": {
+                            "type": "string",
+                            "enum": [
+                              "text",
+                              "image",
+                              "video",
+                              "audio",
+                              "sticker",
+                              "document",
+                              "location",
+                              "contact",
+                              "unsupported"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "ready",
+                              "waiting",
+                              "in_flight"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Número de tentativas concluídas enquanto a entrega está pendente."
+                          },
+                          "nextAttemptAt": {
+                            "type": "integer",
+                            "format": "int64",
+                            "description": "Instante em que a próxima tentativa fica elegível. Null enquanto o pedido está em curso.",
+                            "nullable": true
+                          },
+                          "lastError": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "status",
+                              "error"
+                            ],
+                            "properties": {
+                              "status": {
+                                "type": "integer",
+                                "nullable": true
+                              },
+                              "error": {
+                                "type": "string",
+                                "nullable": true,
+                                "enum": [
+                                  "network",
+                                  "timeout",
+                                  "destination",
+                                  "credentials",
+                                  null
+                                ]
+                              }
+                            },
+                            "nullable": true,
+                            "description": "Última falha da entrega, quando disponível."
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Cursor para a página seguinte, ou null no fim."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Limite ou cursor inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Conta, sessão ou armazenamento indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Limpar a fila do webhook da conta",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Cancela as entregas pendentes, incluindo pedidos em curso. O recetor ainda pode processar um pedido que já recebeu. O webhook continua disponível para mensagens novas.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": true,
+            "description": "sessionId atual de /api/status."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "cancelled"
+                  ],
+                  "properties": {
+                    "cancelled": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Cabeçalho X-WhatsApp-Session obrigatório.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Conta, sessão ou armazenamento indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/webhook/queue/{id}": {
+      "delete": {
+        "summary": "Cancelar uma entrega pendente do webhook",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Interrompe também o pedido em curso. O recetor ainda pode processar um pedido que já recebeu.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "ID estável do evento, usado também no cabeçalho Idempotency-Key."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": true,
+            "description": "sessionId atual de /api/status."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "cancelled"
+                  ],
+                  "properties": {
+                    "cancelled": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Cabeçalho X-WhatsApp-Session obrigatório.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Conta, sessão ou armazenamento indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/webhook/queue/{id}/retry": {
+      "put": {
+        "summary": "Antecipar a próxima tentativa de uma entrega",
+        "tags": [
+          "Conversas"
+        ],
+        "description": "Mantém o ID, a validade original e o limite de concorrência. Uma entrega em curso ou já elegível devolve 409.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "ID estável do evento, usado também no cabeçalho Idempotency-Key."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "X-WhatsApp-Session",
+            "required": true,
+            "description": "sessionId atual de /api/status."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "nextAttemptAt"
+                  ],
+                  "properties": {
+                    "nextAttemptAt": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Instante Unix em milissegundos."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Cabeçalho X-WhatsApp-Session obrigatório.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente ou inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso indisponível para esta conta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sessão mudou ou a operação entra em conflito com o estado atual.",
+            "headers": {
+              "X-Session-Changed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Vale 1 quando a sessão indicada mudou."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Conta, sessão ou armazenamento indisponível.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Falha no pedido. Consulte o campo error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatError"
                 }
               }
             }

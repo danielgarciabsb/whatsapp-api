@@ -8,8 +8,8 @@ Aplicação local para associar **uma conta** por QR Code e enviar texto e image
 
 | Guia | Conteúdo |
 | --- | --- |
-| [API REST](docs/api-rest.md) | 80 operações HTTP, incluindo 22 de Conversas, com autenticação, exemplos com curl, respostas e limites |
-| [Webhook do WhatsApp](docs/webhook-whatsapp.md) | Configuração, recetor Python, teste de entrega e download de multimédia |
+| [API REST](docs/api-rest.md) | 84 operações HTTP, incluindo 26 de Conversas, com autenticação, exemplos com curl, respostas e limites |
+| [Webhook do WhatsApp](docs/webhook-whatsapp.md) | Configuração, gestão da fila, recetor Python, teste de entrega e download de multimédia |
 | [Sistema](docs/sistema.md) | Instalação, painel, arquitetura, SQLite, cópias de segurança, Docker e Kubernetes |
 | [OpenAPI 3.0.3](docs/openapi.json) | Ficheiro para importar no Postman ou noutra ferramenta de integração |
 | [Swagger local](http://localhost:3000/docs#swagger) | Especificação interativa do serviço em execução |
@@ -25,22 +25,31 @@ npm run build
 npm start
 ```
 
-1. Abra [o painel local](http://localhost:3000). Copie o valor de `API_TOKEN` do ficheiro local `.env` para o campo de acesso. O comando de configuração cria um token aleatório e preserva um ficheiro existente.
-2. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
-3. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
-4. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
+1. Abra [o painel local](http://localhost:3000) e entre com o valor de `API_TOKEN` definido na instalação. O comando `npm run setup` cria um token aleatório em `.env` e preserva um ficheiro existente.
+2. Em **Configurações → Acesso ao painel**, configure pelo menos um método de acesso e guarde. Ao ativar **Basic Auth**, use as respetivas credenciais na janela nativa do navegador.
+3. No WhatsApp do telemóvel, abra **Dispositivos associados** e escolha **Associar um dispositivo**. Leia o QR Code no painel. O código renova-se automaticamente.
+4. Aguarde **Conectado**. Escolha o separador **Pessoas**, **Grupos** ou **Canais**.
+5. Abra **Documentação** e escolha [Sistema](http://localhost:3000/docs#sistema) para consultar o guia passo a passo. Pesquise por assunto ou abra os tópicos pelo título. Na aba [API REST (Swagger)](http://localhost:3000/docs#swagger), os botões de execução fazem pedidos reais, incluindo envio e desconexão.
 
 Em **Configurações → Fuso horário**, escolha o fuso usado nas datas, nos agendamentos, nos totais diários e no preenchimento das mensagens. A preferência fica guardada neste navegador. Selecione **Fuso do navegador** para voltar à deteção automática. Os agendamentos já confirmados e as janelas de envio mantêm os respetivos fusos.
 
 No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema claro. O navegador guarda a sua escolha.
 
+### Acesso ao painel
+
+Com **Basic Auth** ativo, o navegador pede as credenciais na janela nativa, incluindo nos acessos diretos a Configurações, Conversas e Documentação. Se Basic Auth for o único método ativo, o painel abre logo a seguir. Se também ativar **Chave de API** ou **Bearer Token**, o painel mostra a escolha do método. Selecionar Basic Auth aproveita a validação do navegador. Pode desativar Basic Auth para abrir diretamente o formulário, desde que mantenha outro método ativo. As credenciais guardadas ficam disponíveis para reativação.
+
+A configuração pode ser feita antes do emparelhamento e aplica-se a toda a instalação. **Sair** revoga a sessão e abre a seleção dos métodos ativos. Escolha um método e introduza a respetiva credencial. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe no formulário. A validação da janela nativa é usada no acesso normal.
+
+Se perder o acesso, defina temporariamente `UI_AUTH_RECOVERY=true` e volte a iniciar o serviço para suspender o pedido de Basic Auth. Escolha **Token da API** no formulário, entre com `API_TOKEN` e atualize as credenciais em **Configurações → Acesso ao painel**. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração. [Recuperação por tipo de implantação](docs/sistema.md#recuperar-o-acesso-ao-painel)
+
 ### Modalidade Conversas
 
-O cabeçalho tem duas modalidades: **Envio** (o painel e a API de campanhas descritos abaixo) e **Conversas**, uma caixa de entrada semelhante ao WhatsApp Web. Escolha **Conversas** para alternar sem introduzir novamente o token. No telemóvel, a lista e a conversa abrem uma de cada vez.
+O cabeçalho tem duas modalidades: **Envio** (o painel e a API de campanhas descritos abaixo) e **Conversas**, uma caixa de entrada semelhante ao WhatsApp Web. Escolha **Conversas** para alternar na mesma sessão do painel. No telemóvel, a lista e a conversa abrem uma de cada vez.
 
 O guia REST descreve o histórico, o envio, as ações sobre mensagens e os eventos em tempo real das Conversas. [API de Conversas](docs/api-rest.md#conversas)
 
-Em **Configurações → Conversas**, guarde o URL e ative o webhook para enviar novas mensagens recebidas à sua integração, mesmo com o painel fechado. A mesma secção mostra as entregas pendentes e o resultado da última tentativa. [Guia do webhook com recetor Python](docs/webhook-whatsapp.md)
+Em **Configurações → Conversas**, guarde o URL e ative o webhook para enviar novas mensagens recebidas à sua integração, mesmo com o painel fechado. Abra **Fila do webhook** para consultar as entregas pendentes, antecipar tentativas ou cancelar entregas. [Guia do webhook com recetor Python](docs/webhook-whatsapp.md)
 
 Na primeira abertura de **Conversas**, a aplicação ativa a importação do histórico e reconecta uma vez a conta WhatsApp. As conversas antigas, grupos, contactos e mensagens recebidas ficam guardados em `data/chat.sqlite`; os ficheiros multimédia são descarregados apenas quando pedidos e ficam em `data/chat-media`. A modalidade Envio mantém o compositor, agendamentos, canais, limites e histórico próprios. As respostas escritas nas conversas são enviadas diretamente, não entram na fila nem nos limites de campanhas.
 
@@ -48,7 +57,7 @@ As mensagens recebidas em tempo real aparecem sem recarregar a página. As não 
 
 Escolha **Enviadas hoje**, **Agendadas** ou **Falhas hoje** para abrir o [histórico filtrado](docs/sistema.md#histórico-de-envios). Durante um envio, **Acompanhar** mostra os envios em curso. A capacidade e o estado da fila estão em **Configurações → Diagnóstico**.
 
-**Sair** encerra o acesso ao painel. O token fica na memória da página e terá de ser introduzido ao recarregar. Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
+Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local do WhatsApp. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
 
 ### Enviar pelo painel
 
@@ -138,7 +147,7 @@ Consulte o [guia do sistema](docs/sistema.md) para [variáveis de ambiente](docs
 
 ## API REST
 
-As sondas públicas `GET /health/live` e `GET /health/ready` verificam o processo e a disponibilidade do servidor com SQLite, mesmo sem ligação ao WhatsApp. Todos os pedidos da tabela exigem `Authorization: Bearer <token>`. O formulário de acesso, os estilos, a ilustração e os scripts são públicos. O conteúdo do painel, o QR Code e a especificação OpenAPI exigem autenticação. Ao abrir `/docs` no navegador sem token, a resposta HTTP 401 apresenta o formulário de acesso.
+As sondas públicas `GET /health/live` e `GET /health/ready` verificam o processo e a disponibilidade do servidor com SQLite, mesmo sem ligação ao WhatsApp. Os clientes REST usam `Authorization: Bearer <API_TOKEN>`. O conteúdo do painel, o QR Code e a especificação OpenAPI exigem autenticação. Com Basic Auth ativo, `/docs` pede a mesma autenticação nativa que as outras páginas do painel. Os clientes REST podem obter a especificação em `/docs/json`.
 
 | Método | Caminho | Resposta |
 | --- | --- | --- |

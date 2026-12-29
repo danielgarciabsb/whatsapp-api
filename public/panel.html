@@ -1,6 +1,6 @@
 <button class="plain" id="settings-back" hidden>← Voltar ao painel</button>
 <div class="row heading">
-  <h1>Painel de ligação</h1>
+  <h1 id="panel-title" tabindex="-1">Painel de ligação</h1>
   <div id="library-links" role="navigation" aria-label="Mensagens">
     <a class="plain" href="/templates">Mensagens predefinidas</a>
     <a class="plain" href="/placeholders">Placeholders</a>
@@ -24,6 +24,7 @@
 <div id="settings-page" hidden>
   <nav class="settings-shortcuts" aria-label="Secções de configurações">
     <a href="#preferences-title">Preferências</a>
+    <a href="#panel-auth-title">Acesso ao painel</a>
     <a href="#send-settings-title">Envios</a>
     <a href="#chat-settings-title">Conversas</a>
     <a href="#account-title">Conta WhatsApp</a>
@@ -50,6 +51,45 @@
         <p class="settings-hint" id="chat-media-hint">Carregar automaticamente figurinhas, imagens, vídeos, áudios e documentos nas conversas</p>
       </div>
     </div>
+  </section>
+
+  <section class="card" aria-labelledby="panel-auth-title">
+    <h2 id="panel-auth-title" tabindex="-1">Acesso ao painel</h2>
+    <p class="settings-hint" id="panel-auth-hint">Mantenha pelo menos um método ativo. Deixe os campos em branco para conservar os valores guardados. Se guardar alterações, terá de voltar a entrar.</p>
+    <form id="panel-auth-form" aria-describedby="panel-auth-hint" autocomplete="off">
+      <div class="panel-auth-methods">
+        <fieldset data-panel-method="apiKey" disabled>
+          <legend>Chave de API</legend>
+          <label class="check"><input type="checkbox" name="enabled"> Ativar método</label>
+          <small class="settings-hint" data-panel-status></small>
+          <label for="panel-api-key">Chave de API</label>
+          <input id="panel-api-key" name="secret" type="password" maxlength="256" autocomplete="off" spellcheck="false">
+        </fieldset>
+        <fieldset data-panel-method="basic" disabled>
+          <legend>Basic Auth</legend>
+          <label class="check"><input type="checkbox" name="enabled" aria-describedby="panel-basic-gate-hint"> Ativar método</label>
+          <p class="settings-hint" id="panel-basic-gate-hint">Quando o Basic Auth está ativo, o navegador pede estas credenciais ao abrir o painel.</p>
+          <small class="settings-hint" data-panel-status></small>
+          <label for="panel-basic-username">Nome de utilizador</label>
+          <input id="panel-basic-username" name="username" type="text" dir="auto" maxlength="256" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <label for="panel-basic-secret">Palavra-passe</label>
+          <input id="panel-basic-secret" name="secret" type="password" maxlength="256" autocomplete="new-password" spellcheck="false">
+        </fieldset>
+        <fieldset data-panel-method="bearer" disabled>
+          <legend>Bearer Token</legend>
+          <label class="check"><input type="checkbox" name="enabled"> Ativar método</label>
+          <small class="settings-hint" data-panel-status></small>
+          <label for="panel-bearer-secret">Token Bearer</label>
+          <input id="panel-bearer-secret" name="secret" type="password" maxlength="256" autocomplete="off" spellcheck="false">
+        </fieldset>
+      </div>
+      <p class="field-error" id="panel-auth-error" role="alert" hidden></p>
+      <p id="panel-auth-feedback" class="settings-hint" role="status" hidden></p>
+      <div class="actions">
+        <button type="submit" class="primary" id="panel-auth-save" disabled>Guardar acesso</button>
+        <button type="button" class="outline" id="panel-auth-retry" hidden>Tentar novamente</button>
+      </div>
+    </form>
   </section>
 
   <div id="settings-interval-warning" hidden></div>
@@ -174,6 +214,15 @@
         <button id="chat-webhook-enabled" type="button" class="plain" role="switch" aria-checked="false" disabled>
           <span class="switch-track" aria-hidden="true"></span><span>Ativar webhook</span>
         </button>
+      </div>
+      <details id="chat-webhook-options">
+        <summary>Credenciais e cabeçalhos</summary>
+        <fieldset id="chat-webhook-delivery" aria-label="Credenciais e cabeçalhos" disabled>
+          <p class="settings-hint">Deixe os campos ocultos em branco para manter os valores guardados.</p>
+        </fieldset>
+      </details>
+      <p id="chat-webhook-origin" class="settings-hint" hidden>Para mudar de origem, substitua todos os valores guardados ou remova as entradas.</p>
+      <div class="row">
         <button id="chat-webhook-save" type="submit" class="primary" disabled>Guardar</button>
       </div>
       <div id="chat-webhook-feedback" role="status" class="settings-hint" hidden></div>
@@ -182,6 +231,7 @@
         <p id="chat-webhook-pending"></p>
         <p id="chat-webhook-last-attempt"></p>
       </div>
+      <a class="plain" id="chat-webhook-queue-link" href="/settings/webhook-queue">Fila do webhook</a>
     </form>
   </section>
 
@@ -220,6 +270,23 @@
     </details>
   </section>
 </div>
+<section class="card" id="webhook-queue-page" aria-labelledby="panel-title" hidden>
+  <div class="webhook-queue-controls">
+    <p id="webhook-queue-total" role="status"></p>
+    <div class="webhook-queue-actions">
+      <button class="plain" type="button" id="webhook-queue-refresh">Atualizar</button>
+      <button class="outline" type="button" id="webhook-queue-clear" disabled>Limpar fila</button>
+    </div>
+  </div>
+  <p id="webhook-queue-feedback" role="status" hidden></p>
+  <p id="webhook-queue-error" role="alert" hidden></p>
+  <ul id="webhook-queue-items" class="webhook-queue-list"></ul>
+  <div class="webhook-queue-controls" id="webhook-queue-pagination" hidden>
+    <button class="plain" id="webhook-queue-previous" type="button" disabled></button>
+    <span id="webhook-queue-page-number"></span>
+    <button class="plain" id="webhook-queue-next" type="button" disabled></button>
+  </div>
+</section>
 <dialog id="clear-history-result" aria-labelledby="clear-history-title" aria-describedby="clear-history-status">
   <h2 id="clear-history-title"></h2>
   <p id="clear-history-status"></p>

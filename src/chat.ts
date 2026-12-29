@@ -312,7 +312,7 @@ export class ChatService {
         ? this.temporaryMedia = mkdtempSync(join(tmpdir(), 'whatsapp-chat-media-'))
         : join(dirname(path), 'chat-media'))
       mkdirSync(this.mediaDir, { recursive: true, mode: 0o700 })
-      this.webhook = new ChatWebhook(this.db, webhookOrigins)
+      this.webhook = new ChatWebhook(this.db, webhookOrigins, path)
       const requested = this.hasHistoryRequested()
       if (requested) this.wa.setChatHistoryRequested?.(true)
       this.unsub = this.wa.onChatEvent?.(event => {

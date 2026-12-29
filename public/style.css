@@ -91,7 +91,7 @@ nav a { color: inherit; text-decoration: none }
 .welcome { display: grid; width: min(800px,100%); grid-template-columns: 1.1fr 1fr }
 .art { display: grid; place-items: center; background: linear-gradient(135deg,#ebfbf2,#d6f7e9) }
 .art img { width: 100%; max-height: 340px }
-#startup, #access { padding: var(--inset); min-width: 0; align-self: center }
+#startup, #access, #signed-out { padding: var(--inset); min-width: 0; align-self: center }
 .badge {
   width: fit-content; color: var(--accent); font-size: 13px; font-weight: 600; padding: 6px var(--space-3);
   background: var(--tint); border-radius: 24px; gap: 6px;
@@ -128,8 +128,8 @@ button:disabled { opacity: .55; cursor: default }
 }
 .primary:enabled:hover { background: #006e49 }
 #panel .primary { padding: var(--space-2) var(--space-3); font-size: 14px; min-height: var(--control) }
-#access small { display: block; text-align: center; font-size: 13px }
-#access code { background: var(--subtle); border-radius: 4px; padding: 2px var(--space-1); color: var(--action) }
+#access small:not([hidden]) { display: block; text-align: center; font-size: 13px }
+#login-method, #login-username { width: 100% }
 [role=alert] { color: var(--danger); font-size: 14px; margin: var(--space-3) 0 }
 #panel, #docs { max-width: 1040px; margin: var(--inset) auto; padding: 0 var(--gutter) }
 body:has(#dashboard:not([hidden])) :is(nav, #panel) { max-width: 1120px }
@@ -405,6 +405,17 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 #settings-page .primary { background: var(--accent); color: var(--surface) }
 #settings-page .primary:enabled:hover { box-shadow: 0 0 0 3px var(--tint) }
 .settings-hint { color: var(--muted); font-size: 14px; line-height: 1.5 }
+.panel-auth-methods {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-3); margin-block: var(--space-3);
+}
+.panel-auth-methods fieldset {
+  display: grid; align-content: start; gap: var(--space-1); min-width: 0;
+  margin: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: 10px;
+}
+.panel-auth-methods legend { padding-inline: var(--space-1); font-weight: 650 }
+.panel-auth-methods label:not(.check) { font-size: 14px; font-weight: 650 }
+.panel-auth-methods input:not([type=checkbox]) { min-width: 0; width: 100% }
 .settings-preferences, .settings-action {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-items: start;
 }
@@ -420,6 +431,43 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 #chat-webhook-form .row { justify-content: flex-start; flex-wrap: wrap; gap: var(--space-2) }
 #chat-webhook-url { text-align: left }
 #chat-webhook-enabled { gap: var(--space-2); padding-inline: 0; white-space: normal; text-align: start }
+#chat-webhook-options { min-width: 0; border-block: 1px solid var(--line); margin-block-end: var(--space-2) }
+#chat-webhook-options summary {
+  min-height: 44px; padding-block: 10px; cursor: pointer; color: var(--action); font-weight: 650;
+}
+#chat-webhook-delivery, .webhook-group, .webhook-entry-list { display: grid; min-width: 0; gap: var(--space-2) }
+#chat-webhook-delivery { border: 0; padding: 0 0 var(--space-3); margin: 0 }
+.webhook-group { border: 1px solid var(--line); border-radius: 10px; padding: var(--space-2); margin: 0 }
+.webhook-group legend { padding-inline: var(--space-1); font-weight: 650; overflow-wrap: anywhere }
+.webhook-entry { min-width: 0; border-block-start: 1px solid var(--line); padding-block-start: var(--space-2) }
+.webhook-entry-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--space-2) }
+.webhook-entry-fields label { display: grid; gap: var(--space-1); color: var(--text); font-size: 14px }
+#chat-webhook-delivery button { color: var(--action); white-space: normal; text-align: start }
+#chat-webhook-delivery .check { display: inline-flex; gap: var(--space-1); align-items: center }
+#chat-webhook-queue-link {
+  display: inline-flex; align-items: center; justify-self: start; min-height: 44px;
+  color: var(--action); font-weight: 650; text-decoration: underline;
+}
+#webhook-queue-page { overflow-wrap: anywhere }
+.webhook-queue-controls, .webhook-queue-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+}
+.webhook-queue-controls { justify-content: space-between }
+.webhook-queue-controls p { font-weight: 650 }
+#webhook-queue-page button { min-height: 44px; max-width: 100%; white-space: normal; text-align: start }
+#webhook-queue-page button.plain { color: var(--action) }
+#webhook-queue-page button[aria-disabled=true] { opacity: .55; cursor: default }
+.webhook-queue-list { display: grid; gap: var(--space-3); list-style: none; padding: 0; margin: 0 }
+.webhook-queue-list:not(:empty), #webhook-queue-pagination, #webhook-queue-feedback { margin-block-start: var(--space-3) }
+.webhook-queue-item { border: 1px solid var(--line); border-radius: 12px; padding: var(--space-3); min-width: 0 }
+.webhook-queue-facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  gap: var(--space-2) var(--space-3); margin: 0 0 var(--space-2);
+}
+.webhook-queue-facts > :first-child { grid-column: 1 / -1 }
+.webhook-queue-facts dt { font-size: 13px; color: var(--muted) }
+.webhook-queue-facts dd { margin: 0 }
+.webhook-queue-facts code { unicode-bidi: isolate }
 .settings-action :is(button, .actions) { justify-self: start; max-width: 100% }
 #settings-page :is(button:not(.time-step), label.check) { min-height: 44px }
 #settings-page .settings-action button { white-space: normal; text-align: start }
@@ -1240,7 +1288,7 @@ schedule-picker .sp-preset:hover { background: var(--line); color: var(--green);
   #library-links a { font-size: 13px; padding-inline: 0 }
 }
 
-#language, #timezone {
+#language, #timezone, #login-method, #login-username, .panel-auth-methods input:not([type=checkbox]) {
   min-height: var(--control); max-width: 100%; padding-inline: var(--space-2);
   background: var(--field); color: var(--text); font: inherit; font-size: 14px;
   border: 1px solid var(--border); border-radius: 10px;
@@ -1252,7 +1300,7 @@ nav { flex-wrap: wrap }
 #panel .tabs button { white-space: normal }
 [dir=rtl] :is(#picker-list button, .target-option, .directory) { text-align: start }
 [dir=rtl] :is(.sp-nav, #back svg) { transform: scaleX(-1) }
-[dir=rtl] :is(code, input[type=tel], #token, .placeholder) { direction: ltr; unicode-bidi: isolate }
+[dir=rtl] :is(code, input[type=tel], #token, #panel-api-key, #panel-bearer-secret, .placeholder) { direction: ltr; unicode-bidi: isolate }
 #exit svg { display: none }
 @media (max-width: 720px) {
   #exit { padding: 0; margin: 0; width: 44px; border: 0 }

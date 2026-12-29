@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -68,7 +68,7 @@ async function setup(t, { wireReceipts = false, webhookOrigins = [] } = {}) {
     return socket
   })
   const createApp = origins => buildApp(wa, token, join(dir, 'channels.sqlite'),
-    { ...settingsForChat(), chatWebhookAllowedOrigins: origins }, false, join(dir, 'chat.sqlite'))
+    { ...settingsForChat(), chatWebhookAllowedOrigins: origins, uiAuthRecovery: false }, false, join(dir, 'chat.sqlite'))
   let app = await createApp(webhookOrigins)
   const url = await app.listen({ port: 0, host: '127.0.0.1' })
   t.after(async () => {
@@ -280,7 +280,7 @@ test('mensagens de grupo só ficam azuis quando todos os outros participantes le
   assert.equal('allRead' in directRead, false)
 })
 
-test('OpenAPI publica as 20 operações de Conversas com autenticação Bearer', async t => {
+test('OpenAPI publica as 26 operações de Conversas com autenticação Bearer', async t => {
   const { app, request, wa, url } = await setup(t)
   const spec = (await request('/docs/json')).json()
   const conversations = '/api/chat/conversations'
@@ -288,6 +288,9 @@ test('OpenAPI publica as 20 operações de Conversas com autenticação Bearer',
   const operations = {
     '/api/chat/status': ['get'],
     '/api/chat/webhook': ['get', 'put'],
+    '/api/chat/webhook/queue': ['get', 'delete'],
+    '/api/chat/webhook/queue/{id}': ['delete'],
+    '/api/chat/webhook/queue/{id}/retry': ['put'],
     '/api/chat/activate': ['post'],
     [conversations]: ['get', 'post'],
     [chat]: ['delete'],
@@ -317,7 +320,7 @@ test('OpenAPI publica as 20 operações de Conversas com autenticação Bearer',
       assert.deepEqual(operation.tags, ['Conversas'])
       assert.ok(operation.responses[401])
       const header = operation.parameters.find(parameter => parameter.in === 'header' && parameter.name === 'X-WhatsApp-Session')
-      assert.ok(header && !header.required)
+      assert.equal(header?.required, path.startsWith('/api/chat/webhook/queue') && method !== 'get')
       const response = await app.inject({ url, method: method.toUpperCase() })
       assert.equal(response.statusCode, 401, method + ' ' + path)
       assert.equal(response.headers['www-authenticate'], 'Bearer')
@@ -1102,9 +1105,11 @@ test('a paginação aceita apenas limites inteiros entre 1 e 100 e usa 50 por om
 })
 
 const webhookPath = '/api/chat/webhook'
+const webhookQueuePath = webhookPath + '/queue'
 const incoming = (socket, ...messages) => socket.ev.emit('messages.upsert', { type: 'notify', messages })
 const setWebhook = (request, url, enabled = true, options = {}) =>
   request(webhookPath, { method: 'PUT', payload: { url, enabled }, ...options })
+const setWebhookDelivery = (request, url, delivery) => setWebhook(request, url, true, { payload: { url, enabled: true, delivery } })
 
 async function waitForWebhook(check, timeout = 7000) {
   const end = Date.now() + timeout
@@ -1133,6 +1138,170 @@ async function webhookReceiver(t, respond = (_, res) => res.writeHead(204).end()
   })
   return { origin: 'http://127.0.0.1:' + server.address().port, deliveries }
 }
+
+test('fila do webhook antecipa a tentativa com o mesmo ID, cancela pedidos e continua a entregar', async t => {
+  const closed = new Set()
+  let first = true
+  const { origin, deliveries } = await webhookReceiver(t, (delivery, response) => {
+    const id = delivery.body.message.id
+    if (id === 'retry-queue' && first) {
+      first = false
+      return response.writeHead(503).end()
+    }
+    if (id === 'after-clear') return response.writeHead(204).end()
+    response.on('close', () => closed.add(id))
+  })
+  const { dir, sockets, request } = await setup(t, { webhookOrigins: [origin] })
+  const read = async () => (await request(webhookQueuePath)).json()
+  const retry = id => request(webhookQueuePath + '/' + id + '/retry', { method: 'PUT' })
+  const cancel = id => request(webhookQueuePath + (id ? '/' + id : ''), { method: 'DELETE' })
+  assert.equal((await setWebhook(request, origin)).statusCode, 200)
+
+  incoming(sockets[0], message({ key: { id: 'retry-queue' } }))
+  const waiting = await waitForWebhook(async () => (await read()).items.find(item => item.state === 'waiting'))
+  assert.deepEqual(waiting.lastError, { status: 503, error: null })
+  assert.equal(waiting.messageType, 'text')
+  assert.equal(waiting.attempts, 1)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  const expiry = () => db.prepare('SELECT expires_at FROM chat_webhook_queue WHERE id=?').get(waiting.id).expires_at
+  const expiresAt = expiry()
+  db.prepare('UPDATE chat_webhook_queue SET next_at=? WHERE id=?').run(Date.now() + 60000, waiting.id)
+
+  incoming(sockets[0], ...Array.from({ length: 4 }, (_, n) => message({ key: { id: 'hold-' + n } })))
+  await waitForWebhook(() => deliveries.length === 5)
+  const pending = await read()
+  assert.equal(pending.total, 5)
+  const active = pending.items.find(item => item.state === 'in_flight')
+  assert.equal(active.nextAttemptAt, null)
+  assert.equal((await retry(active.id)).statusCode, 409)
+
+  const advanced = await retry(waiting.id)
+  assert.equal(advanced.statusCode, 200, advanced.body)
+  assert.ok(advanced.json().nextAttemptAt < waiting.nextAttemptAt)
+  assert.equal(expiry(), expiresAt)
+  assert.equal((await read()).items.find(item => item.id === waiting.id).state, 'ready')
+  assert.equal((await retry(waiting.id)).statusCode, 409)
+  assert.equal(deliveries.length, 5)
+
+  const cancelledDelivery = deliveries.find(delivery => delivery.body.id === active.id).body.message.id
+  assert.deepEqual((await cancel(active.id)).json(), { cancelled: 1 })
+  await waitForWebhook(() => closed.has(cancelledDelivery) && deliveries.length === 6)
+  assert.equal(deliveries[5].body.id, waiting.id)
+  assert.equal(deliveries[5].headers['idempotency-key'], deliveries[0].headers['idempotency-key'])
+  assert.equal(expiry(), expiresAt)
+  assert.equal((await cancel(active.id)).statusCode, 404)
+
+  assert.deepEqual((await cancel()).json(), { cancelled: 4 })
+  await waitForWebhook(() => closed.size === 5)
+  assert.deepEqual(await read(), { total: 0, items: [], next: null })
+  assert.deepEqual((await cancel()).json(), { cancelled: 0 })
+  assert.equal((await request(webhookPath)).json().enabled, true)
+  incoming(sockets[0], message({ key: { id: 'after-clear' } }))
+  await waitForWebhook(() => deliveries.length === 7)
+  await waitForWebhook(async () => (await read()).total === 0)
+  assert.equal(deliveries[6].body.message.id, 'after-clear')
+  assert.equal((await retry(deliveries[6].body.id)).statusCode, 404)
+})
+
+test('fila do webhook pagina por expiração e ID, migra entradas antigas e isola contas', async t => {
+  const { origin } = await webhookReceiver(t, (_, response) => response.writeHead(429).end())
+  const { dir, wa, sockets, request, restart } = await setup(t, { webhookOrigins: [origin] })
+  await setWebhook(request, origin)
+  const ownerA = wa.account().owner
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec('ALTER TABLE chat_webhook_queue DROP COLUMN last_error')
+  const queueId = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+  const now = Date.now()
+  db.exec('BEGIN')
+  const insert = db.prepare('INSERT INTO chat_webhook_queue(id,owner,body,attempts,next_at,expires_at) VALUES (?,?,?,1,?,?)')
+  for (let n = 106; n >= 1; n--) {
+    const body = JSON.stringify({ id: queueId(n), message: { type: 'document', text: 'conteúdo privado de teste' } })
+    insert.run(queueId(n), ownerA, body, now + 60000, now + 120000 + n % 2)
+  }
+  const expiredId = queueId(107)
+  insert.run(expiredId, ownerA, JSON.stringify({ message: { type: 'text' } }), now + 60000, now - 1)
+  db.exec('COMMIT')
+  await restart()
+
+  const first = await request(webhookQueuePath)
+  assert.equal(first.statusCode, 200, first.body)
+  assert.equal(first.headers['cache-control'], 'no-store')
+  assert.ok(!first.body.includes('conteúdo privado de teste'))
+  const { total, items, next } = first.json()
+  assert.equal(total, 106)
+  assert.equal(items.length, 50)
+  assert.deepEqual(items[0], {
+    id: queueId(2), messageType: 'document', attempts: 1, state: 'waiting', nextAttemptAt: now + 60000, lastError: null
+  })
+  const second = (await request(webhookQueuePath + '?after=' + next + '&limit=100')).json()
+  const ordered = Array.from({ length: 106 }, (_, n) => n + 1).sort((a, b) => a % 2 - b % 2 || a - b).map(queueId)
+  assert.deepEqual([...items, ...second.items].map(item => item.id), ordered)
+  assert.equal(second.total, 106)
+  assert.equal(second.next, null)
+  for (const query of ['limit=0', 'limit=101', 'limit=1.5', 'limit=1&limit=2', 'after=', 'after=invalid']) {
+    assert.equal((await request(webhookQueuePath + '?' + query)).statusCode, 400, query)
+  }
+  for (const [path, method] of [[webhookQueuePath, 'DELETE'], [webhookQueuePath + '/' + items[0].id, 'DELETE'],
+    [webhookQueuePath + '/' + items[0].id + '/retry', 'PUT']]) {
+    assert.equal((await request(path, { method, session: null })).statusCode, 400)
+    const stale = await request(path, { method, session: 'sessao-anterior-de-teste' })
+    assert.equal(stale.statusCode, 409)
+    assert.equal(stale.headers['x-session-changed'], '1')
+  }
+  assert.equal((await request(webhookQueuePath + '/' + expiredId, { method: 'DELETE' })).statusCode, 404)
+  assert.equal((await request(webhookQueuePath + '/' + expiredId + '/retry', { method: 'PUT' })).statusCode, 404)
+
+  await wa.logout()
+  sockets.at(-1).open({ id: '222222222@s.whatsapp.net' })
+  assert.equal((await request(webhookQueuePath)).json().total, 0)
+  assert.equal((await request(webhookQueuePath + '/' + items[0].id, { method: 'DELETE' })).statusCode, 404)
+  assert.equal((await request(webhookQueuePath + '/' + items[0].id + '/retry', { method: 'PUT' })).statusCode, 404)
+  await setWebhook(request, origin)
+  incoming(sockets.at(-1), message({ key: { id: 'account-b-queue' } }))
+  const other = await waitForWebhook(async () => (await request(webhookQueuePath)).json().items.find(item => item.lastError?.status === 429))
+  await restart()
+  assert.deepEqual((await request(webhookQueuePath)).json().items, [other])
+  assert.deepEqual((await request(webhookQueuePath, { method: 'DELETE' })).json(), { cancelled: 1 })
+
+  await wa.logout()
+  sockets.at(-1).open()
+  assert.equal((await request(webhookQueuePath)).json().total, 106)
+})
+
+test('fila do webhook confirma a conta e a sessão após uma espera pelo SQLite', { timeout: 10000 }, async t => {
+  const { origin } = await webhookReceiver(t, (_, response) => response.writeHead(503).end())
+  const { dir, wa, sockets, request } = await setup(t, { webhookOrigins: [origin] })
+  await setWebhook(request, origin)
+  incoming(sockets[0], message({ key: { id: 'locked-queue' } }))
+  const item = await waitForWebhook(async () => (await request(webhookQueuePath)).json().items.find(item => item.state === 'waiting'))
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec('BEGIN IMMEDIATE')
+
+  const originalOwner = wa.chatOwner.bind(wa)
+  const checked = Promise.withResolvers()
+  let reads = 0
+  wa.chatOwner = () => {
+    if (++reads === 2) checked.resolve()
+    return originalOwner()
+  }
+  const removing = request(webhookQueuePath + '/' + item.id, { method: 'DELETE' })
+  try {
+    await checked.promise
+    await wa.logout()
+    sockets.at(-1).open({ id: '222222222@s.whatsapp.net' })
+  } finally {
+    db.exec('ROLLBACK')
+    wa.chatOwner = originalOwner
+  }
+  const result = await removing
+  assert.equal(result.statusCode, 409, result.body)
+  assert.equal(result.headers['x-session-changed'], '1')
+  assert.ok(db.prepare('SELECT 1 FROM chat_webhook_queue WHERE id=?').get(item.id))
+  assert.equal((await request(webhookQueuePath)).json().total, 0)
+})
 
 test('webhook entrega as mensagens novas individuais e de grupo, incluindo as recebidas após reconexão', async t => {
   const { origin, deliveries } = await webhookReceiver(t)
@@ -1359,4 +1528,204 @@ test('webhook repete uma falha de rede e descarta entregas com mais de 24 horas'
     assert.equal((await request(webhookPath)).json().pending, 0)
     assert.equal(deliveries.length, 3)
   } finally { db.close() }
+})
+
+test('webhook envia credenciais e cabeçalhos ativos e guarda apenas valores cifrados por conta', async t => {
+  const { origin, deliveries } = await webhookReceiver(t)
+  const { app, dir, request, restart, sockets, wa } = await setup(t, { webhookOrigins: [origin] })
+  const url = origin + '/auth'
+  const configuration = {
+    enabledTypes: ['apiKey', 'basic', 'bearer'],
+    credentials: [
+      { type: 'apiKey', enabled: true, name: 'X-API-Key', value: 'chave-de-teste-webhook' },
+      { type: 'apiKey', enabled: true, name: 'X-Secondary-Key', value: 'segunda-chave-de-teste' },
+      { type: 'basic', enabled: true, username: 'utilizador-de-teste', value: 'senha-de-teste-webhook' },
+      { type: 'bearer', enabled: false, value: 'token-de-teste-webhook' }
+    ],
+    headers: [{ enabled: true, name: 'X-Integration', value: 'cabecalho-de-teste-webhook' }]
+  }
+  const secrets = [...configuration.credentials.flatMap(entry => [entry.value, entry.username].filter(Boolean)),
+    configuration.headers[0].value]
+  const errors = []
+  t.mock.method(console, 'error', (...args) => errors.push(...args))
+  const saved = await setWebhookDelivery(request, url, configuration)
+  assert.equal(saved.statusCode, 200)
+  const login = headers => app.inject({ method: 'POST', url: '/auth/session', headers })
+  const panelSession = await login(auth)
+  assert.equal(panelSession.statusCode, 200)
+  const panelKey = { 'x-api-key': 'chave-de-teste-painel' }
+  const panelBasic = { enabled: true, username: 'utilizador-de-teste-painel', secret: 'senha-de-teste-painel' }
+  const panelSettings = await app.inject({
+    method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + panelSession.json().token },
+    payload: { apiKey: { enabled: true, secret: panelKey['x-api-key'] }, basic: panelBasic, bearer: { enabled: false } }
+  })
+  assert.equal(panelSettings.statusCode, 200)
+  const basicPage = await app.inject({ url: '/', headers: {
+    authorization: 'Basic ' + Buffer.from(panelBasic.username + ':' + panelBasic.secret).toString('base64')
+  } })
+  const entry = basicPage.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
+  assert.ok(entry)
+  assert.equal((await login({ 'x-panel-entry': entry, 'x-api-key': configuration.credentials[0].value })).statusCode, 401)
+  assert.equal((await login({ 'x-panel-entry': entry, ...panelKey })).statusCode, 200)
+  assert.equal((await app.inject({ url: webhookPath, headers: panelKey })).statusCode, 401)
+  const metadata = saved.json().delivery
+  for (const [index, credential] of metadata.credentials.entries()) {
+    const { username, value, ...expected } = configuration.credentials[index]
+    assert.deepEqual(credential, { ...expected, id: credential.id })
+  }
+  assert.deepEqual(metadata.headers, [{ id: metadata.headers[0].id, enabled: true, name: 'X-Integration' }])
+
+  const keyPath = join(dir, 'chat.sqlite.webhook-key')
+  if (process.platform !== 'win32') assert.equal(statSync(keyPath).mode & 0o777, 0o600)
+  assert.equal(readFileSync(keyPath).length, 32)
+  for (const source of [saved.body, (await request(webhookPath)).body,
+    readFileSync(join(dir, 'chat.sqlite')), readFileSync(join(dir, 'chat.sqlite-wal'))]) {
+    for (const secret of secrets) assert.equal(source.includes(secret), false)
+  }
+
+  await restart()
+  assert.deepEqual((await setWebhook(request, url)).json().delivery, metadata)
+  const send = async (id, socket = sockets.at(-1)) => {
+    incoming(socket, message({ key: { id } }))
+    const result = await waitForWebhook(() => deliveries.find(item => item.body.message.id === id))
+    for (const secret of secrets) assert.equal(JSON.stringify(result.body).includes(secret), false)
+    return result.headers
+  }
+  const first = await send('basic')
+  assert.equal(first['x-api-key'], configuration.credentials[0].value)
+  assert.equal(first['x-secondary-key'], configuration.credentials[1].value)
+  assert.equal(first['x-integration'], configuration.headers[0].value)
+  const { username, value } = configuration.credentials[2]
+  assert.equal(first.authorization, 'Basic ' + Buffer.from(username + ':' + value).toString('base64'))
+
+  const [apiKey, secondary, basic, bearer] = metadata.credentials
+  const changed = {
+    ...metadata, enabledTypes: ['apiKey', 'bearer'],
+    credentials: [apiKey, { ...secondary, enabled: false }, basic, { ...bearer, enabled: true }]
+  }
+  assert.equal((await setWebhookDelivery(request, url, changed)).statusCode, 200)
+  const second = await send('bearer')
+  assert.equal(second.authorization, 'Bearer ' + configuration.credentials[3].value)
+  assert.equal(second['x-secondary-key'], undefined)
+  assert.equal(second['x-integration'], configuration.headers[0].value)
+
+  assert.equal((await setWebhookDelivery(request, url, { ...metadata, headers: [] })).statusCode, 200)
+  const third = await send('basic-again')
+  assert.equal(third.authorization, first.authorization)
+  assert.equal(third['x-secondary-key'], first['x-secondary-key'])
+  assert.equal(third['x-integration'], undefined)
+
+  await wa.logout()
+  sockets.at(-1).open({ id: '222222222@s.whatsapp.net' })
+  assert.equal((await request(webhookPath)).json().delivery, undefined)
+  assert.equal((await setWebhookDelivery(request, url, metadata)).statusCode, 400)
+  assert.equal((await setWebhook(request, url)).statusCode, 200)
+  const other = await send('isolated')
+  assert.equal(other.authorization, undefined)
+  assert.equal(other['x-api-key'], undefined)
+
+  await wa.logout()
+  sockets.at(-1).open()
+  renameSync(keyPath, keyPath + '.test-backup')
+  incoming(sockets.at(-1), message({ key: { id: 'no-key' } }))
+  const unavailable = await waitForWebhook(async () => {
+    const state = (await request(webhookPath)).json()
+    return state.lastAttempt?.error === 'credentials' && state
+  })
+  assert.equal(unavailable.pending, 0)
+  assert.equal(unavailable.lastAttempt.status, null)
+  assert.equal(deliveries.length, 4)
+  assert.equal((await setWebhookDelivery(request, url, { ...metadata, enabledTypes: [], headers: [] })).statusCode, 200)
+  assert.equal((await send('no-active-credentials')).authorization, undefined)
+  assert.equal((await request(webhookPath)).json().delivery.credentials.length, 4)
+  for (const secret of secrets) assert.equal(JSON.stringify(errors).includes(secret), false)
+})
+
+test('webhook rejeita conflitos, valores inválidos e a reutilização de credenciais noutra origem', async t => {
+  const first = await webhookReceiver(t)
+  const second = await webhookReceiver(t)
+  const { request, sockets } = await setup(t, { webhookOrigins: [first.origin, second.origin] })
+  const entry = { enabled: true, name: 'X-API-Key', value: 'chave-de-teste' }
+  const config = { enabledTypes: ['apiKey', 'basic', 'bearer'], credentials: [{ ...entry, type: 'apiKey' }], headers: [] }
+  const replaceHeaders = (...headers) => ({ ...config, headers })
+  const basic = { enabled: true, type: 'basic', username: 'utilizador', value: 'palavra-passe-de-teste' }
+  const bearer = { enabled: true, type: 'bearer', value: 'token-de-teste' }
+  for (const [delivery, key] of [
+    [replaceHeaders({ ...entry, name: 'x-api-key' }), 'chatWebhookHeaderConflict'],
+    [{ ...config, credentials: [basic, bearer] }, 'chatWebhookHeaderConflict'],
+    ...['Host', 'Connection', 'cOnTeNt-TyPe', 'Content-Length', 'Transfer-Encoding', 'IDEMPOTENCY-KEY', 'Proxy-Authorization']
+      .map(name => [replaceHeaders({ ...entry, name, enabled: false }), 'chatWebhookProtectedHeader']),
+    [replaceHeaders({ ...entry, name: 'bad header' }), 'chatWebhookInvalidDelivery'],
+    [replaceHeaders({ ...entry, value: 'invalido\r\nX-Test: injectado' }), 'chatWebhookInvalidDelivery'],
+    [replaceHeaders({ ...entry, value: 'fora do intervalo 😃' }), 'chatWebhookInvalidDelivery'],
+    [{ ...config, credentials: [{ ...basic, username: 'utilizador:outro' }] }, 'chatWebhookInvalidDelivery'],
+    [{ ...config, credentials: [{ ...bearer, value: 'Bearer ' + bearer.value }] }, 'chatWebhookInvalidDelivery'],
+    [{ ...config, credentials: [{ ...bearer, value: bearer.value + '\n' }] }, 'chatWebhookInvalidDelivery']
+  ]) {
+    const response = await setWebhookDelivery(request, first.origin, delivery)
+    assert.equal(response.statusCode, 400)
+    assert.equal(response.json().errorKey, key)
+    assert.equal(response.body.includes(entry.value), false)
+    assert.equal(response.body.includes(bearer.value), false)
+  }
+  const saved = await setWebhookDelivery(request, first.origin, {
+    ...config, credentials: [...config.credentials, { ...basic, enabled: false }],
+    headers: [{ ...entry, enabled: false, name: 'x-api-key' }]
+  })
+  assert.equal(saved.statusCode, 200)
+  const metadata = saved.json().delivery
+  const sameOrigin = first.origin + '/outro-caminho'
+  assert.deepEqual((await setWebhook(request, sameOrigin)).json().delivery, metadata)
+  const denied = await setWebhook(request, second.origin)
+  assert.equal(denied.statusCode, 400)
+  assert.equal(denied.json().errorKey, 'chatWebhookOriginChanged')
+  assert.equal((await request(webhookPath)).json().url, sameOrigin)
+  const [key, disabled] = metadata.credentials
+  const replacement = { ...key, value: 'chave-para-o-novo-recetor' }
+  const stale = await setWebhookDelivery(request, second.origin, { ...metadata, credentials: [replacement, disabled] })
+  assert.equal(stale.json().errorKey, 'chatWebhookOriginChanged')
+  const moved = await setWebhookDelivery(request, second.origin, { ...metadata, credentials: [replacement], headers: [] })
+  assert.equal(moved.statusCode, 200)
+  assert.deepEqual(moved.json().delivery.credentials, [key])
+  incoming(sockets[0], message({ key: { id: 'new-origin' } }))
+  await waitForWebhook(() => second.deliveries.length === 1)
+  assert.equal(second.deliveries[0].headers['x-api-key'], replacement.value)
+  assert.equal(first.deliveries.length, 0)
+})
+
+test('webhook cancela pedidos em curso e repete com as credenciais atualizadas e o mesmo ID', async t => {
+  const cancelled = Promise.withResolvers()
+  const { origin, deliveries } = await webhookReceiver(t, (delivery, response) => {
+    if (delivery.headers['x-api-key'] === 'chave-antiga-de-teste') {
+      if (delivery.body.message.id === 'waiting-for-retry') return response.writeHead(503).end()
+      response.once('close', () => cancelled.resolve(true))
+      return
+    }
+    response.writeHead(204).end()
+  })
+  const { request, sockets } = await setup(t, { webhookOrigins: [origin] })
+  const first = await setWebhookDelivery(request, origin, {
+    enabledTypes: ['apiKey'],
+    credentials: [{ type: 'apiKey', enabled: true, name: 'X-API-Key', value: 'chave-antiga-de-teste' }],
+    headers: []
+  })
+  assert.equal(first.statusCode, 200)
+  for (const id of ['waiting-for-retry', 'in-progress']) incoming(sockets[0], message({ key: { id } }))
+  await waitForWebhook(() => deliveries.length === 2)
+  await waitForWebhook(async () => (await request(webhookPath)).json().lastAttempt?.status === 503)
+  const metadata = first.json().delivery
+  const rotated = await setWebhookDelivery(request, origin, {
+    ...metadata, credentials: [{ ...metadata.credentials[0], value: 'chave-nova-de-teste' }]
+  })
+  assert.equal(rotated.statusCode, 200)
+  assert.equal(rotated.json().pending, 2)
+  assert.equal(await Promise.race([cancelled.promise, sleep(2000, false, { ref: false })]), true)
+  await waitForWebhook(() => deliveries.length === 4)
+  for (const id of ['waiting-for-retry', 'in-progress']) {
+    const [before, after] = deliveries.filter(delivery => delivery.body.message.id === id)
+    assert.deepEqual(before.body, after.body)
+    assert.equal(before.headers['idempotency-key'], after.headers['idempotency-key'])
+    assert.equal(after.headers['x-api-key'], 'chave-nova-de-teste')
+  }
+  await waitForWebhook(async () => (await request(webhookPath)).json().pending === 0)
 })

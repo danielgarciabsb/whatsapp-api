@@ -5,11 +5,12 @@ import { automaticFor, automaticReferences, resolveMessage, visibleText } from '
 import { messageKey, type Entry, type MessageSource } from './library.ts'
 import type { SendBody } from './queue.ts'
 import { ChatService, type MessageAction } from './chat.ts'
-import { webhookMaxUrl } from './chat-webhook.ts'
+import { webhookMaxUrl, type WebhookSettings } from './chat-webhook.ts'
+import { webhookAuthTypes, webhookMaxEntries, webhookMaxHeaderName, webhookMaxSecret } from './chat-webhook-delivery.ts'
 import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery, type ScheduleSelection } from './channels.ts'
 import { decodeImage, maxImages, maxImageUrlLength } from './images.ts'
 import { isUtf8 } from 'node:buffer'
-import { timingSafeEqual } from 'node:crypto'
+import { PanelAuth, credentialLimit, invalidPanelSession, type PanelAuthInput } from './panel-auth.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { clockPattern, settings } from './config.ts'
@@ -51,6 +52,9 @@ const responses = (success: object, status = 200) => ({ [status]: success, defau
 const sessionHeaders = { type: 'object', properties: {
   'X-WhatsApp-Session': { ...string, description: 'sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409.' }
 } }
+const requiredSessionHeaders = object({
+  'X-WhatsApp-Session': { ...string, description: 'sessionId atual de /api/status.' }
+})
 const sendHeaders = { type: 'object', properties: {
   ...sessionHeaders.properties,
   'Idempotency-Key': { ...string, pattern: '^[!-~]{1,128}$', description: 'Chave por conta. Utilize a mesma chave para consultar o recibo.' }
@@ -73,6 +77,7 @@ const sendRoutes = new Set(['/api/messages/send', '/api/messages/async', '/api/m
 const chatAvatarRoute = '/api/chat/conversations/:jid/avatar'
 function quota(req: FastifyRequest) {
   const path = req.routeOptions.url ?? ''
+  if (req.method === 'POST' && path === '/auth/session') return 'panelLogin'
   if (req.method === 'POST' && sendRoutes.has(path)) return 'ipSends'
   if (path === '/api/logout') return 'logout'
   if (path === '/api/groups') return 'groups'
@@ -120,20 +125,67 @@ const chatMessage = optional({
   allRead: { ...boolean, description: 'Quando incluído no histórico de grupo, indica se todos os outros membros leram a mensagem.' }
 }, ['allRead'])
 const webhookPath = '/api/chat/webhook'
-const webhookSettings = object({
+const webhookQueuePath = webhookPath + '/queue'
+const webhookQueuePage = '/settings/webhook-queue'
+const panelPages = ['/', '/settings', webhookQueuePage, '/compose', '/templates', '/placeholders', '/chat']
+const signedOutCookie = 'whatsapp-panel-reauth'
+const signedOutMarker = (req: FastifyRequest) => req.headers.cookie?.split(';')
+  .map(value => value.trim()).find(value => value.startsWith(signedOutCookie + '='))?.slice(signedOutCookie.length + 1)
+const panelCookie = (req: FastifyRequest, marker?: string) =>
+  signedOutCookie + '=' + (marker ?? '; Max-Age=0') + '; Path=/; HttpOnly; SameSite=Lax' +
+  (req.protocol === 'https' ? '; Secure' : '')
+const webhookId = { ...string, format: 'uuid', description: 'ID devolvido pela API. Omita-o para criar uma entrada.' }
+const webhookHeaderName = { ...string, minLength: 1, maxLength: webhookMaxHeaderName }
+const webhookSecret = { ...string, minLength: 1, maxLength: webhookMaxSecret, writeOnly: true,
+  description: 'Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado.' }
+const webhookEntry = { id: webhookId, enabled: boolean }
+const webhookType = (type: typeof webhookAuthTypes[number]) => ({ ...string, enum: [type] })
+const webhookDelivery = <C extends object, H extends object>(credentials: C, headers: H) => object({
+  enabledTypes: { ...arrayOf({ ...string, enum: webhookAuthTypes }), uniqueItems: true, description: 'Tipos de credencial ativos. Desativar um tipo preserva as suas entradas.' },
+  credentials: { ...arrayOf(credentials), maxItems: webhookMaxEntries },
+  headers: { ...arrayOf(headers), maxItems: webhookMaxEntries }
+})
+const webhookSettings = optional({
   enabled: boolean,
   url: { ...string, maxLength: webhookMaxUrl, examples: ['https://integracao.example.com/webhooks/whatsapp?origem=chat'],
-    description: 'URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.' }
-})
-const webhookStatus = object({
-  ...webhookSettings.properties, pending: { ...integer, minimum: 0 },
+    description: 'URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.' },
+  delivery: { ...webhookDelivery({ oneOf: [
+    optional({ ...webhookEntry, type: webhookType('apiKey'), name: webhookHeaderName, value: webhookSecret }, ['id', 'value']),
+    optional({ ...webhookEntry, type: webhookType('basic'), username: webhookSecret, value: webhookSecret }, ['id', 'username', 'value']),
+    optional({ ...webhookEntry, type: webhookType('bearer'), value: webhookSecret }, ['id', 'value'])
+  ] }, optional({ ...webhookEntry, name: webhookHeaderName, value: webhookSecret }, ['id', 'value'])),
+  description: 'Omitir preserva a configuração. Quando presente, as listas substituem as anteriores. Retirar uma entrada elimina-a.' }
+}, ['delivery'])
+const webhookDeliveryError = {
+  status: { ...integer, nullable: true },
+  error: { ...nullableString, enum: ['network', 'timeout', 'destination', 'credentials', null] }
+}
+const webhookStatus = optional({
+  enabled: webhookSettings.properties.enabled, url: webhookSettings.properties.url,
+  delivery: { ...webhookDelivery({ oneOf: [
+    object({ ...webhookEntry, type: webhookType('apiKey'), name: webhookHeaderName }),
+    object({ ...webhookEntry, type: webhookType('basic') }),
+    object({ ...webhookEntry, type: webhookType('bearer') })
+  ] }, object({ ...webhookEntry, name: webhookHeaderName })), description: 'Metadados das entradas guardadas.' },
+  pending: { ...integer, minimum: 0 },
   lastAttempt: { ...object({
     at: timestamp, result: { ...string, enum: ['delivered', 'failed'] },
-    status: { ...integer, nullable: true },
-    error: { ...nullableString, enum: ['network', 'timeout', 'destination', null] }
+    ...webhookDeliveryError
   }), nullable: true }
-})
+}, ['delivery'])
 const webhookEventId = { ...string, format: 'uuid', description: 'ID estável do evento, usado também no cabeçalho Idempotency-Key.' }
+const webhookQueueItem = object({
+  id: webhookEventId, messageType: chatMessageType,
+  state: { ...string, enum: ['ready', 'waiting', 'in_flight'] },
+  attempts: { ...integer, minimum: 0, description: 'Número de tentativas concluídas enquanto a entrega está pendente.' },
+  nextAttemptAt: { ...timestamp, nullable: true, description: 'Instante em que a próxima tentativa fica elegível. Null enquanto o pedido está em curso.' },
+  lastError: { ...object(webhookDeliveryError), nullable: true, description: 'Última falha da entrega, quando disponível.' }
+})
+const webhookQueueResult = object({
+  total: { ...integer, minimum: 0 },
+  items: arrayOf(webhookQueueItem),
+  next: { ...nullableString, description: 'Cursor para a página seguinte, ou null no fim.' }
+})
 const webhookEvent = object({
   type: { ...string, enum: ['chat.message.received'] }, id: webhookEventId,
   message: object({ id: chatId, chatJid, sender: nullableString, timestamp, type: chatMessageType,
@@ -296,7 +348,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
 }
 
 async function configureApp(wa: WhatsApp, token: string, channels: Channels, chat: ChatService, config: ReturnType<typeof settings>, logging: boolean) {
-  const expected = Buffer.from('Bearer ' + token)
+  const panelAuth = new PanelAuth(channels.panelCredentials, token, config.uiAuthRecovery)
   const app = Fastify({
     logger: logging, logController: new Fastify.LogController({ disableRequestLogging: true }),
     requestIdHeader: false, bodyLimit,
@@ -336,10 +388,16 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     req.log.info({ route: req.routeOptions.url, durationMs: reply.elapsedTime, status,
       category: category ?? (status >= 400 ? 'request' : 'success') }, 'http')
   })
+  const hasSignedOutCookie = (req: FastifyRequest) => panelAuth.hasSignedOutMarker(signedOutMarker(req))
+  const getPanelSession = (req: FastifyRequest) =>
+    hasSignedOutCookie(req) ? undefined : panelAuth.session(req.headers.authorization)
+  const isBasicAttempt = (req: FastifyRequest) => panelAuth.requiresBasicGate() && !hasSignedOutCookie(req) &&
+    (req.method === 'GET' || req.method === 'HEAD') && /^Basic /i.test(req.headers.authorization ?? '') &&
+    (req.routeOptions.url === '/docs' || panelPages.includes(req.routeOptions.url ?? ''))
   await app.register(rateLimit, {
-    global: false, max: req => config[quota(req)], timeWindow: '1 minute',
+    global: false, max: req => config[isBasicAttempt(req) ? 'panelLogin' : quota(req)], timeWindow: '1 minute',
     keyGenerator: req => {
-      const bucket = req.routeOptions.url === chatAvatarRoute ? 'avatars' : quota(req)
+      const bucket = isBasicAttempt(req) ? 'panelBasic' : req.routeOptions.url === chatAvatarRoute ? 'avatars' : quota(req)
       return bucket + ':' + rateLimit.normalizeIP(req.ip)
     },
     allowList: req => req.routeOptions.config.rateLimit === false
@@ -356,6 +414,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       if (operation) operation.callbacks = {
         chatMessageReceived: { '{$request.body#/url}': { post: {
           summary: 'Entregar uma nova mensagem recebida por POST',
+          description: 'Inclui os cabeçalhos das credenciais e das entradas personalizadas ativas na conta.',
           security: [],
           parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: webhookEventId }],
           requestBody: { required: true, content: { 'application/json': { schema: webhookEvent } } },
@@ -424,13 +483,14 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
   })
   const streams = new Set<import('node:http').ServerResponse>()
   app.addHook('preClose', async () => {
+    panelAuth.close()
     for (const stream of streams) { try { stream.end() } catch {} }
     streams.clear()
   })
   app.addHook('onClose', async () => {
     try { chat.close() } finally { channels.close() }
   })
-  const login = asset('index.html')
+  const login = asset('index.html').toString('utf8')
   const panel = asset('panel.html')
   const guide = asset('guide.html')
   const phoneLib = readFileSync(require.resolve('libphonenumber-js').replace(/index\.cjs$/, 'bundle/libphonenumber-js.min.js'))
@@ -467,14 +527,51 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       app.get('/emoji/' + code + '.json', { schema: hidden }, async (_, reply) => reply.type('application/json').send(keywords))
     }
   }
-  for (const url of ['/', '/settings', '/compose', '/templates', '/placeholders', '/chat']) {
-    app.get(url, { schema: hidden }, async (_, reply) => reply.type(html).send(login))
+  const serveLogin = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!panelAuth.requiresBasicGate() || hasSignedOutCookie(req)) return reply.type(html).send(login)
+    const entry = await panelAuth.admitLoginPage(req.headers.authorization)
+    if (!entry) {
+      return reply.code(401).header('WWW-Authenticate', 'Basic realm="WhatsApp API", charset="UTF-8"')
+        .type('text/plain; charset=utf-8').send('Autenticação Basic Auth necessária.')
+    }
+    return reply.type(html).send(login.replace('<!-- panel-entry -->', `<meta name="panel-entry" content="${entry}">`))
   }
+  for (const url of panelPages) {
+    app.get(url, { schema: hidden }, serveLogin)
+  }
+
+  const requirePanel = async (request: FastifyRequest) => {
+    if (!getPanelSession(request)) throw invalidPanelSession()
+  }
+  const credentialField = { ...string, maxLength: credentialLimit }
+  const credential = optional({ enabled: boolean, secret: credentialField }, ['secret'])
+  const basicCredential = optional({ ...credential.properties, username: credentialField }, ['secret', 'username'])
+  app.get('/auth/methods', { schema: hidden }, async req => ({
+    methods: panelAuth.methods(), ...(hasSignedOutCookie(req) ? { signedOut: true } : {})
+  }))
+  app.post('/auth/session', { schema: hidden }, async (req, reply) => {
+    const signedOut = hasSignedOutCookie(req)
+    const session = await panelAuth.login(req.headers, signedOut)
+    if (signedOut) reply.header('Set-Cookie', panelCookie(req))
+    return session
+  })
+  app.delete('/auth/session', { schema: hidden, config: { rateLimit: false } }, async (req, reply) => {
+    const marker = panelAuth.logout(req.headers.authorization)
+    reply.header('Set-Cookie', panelCookie(req, marker))
+    return reply.code(204).send()
+  })
+  app.get('/auth/settings', { schema: hidden, onRequest: requirePanel }, async () => panelAuth.status())
+  app.put<{ Body: PanelAuthInput }>('/auth/settings', {
+    schema: { ...hidden, body: object({ apiKey: credential, basic: basicCredential, bearer: credential }) },
+    onRequest: requirePanel
+  }, async req => ({ changed: await panelAuth.update(req.body, req.headers.authorization) }))
 
   await app.register(async protectedApp => {
     protectedApp.addHook('onRequest', async (request, reply) => {
-      const provided = Buffer.from(request.headers.authorization ?? '')
-      if (provided.length === expected.length && timingSafeEqual(expected, provided)) return
+      const { authorization } = request.headers
+      if (request.routeOptions.url === '/docs' && (panelAuth.requiresBasicGate() || hasSignedOutCookie(request))) return
+      if (panelAuth.restAuthorized(authorization) || getPanelSession(request)) return
+      if (/^Panel /i.test(authorization ?? '')) throw invalidPanelSession()
       reply.code(401).header('WWW-Authenticate', 'Bearer')
       if (request.routeOptions.url === '/docs' && request.headers.accept?.includes('text/html')) {
         return reply.type(html).send(login)
@@ -482,6 +579,9 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       return reply.send(failureDetails('Token ausente ou inválido.'))
     })
     protectedApp.addHook('preHandler', (req, reply, done) => {
+      if (/^Panel /i.test(req.headers.authorization ?? '') && !getPanelSession(req)) {
+        return done(invalidPanelSession())
+      }
       const expected = req.headers['x-whatsapp-session']
       if (expected !== undefined && expected !== wa.getStatus().sessionId) {
         reply.header('X-Session-Changed', '1')
@@ -490,7 +590,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       done()
     })
     protectedApp.get('/panel', { schema: hidden }, async (_, reply) => reply.type(html).send(panel))
-    protectedApp.get('/docs', { schema: hidden }, async (_, reply) => reply.type(html).send(login))
+    protectedApp.get('/docs', { schema: hidden }, serveLogin)
     protectedApp.get('/docs/translations', { schema: hidden }, async () =>
       Object.fromEntries(locales.map(locale => [locale, catalogs[locale].guide])))
     protectedApp.get('/docs/guide', { schema: hidden }, async (_, reply) => reply.type(html).send(guide))
@@ -1016,33 +1116,89 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       if (!sessionId) throw new ApiError(503, 'Sessão indisponível.')
       return { owner, sessionId }
     }
+    const confirmWebhookSession = ({ owner, sessionId }: ReturnType<typeof webhookSession>) => {
+      if (wa.getStatus().sessionId !== sessionId || chat.owner() !== owner) {
+        const error = new ApiError(409, 'A sessão mudou.')
+        error.sessionChanged = true
+        throw error
+      }
+    }
     const webhookResponses = { ...chatResponses(webhookStatus), 503: chatError('Conta ou sessão indisponível.') }
     protectedApp.get(webhookPath, chatRoute({
       summary: 'Consultar o webhook das mensagens recebidas',
       response: webhookResponses
     }), async (_, reply) => reply.header('Cache-Control', 'no-store').send(chat.webhook.get(webhookSession().owner)))
-    protectedApp.put<{ Body: { url?: unknown, enabled?: unknown } }>(webhookPath, chatRoute({
-      summary: 'Guardar o webhook das mensagens recebidas',
-      description: 'Configuração por conta. Desativar o webhook ou alterar o URL cancela as entregas pendentes. As falhas temporárias são repetidas durante até 24 horas.',
-      body: webhookSettings,
-      response: { ...webhookResponses, 400: chatError('Configuração inválida ou destino não autorizado.') }
-    }), async (req, reply) => {
-      const { owner, sessionId } = webhookSession()
-      const body = req.body
-      if (!body || typeof body.url !== 'string' || typeof body.enabled !== 'boolean' ||
-          body.url.length > webhookMaxUrl || Object.keys(body).length !== 2) throw new ApiError(400, 'Pedido inválido.')
-      const { enabled } = body
-      const url = await chat.webhook.validate(owner, { url: body.url, enabled })
+    protectedApp.put<{ Body: WebhookSettings }>(webhookPath, {
+      ...chatRoute({
+        summary: 'Guardar o webhook das mensagens recebidas',
+        description: 'Configuração por conta. Desativar o webhook ou alterar o URL cancela as entregas pendentes. Alterar credenciais ou cabeçalhos aplica-se também às tentativas pendentes. As falhas temporárias são repetidas durante até 24 horas.',
+        body: webhookSettings,
+        response: { ...webhookResponses, 400: chatError('Configuração inválida ou destino não autorizado.'),
+          503: chatError('Conta, sessão ou armazenamento de credenciais indisponível.') }
+      }),
+      schema: { ...hidden, body: webhookSettings }
+    }, async (req, reply) => {
+      const current = webhookSession()
+      const { url: rawUrl, enabled, delivery } = req.body
+      const url = await chat.webhook.validate(current.owner, { url: rawUrl, enabled })
       const result = await retryBusy(() => {
-        if (wa.getStatus().sessionId !== sessionId || chat.owner() !== owner) {
-          const error = new ApiError(409, 'A sessão mudou.')
-          error.sessionChanged = true
-          throw error
-        }
-        return chat.webhook.save(owner, { url, enabled })
+        confirmWebhookSession(current)
+        return chat.webhook.save(current.owner, { url, enabled, delivery })
       })
       return reply.header('Cache-Control', 'no-store').send(result)
     })
+    const queueResponses = (success: object) => ({
+      ...chatResponses(success), 503: chatError('Conta, sessão ou armazenamento indisponível.')
+    })
+    const writeWebhookQueue = <T>(req: FastifyRequest, write: (owner: string) => T) => {
+      const expected = req.headers['x-whatsapp-session']
+      if (typeof expected !== 'string' || !expected) throw new ApiError(400, 'Indique o cabeçalho X-WhatsApp-Session.')
+      const current = webhookSession()
+      return retryBusy(() => {
+        confirmWebhookSession({ owner: current.owner, sessionId: expected })
+        return write(current.owner)
+      })
+    }
+    protectedApp.get<{ Querystring: { after?: string, limit?: string } }>(webhookQueuePath, chatRoute({
+      summary: 'Consultar a fila do webhook',
+      description: 'Devolve apenas metadados das entregas pendentes da conta, da mais antiga para a mais recente.',
+      querystring: optional({
+        after: { ...string, maxLength: 80, description: 'Cursor opaco devolvido em next da página anterior.' },
+        limit: { ...integer, minimum: 1, maximum: 100, default: 50 }
+      }, ['after', 'limit']),
+      response: { ...queueResponses(webhookQueueResult), 400: chatError('Limite ou cursor inválido.') }
+    }), async req => {
+      const { limit, after } = req.query
+      const size = limit === undefined ? 50 : Number(limit)
+      if (limit !== undefined && (typeof limit !== 'string' || /\D/.test(limit) || size < 1 || size > 100)) {
+        throw new ApiError(400, 'Limite inválido. Escolha um inteiro entre 1 e 100.')
+      }
+      if (after !== undefined && (typeof after !== 'string' || after.length > 80)) throw new ApiError(400, 'Cursor inválido.')
+      return chat.webhook.listQueue(webhookSession().owner, size, after)
+    })
+    const queueIdParams = object({ id: webhookEventId })
+    const queueCancelled = object({ cancelled: { ...integer, minimum: 0 } })
+    const queueWriteResponses = (success: object) => ({
+      ...queueResponses(success), 400: chatError('Cabeçalho X-WhatsApp-Session obrigatório.')
+    })
+    protectedApp.delete(webhookQueuePath, chatRoute({
+      summary: 'Limpar a fila do webhook da conta',
+      description: 'Cancela as entregas pendentes, incluindo pedidos em curso. O recetor ainda pode processar um pedido que já recebeu. O webhook continua disponível para mensagens novas.',
+      headers: requiredSessionHeaders,
+      response: queueWriteResponses(queueCancelled)
+    }), async req => writeWebhookQueue(req, owner => chat.webhook.cancelQueue(owner)))
+    protectedApp.delete<{ Params: { id: string } }>(webhookQueuePath + '/:id', chatRoute({
+      summary: 'Cancelar uma entrega pendente do webhook',
+      description: 'Interrompe também o pedido em curso. O recetor ainda pode processar um pedido que já recebeu.',
+      headers: requiredSessionHeaders, params: queueIdParams,
+      response: { ...queueWriteResponses(queueCancelled), 404: chatNotFound }
+    }), async req => writeWebhookQueue(req, owner => chat.webhook.cancelQueue(owner, req.params.id)))
+    protectedApp.put<{ Params: { id: string } }>(webhookQueuePath + '/:id/retry', chatRoute({
+      summary: 'Antecipar a próxima tentativa de uma entrega',
+      description: 'Mantém o ID, a validade original e o limite de concorrência. Uma entrega em curso ou já elegível devolve 409.',
+      headers: requiredSessionHeaders, params: queueIdParams,
+      response: { ...queueWriteResponses(object({ nextAttemptAt: timestamp })), 404: chatNotFound }
+    }), async req => writeWebhookQueue(req, owner => chat.webhook.retryDelivery(owner, req.params.id)))
     protectedApp.get('/api/chat/status', chatRoute({
       summary: 'Consultar ligação e sincronização das conversas',
       response: chatResponses(object({ ...connectionStatus.properties, ownerKnown: boolean,
@@ -1280,6 +1436,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         429: chatError('Limite de pedidos ou de ligações SSE atingido.')
       }
     }), async (req, reply) => {
+      const panelSession = getPanelSession(req)
+      if (!panelSession && !panelAuth.restAuthorized(req.headers.authorization)) throw invalidPanelSession()
       if (streams.size >= 8) throw new ApiError(429, 'Demasiadas ligações em tempo real.')
       reply.hijack()
       const res = reply.raw
@@ -1289,29 +1447,30 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       })
       streams.add(res)
       let closed = false
-      let ping: ReturnType<typeof setInterval> | undefined
-      let unsubscribe = () => {}
       const cleanup = () => {
         if (closed) return
         closed = true
-        if (ping) clearInterval(ping)
+        clearInterval(ping)
         unsubscribe()
         streams.delete(res)
+        panelSession?.removeEventListener('abort', end)
       }
+      const end = () => { cleanup(); res.end() }
       const send = (chunk: string) => {
         if (closed) return
         try {
           // Um cliente lento é fechado para não acumular eventos em memória; ao voltar recebe o estado atual.
-          if (!res.write(chunk)) { cleanup(); res.end() }
+          if (!res.write(chunk)) end()
         } catch { cleanup() }
       }
-      send(': connected\n\n')
-      unsubscribe = chat.subscribe(event => send('data: ' + JSON.stringify(event) + '\n\n'))
-      ping = setInterval(() => send(': ping\n\n'), 15000)
+      const unsubscribe = chat.subscribe(event => send('data: ' + JSON.stringify(event) + '\n\n'))
+      const ping = setInterval(() => send(': ping\n\n'), 15000)
       ping.unref()
+      panelSession?.addEventListener('abort', end, { once: true })
       req.raw.on('close', cleanup)
       res.on('close', cleanup)
       res.on('error', cleanup)
+      send(': connected\n\n')
     })
     protectedApp.delete('/api/chat', hiddenRoute, async () => write(() => chat.clear(chatOwner())))
     protectedApp.post('/api/logout', {

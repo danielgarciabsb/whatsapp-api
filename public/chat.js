@@ -140,7 +140,7 @@
   let selectionBar, messageSelection
   let emojiBtn, emojiPanel, composerEmojiPicker, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
   let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
-  let token = '', navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
+  let navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
   let conversations = [], currentJid = null, currentConversation = null, messages = [], nextCursor = null
   let profileParticipant = null
   let pollTimer = null, pollBusy = false, pollAgain = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
@@ -294,8 +294,8 @@
       const query = new URLSearchParams(mention)
       if (fullSize) query.set('size', 'full')
       if (group) query.set('group', group)
-      const response = await fetch(query.size ? endpoint + '?' + query : endpoint, {
-        headers: { Authorization: 'Bearer ' + token, 'X-WhatsApp-Session': session }, signal
+      const response = await panelFetch(query.size ? endpoint + '?' + query : endpoint, {
+        headers: { 'X-WhatsApp-Session': session }, signal
       })
       if (response.ok) {
         const age = Number(response.headers.get('Age')) || 0
@@ -790,12 +790,12 @@
 
   async function request(path, { method = 'GET', body, signal } = {}) {
     const context = generation, session = sessionId
-    const headers = { Authorization: 'Bearer ' + token }
+    const headers = {}
     if (session) headers['X-WhatsApp-Session'] = session
     if (body !== undefined) headers['Content-Type'] = 'application/json'
-    const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
+    const response = await panelFetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
     signal?.throwIfAborted()
-    if (response.status === 401) { location.replace('/'); throw Object.assign(new Error(t('offline')), { status: 401 }) }
+    if (response.status === 401) throw Object.assign(new Error(t('offline')), { status: 401 })
     if (response.headers.get('X-Session-Changed')) {
       if (context === generation && session === sessionId) handleSessionChanged()
       throw Object.assign(new Error(t('offline')), { status: 409 })
@@ -2673,11 +2673,10 @@
     const { signal } = mediaRequests
     let pending = quoteThumbnails.get(key)
     if (!pending) {
-      const headers = { Authorization: 'Bearer ' + token, 'X-WhatsApp-Session': sessionId }
+      const headers = { 'X-WhatsApp-Session': sessionId }
       const params = new URLSearchParams({ jid, id, thumbnail: '1' })
-      pending = fetch('/api/chat/media?' + params, { headers, signal }).then(async response => {
+      pending = panelFetch('/api/chat/media?' + params, { headers, signal }).then(async response => {
         if (signal.aborted) return null
-        if (response.status === 401) { location.replace('/'); return null }
         if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return null }
         if (!response.ok) return null
         const blob = await response.blob()
@@ -2706,12 +2705,11 @@
     mediaErrors.delete(key)
     button.disabled = true
     try {
-      const headers = { Authorization: 'Bearer ' + token }
+      const headers = {}
       if (sessionId) headers['X-WhatsApp-Session'] = sessionId
       const params = new URLSearchParams({ jid: message.chatJid, id: message.id })
-      const response = await fetch('/api/chat/media?' + params, { headers, signal })
+      const response = await panelFetch('/api/chat/media?' + params, { headers, signal })
       if (signal.aborted) return
-      if (response.status === 401) { location.replace('/'); return }
       if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return }
       if (!response.ok) throw new Error(t('unavailable'))
       const blob = await response.blob()
@@ -3188,11 +3186,11 @@
 
   async function readStream(streamGeneration) {
     let attempt = 0
-    while (opened && continueStream && token && streamGeneration === generation) {
+    while (opened && continueStream && streamGeneration === generation) {
       const controller = new AbortController()
       streamAbort = controller
       try {
-        const response = await fetch('/api/chat/events', { headers: { Authorization: 'Bearer ' + token }, signal: controller.signal })
+        const response = await panelFetch('/api/chat/events', { signal: controller.signal })
         if (!response.ok || !response.body) throw new Error('stream')
         subscribePresence()
         if (root._chatStatus?.historyRequested) void refreshAll()
@@ -3229,10 +3227,7 @@
   }
 
   async function open(options) {
-    if (opened && options.token === token) { if (options.navigate) navigate = options.navigate; return }
-    close()
-    if (options.token !== token) blockedDrafts.clear()
-    token = options.token || ''
+    if (opened) { if (options.navigate) navigate = options.navigate; return }
     navigate = options.navigate || (() => {})
     autoLoadMedia = options.autoLoadMedia === true
     opened = true

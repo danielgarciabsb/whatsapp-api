@@ -74,6 +74,8 @@ export function settings() {
   const concurrency = integer('SEND_CONCURRENCY', 1)
   return {
     queries: integer('HTTP_PER_MINUTE', 120),
+    panelLogin: 10,
+    uiAuthRecovery: flag('UI_AUTH_RECOVERY', false),
     ipSends: integer('SEND_IP_PER_MINUTE', 10),
     accountSends: integer('SEND_ACCOUNT_PER_MINUTE', 30),
     admin: integer('ADMIN_PER_MINUTE', 30),

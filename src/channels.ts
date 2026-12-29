@@ -4,6 +4,7 @@ import { messageKey } from './library.ts'
 import { SendQueue, type SendBody } from './queue.ts'
 import { serializeWindow, validWindow, type SendWindow, type Settings } from './config.ts'
 import { ImageCache } from './image-cache.ts'
+import { PanelCredentials } from './panel-auth.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -56,6 +57,7 @@ export class Channels {
   private db!: DatabaseSync
   private lock?: DatabaseSync
   readonly queue: SendQueue
+  readonly panelCredentials: PanelCredentials
   private images!: ImageCache
   private temporaryImages?: string
 
@@ -64,6 +66,7 @@ export class Channels {
     try {
       this.db = new DatabaseSync(path)
       this.initialize()
+      this.panelCredentials = new PanelCredentials(this.db)
       const directory = config.imageCacheDirectory ??
         (path === ':memory:' ? this.temporaryImages = mkdtempSync(join(tmpdir(), 'whatsapp-images-')) : join(dirname(path), 'image-cache'))
       this.images = new ImageCache(this.db, directory, config.imageCacheLimit)
