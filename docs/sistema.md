@@ -315,6 +315,8 @@ O Compose publica a porta apenas em `127.0.0.1`. A imagem escuta em todas as int
 
 O ficheiro [k8s/statefulset.yaml](../k8s/statefulset.yaml) cria o StatefulSet `whatsapp`, o serviço headless `whatsapp-headless` e o serviço interno `whatsapp` na porta 3000. Mantenha uma réplica por conta. A sonda `/health/live` verifica o processo. A sonda `/health/ready` testa a inicialização e a escrita na fila, na sessão e nas conversas. Ambas estão isentas de autenticação e quotas. Sem ligação ao WhatsApp, o painel continua disponível para associação por QR Code.
 
+O Pod usa um volume temporário em `/tmp` para preparar os anexos dos envios. A sessão, as bases SQLite e os ficheiros persistentes ficam no volume montado em `/app/data`.
+
 O pod usa o PVC `session-whatsapp-0` de 1 GiB em `/app/data`. Use uma StorageClass predefinida com suporte a `ReadWriteOnce`, bloqueios de ficheiros do SQLite e escrita pelo grupo 1000. Em alternativa, indique `storageClassName` em `volumeClaimTemplates[].spec` antes da primeira instalação. O volume é independente da sessão local e do Docker Compose. Com um volume novo, pare a instância anterior e associe a conta pelo QR Code. O PVC é reutilizado ao recriar o pod.
 
 Para autorizar um destino interno do webhook no Kubernetes, defina `CHAT_WEBHOOK_ALLOWED_ORIGINS` no ambiente do contentor com a origem do serviço recetor.

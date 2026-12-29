@@ -42,6 +42,9 @@ spec:
     spec:
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
+      volumes:
+        - name: temporary-media
+          emptyDir: {}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -82,6 +85,8 @@ spec:
           volumeMounts:
             - name: session
               mountPath: /app/data
+            - name: temporary-media
+              mountPath: /tmp
           readinessProbe:
             httpGet:
               path: /health/ready
