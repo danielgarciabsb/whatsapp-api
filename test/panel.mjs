@@ -3245,6 +3245,13 @@ test('Aviso em RTL antes das operações do Swagger por ligação e por separado
 test('Em RTL o sinal + aparece à esquerda dos dígitos na sugestão e na seleção', async t => {
   const { page } = await setup(t, true, {}, 'ur')
   await page.setViewportSize({ width: 320, height: 640 })
+  const contact = page.locator('#contacts li code').first()
+  await contact.waitFor()
+  assert.equal(await contact.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    return new Set([...range.getClientRects()].map(rect => rect.top)).size
+  }), 1, 'O número do contacto deve caber numa linha a 320 px')
   await page.click('#new-message')
   await page.fill('#target-search', 'Ana')
   const checkPhone = async selector => {

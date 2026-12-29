@@ -1466,7 +1466,7 @@ nav { flex-wrap: wrap }
   #contacts li { column-gap: 2px }
   #contacts .selectable { padding-inline-start: 88px; line-height: 1.3 }
   #contacts strong { font-size: 14px }
-  #panel #contacts code { font-size: 12px }
+  #panel #contacts code { font-size: 12px; letter-spacing: -.02em }
   #block-list .controls { flex-wrap: wrap }
   #block-list .field { flex-basis: 145px }
   #panel .tabs button { font-size: 13px }
