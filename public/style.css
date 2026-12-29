@@ -133,6 +133,10 @@ button:disabled { opacity: .55; cursor: default }
 [role=alert] { color: var(--danger); font-size: 14px; margin: var(--space-3) 0 }
 #panel, #docs { max-width: 1040px; margin: var(--inset) auto; padding: 0 var(--gutter) }
 body:has(#dashboard:not([hidden])) :is(nav, #panel) { max-width: 1120px }
+body[data-whatsapp-offline] :is(#chat-link, #library-links, #new-message, #draft-recovery),
+body[data-whatsapp-offline] #dashboard > :not(#pairing, dialog) {
+  display: none;
+}
 .row { justify-content: space-between }
 .heading { margin-bottom: var(--section-gap); gap: 0 var(--space-3); flex-wrap: wrap }
 #new-message { flex: none }

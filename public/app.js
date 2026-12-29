@@ -4163,6 +4163,7 @@ function renderQueue(queue) {
 let lastState
 function renderConnection(state) {
   lastState = state
+  document.body.toggleAttribute('data-whatsapp-offline', state.status !== 'connected')
   $('#status').textContent = labels()[state.status]
   $('#status').classList.toggle('connected', state.status === 'connected')
   const canDisconnect = state.paired || (state.status === 'disconnected' && !state.qrAvailable)

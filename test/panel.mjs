@@ -297,6 +297,37 @@ test('telemóvel • envia para o grupo selecionado e respeita as permissões', 
   await page.waitForSelector('#groups li:first-child .primary:enabled')
 })
 
+test('mostra o QR e os links de configuração e documentação enquanto aguarda associação', async t => {
+  const { page, wa } = await setup(t)
+  let paired = false
+  wa.status = 'disconnected'
+  wa.getStatus = () => ({
+    status: wa.status, sessionId: paired ? wa.sessionId : null, paired, qrAvailable: !paired
+  })
+  await page.route('**/api/qrcode', route => route.fulfill({
+    json: { qrcode: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/%3E' }
+  }))
+  await page.waitForSelector('#qr:visible')
+  for (const selector of ['#chat-link', '#library-links', '#new-message', '#queues-tab', '#queues']) {
+    assert.ok(await page.isHidden(selector), selector)
+  }
+  await page.click('#settings')
+  await page.waitForSelector('#settings-page:visible')
+  await page.click('#docs-link')
+  await page.waitForSelector('#docs:visible')
+  await page.goBack()
+  await page.waitForSelector('#settings-page:visible')
+  await page.click('#settings-back')
+  await page.waitForSelector('#qr:visible')
+
+  paired = true
+  wa.status = 'connected'
+  await page.waitForSelector('#new-message:enabled')
+  assert.ok(await page.isVisible('#chat-link'))
+  assert.ok(await page.isVisible('#queues-tab'))
+  assert.ok(await page.isHidden('#pairing'))
+})
+
 test('preserva o texto após erros e bloqueia o envio se a ligação cair', async t => {
   const { page, wa, sent } = await setup(t)
   await page.click('#new-message')
