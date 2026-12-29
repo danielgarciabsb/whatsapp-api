@@ -782,7 +782,12 @@
     "duplicateAlertHint": "Indien ingeschakeld, wordt om bevestiging gevraagd voordat hetzelfde bericht opnieuw naar dezelfde ontvanger wordt verzonden.",
     "duplicateSendTitle": "Dubbele verzending?",
     "duplicateSendDescription": "Er is al een recente verzending met hetzelfde bericht en dezelfde ontvanger. Controleer de geschiedenis voordat u opnieuw verzendt.",
-    "sendDuplicateAnyway": "Opnieuw verzenden"
+    "sendDuplicateAnyway": "Opnieuw verzenden",
+    "viewSchedules": "Geplande berichten bekijken",
+    "sendMode": "Verzenden",
+    "panelLoading": "Paneel wordt geladen…",
+    "swaggerTab": "REST API (Swagger)",
+    "retry": "Opnieuw proberen"
   },
   "chat": {
     "selectMessages": "Berichten selecteren",
@@ -921,7 +926,8 @@
     "noResults": "Geen contact of groep gevonden.",
     "openWith": "Chat openen met +",
     "close": "Sluiten",
-    "noMessages": "Deze chat bevat geen berichten. Schrijf het eerste bericht."
+    "noMessages": "Deze chat bevat geen berichten. Schrijf het eerste bericht.",
+    "text": "Tekst"
   },
   "guide": {
     "topic0": "Handleiding",

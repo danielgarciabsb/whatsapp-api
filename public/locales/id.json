@@ -782,7 +782,12 @@
     "duplicateAlertHint": "Jika aktif, meminta konfirmasi sebelum mengirim ulang pesan yang sama ke penerima yang sama.",
     "duplicateSendTitle": "Pengiriman berulang?",
     "duplicateSendDescription": "Sudah ada pengiriman terbaru dengan pesan dan penerima yang sama. Periksa riwayat sebelum mengirim lagi.",
-    "sendDuplicateAnyway": "Kirim lagi"
+    "sendDuplicateAnyway": "Kirim lagi",
+    "viewSchedules": "Lihat terjadwal",
+    "sendMode": "Kirim",
+    "panelLoading": "Memuat panel…",
+    "swaggerTab": "REST API (Swagger)",
+    "retry": "Coba lagi"
   },
   "chat": {
     "selectMessages": "Pilih pesan",
@@ -921,7 +926,8 @@
     "noResults": "Kontak atau grup tidak ditemukan.",
     "openWith": "Buka chat dengan +",
     "close": "Tutup",
-    "noMessages": "Belum ada pesan di chat ini. Tulis pesan pertama."
+    "noMessages": "Belum ada pesan di chat ini. Tulis pesan pertama.",
+    "text": "Teks"
   },
   "guide": {
     "topic0": "Panduan sistem",

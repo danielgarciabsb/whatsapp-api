@@ -2223,3 +2223,29 @@ for (const latency of [0, 575]) test(`Conversas • atualiza a lista durante eve
   } finally { clearInterval(timer) }
   if (latency) assert.equal(peak, 1)
 })
+
+test('Conversas • apresenta o erro específico da API e limpa a citação quando a mensagem é apagada', async t => {
+  const { page, sockets, receive, openChat } = await setup(t)
+  await openChat()
+  receive('Mensagem citada', 'quote-delete')
+  await page.locator('.chat-conversation-item').click()
+  await page.waitForSelector('[data-id="quote-delete"]')
+  await page.locator('[data-id="quote-delete"] .chat-message-toggle').click()
+  await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).click()
+  const preview = page.locator('.chat-quote-preview')
+  await preview.waitFor()
+  sockets.at(-1).ev.emit('messages.delete', { keys: [{ remoteJid: phoneJid, id: 'quote-delete' }] })
+  await preview.waitFor({ state: 'hidden' })
+
+  await page.route('**/api/chat/conversations/*/messages', route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    return route.fulfill({ status: 404, contentType: 'application/json',
+      body: JSON.stringify({ error: 'Mensagem indisponível.' }) })
+  })
+  const text = page.locator('.chat-composer textarea')
+  await text.fill('Teste de erro')
+  await text.press('Enter')
+  const hint = page.locator('.chat-composer-hint')
+  await hint.filter({ hasText: 'Mensagem indisponível.' }).waitFor()
+  assert.equal(await hint.textContent(), 'Mensagem indisponível.')
+})

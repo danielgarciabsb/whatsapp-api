@@ -6894,3 +6894,82 @@ test('editar agendamento • mantém texto literal e dispensa a prévia numa mud
   await checkWidth(page)
   assert.deepEqual(sent, [])
 })
+
+test('configurações • limpar o URL do webhook remove as credenciais guardadas', async t => {
+  const origin = 'http://localhost:9900'
+  const { page, token } = await setup(t, false, { chatWebhookAllowedOrigins: [origin] })
+  const saved = await page.request.put(new URL('/api/chat/webhook', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    data: {
+      enabled: false, url: origin,
+      delivery: {
+        enabledTypes: ['apiKey'],
+        credentials: [{ type: 'apiKey', enabled: true, name: 'X-API-Key', value: 'chave-de-teste-webhook' }],
+        headers: []
+      }
+    }
+  })
+  assert.equal(saved.status(), 200)
+  await page.click('#settings')
+  await page.click('a[href="#chat-settings-title"]')
+  const url = page.locator('#chat-webhook-url')
+  await page.waitForFunction(value => document.querySelector('#chat-webhook-url:enabled')?.value === value, origin + '/')
+  await url.fill('')
+  await page.locator('#chat-webhook-save').click()
+  await page.waitForSelector('#chat-webhook-feedback:text("Alterações guardadas.")')
+  const status = await (await page.request.get(new URL('/api/chat/webhook', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }
+  })).json()
+  assert.equal(status.url, '')
+  assert.equal(status.enabled, false)
+  assert.deepEqual(status.delivery, { enabledTypes: [], credentials: [], headers: [] })
+})
+
+test('painel • copiar ID do grupo tem feedback acessível e não gera erro', async t => {
+  const { page } = await setup(t)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedGroupId = text } } })
+  })
+  await page.click('#groups-tab')
+  await page.waitForSelector('#groups .row')
+  const button = page.locator('#groups .row .plain').first()
+  assert.equal(await button.getAttribute('aria-label'), 'Copiar ID')
+  await button.click()
+  await page.waitForFunction(() => document.querySelector('#groups .row .plain span')?.textContent === 'Copiado!')
+  assert.equal(await page.evaluate(() => window.copiedGroupId), group.id)
+  assert.equal(await button.getAttribute('aria-label'), 'Copiado!')
+})
+
+test('painel • envio direto assíncrono mostra a confirmação de sucesso no relatório', async t => {
+  const { page, token } = await setup(t)
+  const createdAt = new Date().toISOString()
+  await page.route('**/api/send-controls', async route => {
+    if (route.request().method() !== 'GET' || new URL(route.request().url()).pathname !== '/api/send-controls') return route.continue()
+    const response = await route.fetch()
+    const data = await response.json()
+    return route.fulfill({ response, json: { ...data, waitMs: 20000 } })
+  })
+  await page.route('**/api/messages/async', route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    return route.fulfill({ status: 202, contentType: 'application/json',
+      body: JSON.stringify({ sendId: 'direct-async-1', status: 'pending', total: 1 }) })
+  })
+  await page.route('**/api/messages/async/direct-async-1', route => route.fulfill({
+    contentType: 'application/json', body: JSON.stringify({
+      sendId: 'direct-async-1', recipient: phone, status: 'sent', messageId: 'direct-msg', error: null,
+      message: 'Olá direto', hasImage: false, imageCount: 0, submittedMessage: 'Olá direto',
+      scheduledAt: null, createdAt, finishedAt: createdAt, canControl: false, paused: false
+    })
+  }))
+  const controlsLoaded = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/send-controls')
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#new-message:enabled')
+  await page.click('#people-tab')
+  await controlsLoaded
+  await page.click('#contacts .primary')
+  await page.fill('#message', 'Olá direto')
+  await page.click('#send')
+  await page.locator('#reports .send-success').waitFor({ state: 'visible' })
+})

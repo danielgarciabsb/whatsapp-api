@@ -782,7 +782,12 @@
     "duplicateAlertHint": "启用后，在向同一收件人重新发送相同消息前会要求确认。",
     "duplicateSendTitle": "重复发送？",
     "duplicateSendDescription": "已存在具有相同消息和收件人的近期发送。请先查看历史记录，然后再次发送。",
-    "sendDuplicateAnyway": "再次发送"
+    "sendDuplicateAnyway": "再次发送",
+    "viewSchedules": "查看定时消息",
+    "sendMode": "发送",
+    "panelLoading": "正在加载面板…",
+    "swaggerTab": "REST API (Swagger)",
+    "retry": "重试"
   },
   "chat": {
     "selectMessages": "选择消息",
@@ -921,7 +926,8 @@
     "noResults": "未找到联系人或群组。",
     "openWith": "与此号码开启聊天 +",
     "close": "关闭",
-    "noMessages": "此聊天暂无消息。发送第一条消息吧。"
+    "noMessages": "此聊天暂无消息。发送第一条消息吧。",
+    "text": "文本"
   },
   "guide": {
     "topic0": "系统指南",

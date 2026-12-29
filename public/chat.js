@@ -141,7 +141,7 @@
   let emojiBtn, emojiPanel, composerEmojiPicker, attachBtn, fileInput, attachmentEl, attachmentImg, attachmentName, attachmentMeta, removeAttachmentBtn
   let newBtn, refreshBtn, newBackdrop, newDialog, newClose, newSearch, newResults, newHint
   let navigate = () => {}, opened = false, sessionId = null, online = false, waStatus = 'connecting'
-  let conversations = [], currentJid = null, currentConversation = null, messages = [], nextCursor = null
+  let conversations = [], currentJid = null, currentConversation = null, messages = [], nextCursor = null, listError = null
   let profileParticipant = null
   let pollTimer = null, pollBusy = false, pollAgain = false, continueStream = false, streamAbort = null, activationAsked = false, generation = 0
   let activationRetryTimer
@@ -336,7 +336,7 @@
           <button type="button" class="chat-archive-entry" hidden>
             <svg aria-hidden="true"><use href="#archive-chat"/></svg><span></span><span class="chat-archive-count"></span>
           </button>
-          <div class="chat-list" role="list"></div>
+          <div class="chat-list"></div>
         </aside>
         <section class="chat-conversation">
           <header class="chat-conversation-head" hidden>
@@ -471,8 +471,8 @@
           </form>
         </dialog>
         <div class="chat-new-backdrop" hidden>
-          <section class="chat-new-dialog" role="dialog" aria-modal="true">
-            <header><h2></h2><button type="button" class="chat-new-close"></button></header>
+          <section class="chat-new-dialog" role="dialog" aria-modal="true" aria-labelledby="chat-new-title">
+            <header><h2 id="chat-new-title"></h2><button type="button" class="chat-new-close"></button></header>
             <div class="chat-new-search"><input type="search" autocomplete="off" maxlength="120"></div>
             <div class="chat-new-results" role="listbox"></div>
             <p class="chat-new-hint" role="status"></p>
@@ -625,8 +625,21 @@
     refreshBtn.addEventListener('click', () => { void refreshAll(); refreshBtn.classList.add('is-spinning'); setTimeout(() => refreshBtn.classList.remove('is-spinning'), 700) })
     newSearch.addEventListener('input', () => renderNewResults())
     newSearch.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); newResults.querySelector('button')?.click() }
-      if (event.key === 'Escape') closeNewConversation()
+      if (event.key === 'Enter') { event.preventDefault(); newResults.querySelector('button:not([disabled])')?.click() }
+    })
+    newDialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); closeNewConversation() }
+      if (event.key !== 'Tab') return
+      const focusable = [...newDialog.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
+        .filter(element => !element.hidden && element.offsetParent !== null)
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable.at(-1)
+      if (event.shiftKey && (document.activeElement === first || !newDialog.contains(document.activeElement))) {
+        event.preventDefault(); last.focus()
+      } else if (!event.shiftKey && (document.activeElement === last || !newDialog.contains(document.activeElement))) {
+        event.preventDefault(); first.focus()
+      }
     })
     newBackdrop.addEventListener('pointerdown', event => { if (event.target === newBackdrop) closeNewConversation() })
     emojiBtn.addEventListener('click', toggleEmojiPicker)
@@ -798,7 +811,16 @@
     const headers = {}
     if (session) headers['X-WhatsApp-Session'] = session
     if (body !== undefined) headers['Content-Type'] = 'application/json'
-    const response = await panelFetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
+    const timeout = AbortSignal.timeout(25000)
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+    let response
+    try {
+      response = await panelFetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: requestSignal })
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error(i18n.text('couldNotReachTheServer'))
+      throw error
+    }
     signal?.throwIfAborted()
     if (response.status === 401) throw Object.assign(new Error(t('offline')), { status: 401 })
     if (response.headers.get('X-Session-Changed')) {
@@ -807,7 +829,7 @@
     }
     const data = await response.json().catch(() => ({}))
     if (!response.ok) {
-      const error = new Error(data.errorKey ? i18n.error(data) : tr('couldNotCompleteTheRequest'))
+      const error = new Error(i18n.error(data) || tr('couldNotCompleteTheRequest'))
       error.status = response.status
       error.errorKey = data.errorKey
       error.submission = data.submission
@@ -843,7 +865,7 @@
     blockedDrafts.clear()
     closeNewConversation()
     showingArchived = false
-    sessionId = null; conversations = []; currentJid = null; resetHistory(); listSeq++
+    sessionId = null; conversations = []; currentJid = null; resetHistory(); listSeq++; listError = null
     clearTimeout(activationRetryTimer)
     activationAsked = false; convLoadedFor = null; clearMedia()
     renderList(); renderConversation(); void pollStatus(true)
@@ -858,7 +880,7 @@
       for (const [jid, draft] of blockedDrafts) {
         if (draft.sessionId !== status.sessionId) blockedDrafts.delete(jid)
       }
-      sessionId = status.sessionId || null; currentJid = null; resetHistory(); conversations = []
+      sessionId = status.sessionId || null; currentJid = null; resetHistory(); conversations = []; listError = null
       clearTimeout(activationRetryTimer)
       activationAsked = false; convLoadedFor = null; listSeq++; clearMedia()
       renderList(); renderConversation()
@@ -940,11 +962,14 @@
     listLoad = load
     load.promise = request('/api/chat/conversations' + params).then(data => {
       if (load.seq !== listSeq || !opened) return
+      listError = null
       conversations = Array.isArray(data) ? data : []
       const selected = conversations.find(conv => conv.jid === currentJid)
       if (selected) updateCurrentConversation(selected)
       renderList()
-    }).catch(() => {}).finally(() => {
+    }).catch(error => {
+      if (load.seq === listSeq && opened) { listError = error?.message || t('offline'); renderList() }
+    }).finally(() => {
       if (listLoad !== load) return
       listLoad = undefined
       if (load.again && load.seq === listSeq) void loadConversations()
@@ -956,7 +981,6 @@
     const item = el('button', 'chat-conversation-item')
     item.type = 'button'
     item.dataset.jid = jid
-    item.setAttribute('role', 'listitem')
     const main = el('span', 'chat-conversation-main')
     const name = el('span', 'chat-conversation-name')
     const preview = el('span', 'chat-conversation-preview')
@@ -1012,7 +1036,8 @@
       item.remove()
     }
     if (!visible.length) {
-      const empty = el('p', 'chat-list-empty', online ? t(showingArchived ? 'emptyArchive' : 'emptyList') : t('offline'))
+      const text = online ? (listError || t(showingArchived ? 'emptyArchive' : 'emptyList')) : t('offline')
+      const empty = el('p', 'chat-list-empty' + (online && listError ? ' is-error' : ''), text)
       listEl.replaceChildren(empty)
     } else listEl.querySelector('.chat-list-empty')?.remove()
   }
@@ -1025,11 +1050,18 @@
     else (archiveEntry.hidden ? searchEl : archiveEntry).focus()
   }
 
+  function setNewDialogBackground(inert) {
+    for (const element of [shell?.querySelector('.chat-sidebar'), shell?.querySelector('.chat-conversation'), document.querySelector('body > header')]) {
+      if (element) element.inert = inert
+    }
+  }
+
   function closeNewConversation(restoreFocus = true) {
     if (!newBackdrop || newBackdrop.hidden) return
     newConversationRequest?.abort()
     newConversationRequest = null
     newBackdrop.hidden = true
+    setNewDialogBackground(false)
     newTargets = null
     newError = ''
     newLoading = false
@@ -1043,6 +1075,7 @@
     const { signal } = newConversationRequest
     resetMessageActions()
     newBackdrop.hidden = false
+    setNewDialogBackground(true)
     newSearch.value = ''
     newHint.textContent = ''
     newHint.classList.remove('is-error')
@@ -1054,7 +1087,7 @@
       if (signal.aborted) return
       newTargets = [
         ...(Array.isArray(contacts) ? contacts : []).map(person => ({ kind: 'person', id: String(person.phone || ''), name: String(person.name || ''), detail: '+' + String(person.phone || '') })),
-        ...(Array.isArray(groups) ? groups : []).map(group => ({ kind: 'group', id: String(group.id || ''), name: String(group.name || group.id || ''), detail: t('group') }))
+        ...(Array.isArray(groups) ? groups : []).map(group => ({ kind: 'group', id: String(group.id || ''), name: String(group.name || group.id || ''), detail: t('group') + (group.canSend === false ? ' · ' + i18n.text('noPermission') : ''), canSend: group.canSend !== false }))
       ].filter(target => target.id)
     } catch (error) {
       if (!signal.aborted) newError = error.message || t('offline')
@@ -1090,7 +1123,7 @@
     for (const target of items) {
       const button = el('button', 'chat-new-item')
       button.type = 'button'
-      button.disabled = newStarting
+      button.disabled = newStarting || target.canSend === false
       button.setAttribute('role', 'option')
       const avatar = el('span', 'chat-avatar' + (target.kind === 'group' ? ' is-group' : ''), initials(target.name))
       if (target.kind !== 'group') avatar.style.background = colorFor(target.id)
@@ -1242,6 +1275,7 @@
     const byId = new Map(messages.map(message => [message.id, message]))
     for (const message of incoming) byId.set(message.id, { ...byId.get(message.id), ...message })
     messages = [...byId.values()].sort(compareMessageOrder)
+    if (quoteTarget && messages.find(message => message.id === quoteTarget.id)?.deleted) clearQuote()
     renderConversation()
     if (!keepPosition) {
       scrollToBottom()
@@ -1936,6 +1970,9 @@
     const focusedPhotoId = focusedMessageId && active.matches('.chat-media-expand') ? focusedMessageId : null
     const focusedParticipant = focusedMessageId && active.matches('button.chat-message-sender, .chat-message-mention')
       ? { messageId: focusedMessageId, mentionStart: active.dataset.mentionStart } : null
+    const focusedControl = focusedMessageId && !focusedCheckbox && !focusedPhotoId && !focusedParticipant
+      ? ['chat-message-toggle', 'chat-status-button', 'chat-media-button', 'chat-message-read-more'].find(name => active.matches('.' + name)) : null
+    const focusedOlder = historyEl.contains(active) && active.matches('.chat-older')
     const audioPlayers = new Map([...historyEl.querySelectorAll('.chat-audio')].map(player => [player.src, player]))
     mediaObserver.disconnect()
     for (const tile of historyEl.querySelectorAll('.chat-quote-thumbnail')) quoteThumbnailObserver.unobserve(tile)
@@ -1971,6 +2008,8 @@
     }
     historyEl.replaceChildren(fragment)
     const restoredFocus = selectionCheckbox(focusedCheckbox) || participantProfileTrigger(focusedParticipant) || messagePhotoTrigger(focusedPhotoId) ||
+      (focusedControl && focusedMessageId ? historyEl.querySelector('[data-id="' + CSS.escape(focusedMessageId) + '"] .' + focusedControl) : null) ||
+      (focusedOlder ? historyEl.querySelector('.chat-older') || historyEl : null) ||
       (active?.matches('.chat-audio') && historyEl.contains(active) ? active : null) ||
       (focusedCheckbox ? selectionBar.querySelector('button') : null)
     restoredFocus?.focus({ preventScroll: true })
@@ -2403,7 +2442,7 @@
 
     const sections = messageDataPanel.querySelector('.chat-message-receipts')
     sections.replaceChildren()
-    if (!message.fromMe || message.deleted) return
+    if (!message.fromMe || message.deleted || message.id.startsWith('local-')) return
     const group = message.chatJid.endsWith('@g.us')
     const states = [['read', 4], ['delivered', 3]]
     if (message.type === 'audio' && (status >= 5 || receipts?.played.length)) states.unshift(['played', 5])
@@ -2437,7 +2476,7 @@
 
   async function refreshMessageData() {
     const target = messageDataTarget
-    if (!target || !target.message.fromMe || target.message.deleted || !sessionId) return
+    if (!target || !target.message.fromMe || target.message.deleted || target.message.id.startsWith('local-') || !sessionId) return
     target.controller?.abort()
     const { signal } = target.controller = new AbortController()
     const status = messageDataPanel.querySelector('[role=status]')
@@ -3177,7 +3216,7 @@
       return
     }
     if (event?.type === 'clear') {
-      blockedDrafts.clear(); resetHistory(); listSeq++; conversations = []; currentJid = null
+      stopTyping(); closeNewConversation(false); blockedDrafts.clear(); resetHistory(); listSeq++; conversations = []; currentJid = null; showingArchived = false; listError = null
       renderList(); renderConversation()
       return
     }
@@ -3215,7 +3254,7 @@
     }
     if (event?.type === 'message' && (event.jid === currentJid || event.jid === currentConversation?.jid)) {
       if (event.update) {
-        const ids = event.receiptIds ?? (event.id ? [event.id] : null)
+        const ids = event.receiptIds ?? event.ids ?? (event.id ? [event.id] : null)
         historyUpdates ||= !ids || messages.some(message => message.timestamp < latestPageStart && ids.includes(message.id))
       }
       if (messageDataTarget) {
@@ -3301,6 +3340,7 @@
   function close() {
     if (!opened) return
     saveBlockedDraft()
+    stopTyping()
     opened = false
     emoticonReplacement = null
     continueStream = false

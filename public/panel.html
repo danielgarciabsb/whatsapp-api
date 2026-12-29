@@ -335,7 +335,7 @@
       <small id="name-rule">Comece por uma letra. Use letras minúsculas sem acentos, números e _ sem chavetas.</small>
       <label for="entry-value">Valor</label>
       <textarea id="entry-value" rows="5" required aria-describedby="value-rule value-count library-error"></textarea>
-      <small id="value-rule">O valor será inserido como texto, incluindo a formatação WhatsApp. Aceita 4096 caracteres visíveis.</small>
+      <small id="value-rule"><span>O valor será inserido como texto, incluindo a formatação WhatsApp.</span> <span>Máximo de 4096 caracteres.</span></small>
       <small id="value-count" aria-live="polite"></small>
     </div>
     <p id="library-error" role="alert" hidden></p>
@@ -586,7 +586,7 @@
     <li class="row">
       <div><strong></strong><code></code></div>
       <div class="group-actions">
-        <button class="plain"><svg><use href="#copy"/></svg></button>
+        <button type="button" class="plain" title="Copiar ID" aria-label="Copiar ID"><span aria-live="polite">Copiar ID</span><svg aria-hidden="true"><use href="#copy"/></svg></button>
         <button class="primary">Enviar mensagem</button>
       </div>
     </li>
@@ -619,7 +619,7 @@
   </div>
   <p class="screen-description">Os bloqueios aplicam-se apenas nesta aplicação e nesta conta.</p>
   <div id="block-picker" hidden>
-    <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input type="search" id="block-target" aria-label="Bloquear" placeholder="Nome, número ou ID"></div>
+    <div class="field"><svg aria-hidden="true"><use href="#search"/></svg><input type="search" id="block-target" aria-label="Bloquear envio" placeholder="Nome, número ou ID"></div>
     <div class="block-bulk" id="block-options-bar" hidden>
       <label class="select-all"><input type="checkbox" id="block-options-all">Selecionar todos</label>
       <button type="button" class="plain" id="block-options-clear" hidden>Limpar seleção</button>

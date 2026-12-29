@@ -782,7 +782,12 @@
     "duplicateAlertHint": "When enabled, asks for confirmation before resending the same message to the same recipient.",
     "duplicateSendTitle": "Repeated send?",
     "duplicateSendDescription": "A recent send with the same message and recipient already exists. Check the history before sending again.",
-    "sendDuplicateAnyway": "Send again"
+    "sendDuplicateAnyway": "Send again",
+    "viewSchedules": "View schedules",
+    "sendMode": "Send",
+    "panelLoading": "Loading the panel…",
+    "swaggerTab": "REST API (Swagger)",
+    "retry": "Try again"
   },
   "chat": {
     "selectMessages": "Select messages",
@@ -921,7 +926,8 @@
     "noResults": "No contact or group found.",
     "openWith": "Open chat with +",
     "close": "Close",
-    "noMessages": "No messages in this chat. Write the first one."
+    "noMessages": "No messages in this chat. Write the first one.",
+    "text": "Text"
   },
   "guide": {
     "topic0": "System guide",

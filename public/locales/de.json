@@ -782,7 +782,12 @@
     "duplicateAlertHint": "Wenn aktiviert, wird vor dem erneuten Senden derselben Nachricht an denselben Empfänger eine Bestätigung angefordert.",
     "duplicateSendTitle": "Doppelter Versand?",
     "duplicateSendDescription": "Es gibt bereits einen kürzlichen Versand mit derselben Nachricht und demselben Empfänger. Prüfen Sie den Verlauf, bevor Sie erneut senden.",
-    "sendDuplicateAnyway": "Erneut senden"
+    "sendDuplicateAnyway": "Erneut senden",
+    "viewSchedules": "Geplante Sendungen anzeigen",
+    "sendMode": "Senden",
+    "panelLoading": "Panel wird geladen…",
+    "swaggerTab": "REST-API (Swagger)",
+    "retry": "Erneut versuchen"
   },
   "chat": {
     "selectMessages": "Nachrichten auswählen",
@@ -921,7 +926,8 @@
     "noResults": "Kein Kontakt und keine Gruppe gefunden.",
     "openWith": "Chat öffnen mit +",
     "close": "Schließen",
-    "noMessages": "Dieser Chat enthält keine Nachrichten. Schreibe die erste."
+    "noMessages": "Dieser Chat enthält keine Nachrichten. Schreibe die erste.",
+    "text": "Text"
   },
   "guide": {
     "topic0": "Systemhandbuch",

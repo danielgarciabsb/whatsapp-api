@@ -782,7 +782,12 @@
     "duplicateAlertHint": "Quando attivo, chiede conferma prima di reinviare lo stesso messaggio allo stesso destinatario.",
     "duplicateSendTitle": "Invio ripetuto?",
     "duplicateSendDescription": "Esiste già un invio recente con lo stesso messaggio e destinatario. Controlla lo storico prima di inviare di nuovo.",
-    "sendDuplicateAnyway": "Invia di nuovo"
+    "sendDuplicateAnyway": "Invia di nuovo",
+    "viewSchedules": "Visualizza pianificazioni",
+    "sendMode": "Invio",
+    "panelLoading": "Caricamento del pannello…",
+    "swaggerTab": "API REST (Swagger)",
+    "retry": "Riprova"
   },
   "chat": {
     "selectMessages": "Seleziona messaggi",
@@ -921,7 +926,8 @@
     "noResults": "Nessun contatto o gruppo trovato.",
     "openWith": "Apri una chat con +",
     "close": "Chiudi",
-    "noMessages": "Non ci sono messaggi in questa chat. Scrivi il primo."
+    "noMessages": "Non ci sono messaggi in questa chat. Scrivi il primo.",
+    "text": "Testo"
   },
   "guide": {
     "topic0": "Guida all'utilizzo del sistema",

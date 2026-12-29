@@ -782,7 +782,12 @@
     "duplicateAlertHint": "عند التفعيل، يطلب التأكيد قبل إعادة إرسال الرسالة نفسها إلى المستلم نفسه.",
     "duplicateSendTitle": "إرسال مكرر؟",
     "duplicateSendDescription": "يوجد إرسال حديث بنفس الرسالة والمستلم. راجع السجل قبل الإرسال مرة أخرى.",
-    "sendDuplicateAnyway": "إعادة الإرسال"
+    "sendDuplicateAnyway": "إعادة الإرسال",
+    "viewSchedules": "عرض الرسائل المجدولة",
+    "sendMode": "إرسال",
+    "panelLoading": "جارٍ تحميل اللوحة…",
+    "swaggerTab": "واجهة REST API (Swagger)",
+    "retry": "حاول مرة أخرى"
   },
   "chat": {
     "selectMessages": "تحديد الرسائل",
@@ -921,7 +926,8 @@
     "noResults": "لم يتم العثور على جهة اتصال أو مجموعة.",
     "openWith": "فتح محادثة مع +",
     "close": "إغلاق",
-    "noMessages": "لا توجد رسائل في هذه المحادثة. اكتب أول رسالة."
+    "noMessages": "لا توجد رسائل في هذه المحادثة. اكتب أول رسالة.",
+    "text": "نص"
   },
   "guide": {
     "topic0": "دليل النظام",

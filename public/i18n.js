@@ -43,6 +43,7 @@ const i18n = (() => {
       return text(key, { name: blocked[2] })
     }
     if (errorKey === 'recipientBlocked' && params?.count > 1) return text('multipleRecipientsBlocked', params)
+    if (errorKey === 'recipientBlocked' && !params?.name && !params?.count) return text('chatSendBlocked')
     const key = errorKey ?? keys.get(error)
     return key ? text(key, params) + (params?.detail ?? '') : error
   }

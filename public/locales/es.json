@@ -782,7 +782,12 @@
     "duplicateAlertHint": "Cuando está activo, pide confirmación antes de reenviar el mismo mensaje al mismo destinatario.",
     "duplicateSendTitle": "¿Envío repetido?",
     "duplicateSendDescription": "Ya existe un envío reciente con el mismo mensaje y destinatario. Consulte el historial antes de enviar de nuevo.",
-    "sendDuplicateAnyway": "Enviar de nuevo"
+    "sendDuplicateAnyway": "Enviar de nuevo",
+    "viewSchedules": "Ver envíos programados",
+    "sendMode": "Envío",
+    "panelLoading": "Cargando el panel…",
+    "swaggerTab": "API REST (Swagger)",
+    "retry": "Intentar de nuevo"
   },
   "chat": {
     "selectMessages": "Seleccionar mensajes",
@@ -921,7 +926,8 @@
     "noResults": "No se encontró ningún contacto o grupo.",
     "openWith": "Abrir conversación con +",
     "close": "Cerrar",
-    "noMessages": "No hay mensajes en esta conversación. Escribe el primero."
+    "noMessages": "No hay mensajes en esta conversación. Escribe el primero.",
+    "text": "Texto"
   },
   "guide": {
     "topic0": "Guía del sistema",

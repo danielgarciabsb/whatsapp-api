@@ -2266,7 +2266,7 @@ function resetMessagePreview() {
   messagePreview = null
 }
 
-let sendControls, controlsRead = 0, controlsVersion = 0, controlsBusy = false
+let sendControls, controlsRead = 0, controlsVersion = 0, controlsBusy = false, limitsLoadFailed = false
 let windowBaseline = null
 
 const clockValue = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
@@ -2614,6 +2614,7 @@ function resetSendControls() {
   sendControls = null
   windowBaseline = null
   controlsBusy = false
+  limitsLoadFailed = false
   for (const input of $('#limits-form').querySelectorAll('input')) {
     input.defaultValue = ''
     fieldError(input, '')
@@ -2700,10 +2701,19 @@ async function loadSendControls() {
   try {
     const data = await (await request('/api/send-controls')).json()
     if (version !== controlsVersion) return
+    if (limitsLoadFailed) {
+      limitsLoadFailed = false
+      const error = $('#limits-error')
+      error.hidden = true
+      error.textContent = ''
+    }
     applyLimits(data)
     renderSendControls()
   } catch (error) {
-    if (version === controlsVersion) showError($('#limits-error'), error)
+    if (version === controlsVersion) {
+      limitsLoadFailed = true
+      showError($('#limits-error'), error)
+    }
   }
 }
 
@@ -2765,6 +2775,7 @@ function initZonePicker(input, zones) {
 
   function close() {
     list.hidden = true
+    list.replaceChildren()
     input.setAttribute('aria-expanded', 'false')
     input.removeAttribute('aria-activedescendant')
     active = -1
@@ -2816,8 +2827,8 @@ function initZonePicker(input, zones) {
       close()
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      if (active >= 0) choose(list.children[active])
-      else if (list.childElementCount === 1) choose(list.firstElementChild)
+      if (!list.hidden && active >= 0) choose(list.children[active])
+      else if (!list.hidden && list.childElementCount === 1) choose(list.firstElementChild)
       else close()
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
@@ -4453,8 +4464,12 @@ function initChatWebhook() {
     event.preventDefault()
     if (!webhookSettings || webhookSaving || !sessionId) return
     const current = session
-    const body = { url: url.value.trim(), enabled: toggle.getAttribute('aria-checked') === 'true' }
+    const targetUrl = url.value.trim()
+    const body = { url: targetUrl, enabled: toggle.getAttribute('aria-checked') === 'true' }
     if (webhookDeliveryDirty) body.delivery = chatWebhookDeliveryPayload()
+    else if (!targetUrl && (webhookSettings.delivery?.credentials.length || webhookSettings.delivery?.headers.length)) {
+      body.delivery = { enabledTypes: [], credentials: [], headers: [] }
+    }
     webhookSaving = true
     webhookFeedback = 'saving'
     clearChatWebhookError()
@@ -4781,6 +4796,7 @@ async function poll(current) {
 function changeSession(id) {
   if (sessionId === id) return
   if ($('#composer').open || $('#editor').open || selection.size) $('#session-notice').hidden = false
+  cooldown.clear()
   session.abort()
   resetLibrarySession()
   if (sessionId) clearPendingKey()
@@ -4961,15 +4977,21 @@ function renderGroups() {
     send.before(blockButton('group', group.id, group.name))
     send.onclick = () => openComposer(group)
     const button = row.querySelector('.plain')
+    const label = button.querySelector('span')
+    const setCopyLabel = text => {
+      if (label) label.textContent = text
+      button.title = text
+      button.setAttribute('aria-label', text)
+    }
+    setCopyLabel(tr('copyId'))
     button.onclick = async () => {
-      const label = button.querySelector('span')
       try {
         await navigator.clipboard.writeText(group.id)
-        label.textContent = tr('copied')
+        setCopyLabel(tr('copied'))
       } catch {
-        label.textContent = tr('copyManually')
+        setCopyLabel(tr('copyManually'))
       }
-      setTimeout(() => { label.textContent = tr('copyId') }, 2000)
+      setTimeout(() => setCopyLabel(tr('copyId')), 2000)
     }
     $('#groups').append(row)
   }
@@ -5118,6 +5140,9 @@ function initChannels() {
     if (!visibleValue.test(name)) return channelError($('#channel-name'), tr('nameRequired'))
     if ($('#manual').value.trim() && !addPhone()) return
     if (!chosen.size) return channelError($('#search-target'), tr('selectAtLeastOneRecipient'))
+    if (sendControls?.batchLimit && chosen.size > sendControls.batchLimit) {
+      return channelError($('#search-target'), tr('batchLimit', { count: sendControls.batchLimit }))
+    }
     const draft = readWindow('channel-')
     const invalid = draft.enabled && windowError(draft)
     if (invalid) {
@@ -5416,6 +5441,10 @@ function addPhone() {
     channelError($('#manual'), blockReason(blocks.get(phone)))
     return false
   }
+  if (sendControls?.batchLimit && !chosen.has(phone) && chosen.size >= sendControls.batchLimit) {
+    channelError($('#manual'), tr('batchLimit', { count: sendControls.batchLimit }))
+    return false
+  }
   chosen.add(phone)
   $('#manual').value = ''
   $('#edit-error').hidden = true
@@ -5473,8 +5502,15 @@ function renderChoices() {
     if (blocks.has(to)) label.append(blockBadge())
     checkbox.disabled = !selected && (!blocksReady || blocks.has(to) || blocked.has(to))
     checkbox.onchange = event => {
-      if (event.target.checked) chosen.add(to)
-      else chosen.delete(to)
+      if (event.target.checked) {
+        if (sendControls?.batchLimit && !chosen.has(to) && chosen.size >= sendControls.batchLimit) {
+          event.target.checked = false
+          showError($('#edit-error'), new Error(tr('batchLimit', { count: sendControls.batchLimit })))
+          return
+        }
+        chosen.add(to)
+      } else chosen.delete(to)
+      $('#edit-error').hidden = true
       renderChoices()
     }
     label.prepend(checkbox)
@@ -6609,13 +6645,13 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
       const count = sentCount(data)
       if (count) {
         progress.textContent += ' · ' + count
-      } else if (!pendingSchedule(data) && (!data.finishedAt || data.status === 'completed')) {
+      } else if (!pendingSchedule(data) && (!data.finishedAt || data.status === 'completed' || channel.direct && data.status === 'sent')) {
         const done = data.results.filter(result => ['sent', 'failed', 'interrupted'].includes(result.status)).length
         progress.textContent += ' · ' + i18n.number(done) + ' / ' + i18n.number(data.total)
       }
       if (data.status === 'interrupted') list.append(element('small', tr('checkBeforeRetrying'), 'history-error'))
       if (notifyOnSuccess && data.finishedAt) void loadActivity()
-      if (notifyOnSuccess && data.status === 'completed') {
+      if (notifyOnSuccess && (data.status === 'completed' || channel.direct && data.status === 'sent')) {
         notifyOnSuccess = false
         showSendSuccess(dialog)
       }
