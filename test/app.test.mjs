@@ -3276,3 +3276,22 @@ test('painel • expira a sessão no limite exato sem interromper o acesso REST'
   assert.equal((await read()).statusCode, 401)
   assert.equal((await get('/api/status')).statusCode, 200)
 })
+
+test('OpenAPI • todas as operações documentadas exigem autenticação salvo as sondas de saúde', async t => {
+  const { app, sent } = await setup(t)
+  const { paths } = JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8'))
+  let index = 0
+  for (const [path, methods] of Object.entries(paths)) {
+    const url = path.replace(/\{[^}]+\}/g, 'example')
+    for (const verb of Object.keys(methods)) {
+      const method = verb.toUpperCase()
+      const probe = method === 'GET' && ['/health/live', '/health/ready'].includes(path)
+      const response = await app.inject({ method, url, remoteAddress: '192.0.2.' + ++index })
+      assert.equal(response.statusCode, probe ? 200 : 401, method + ' ' + path)
+      assert.equal(response.headers['cache-control'], 'no-store')
+      if (probe) assert.deepEqual(response.json(), { ok: true })
+    }
+  }
+  assert.equal(index, 84)
+  assert.deepEqual(sent, [])
+})
