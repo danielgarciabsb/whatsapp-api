@@ -3162,3 +3162,36 @@ test('estimativa • GET e POST rejeitam datas passadas ou iguais ao instante at
   assert.equal((await post({ scheduledAt: future })).json().nextAt, future)
   assert.deepEqual(sent, [])
 })
+
+test('cache • aplica o limite reduzido no arranque sem esperar por um novo envio', async t => {
+  const { app, wa, path, socket, send, get } = await setup(t, { imageCacheLimit: 3 })
+  socket.open()
+  const { url } = await sampleImage('png')
+  await send({ to: phone, images: [url, url, url] })
+  const { sendId } = (await get('/api/history')).json().items[0]
+  await app.close()
+  const restored = await buildApp(wa, token, path, { ...testSettings(), imageCacheLimit: 1 })
+  t.after(() => restored.close())
+  const history = (await restored.inject({ url: '/api/history', headers })).json().items[0]
+  assert.equal(history.imageCount, 3)
+  assert.deepEqual(history.cachedImages, [{ position: 2, mimetype: 'image/png' }])
+  assert.equal(readdirSync(join(dirname(path), 'image-cache')).length, 1)
+  const read = position => restored.inject({ url: '/api/history/' + sendId + '/images/' + position, headers })
+  assert.equal((await read(0)).statusCode, 404)
+  assert.equal((await read(2)).json().image, url)
+})
+
+test('cache • ficheiros ausentes não ocupam vagas após reiniciar', async t => {
+  const { ImageCache } = await import('../dist/image-cache.js')
+  const dir = mkdtempSync(join(tmpdir(), 'whatsapp-images-test-'))
+  const db = new DatabaseSync(':memory:')
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const image = { data: Buffer.from('imagem'), mimetype: 'image/png' }
+  const cache = new ImageCache(db, dir, 2)
+  cache.put('A', 'album', [image, image])
+  rmSync(join(dir, db.prepare('SELECT file FROM image_cache WHERE position=1').get().file))
+  const restored = new ImageCache(db, dir, 2)
+  assert.deepEqual(restored.list('A', 'album').map(row => row.position), [0])
+  restored.put('A', 'new', [image])
+  assert.deepEqual(restored.get('A', 'album', 0)?.data, image.data)
+})

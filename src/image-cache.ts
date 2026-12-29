@@ -47,15 +47,7 @@ export class ImageCache {
           written.push(file)
           insert.run(owner, sendId, position, image.mimetype, file)
         }
-        const excess = Number((this.db.prepare('SELECT count(*) AS n FROM image_cache').get() as { n: number }).n) - this.limit
-        if (excess > 0) {
-          const remove = this.db.prepare(`SELECT seq,file FROM image_cache ORDER BY seq LIMIT ?`).all(excess) as { seq: number, file: string }[]
-          const drop = this.db.prepare('DELETE FROM image_cache WHERE seq=?')
-          for (const row of remove) {
-            drop.run(row.seq)
-            obsolete.push(row.file)
-          }
-        }
+        this.trim(obsolete)
       })
     } catch (error) {
       for (const file of written) this.unlink(file)
@@ -94,13 +86,32 @@ export class ImageCache {
     for (const file of obsolete) this.unlink(file)
   }
 
+  // Remover os ficheiros só depois de confirmar a transação.
+  private trim(obsolete: string[]) {
+    const removed = this.db.prepare(`DELETE FROM image_cache WHERE seq <= (
+      SELECT seq FROM image_cache ORDER BY seq DESC LIMIT 1 OFFSET ?
+    ) RETURNING file`).all(this.limit)
+    for (const row of removed) obsolete.push(String(row.file))
+  }
+
   private sweep() {
-    try {
-      const known = new Set((this.db.prepare('SELECT file FROM image_cache').all() as { file: string }[]).map(row => row.file))
-      for (const file of readdirSync(this.directory)) {
-        if (file.startsWith(this.filePrefix) && !known.has(file)) this.unlink(file)
+    let files: Set<string> | undefined
+    try { files = new Set(readdirSync(this.directory)) } catch {}
+    const obsolete: string[] = []
+    transaction(this.db, () => {
+      if (files) {
+        const drop = this.db.prepare('DELETE FROM image_cache WHERE seq=?')
+        for (const row of this.db.prepare('SELECT seq,file FROM image_cache').all()) {
+          if (!files.delete(String(row.file))) drop.run(row.seq)
+        }
       }
-    } catch {}
+      this.trim(obsolete)
+    })
+    for (const file of obsolete) this.unlink(file)
+    // A diretoria pode ser partilhada com outras bases.
+    for (const file of files ?? []) {
+      if (file.startsWith(this.filePrefix)) this.unlink(file)
+    }
   }
 
   private unlink(file: string) {
