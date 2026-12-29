@@ -33,15 +33,19 @@ export function bounded<T>(work: () => Promise<T>, ms: number, signal: AbortSign
   }).finally(() => cleanup())
 }
 
+export function retryAfterDelay(hint: string | number | undefined, now = Date.now()) {
+  if (hint == null) return 0
+  const wait = Number.isFinite(Number(hint)) ? Number(hint) * 1000 : Date.parse(String(hint)) - now
+  return Math.max(0, wait || 0)
+}
+
 function classify(error: unknown) {
   const e = error as { statusCode?: number, output?: { statusCode?: number, headers?: Record<string, string> },
     response?: { status?: number, headers?: Record<string, string> }, retryAfter?: number }
   const code = e?.statusCode ?? e?.output?.statusCode ?? e?.response?.status
   const headers = e?.output?.headers ?? e?.response?.headers
   const hint = e?.retryAfter ?? headers?.['retry-after'] ?? headers?.['Retry-After']
-  const wait = hint == null ? 0 : Number.isFinite(Number(hint))
-    ? Number(hint) * 1000 : Date.parse(String(hint)) - Date.now()
-  return { transient: !code || code >= 500 || code === 408 || code === 429, wait: Math.max(0, wait || 0) }
+  return { transient: !code || code >= 500 || code === 408 || code === 429, wait: retryAfterDelay(hint) }
 }
 
 export function isStorageError(error: unknown) {

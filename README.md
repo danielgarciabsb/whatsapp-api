@@ -259,7 +259,7 @@ Cada envio conserva a lista original. A fila processa um destinatário de cada v
 
 O ficheiro `data/channels.sqlite` guarda canais, destinatários e relatórios por conta, incluindo o texto de cada novo envio de canal. A lista e o detalhe dos envios devolvem o campo `message`. Nos relatórios anteriores à atualização, esse campo é `null` porque o texto não foi guardado. Usa o mesmo volume de `data/` no Docker e Kubernetes. **Desconectar** apaga a sessão e os contactos sincronizados, mas mantém os canais e relatórios para quando voltar a associar a mesma conta. A limpeza do histórico mantém bloqueios, limites, suspensões e contadores de uso.
 
-A instância mantém um bloqueio exclusivo em `data/channels.sqlite.instance.sqlite`. Uma segunda instância no mesmo volume falha antes de recuperar a fila ou ligar o WhatsApp. A prontidão verifica a escrita na fila e na sessão. Todas as vagas de consulta ou submissão bloqueadas durante 60 segundos provocam uma reconexão automática com a mesma associação.
+A instância mantém um bloqueio exclusivo em `data/channels.sqlite.instance.sqlite`. Uma segunda instância no mesmo volume falha antes de recuperar a fila ou ligar o WhatsApp. A prontidão verifica a escrita nas bases SQLite da fila, da sessão e das conversas. Todas as vagas de consulta ou submissão bloqueadas durante 60 segundos provocam uma reconexão automática com a mesma associação.
 
 ### Controlar os envios
 

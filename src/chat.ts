@@ -24,7 +24,7 @@ type Row = Record<string, any>
 type HistoryUnread = { total: number, seen: ReadonlySet<string> }
 type ImportedMessage = { jid: string, id: string, inserted: boolean }
 const unreadMessages = 'from_me=0 AND is_read=0 AND deleted=0 AND hd_image_parent IS NULL'
-const conversationsWithUnread = `SELECT c.*, (SELECT COUNT(*) FROM chat_messages
+const conversationsWithUnread = `SELECT c.*, c.rowid AS search_rowid, (SELECT COUNT(*) FROM chat_messages
   WHERE owner=c.owner AND chat_jid=c.jid AND ${unreadMessages}) AS local_unread FROM chat_conversations c`
 const historyFilters = {
   photos: "type='image'",
@@ -282,6 +282,7 @@ export class ChatService {
           owner TEXT PRIMARY KEY, history_requested INTEGER NOT NULL DEFAULT 0,
           syncing INTEGER NOT NULL DEFAULT 0, progress INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS chat_readiness (id INTEGER PRIMARY KEY, checked INTEGER);
       `)
       const conversationColumns = this.db.prepare('PRAGMA table_info(chat_conversations)').all() as Row[]
       if (!conversationColumns.some(column => column.name === 'name_is_fallback')) {
@@ -375,6 +376,14 @@ export class ChatService {
         );
         PRAGMA user_version=2`)
     }
+    if (version.user_version < 3) {
+      // Repor a data e o texto a partir do histórico das conversas já abertas.
+      const conversations = this.db.prepare(`SELECT c.owner,c.jid FROM chat_conversations c WHERE EXISTS (
+        SELECT 1 FROM chat_messages WHERE owner=c.owner AND chat_jid=c.jid AND deleted!=? AND hd_image_parent IS NULL
+      )`).all(deletedForMe)
+      for (const { owner, jid } of conversations) this.refreshConversationPreview(String(owner), String(jid))
+      this.db.exec('PRAGMA user_version=3')
+    }
   }
 
   private migrateUnread() {
@@ -387,6 +396,10 @@ export class ChatService {
       const missing = Number(unread) - this.unreadCount(owner, jid)
       if (missing > 0) recover.run(owner, jid, missing)
     }
+  }
+
+  ready() {
+    this.db.prepare('INSERT OR REPLACE INTO chat_readiness VALUES(1,?)').run(Date.now())
   }
 
   close() {
@@ -721,6 +734,7 @@ export class ChatService {
         .run(nextStatus, text, senderName, starred, JSON.stringify(key), Number(forwardable), raw, quotedId, quotedText,
           forwarded ? 1 : null, owner, chatJid, String(key.id))
       if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
+      if (text !== existing.text) this.refreshConversationPreview(owner, chatJid)
       if (nextStatus !== Number(existing.status) || (forwarded && existing.forwarded !== 1)) {
         this.emit({ type: 'message', jid: chatJid, id: String(key.id), update: true })
       }
@@ -742,16 +756,9 @@ export class ChatService {
     const name = kind === 'group'
       ? (existingConv?.name || knownName || ('Grupo ' + chatJid.replace(/@.*$/, '')))
       : (knownName || (pushName && !fromMe ? pushName : null) || existingConv?.name || displayFallbackName(chatJid))
-    let lastAt = Number(existingConv?.last_at ?? 0)
-    let lastText = String(existingConv?.last_text ?? '')
-    let lastType = String(existingConv?.last_type ?? 'text')
-    let lastFromMe = Number(existingConv?.last_from_me ?? 0)
-    const hasPreview = !!existingConv && (lastText !== '' || lastType !== 'text' || lastFromMe !== 0)
-    if (!existingConv || timestamp >= lastAt || !hasPreview) {
-      lastAt = Math.max(lastAt, timestamp)
-      lastText = parsed.text
-      lastType = parsed.type
-      lastFromMe = fromMe ? 1 : 0
+    const [lastAt, lastText, lastType, lastFromMe] = this.latestPreview(owner, chatJid)
+    if (!existingConv || lastAt !== existingConv.last_at || lastText !== existingConv.last_text ||
+        lastType !== existingConv.last_type || lastFromMe !== existingConv.last_from_me) {
       this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me,name_is_fallback)
         VALUES (?,?,?,?,?,?,?,?,?)
         ON CONFLICT(owner,jid) DO UPDATE SET name=CASE WHEN excluded.name!='' THEN excluded.name ELSE name END,
@@ -767,12 +774,16 @@ export class ChatService {
     return { jid: chatJid, id: String(key.id), newMessage: true, queued }
   }
 
-  private refreshConversationPreview(owner: string, jid: string) {
-    const latest = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND deleted!=?
+  private latestPreview(owner: string, jid: string): [number, string, string, number] {
+    const latest = this.db.prepare(`SELECT timestamp,text,type,from_me,deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND deleted!=?
       AND hd_image_parent IS NULL ORDER BY timestamp DESC,id DESC LIMIT 1`)
       .get(owner, jid, deletedForMe) as Row | undefined
+    return [latest?.timestamp ?? 0, !latest || latest.deleted ? '' : latest.text, latest?.type ?? 'text', latest?.from_me ?? 0]
+  }
+
+  private refreshConversationPreview(owner: string, jid: string) {
     this.db.prepare('UPDATE chat_conversations SET last_at=?,last_text=?,last_type=?,last_from_me=? WHERE owner=? AND jid=?')
-      .run(latest?.timestamp ?? 0, !latest || latest.deleted ? '' : latest.text, latest?.type ?? 'text', latest?.from_me ?? 0, owner, jid)
+      .run(...this.latestPreview(owner, jid), owner, jid)
   }
 
   private removeMessage(owner: string, jid: string, id: string, forMe = false): void {
@@ -1404,16 +1415,39 @@ export class ChatService {
   }
 
   async conversations(owner: string, query = '', groupLabel?: string) {
-    const list = this.db.prepare(conversationsWithUnread + ' WHERE c.owner=? AND COALESCE(c.archived,0)=? ORDER BY c.last_at DESC LIMIT 500')
-    const rows = ([...list.all(owner, 0), ...list.all(owner, 1)] as Row[]).sort((a, b) => b.last_at - a.last_at)
-    const previews = rows.map(row => this.conversationPreview(row) ?? null)
-    const phones = await this.mentionPhones(owner, previews.flatMap(row => row ? this.messageMentions(row) : []))
-    const conversations = rows.map((row, index) => this.rowToConversation(row, previews[index], phones))
-    const term = query.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-    return this.withSendAvailability(owner, term ? conversations.filter(item => {
+    const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    const term = normalize(query.trim())
+    const limit = 500
+    const base = conversationsWithUnread + ' WHERE c.owner=? AND COALESCE(c.archived,0)=?'
+    const order = ' ORDER BY c.last_at DESC,c.rowid LIMIT ?'
+    const first = this.db.prepare(base + order)
+    const describe = async (rows: Row[]) => {
+      const previews = rows.map(row => this.conversationPreview(row) ?? null)
+      const phones = await this.mentionPhones(owner, previews.flatMap(row => row ? this.messageMentions(row) : []))
+      return rows.map((row, index) => this.rowToConversation(row, previews[index], phones))
+    }
+    const active = first.all(owner, 0, limit)
+    const archived = first.all(owner, 1, limit)
+    const byActivity = (a: ChatConversation, b: ChatConversation) => b.lastAt - a.lastAt
+    if (!term) return this.withSendAvailability(owner, (await describe([...active, ...archived])).sort(byActivity))
+
+    const matches = (item: ChatConversation) => {
       const name = groupLabel && item.fallbackName ? groupLabel + ' ' + item.jid.split('@')[0] : item.name
-      return (name + ' ' + item.jid + ' ' + item.lastText).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(term)
-    }) : conversations)
+      return normalize(name + ' ' + item.jid + ' ' + item.lastText).includes(term)
+    }
+    const next = this.db.prepare(base + ` AND c.last_at<=? AND (c.last_at<? OR c.rowid>?)${order}`)
+    const search = async (rows: Row[], archived: number) => {
+      const found = new Map<string, ChatConversation>()
+      while (rows.length) {
+        for (const item of (await describe(rows)).filter(matches)) found.set(item.jid, item)
+        if (found.size >= limit || rows.length < limit) break
+        const last = rows[rows.length - 1]
+        rows = next.all(owner, archived, last.last_at, last.last_at, last.search_rowid, limit)
+      }
+      return [...found.values()].slice(0, limit)
+    }
+    const results = await Promise.all([search(active, 0), search(archived, 1)])
+    return this.withSendAvailability(owner, results.flat().sort(byActivity))
   }
 
   private conversation(owner: string, jid: string, phones?: Map<string, string>) {
@@ -1642,41 +1676,44 @@ export class ChatService {
     return { ok: true }
   }
 
-  async start(owner: string, to: string) {
+  async start(owner: string, sessionId: string, to: string) {
     const value = typeof to === 'string' ? to.trim() : ''
     if (!/^(?:[1-9][0-9]{7,14}|[0-9-]+@g\.us)$/.test(value)) {
       throw new ApiError(400, 'Número ou grupo inválido.')
     }
     const target = await this.wa.chatTarget?.(value)
     if (!target) throw new ApiError(503, 'Serviço temporariamente indisponível.')
-    if (this.owner() !== owner) throw new ApiError(409, 'A conta mudou.')
-    return this.openConversation(owner, target)
+    return this.openConversation(owner, sessionId, target)
   }
 
   async openContact(owner: string, sessionId: string, jidValue: string, source?: MentionSource) {
     const jid = source ? await this.mentionedProfileJid(owner, jidValue, source) : this.profileJid(owner, jidValue)
     this.assertSession(owner, sessionId)
     if (!isOneToOne(jid) || !jidPattern.test(jid)) throw new ApiError(404, 'Perfil indisponível.')
-    return this.openConversation(owner, { jid, kind: 'person', name: '' })
+    return this.openConversation(owner, sessionId, { jid, kind: 'person', name: '' })
   }
 
-  private async openConversation(owner: string, target: { jid: string, kind: ChatKind, name: string }) {
-    const jid = this.resolveJid(owner, normalizeJid(target.jid))
-    if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
-    const kind: ChatKind = target.kind === 'group' || jid.endsWith('@g.us') ? 'group' : 'person'
-    const existing = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid) as Row | undefined
-    const targetName = target.name.trim()
-    if (!existing) {
-      const name = targetName || this.nameOf(owner, jid)
-      this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me,name_is_fallback)
-        VALUES (?,?,?,?,?,?,?,0,?)`).run(owner, jid, kind, name || displayFallbackName(jid), Date.now(), '', 'text', Number(kind === 'group' && !name))
-    } else if (targetName && (targetName !== existing.name || existing.name_is_fallback !== 0)) {
-      this.setConversationName(owner, jid, targetName, kind === 'group')
-    }
-    const conversation = this.conversation(owner, jid)
-    this.emit({ type: 'conversation', jid })
+  private async openConversation(owner: string, sessionId: string, target: { jid: string, kind: ChatKind, name: string }) {
+    const conversation = await this.persist(owner, sessionId, () => {
+      const jid = this.resolveJid(owner, normalizeJid(target.jid))
+      if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
+      const kind: ChatKind = target.kind === 'group' || jid.endsWith('@g.us') ? 'group' : 'person'
+      const existing = this.db.prepare('SELECT name,name_is_fallback FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid)
+      const targetName = target.name.trim()
+      if (!existing) {
+        const name = targetName || this.nameOf(owner, jid)
+        this.db.prepare(`INSERT INTO chat_conversations(owner,jid,kind,name,last_at,last_text,last_type,last_from_me,name_is_fallback)
+          VALUES (?,?,?,?,?,?,?,0,?)`).run(owner, jid, kind, name || displayFallbackName(jid), Date.now(), '', 'text', Number(kind === 'group' && !name))
+      } else if (targetName && (targetName !== existing.name || existing.name_is_fallback !== 0)) {
+        this.setConversationName(owner, jid, targetName, kind === 'group')
+      }
+      return this.conversation(owner, jid)
+    })
     if (!conversation) throw new ApiError(503, 'Serviço temporariamente indisponível.')
+    this.assertSession(owner, sessionId)
+    this.emit({ type: 'conversation', jid: conversation.jid })
     const [available] = await this.withSendAvailability(owner, [conversation])
+    this.assertSession(owner, sessionId)
     return available
   }
 

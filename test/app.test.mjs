@@ -2455,6 +2455,16 @@ test('intervalo • acorda a fila, mantém quotas e recupera o valor após reini
   } finally { await restored.close() }
 })
 
+test('controlos • pode atualizar quotas com um intervalo de arranque de zero', async t => {
+  const { app, socket } = await setup(t, { interval: 0, hourly: 20, daily: 50 })
+  socket.open()
+  const response = await putControl(app, 'send-controls', { hourly: 15 })
+  assert.equal(response.statusCode, 200, response.body)
+  assert.deepEqual([response.json().intervalMs, response.json().hourly, response.json().daily], [0, 15, 50])
+  assert.equal((await putControl(app, 'send-controls', { intervalMs: 0 })).statusCode, 400)
+  assert.equal((await putControl(app, 'send-controls', {})).statusCode, 400)
+})
+
 test('controlos • espera, intervalos e limites móveis sobrevivem à limpeza do histórico', async t => {
   const { app, socket, send, sent, get, path } = await setup(t)
   socket.open()

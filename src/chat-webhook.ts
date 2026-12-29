@@ -8,7 +8,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { ChatMessage } from './chat.ts'
 import { isBusy, retryBusy, transaction } from './storage.ts'
-import { ApiError, isStorageError } from './resilience.ts'
+import { ApiError, isStorageError, retryAfterDelay } from './resilience.ts'
 import { WebhookCredentials, WebhookCredentialsUnavailable, webhookDeliveryMetadata, type WebhookDeliveryInput } from './chat-webhook-delivery.ts'
 
 type WebhookMessage = Pick<ChatMessage, 'id' | 'chatJid' | 'sender' | 'timestamp' | 'type' | 'text' | 'mediaMime' | 'mediaName'>
@@ -109,7 +109,7 @@ async function post(delivery: Delivery, allowedOrigins: Set<string>, headers: Re
   const addresses = await addressesFor(url, allowedOrigins, signal)
   signal.throwIfAborted()
   const request = url.protocol === 'https:' ? httpsRequest : httpRequest
-  return new Promise<number>((resolve, reject) => {
+  return new Promise<{ status: number, retryAfter?: string }>((resolve, reject) => {
     const options: RequestOptions & { autoSelectFamily: boolean } = {
       method: 'POST', signal, agent: false, autoSelectFamily: true, rejectUnauthorized: true,
       // Reuse the checked addresses while retaining the URL hostname for Host, SNI and TLS verification.
@@ -125,7 +125,7 @@ async function post(delivery: Delivery, allowedOrigins: Set<string>, headers: Re
       }
     }
     const req = request(url, options, res => {
-      resolve(res.statusCode!)
+      resolve({ status: res.statusCode!, retryAfter: res.headers['retry-after'] })
       res.destroy()
     })
     req.on('error', reject)
@@ -341,10 +341,13 @@ export class ChatWebhook {
     const deadline = AbortSignal.timeout(duration)
     const signal = AbortSignal.any([cancelled, deadline])
     let status: number | null = null
+    let retryAfter: string | undefined
     let error: Attempt['error'] = null
     try {
       const headers = this.credentials.headers(delivery.owner, delivery.url, delivery.config)
-      status = await post(delivery, this.allowedOrigins, headers, signal)
+      const response = await post(delivery, this.allowedOrigins, headers, signal)
+      status = response.status
+      retryAfter = response.retryAfter
     } catch (failure) {
       if (cancelled.aborted) return
       error = failure instanceof WebhookCredentialsUnavailable ? 'credentials'
@@ -360,7 +363,8 @@ export class ChatWebhook {
       if (cancelled.aborted) return
       transaction(this.db, () => {
         if (retry && at < delivery.expires_at) {
-          const next = at + Math.min(5000 * 2 ** delivery.attempts, 3600000)
+          const backoff = Math.min(5000 * 2 ** delivery.attempts, 3600000)
+          const next = at + Math.max(backoff, retryAfterDelay(retryAfter, at))
           this.db.prepare('UPDATE chat_webhook_queue SET attempts=attempts+1,next_at=?,last_error=? WHERE id=?')
             .run(Math.min(next, delivery.expires_at), JSON.stringify({ status, error }), delivery.id)
         } else {

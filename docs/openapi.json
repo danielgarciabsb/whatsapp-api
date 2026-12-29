@@ -381,7 +381,7 @@
     },
     "/health/ready": {
       "get": {
-        "summary": "Verificar a escrita na fila e na sessão SQLite",
+        "summary": "Verificar a escrita na fila, na sessão e nas conversas SQLite",
         "security": [],
         "responses": {
           "200": {
@@ -765,17 +765,15 @@
       "put": {
         "summary": "Alterar limites da conta",
         "requestBody": {
+          "description": "Os campos omitidos mantêm o valor atual.",
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "intervalMs",
-                  "hourly",
-                  "daily"
-                ],
+                "minProperties": 1,
+                "description": "Os campos omitidos mantêm o valor atual.",
                 "properties": {
                   "sendWindow": {
                     "oneOf": [

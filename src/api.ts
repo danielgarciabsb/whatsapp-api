@@ -510,8 +510,9 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     summary, security: [], response: responses(object({ ok: boolean }))
   } })
   app.get('/health/live', health('Verificar o processo'), async () => ({ ok: true }))
-  app.get('/health/ready', health('Verificar a escrita na fila e na sessão SQLite'), async (_, reply) => {
+  app.get('/health/ready', health('Verificar a escrita na fila, na sessão e nas conversas SQLite'), async (_, reply) => {
     if (!ready || !queue.ready()) return reply.code(503).send(failureDetails('Servidor indisponível.'))
+    chat.ready()
     return { ok: true }
   })
   const streams = new Set<import('node:http').ServerResponse>()
@@ -675,8 +676,9 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     const controls = '/api/send-controls'
     protectedApp.get(controls, { schema: { summary: 'Limites, consumo e suspensão da conta', response: controlStatus } },
       async () => queue.controls.status(wa.account().owner))
-    protectedApp.put<{ Body: Limits }>(controls, { schema: { summary: 'Alterar limites da conta', headers: sessionHeaders,
-      body: optional(limits, ['sendWindow', 'duplicateAlert', 'partialChannelSend']), response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
+    protectedApp.put<{ Body: Partial<Limits> }>(controls, { schema: { summary: 'Alterar limites da conta', headers: sessionHeaders,
+      body: { ...optional(limits, Object.keys(limits)), minProperties: 1, description: 'Os campos omitidos mantêm o valor atual.' },
+      response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
     protectedApp.put<{ Body: { intervalEnabled: boolean } }>(controls + '/interval', { schema: {
       summary: 'Ativar ou desativar o intervalo sem alterar o valor configurado',
       headers: sessionHeaders, body: object({ intervalEnabled: flag }), response: controlStatus
@@ -1283,9 +1285,9 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         description: 'Número internacional sem +, com 8 a 15 dígitos, ou ID de grupo.', examples: ['351912345678'] } }),
       response: { ...chatResponses(chatSchema('ChatConversation'), 201), 404: chatNotFound }
     }), async (req, reply) => {
-      const owner = chatOwner()
+      const { owner, sessionId } = wa.account()
       const to = req.body && typeof req.body === 'object' && typeof req.body.to === 'string' ? req.body.to : ''
-      const conversation = await write(() => chat.start(owner, to))
+      const conversation = await chat.start(owner, sessionId, to)
       return reply.code(201).send(conversation)
     })
     protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string, filter?: string } }>('/api/chat/conversations/:jid/messages', chatRoute({
@@ -1307,6 +1309,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       async req => {
         const { before, limit, filter } = req.query
         const size = limit === undefined ? 50 : Number(limit)
+        if (before !== undefined && typeof before !== 'string') throw new ApiError(400, 'Cursor inválido.')
         if (limit !== undefined && (typeof limit !== 'string' || /\D/.test(limit) || size < 1 || size > 100)) {
           throw new ApiError(400, 'Limite inválido. Escolha um inteiro entre 1 e 100.')
         }
@@ -1421,13 +1424,15 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         description: 'Envia diretamente para a conversa. Reutilize key com o mesmo JID, texto, imagem e citação se precisar de repetir a tentativa.',
         params: chatParams, body: chatSendBody, response: chatSendResponses(201)
       }, bodyLimit),
+      schema: { ...hidden, body: chatSendBody },
       bodyLimit: bodyLimit + maxImageUrlLength + 4096
     }, async (req, reply) => {
         const { owner, sessionId } = wa.account()
         const body = req.body && typeof req.body === 'object' ? req.body : {}
         const text = typeof body.text === 'string' ? body.text : ''
         const key = typeof body.key === 'string' ? body.key : ''
-        const replyTo = typeof body.replyTo === 'string' && body.replyTo.length <= 200 ? body.replyTo : undefined
+        const replyTo = typeof body.replyTo === 'string' ? body.replyTo : undefined
+        if (replyTo !== undefined && (!replyTo || replyTo.length > 200)) throw new ApiError(400, 'Citação inválida.')
         const message = await chat.send(owner, sessionId, req.params.jid, text, key, replyTo, body.image)
         return reply.code(201).send(message)
       })
@@ -1486,7 +1491,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         .header('Content-Security-Policy', "default-src 'none'; sandbox")
         .send(media.buffer)
     })
-    protectedApp.get('/api/chat/events', chatRoute({
+    protectedApp.get('/api/chat/events', { ...chatRoute({
       summary: 'Receber eventos em tempo real (SSE)',
       description: 'Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf \'Authorization: Bearer %s\\n\' "$API_TOKEN" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```',
       response: {
@@ -1494,15 +1499,18 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
           content: { 'text/event-stream': { schema: string, example: ': connected\n\ndata: {"type":"connection","online":true}\n\n' } } }),
         429: chatError('Limite de pedidos ou de ligações SSE atingido.')
       }
-    }), async (req, reply) => {
+    }), exposeHeadRoute: false }, async (req, reply) => {
       const panelSession = getPanelSession(req)
       if (!panelSession && !panelAuth.restAuthorized(req.headers.authorization)) throw invalidPanelSession()
       if (streams.size >= 8) throw new ApiError(429, 'Demasiadas ligações em tempo real.')
+      const session = req.headers['x-whatsapp-session']
       reply.hijack()
       const res = reply.raw
+      for (const [name, value] of Object.entries(reply.getHeaders())) {
+        if (value !== undefined) res.setHeader(name, value)
+      }
       res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store',
-        'Connection': 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff'
+        'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no'
       })
       streams.add(res)
       let closed = false
@@ -1518,11 +1526,18 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const send = (chunk: string) => {
         if (closed) return
         try {
-          // Um cliente lento é fechado para não acumular eventos em memória; ao voltar recebe o estado atual.
-          if (!res.write(chunk)) end()
+          // Uma escrita pode ficar pendente durante uma rajada normal de eventos.
+          // Fechar apenas quando o cliente deixa acumular demasiado no buffer.
+          if (res.writableLength + Buffer.byteLength(chunk) > 256 * 1024) {
+            cleanup()
+            res.destroy()
+          } else res.write(chunk)
         } catch { cleanup() }
       }
-      const unsubscribe = chat.subscribe(event => send('data: ' + JSON.stringify(event) + '\n\n'))
+      const unsubscribe = chat.subscribe(event => {
+        if (session && (event.reset || session !== wa.getStatus().sessionId)) return end()
+        send('data: ' + JSON.stringify(event) + '\n\n')
+      })
       const ping = setInterval(() => send(': ping\n\n'), 15000)
       ping.unref()
       panelSession?.addEventListener('abort', end, { once: true })

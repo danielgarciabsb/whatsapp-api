@@ -123,6 +123,28 @@ test('conversas existentes mostram e pesquisam o nome guardado na agenda', async
   assert.equal((await open()).json().name, 'João da Agenda')
 })
 
+test('Conversas • a prévia segue a ordem das mensagens e corrige dados antigos ao abrir o SQLite', async t => {
+  const { dir, wa, request, restart, sockets, tick } = await setup(t)
+  const opened = await request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })
+  assert.equal(opened.statusCode, 201)
+  const messageTimestamp = Math.floor(opened.json().lastAt / 1000) - 1
+  const fixture = (id, text) => message({ key: { id }, messageTimestamp, message: { conversation: text } })
+  const get = async () => (await request('/api/chat/conversations')).json().find(item => item.jid === phoneJid)
+  incoming(sockets[0], fixture('a', 'Primeira'), fixture('z', 'Mais recente'), fixture('b', 'Intermédia'))
+  await tick()
+  const preview = await get()
+  assert.equal(preview.lastText, 'Mais recente')
+  assert.equal(preview.lastAt, messageTimestamp * 1000)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    db.prepare('UPDATE chat_conversations SET last_at=?,last_text=? WHERE owner=? AND jid=?')
+      .run(opened.json().lastAt, 'Prévia desatualizada', wa.account().owner, phoneJid)
+    db.exec('PRAGMA user_version=2')
+  } finally { db.close() }
+  await restart()
+  assert.deepEqual(await get(), preview)
+})
+
 test('arquivo reflete o histórico e as atualizações do WhatsApp e usa a última mensagem ao alterar o estado', async t => {
   const { sockets, request, modified, tick } = await setup(t)
   const socket = sockets[0]
@@ -1673,6 +1695,33 @@ async function webhookReceiver(t, respond = (_, res) => res.writeHead(204).end()
   return { origin: 'http://127.0.0.1:' + server.address().port, deliveries }
 }
 
+test('webhook respeita Retry-After em segundos e em data até à expiração da entrega', async t => {
+  const until = new Date(Date.now() + 180_000).toUTCString()
+  const responses = {
+    seconds: [429, '120'], date: [503, until], expired: [429, '172800'], invalid: [503, 'inválido']
+  }
+  const { origin, deliveries } = await webhookReceiver(t, ({ body }, res) => {
+    const [status, delay] = responses[body.message.id]
+    res.writeHead(status, { 'Retry-After': delay }).end()
+  })
+  const { sockets, request, restart } = await setup(t, { webhookOrigins: [origin] })
+  assert.equal((await setWebhook(request, origin)).statusCode, 200)
+  incoming(sockets[0], ...Object.keys(responses).map(id => message({ key: { id }, message: { conversation: id } })))
+  const queue = await waitForWebhook(async () => {
+    const { items } = (await request(webhookQueuePath)).json()
+    return items.length === 4 && items.every(item => item.attempts === 1) && items
+  })
+  const byMessage = id => queue.find(item => item.id === deliveries.find(delivery => delivery.body.message.id === id).body.id)
+  const seconds = byMessage('seconds')
+  const submittedAt = seconds.nextAttemptAt - 120_000
+  assert.ok(Math.abs(Date.now() - submittedAt) < 5000)
+  assert.equal(byMessage('date').nextAttemptAt, Date.parse(until))
+  assert.ok(Math.abs(byMessage('expired').nextAttemptAt - submittedAt - 86_400_000) < 5000)
+  assert.ok(Math.abs(byMessage('invalid').nextAttemptAt - submittedAt - 5000) < 2000)
+  await restart()
+  assert.deepEqual((await request(webhookQueuePath)).json().items, queue)
+})
+
 test('fila do webhook antecipa a tentativa com o mesmo ID, cancela pedidos e continua a entregar', async t => {
   const closed = new Set()
   let first = true
@@ -2479,6 +2528,11 @@ test('Conversas • a listagem indexa ativas e arquivadas, incluindo registos le
     Array.from({ length: 500 }, (_, i) => jid(1099 - i)))
   assert.deepEqual(rows.filter(row => !row.archived).map(row => row.jid),
     Array.from({ length: 500 }, (_, i) => jid(549 - i)))
+  db.prepare('UPDATE chat_conversations SET name=? WHERE owner=? AND jid IN (?,?)')
+    .run('Contacto Único', owner, jid(0), jid(550))
+  const search = await request('/api/chat/conversations?q=contacto+unico')
+  assert.equal(search.statusCode, 200, search.body)
+  assert.deepEqual(search.json().map(({ jid }) => jid), [jid(550), jid(0)])
   const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM chat_conversations
     WHERE owner=? AND COALESCE(archived,0)=? ORDER BY last_at DESC LIMIT 500`)
   for (const archived of [0, 1]) {
@@ -2486,6 +2540,103 @@ test('Conversas • a listagem indexa ativas e arquivadas, incluindo registos le
     assert.match(details, /owner=\? AND <expr>=\?/, details)
     assert.doesNotMatch(details, /TEMP B-TREE/)
   }
+})
+
+test('Conversas • valida cursores repetidos e rejeita uma citação inválida antes de enviar', async t => {
+  const { request, sent, sockets } = await setup(t)
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [message()] })
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  const repeated = await request(path + '?before=primeiro&before=segundo')
+  assert.equal(repeated.statusCode, 400, repeated.body)
+  for (const replyTo of [123, '', 'x'.repeat(201)]) {
+    const invalid = await request(path, { method: 'POST', payload: { text: 'Resposta', key: 'validacao-citacao', replyTo } })
+    assert.equal(invalid.statusCode, 400, invalid.body)
+  }
+  assert.deepEqual(sent, [])
+})
+
+test('Conversas • confirma a sessão da transmissão e reserva a vaga SSE para GET', async t => {
+  const { url, wa, sockets, tick } = await setup(t)
+  const headers = { ...auth, 'x-whatsapp-session': wa.account().sessionId }
+  const path = url + '/api/chat/events'
+  const head = await fetch(path, { method: 'HEAD', headers, signal: AbortSignal.timeout(2000) })
+  assert.equal(head.status, 404)
+
+  const stream = await fetch(path, { headers, signal: AbortSignal.timeout(5000) })
+  assert.equal(stream.status, 200)
+  const reader = stream.body.getReader()
+  try {
+    assert.match(Buffer.from((await reader.read()).value).toString(), /: connected/)
+    await wa.reconnect()
+    sockets.at(-1).open()
+    await tick()
+    const decoder = new TextDecoder()
+    let data = ''
+    while (!data.includes('"online":true')) {
+      const { value, done } = await reader.read()
+      assert.equal(done, false, 'o SSE deve sobreviver a uma reconexão da mesma sessão')
+      data += decoder.decode(value, { stream: true })
+    }
+    await wa.logout()
+    assert.equal((await reader.read()).done, true)
+  } finally { await reader.cancel() }
+})
+
+test('Conversas • o SSE mantém a transmissão durante uma rajada de eventos', async t => {
+  const { url, sockets } = await setup(t)
+  const stream = await fetch(url + '/api/chat/events', { headers: auth, signal: AbortSignal.timeout(10000) })
+  const reader = stream.body.getReader()
+  const decoder = new TextDecoder()
+  const count = 1800
+  try {
+    assert.match(decoder.decode((await reader.read()).value), /: connected/)
+    const messages = Array.from({ length: count }, (_, i) => message({
+      key: { remoteJid: String(351900000000 + i) + '@s.whatsapp.net', id: 'sse-burst-' + i }
+    }))
+    incoming(sockets[0], ...messages)
+    let remaining = count, buffer = ''
+    while (remaining) {
+      const { value, done } = await reader.read()
+      assert.equal(done, false, `faltavam ${remaining} eventos`)
+      const lines = (buffer + decoder.decode(value, { stream: true })).split('\n')
+      buffer = lines.pop()
+      remaining -= lines.filter(line => line.startsWith('data: {"type":"message"')).length
+    }
+    incoming(sockets[0], message({ key: { id: 'after-burst' } }))
+    const next = await reader.read()
+    assert.equal(next.done, false)
+    assert.match(decoder.decode(next.value), /"type":"message"/)
+  } finally { await reader.cancel() }
+})
+
+test('Conversas • prontidão deteta SQLite ocupado e abrir conversa recupera a escrita sem repetir a consulta', async t => {
+  const { dir, sockets, request } = await setup(t)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec('BEGIN IMMEDIATE')
+  const socket = sockets[0]
+  const lookup = socket.onWhatsApp.bind(socket)
+  const queried = Promise.withResolvers()
+  let queries = 0
+  socket.onWhatsApp = to => {
+    queries++
+    queried.resolve()
+    return lookup(to)
+  }
+  let pending
+  try {
+    assert.equal((await request('/health/ready')).statusCode, 503)
+    assert.equal((await request('/health/live')).statusCode, 200)
+    pending = request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })
+    await queried.promise
+    await sleep(40)
+  } finally { db.exec('ROLLBACK') }
+  const result = await pending
+  assert.equal(result.statusCode, 201, result.body)
+  assert.equal(result.json().jid, phoneJid)
+  assert.equal(queries, 1)
+  assert.equal((await request('/health/ready')).statusCode, 200)
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
 })
 
 test('Conversas • associar um LID preserva a exclusão local e o histórico novo', async t => {

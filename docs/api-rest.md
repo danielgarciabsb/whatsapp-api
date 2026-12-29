@@ -62,7 +62,7 @@ Todos os caminhos são relativos ao endereço base. O código indicado é o da r
 | GET | `/api/queue` | 200 | Ocupação, capacidade e estado da fila e do circuito |
 | GET | `/metrics` | 200 | Métricas Prometheus em texto |
 | GET | `/health/live` | 200 | Processo operacional, sem token |
-| GET | `/health/ready` | 200 | Servidor inicializado com fila e sessão SQLite graváveis, sem token |
+| GET | `/health/ready` | 200 | Servidor inicializado com as bases SQLite da fila, da sessão e das conversas graváveis, sem token |
 | POST | `/api/messages/batch/preview` | 200 | Destinos únicos e versão da seleção |
 | POST | `/api/messages/batch` | 202 | Enfileira o envio aos destinos revistos |
 | GET | `/api/messages/batch/{sendId}` | 200 | Progresso e resultado por destino |
@@ -380,7 +380,7 @@ Todas as rotas abaixo usam o token e a conta ligada. Recomenda-se o cabeçalho `
 | Rota | Utilização |
 | --- | --- |
 | `GET /api/send-controls` | Consulte `sendWindow`, `intervalEnabled`, `intervalMs`, `hourly`, `daily`, `partialChannelSend`, `duplicateAlert`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted` e `until`. |
-| `PUT /api/send-controls` | Guarde o intervalo, as quotas e, opcionalmente, a janela semanal, `partialChannelSend` e `duplicateAlert`. Exemplo: `{"intervalMs":5000,"hourly":60,"daily":200,"duplicateAlert":true,"sendWindow":{"enabled":true,"days":[1,2,3,4,5],"start":"09:00","end":"18:00","allDay":false,"timeZone":"Europe/Lisbon"}}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. Omitir `sendWindow`, `partialChannelSend` ou `duplicateAlert` preserva o valor guardado. |
+| `PUT /api/send-controls` | Envie pelo menos um campo. Os restantes mantêm o valor guardado. Pode alterar o intervalo, as quotas, a janela semanal, `partialChannelSend` e `duplicateAlert`. Exemplo `{"intervalMs":5000,"hourly":60,"daily":200,"duplicateAlert":true}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. |
 | `PUT /api/send-controls/interval` | `{"intervalEnabled":false}` desativa apenas a pausa entre mensagens. `{"intervalEnabled":true}` repõe o intervalo configurado. A resposta inclui o estado completo dos controlos da conta. |
 | `PUT /api/send-controls/hold` | `{"restricted":true}` suspende a conta e interrompe todos os destinos ainda por submeter, incluindo os agendados e pausados. `{"restricted":false}` verifica a conta antes de permitir novos envios. |
 | `PUT /api/history/{sendId}/control` | Envie `{"action":"pause"}`, `{"action":"resume"}` ou `{"action":"cancel"}`. A resposta indica quantos destinos mudaram em `changed`. |

@@ -282,7 +282,7 @@ O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui cred
 
 ## Monitorização e encerramento
 
-`GET /health/live` verifica o processo. `GET /health/ready` verifica a escrita tanto na fila como na base da sessão, mesmo sem associação ao WhatsApp. As operações locais sujeitas a bloqueios transitórios usam esperas SQLite de até 5 ms e até cinco novas tentativas com pausas assíncronas. Se o logout ficar bloqueado, o marcador `data/session.sqlite.logout` impede reutilizar as credenciais anteriores. Liberte o armazenamento e reinicie para concluir a limpeza.
+`GET /health/live` verifica o processo. `GET /health/ready` verifica a escrita nas bases SQLite da fila, da sessão e das conversas, mesmo sem associação ao WhatsApp. As operações locais sujeitas a bloqueios transitórios usam esperas SQLite de até 5 ms e até cinco novas tentativas com pausas assíncronas. Se o logout ficar bloqueado, o marcador `data/session.sqlite.logout` impede reutilizar as credenciais anteriores. Liberte o armazenamento e reinicie para concluir a limpeza.
 
 Configure o Prometheus para consultar `GET /metrics` com o token Bearer. Observe o histograma `whatsapp_http_duration_seconds`, ocupação, idade e capacidade em `whatsapp_queue_*`, contadores `whatsapp_sends_*_total`, `whatsapp_retries_total` e `whatsapp_http_rejected_total` (429). Em `whatsapp_circuit_state`, 0 indica funcionamento normal, 1 pausa e 2 teste de recuperação. Os contadores reiniciam com o processo.
 
@@ -313,7 +313,7 @@ O Compose publica a porta apenas em `127.0.0.1`. A imagem escuta em todas as int
 
 ## Kubernetes
 
-O ficheiro [k8s/statefulset.yaml](../k8s/statefulset.yaml) cria o StatefulSet `whatsapp`, o serviço headless `whatsapp-headless` e o serviço interno `whatsapp` na porta 3000. Mantenha uma réplica por conta. A sonda `/health/live` verifica o processo. A sonda `/health/ready` testa a inicialização e a escrita na base da fila. Ambas estão isentas de autenticação e quotas. Sem ligação ao WhatsApp, o painel continua disponível para associação por QR Code.
+O ficheiro [k8s/statefulset.yaml](../k8s/statefulset.yaml) cria o StatefulSet `whatsapp`, o serviço headless `whatsapp-headless` e o serviço interno `whatsapp` na porta 3000. Mantenha uma réplica por conta. A sonda `/health/live` verifica o processo. A sonda `/health/ready` testa a inicialização e a escrita na fila, na sessão e nas conversas. Ambas estão isentas de autenticação e quotas. Sem ligação ao WhatsApp, o painel continua disponível para associação por QR Code.
 
 O pod usa o PVC `session-whatsapp-0` de 1 GiB em `/app/data`. Use uma StorageClass predefinida com suporte a `ReadWriteOnce`, bloqueios de ficheiros do SQLite e escrita pelo grupo 1000. Em alternativa, indique `storageClassName` em `volumeClaimTemplates[].spec` antes da primeira instalação. O volume é independente da sessão local e do Docker Compose. Com um volume novo, pare a instância anterior e associe a conta pelo QR Code. O PVC é reutilizado ao recriar o pod.
 

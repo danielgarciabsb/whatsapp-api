@@ -59,14 +59,15 @@ export class SendControls {
     }
   }
 
-  save(owner: string, { intervalMs, hourly, daily, sendWindow, duplicateAlert, partialChannelSend }: Limits) {
+  save(owner: string, { intervalMs, hourly, daily, sendWindow, duplicateAlert, partialChannelSend }: Partial<Limits>) {
     if (sendWindow && !validWindow(sendWindow)) throw new ApiError(400, 'Horário de envio inválido.')
     const current = this.limits(owner)
     this.db.prepare(`INSERT INTO send_limits(owner,interval_ms,hourly,daily,send_window,duplicate_alert,partial_channel_send) VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(owner) DO UPDATE SET interval_ms=excluded.interval_ms,hourly=excluded.hourly,
         daily=excluded.daily,send_window=coalesce(excluded.send_window,send_limits.send_window),
         duplicate_alert=excluded.duplicate_alert,partial_channel_send=excluded.partial_channel_send`)
-      .run(owner, intervalMs, hourly, daily, sendWindow ? serializeWindow(sendWindow) : null,
+      .run(owner, intervalMs ?? current.intervalMs, hourly ?? current.hourly, daily ?? current.daily,
+        sendWindow ? serializeWindow(sendWindow) : null,
         Number(duplicateAlert ?? current.duplicateAlert), Number(partialChannelSend ?? current.partialChannelSend))
   }
 

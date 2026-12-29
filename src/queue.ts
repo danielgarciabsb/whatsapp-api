@@ -554,7 +554,7 @@ export class SendQueue {
     return this.controls.status(owner)
   }
 
-  updateLimits(limits: Limits) {
+  updateLimits(limits: Partial<Limits>) {
     const { owner } = this.wa.account()
     this.controls.save(owner, limits)
     this.wake()

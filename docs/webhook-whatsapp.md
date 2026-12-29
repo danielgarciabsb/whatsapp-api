@@ -305,7 +305,7 @@ O download usa a conta ligada. Se a conta mudar durante a operação, a API devo
 | --- | --- |
 | HTTP `2xx` | Termina a entrega. O recetor do exemplo responde `204`. |
 | Falha de armazenamento ao guardar a resposta | Volta a tentar guardar a resposta do recetor. A entrega mantém-se em curso durante essa espera. |
-| Rede, timeout, HTTP `408`, `429` ou `5xx` | Repete com o mesmo `Idempotency-Key`. A espera começa em 5 segundos, duplica até ao limite de uma hora e termina 24 horas após a entrada na fila. Cada pedido tem até 10 segundos. |
+| Rede, timeout, HTTP `408`, `429` ou `5xx` | Repete com o mesmo `Idempotency-Key`. A espera automática começa em 5 segundos e duplica até uma hora. Se `Retry-After` indicar mais tempo, a fila respeita esse prazo até à expiração da entrega, 24 horas após a entrada. Cada pedido tem até 10 segundos. |
 | Redirecionamento, destino barrado ou outro erro HTTP | Termina a entrega com falha. A aplicação valida o destino em cada tentativa. |
 | Valor ativo indisponível (`credentials`) | Termina a entrega com falha sem fazer o POST. Verifique a chave privada ou substitua os valores das entradas ativas. |
 | A aplicação reinicia | Retoma as entregas ainda válidas em `data/chat.sqlite`. Se o processo parar antes de guardar uma resposta `2xx`, pode repetir o POST com o mesmo `Idempotency-Key`. |
