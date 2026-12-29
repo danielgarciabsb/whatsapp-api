@@ -126,3 +126,29 @@ A revisão abrangeu o painel, Conversas, autenticação, contrato REST e OpenAPI
 A entrega real de mensagens, os recetores externos e a execução num cluster Kubernetes ficaram por verificar. O daemon Docker estava indisponível e o WebKit não arrancou por falta de bibliotecas nativas. Os testes de SQLite cobrem bloqueios transitórios durante a janela de repetição. Uma paragem entre a aceitação remota e a gravação local pode continuar a deixar um resultado incerto.
 
 As correções estão nos commits `af5c6ef`, `d1e0776` e `578b462` da branch `bug_hunting`.
+
+## Auditoria a partir de `bd8a587`
+
+Foram revistos o painel e Conversas, o backend REST, autenticação, paginação e eventos, persistência SQLite, agendamentos, webhook, dependências e infraestrutura. A validação usou dados fictícios, sockets simulados e recetores HTTP locais.
+
+| Prioridade | Causa e efeito observados | Correção e validação | Ficheiros |
+| --- | --- | --- | --- |
+| P1 | O lockfile mantinha Baileys 7.3.0. O fornecedor publicou correções para autorização de reenvios, privacidade de logs, miniaturas de vídeo, limites da importação e histórico de grupos. O `npm audit` inicial reportava zero alertas para a árvore instalada. | Baileys 7.3.1 foi instalado no mesmo pacote npm. A instalação limpa, a compilação, o arranque com o socket simulado e as suítes passaram com a versão atualizada. [Notas de segurança do Baileys](https://baileys.wiki/release-notes/v7-3-1) | [package.json](../package.json), [package-lock.json](../package-lock.json) |
+| P1 | A fusão entre LID e número podia recuperar mensagens e bytes apagados localmente. Uma exclusão recebida antes da mensagem também se perdia, e a fusão podia preferir uma cópia visível de um ID já apagado noutro dispositivo. | As exclusões são guardadas por ID e respeitadas ao importar e fundir registos. A limpeza de anexos aguarda o commit. Os testes confirmaram que o histórico antigo continua ausente após reiniciar, que os anexos rejeitam a leitura, que mensagens novas são preservadas e que uma cópia apagada prevalece sobre a visível. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P2 | Um download em curso continuava a consultar o JID antigo depois de o registo migrar para o número, devolvendo HTTP 404. | A confirmação e a cache usam o endereço canónico atual. O teste confirmou os mesmos bytes pelos dois identificadores após reiniciar e uma só consulta remota. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P2 | Um envio com `replyTo` indisponível era aceite e chegava ao destinatário sem a citação. | A validação da citação ocorre imediatamente antes da submissão. Uma nova tentativa inválida devolve HTTP 404 com `submission=not_submitted`. O teste confirmou zero envios nesse caso e o mesmo ID numa repetição válida após apagar a mensagem citada. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs), [api-rest.md](api-rest.md) |
+| P2 | Reiniciar durante a primeira importação deixava `syncing` ativo no SQLite. O temporizador do processo anterior já não podia terminar a sincronização. | O arranque limpa o estado de execução interrompida e conserva a preferência e o progresso guardados. O teste reiniciou aos 50%, confirmou a disponibilidade do histórico e verificou que voltar a abrir a vista não iniciou outra reconexão. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P2 | Cada evento SSE reiniciava o temporizador da interface. Um fluxo contínuo adiava indefinidamente a atualização da lista. | O primeiro evento agenda a atualização e os seguintes são agrupados numa janela de 350 ms. O caso de eventos a cada 35 ms passou em Chromium e Firefox. | [chat.js](../public/chat.js), [chat-ui.mjs](../test/chat-ui.mjs) |
+| P3 | Cada mensagem com um LID já resolvido reescrevia a associação e voltava a executar a fusão. | A associação só é gravada quando muda. Continua a ser possível fundir uma conversa legada que ainda esteja no endereço antigo. A medição SQLite passou de 20 para uma gravação do LID em 20 mensagens. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+
+| Verificação | Resultado |
+| --- | --- |
+| Compilação e `node --test test/*.test.mjs` | 217 aprovados, incluindo o contrato OpenAPI, as corridas de armazenamento e a entrega simulada do webhook. |
+| Painel Playwright, em quatro grupos | 241 aprovados. |
+| Conversas Playwright | 38 aprovados em Chromium. Dois casos de histórico em tempo real repetidos com sucesso em Firefox. |
+| Carga | 52 aprovados. O p95 de 100 admissões foi 71,9 ms. O cenário continuado concluiu 3 000 envios, com pico de quatro submissões simultâneas e aumento máximo de heap de 1,6 MiB após aquecimento. |
+| Dependências | Baileys 7.3.1 confirmado. `npm audit` e `npm audit --omit=dev` reportaram zero vulnerabilidades. `npm ls --all` concluiu com sucesso. |
+| Arranque e persistência | Instalação limpa, compilação e remoção das dependências de desenvolvimento. Cinco rotas HTTP responderam com 200 em dois arranques com socket simulado. As três bases passaram a verificação de integridade, chaves estrangeiras e permissões. |
+| Infraestrutura | Compose válido e dois Services e um StatefulSet aprovados pelo esquema estrito Kubernetes 1.37.4. |
+
+Para preservar mensagens novas cujo timestamp coincide com o segundo da exclusão, a fusão usa o ID quando o timestamp é ambíguo. A entrega real pelo WhatsApp e por recetores externos, a execução Docker e um rollout Kubernetes continuam pendentes de validação. O daemon Docker estava indisponível neste ambiente.
