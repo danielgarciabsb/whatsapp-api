@@ -311,7 +311,7 @@ export class SendQueue {
   // o mesmo destino diretamente e através de vários canais.
   updateScheduledMembers(owner: string, channel: string, added: string[], removed: string[]) {
     const leaving = removed.length ? this.db.prepare(`SELECT id,recipient,origins,selected_direct FROM tasks
-      WHERE owner=? AND phase='queued' AND recipient IN (SELECT value FROM json_each(?))
+      WHERE owner=? AND phase IN ('queued','checking') AND recipient IN (SELECT value FROM json_each(?))
       AND EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=?)`)
       .all(owner, JSON.stringify(removed), channel) : []
     // Contar apenas vagas que ficam livres. Uma tarefa com outra origem continua na fila.
@@ -1187,20 +1187,27 @@ export class SendQueue {
       const sendDeadline = Math.min(task.expires, Date.now() + this.config.timeout)
       const result = await this.gateway.call(account, 'send', () => {
         if (this.draining || this.stopped || signal.aborted || this.wa.account().owner !== owner) throw unavailable()
-        const images = this.readImages(task.id, task.imageCount)
-        const text = transaction(this.db, () => {
-          this.blocks.checkTask(task)
+        const { text, images } = transaction(this.db, () => {
+          // A lista do canal pode mudar enquanto decorre a consulta ao WhatsApp.
+          const current = this.db.prepare(`UPDATE tasks SET phase='submitting'
+            WHERE id=? AND recipient=? AND phase='checking' AND paused_at IS NULL RETURNING origins`)
+            .get(task.id, task.recipient) as { origins: string } | undefined
+          if (!current) {
+            const error = unavailable()
+            error.local = true
+            throw error
+          }
+          this.blocks.checkTask({ owner, recipient: task.recipient, origins: current.origins })
+          const images = this.readImages(task.id, task.imageCount)
           const message = task.personalization
             ? resolveMessage(task.message, JSON.parse(task.personalization), task.recipient, submit.recipientName)
             : task.message
-          const change = this.db.prepare("UPDATE tasks SET phase='submitting' WHERE id=? AND recipient=? AND phase='checking' AND paused_at IS NULL")
-            .run(task.id, task.recipient)
-          if (!change.changes || Date.now() >= sendDeadline) throw timeoutError()
-          this.controls.record(owner, task.recipient, task.fingerprint, task.origins, !!task.allow_duplicate)
+          if (Date.now() >= sendDeadline) throw timeoutError()
+          this.controls.record(owner, task.recipient, task.fingerprint, current.origins, !!task.allow_duplicate)
           if (task.direct) this.db.prepare('UPDATE direct_sends SET submitted_message=? WHERE id=?').run(message, task.id)
           else this.db.prepare('UPDATE channel_send_results SET submitted_message=? WHERE send_id=? AND recipient=?')
             .run(message, task.id, task.recipient)
-          return message
+          return { text: message, images }
         })
         task.phase = 'submitting'
         const waiter = this.waiting.get(task.id)

@@ -29,6 +29,14 @@ const css = 'text/css; charset=utf-8'
 const js = 'text/javascript; charset=utf-8'
 const hidden = { hide: true }
 const bodyLimit = 32 * 1024
+// ID de grupo com 20 + 15 dígitos, separador, sufixo, aspas e vírgula.
+const recipientJsonBytes = 44
+
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    bodyLimitWithoutImages?: number
+  }
+}
 const string = { type: 'string' } as const
 const boolean = { type: 'boolean' } as const
 const integer = { type: 'integer' } as const
@@ -245,10 +253,11 @@ const chatSendResponses = (status: number) => ({
 const binaryContent = (...types: string[]) => Object.fromEntries(types.map(type => [type, { schema: { ...string, format: 'binary' } }]))
 const chatNotFound = chatError('Recurso indisponível para esta conta.')
 
-function chatRoute(schema: FastifySchema) {
+function chatRoute(schema: FastifySchema, bodyLimitWithoutImages?: number) {
   return {
     schema: hidden,
     config: {
+      bodyLimitWithoutImages,
       // O contrato de Conversas é apenas documental. Os handlers mantêm a validação e as respostas atuais.
       swaggerTransform: ({ url }: { url: string }) => ({
         url, schema: { tags: ['Conversas'], headers: sessionHeaders, ...schema }
@@ -377,18 +386,20 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } }
   })
   const parseJson = app.getDefaultJsonParser('error', 'error')
+  const selectionBodyLimit = bodyLimit + config.batchSize * recipientJsonBytes
   app.removeContentTypeParser('application/json')
   app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
     if (typeof body !== 'string' && !isUtf8(body)) return done(new ApiError(400, 'UTF-8 inválido.'))
+    const limit = request.routeOptions.config.bodyLimitWithoutImages
     const bytes = body.length
-    if (bytes <= bodyLimit || request.routeOptions.url === '/api/history/cancel-schedules') return parseJson(request, body.toString(), done)
+    if (limit === undefined || bytes <= limit) return parseJson(request, body.toString(), done)
     parseJson(request, body.toString(), (error, value) => {
-      // Só os valores Base64 ficam fora do limite normal de 32 KiB.
+      // Nas rotas com anexos, excluir apenas os valores Base64 do limite JSON.
       let imageBytes = typeof value?.image === 'string' ? value.image.length : 0
       if (Array.isArray(value?.images)) {
         for (const url of value.images) if (typeof url === 'string') imageBytes += url.length
       }
-      if (!error && bytes - imageBytes > bodyLimit) {
+      if (!error && bytes - imageBytes > limit) {
         return done(new ApiError(413, 'Pedido inválido. Verifique o formato e os limites em /docs.'))
       }
       done(error, value)
@@ -837,6 +848,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
 
     type Preview = { Body: MessageSource & { to?: string, recipients?: string[], timeZone?: string, locale?: string } }
     protectedApp.post<Preview>('/api/messages/preview', {
+      bodyLimit: selectionBodyLimit,
       schema: { summary: 'Pré-visualizar sem enviar. Omita o destino para usar dados de exemplo.',
         description: 'Preenche os placeholders à hora atual. Use um destino do canal ou da seleção para rever o texto individual.',
         body: messageBody({}, {
@@ -874,6 +886,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     // legenda vazia quando o pedido inclui apenas imagens.
     const sendOptions = {
       bodyLimit: bodyLimit + maxImages * maxImageUrlLength,
+      config: { bodyLimitWithoutImages: bodyLimit },
       preHandler: async (req: FastifyRequest, reply: FastifyReply) => {
         const { image, images, ...body } = req.body as { image?: string, images?: string[], message?: string, templateId?: string }
         const urls = image === undefined ? images : [image]
@@ -891,6 +904,11 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         if (body.templateId === undefined) body.message ??= ''
         req.body = { ...body, images: decoded }
       }
+    }
+    const selectionSendOptions = {
+      ...sendOptions,
+      bodyLimit: selectionBodyLimit + maxImages * maxImageUrlLength,
+      config: { bodyLimitWithoutImages: selectionBodyLimit }
     }
     type Direct = { Body: SendBody & { to: string } }
     type Scheduled = SendBody & Schedule
@@ -966,12 +984,13 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     const channelVersions = { type: 'object', additionalProperties: string,
       description: 'Versão por ID de canal. Se indicado, todos os canais selecionados devem ter a versão esperada.' }
     protectedApp.post<{ Body: SelectionPreview }>(batch + '/preview', {
+      bodyLimit: selectionBodyLimit,
       schema: { summary: 'Rever destinos únicos de uma seleção múltipla',
         body: optional({ ...selection, channelVersions }, ['channelVersions']),
         response: { ...responses(object({ recipients, version: string, skipped: count })), 409: sendFailure } }
     }, async req => channels.preview(req.body))
     protectedApp.post<{ Body: Selection & Scheduled & { version: string } }>(batch, {
-      ...sendOptions,
+      ...selectionSendOptions,
       schema: { headers: sendHeaders, summary: 'Enviar à seleção revista',
         body: messageBody({ ...selection, version: string }, { ...scheduling, ...options }),
         response: accepted(admission) }
@@ -991,6 +1010,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
           pending: count, sent: count, failed: count, interrupted: count }) } }))
     } }, async () => queue.queues())
     protectedApp.post<{ Body: SelectionPreview & Schedule & { direct?: boolean } }>('/api/queues/estimate', {
+      bodyLimit: selectionBodyLimit,
       schema: { summary: 'Prever um envio com as janelas de todos os canais selecionados',
         body: optional({ ...selection, channelVersions, direct: boolean, ...scheduling }, ['channelVersions', 'scheduledAt', 'scheduledAts', 'direct']),
         response: { ...responses(object(timing)), 409: sendFailure } }
@@ -1100,12 +1120,14 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         response: responses({ type: 'array', items: optional({ ...channel, preview: { ...recipients, maxItems: 3 } }, ['preview']) }) }
     }, async req => filterTargets(channels.list(), req.query.q, item => [item.name, item.id]))
     protectedApp.post<{ Body: ChannelInput }>(base, {
+      bodyLimit: selectionBodyLimit,
       schema: { tags, summary: 'Criar canal', body, response: responses(object({ ...channel, recipients }), 201) }
     }, async (req, reply) => reply.code(201).send(await write(() => channels.save(req.body))))
     protectedApp.get<Route>(item, {
       schema: { tags, summary: 'Consultar canal e destinatários', params, response: detail }
     }, async req => channels.get(req.params.id))
     protectedApp.put<Route & { Body: ChannelInput }>(item, {
+      bodyLimit: selectionBodyLimit,
       schema: { tags, summary: 'Substituir nome e destinatários', params,
         body: { ...body, properties: { ...fields, revision } }, response: { ...detail, 409: conflict } }
     }, async req => write(() => channels.save(req.body, req.params.id)))
@@ -1114,7 +1136,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         querystring: { type: 'object', properties: { revision } }, response: { ...responses(object({ deleted: boolean })), 409: conflict } }
     }, async req => write(() => channels.remove(req.params.id, req.query.revision)))
     protectedApp.post<Route & { Body: Scheduled & { version?: string, expectedRecipients?: string[] } }>(item + '/send', {
-      ...sendOptions,
+      ...selectionSendOptions,
       schema: { tags, headers: sendHeaders, summary: 'Enviar de forma assíncrona ao canal', params,
         body: messageBody({}, { ...options, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' },
           expectedRecipients: { ...recipients, description: 'Destinos efetivos revistos, pela ordem do canal. Se mudarem, devolve 409.' }, ...scheduling }),
@@ -1398,7 +1420,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         summary: 'Enviar texto ou imagem numa conversa',
         description: 'Envia diretamente para a conversa. Reutilize key com o mesmo JID, texto, imagem e citação se precisar de repetir a tentativa.',
         params: chatParams, body: chatSendBody, response: chatSendResponses(201)
-      }),
+      }, bodyLimit),
       bodyLimit: bodyLimit + maxImageUrlLength + 4096
     }, async (req, reply) => {
         const { owner, sessionId } = wa.account()

@@ -523,7 +523,7 @@ A sincronização de contactos pode ser parcial. É possível enviar para um nú
 
 ### Submeter uma mensagem
 
-Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os campos definidos, com os tipos indicados. O limite do corpo é de 32 KiB, excluindo as cadeias Base64 com prefixo em `image` ou `images` nas quatro rotas de envio.
+Use `Content-Type: application/json` nos pedidos com corpo. Envie apenas os campos definidos, com os tipos indicados. O limite normal do corpo é de 32 KiB. As rotas de criação e edição de canais, envio ao canal, envio por seleção e prévias de texto, seleção ou duração têm mais 44 bytes por destino permitido em `BATCH_LIMIT`, para acomodar a lista de identificadores. As rotas que aceitam `image` ou `images` descontam essas cadeias Base64 do limite JSON. As operações em lote de bloqueio e de cancelamento de agendamentos têm um limite de 1 MiB.
 
 | Campo | Validação |
 | --- | --- |
@@ -746,7 +746,7 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | 403 | Confirme participação no grupo e autorização de envio. |
 | 404 | Verifique a rota, o número, o canal e a associação entre envio, canal e conta. |
 | 409 | Verifique suspensões, bloqueios e repetições. Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |
-| 413 / 415 | Respeite os 32 KiB de JSON além dos valores de `image` ou `images`, os 5 MiB por imagem e o tipo de conteúdo. |
+| 413 / 415 | Confirme o limite JSON da rota, os 5 MiB por imagem de envio e o tipo de conteúdo. |
 | 429 | Verifique as quotas horária e diária e o tamanho do lote. Para falta de capacidade, `Retry-After` estima a espera em segundos com base na quota, na fila e no intervalo entre submissões. |
 | 500 | Erro interno inesperado. Consulte os registos do servidor antes de repetir. |
 | 502 | Confirme a submissão antes de repetir um pedido que possa ter chegado ao WhatsApp. |

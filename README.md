@@ -291,7 +291,7 @@ A fila comum alterna envios diretos e lotes. A capacidade técnica inicial é de
 
 | HTTP | Significado |
 | --- | --- |
-| 400, 413, 415 | Dados inválidos, mais de 32 KiB de JSON além dos valores de `image` ou `images`, imagem acima de 5 MiB ou conteúdo incompatível |
+| 400, 413, 415 | Dados inválidos, corpo acima do [limite da rota](docs/api-rest.md#submeter-uma-mensagem), imagem acima de 5 MiB ou conteúdo incompatível |
 | 401 | Token ausente ou inválido |
 | 403 | Grupo inacessível ou sem permissão de envio |
 | 404 | Número sem registo, canal, envio ou rota inexistente |

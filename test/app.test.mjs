@@ -1230,6 +1230,42 @@ test('canal • remover um membro retira-o de imediato dos envios ainda por reco
   assert.deepEqual(sent, [])
 })
 
+for (const selectedDirect of [false, true]) test(`canal • retira a origem durante a verificação de um destino ${selectedDirect ? 'também escolhido individualmente' : 'escolhido só pelo canal'}`, async t => {
+  const { app, socket, get, sent } = await setup(t)
+  socket.open()
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  t.after(() => release.resolve())
+  socket.onWhatsApp = async to => {
+    started.resolve()
+    await release.promise
+    return [{ exists: true, jid: to + '@s.whatsapp.net' }]
+  }
+  const put = (path, payload) => app.inject({ method: 'PUT', url: path, headers, payload })
+  const { post } = blockRequests(app)
+  const { id } = (await post('channels', { name: 'Equipa', recipients: [phone, groupId] })).json()
+  const selection = { recipients: selectedDirect ? [phone] : [], channelIds: [id] }
+  const { version } = (await post('messages/batch/preview', selection)).json()
+  const accepted = await post('messages/batch', { ...selection, version, message })
+  assert.equal(accepted.statusCode, 202, accepted.body)
+  const { sendId } = accepted.json()
+  await started.promise
+  const neverToday = { enabled: true, days: [1], allDay: false, start: '00:00', end: '00:01', timeZone: 'UTC' }
+  const now = new Date('2026-12-29T12:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now: now.getTime() })
+  const updated = await put('/api/channels/' + id, { name: 'Equipa', recipients: [groupId],
+    ...(selectedDirect && { sendWindow: neverToday }) })
+  assert.equal(updated.statusCode, 200, updated.body)
+  release.resolve()
+  const expected = selectedDirect ? [phone + '@s.whatsapp.net'] : [groupId]
+  for (let attempt = 0; attempt < 50 && sent.length < expected.length; attempt++) await setImmediate()
+  assert.deepEqual(sent.map(row => row.jid), expected)
+  const report = await get('/api/messages/batch/' + sendId)
+  assert.equal(report.statusCode, 200, report.body)
+  assert.deepEqual(report.json().results.map(result => [result.recipient, result.status]).sort(),
+    (selectedDirect ? [[phone, 'sent'], [groupId, 'pending']] : [[groupId, 'sent']]).sort())
+})
+
 test('canal • remover um membro de uma seleção múltipla conserva as outras origens', async t => {
   const { app, socket, get, sent } = await setup(t)
   socket.open()
@@ -1250,6 +1286,54 @@ test('canal • remover um membro de uma seleção múltipla conserva as outras 
   assert.equal((await call(app, 'PUT', '/' + other, { name: 'Outro', recipients: [groupId] })).statusCode, 200)
   assert.deepEqual((await draft()).recipients, [groupId])
   assert.deepEqual(sent, [])
+})
+
+test('REST • aceita 1000 identificadores de grupo completos em canais e lotes', async t => {
+  const { app, socket, sent } = await setup(t, { capacity: 2000 })
+  socket.open()
+  const { post } = blockRequests(app)
+  const recipients = Array.from({ length: 1000 }, (_, index) =>
+    '12036300000000000' + String(index).padStart(3, '0') + '-123456789012345@g.us')
+  const body = { name: 'Canal de teste', recipients }
+  assert.ok(JSON.stringify(body).length > 32 * 1024)
+  const created = await post('channels', body)
+  assert.equal(created.statusCode, 201, created.body)
+  const { id } = created.json()
+  const updated = await call(app, 'PUT', '/' + id, { ...body, recipients: [...recipients].reverse() })
+  assert.equal(updated.statusCode, 200, updated.body)
+  assert.equal(updated.json().total, 1000)
+  const selection = { recipients, channelIds: [] }
+  const preview = await post('messages/batch/preview', selection)
+  assert.equal(preview.statusCode, 200, preview.body)
+  assert.deepEqual(preview.json().recipients, recipients)
+  assert.equal((await post('messages/preview', { message, recipients })).statusCode, 200)
+  assert.equal((await post('queues/estimate', selection)).statusCode, 200)
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString()
+  const batch = await post('messages/batch', { ...selection, version: preview.json().version, message, scheduledAt })
+  assert.equal(batch.statusCode, 202, batch.body)
+  assert.equal(batch.json().total, 1000)
+  const channel = await post('channels/' + id + '/send', { expectedRecipients: [...recipients].reverse(), message, scheduledAt })
+  assert.equal(channel.statusCode, 202, channel.body)
+  assert.equal(channel.json().total, 1000)
+  const tooMany = await post('messages/batch/preview', { ...selection, recipients: [...recipients, groupId] })
+  assert.equal(tooMany.statusCode, 400, tooMany.body)
+  assert.deepEqual(sent, [])
+})
+
+test('REST • aplica a quota de 1 MiB à alteração em lote de bloqueios', async t => {
+  const { app, socket, get } = await setup(t)
+  socket.open()
+  const recipients = Array.from({ length: 1000 }, (_, index) =>
+    ({ type: 'group', id: '12036300000000000' + String(index).padStart(3, '0') + '@g.us' }))
+  const payload = { recipients, blocked: true }
+  assert.ok(JSON.stringify(payload).length > 32 * 1024)
+  const block = data => app.inject({ method: 'PUT', url: '/api/blocks/batch', headers, payload: data })
+  const result = await block(payload)
+  assert.equal(result.statusCode, 200, result.body)
+  assert.equal(result.json().total, 1000)
+  assert.equal((await get('/api/blocks')).json().length, 1000)
+  const overLimit = await block({ ...payload, extra: 'x'.repeat(1024 * 1024) })
+  assert.equal(overLimit.statusCode, 413, overLimit.body)
 })
 
 test('canal • uma seleção individual mantém-se após reiniciar e retirar a origem do canal', async t => {
