@@ -90,3 +90,39 @@ As verificações de reinício passaram nas bases temporárias de sessão, canai
 Os 240 testes do painel foram também repetidos sobre a compilação final em quatro grupos de 60. Os testes direcionados incluem a migração de agendamentos e anexos, a reconexão interrompida e as duas variantes do bloqueio SQLite no webhook.
 
 Nos testes de admissão e carga continuada executados em sequência com a mesma afinidade de CPU, o p95 de 100 pedidos foi 125,3 ms na base e 131,0 ms na revisão corrigida. O aumento máximo de heap após aquecimento foi de 1,2 MiB e 1,1 MiB, respetivamente. Cada versão concluiu 3 000 envios e atingiu um pico de quatro submissões simultâneas. Uma execução por versão permite verificar o volume e os limites, com amostra insuficiente para concluir uma tendência de desempenho.
+
+## Auditoria a partir de `ca21321`
+
+A revisão abrangeu o painel, Conversas, autenticação, contrato REST e OpenAPI, fila e agendamentos, as três bases SQLite, comunicação Baileys, entrega de webhooks, dependências e configuração de contentores. Os cenários de escrita usaram bases temporárias, contas simuladas e recetores HTTP locais.
+
+| Prioridade | Causa e efeito observados | Correção e validação | Ficheiros |
+| --- | --- | --- | --- |
+| P1 | As consultas assíncronas de Conversas confiavam apenas na sessão à entrada. Uma consulta de membros de grupo que atravessava a troca de conta podia devolver HTTP 200 com o histórico anterior. | A listagem, o histórico, os recibos, o perfil, os avatares e a multimédia confirmam a sessão também no fim. O teste atrasou a consulta do grupo, associou outra conta e confirmou HTTP 409, `X-Session-Changed` e uma nova consulta sem as mensagens anteriores. | [api.ts](../src/api.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P1 | Um evento Baileys que encontrasse o SQLite ocupado era descartado. As atualizações de várias mensagens podiam ainda ficar parcialmente aplicadas. | Cada evento de escrita passou a correr numa transação com repetição para SQLite ocupado. As notificações e a ativação do webhook aguardam o commit. Um bloqueio temporário reproduziu a perda e, após a correção, confirmou uma mensagem e uma única contagem de não lidas mesmo com repetição do evento. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P1 | Se o WhatsApp aceitasse um envio ou as marcas de leitura durante um bloqueio SQLite, o pedido podia voltar com HTTP 503 e deixar o resultado local por confirmar. | Após a operação remota, só a gravação local é repetida, com validação da sessão. Aplicado também a arquivo, reações e ações sobre mensagens. Os testes confirmaram o mesmo ID depois de repetir a chave de envio e uma única chamada remota para marcar como lida. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P2 | O progresso persistido consultava o valor anterior da coluna. O primeiro bloco podia terminar a sincronização por causa de `isLatest` e uma importação parcial podia alterar a percentagem global. | O progresso usa o valor do bloco recebido e exclui importações a pedido e eventos sem percentagem. O teste mantém 50% durante os eventos parciais e confirma a conclusão no bloco de 100%. [Semântica de UPDATE no SQLite](https://sqlite.org/lang_update.html) | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P2 | O compositor associava uma resposta pendente apenas ao JID. Ao regressar à mesma conversa, um erro do envio anterior substituía o novo rascunho. | A resposta fica associada à operação e à abertura da conversa. O compositor bloqueia a edição enquanto aguarda a própria operação. O teste regressou à mesma conversa, recebeu o erro tardio e enviou uma única vez o novo texto. | [chat.js](../public/chat.js), [chat-ui.mjs](../test/chat-ui.mjs) |
+| P2 | As notificações de atualização recarregavam apenas a página recente. Uma edição ou eliminação recebida para uma página antiga já aberta permanecia desatualizada no ecrã. | As atualizações relevantes recarregam até ao limite já apresentado. O teste editou e apagou uma mensagem da segunda página e verificou a atualização sem duplicar as mensagens mais recentes. | [chat.ts](../src/chat.ts), [chat.js](../public/chat.js), [chat-ui.mjs](../test/chat-ui.mjs) |
+| P2 | A edição de um agendamento decidia a personalização só pela igualdade do texto. Ignorava alterações explícitas na API e, no painel, podia pedir uma prévia de placeholders que o texto original tratava como literais. | A API aplica opções explícitas mesmo com texto igual. Uma edição apenas do horário ou dos anexos conserva a personalização guardada. Os testes verificaram ativação, desativação e preservação por API, e guardaram um novo horário com texto literal no painel móvel. | [queue.ts](../src/queue.ts), [app.js](../public/app.js), [library.js](../public/library.js), [app.test.mjs](../test/app.test.mjs), [panel.mjs](../test/panel.mjs), [api-rest.md](api-rest.md) |
+| P3 | O índice da listagem filtrava pela conta e percorria conversas do estado oposto até encontrar a quantidade pedida. | O índice passou a incluir o estado de arquivo, incluindo valores nulos de bases antigas. O teste verificou o plano SQLite e a ordenação de 500 conversas por estado após reiniciar. | [chat.ts](../src/chat.ts), [chat.test.mjs](../test/chat.test.mjs) |
+| P3 | O Compose não encaminhava `LOG_HTTP` para o serviço. | A configuração renderizada confirma `true` quando ativado e mantém o valor predefinido `false`. | [compose.yaml](../compose.yaml) |
+
+### Resultados
+
+| Verificação | Resultado |
+| --- | --- |
+| `npm test` | 210 aprovados. O OpenAPI servido coincide com o ficheiro versionado. |
+| `npm run test:panel` e regressão direcionada de edição | 240 aprovados na execução completa e uma nova regressão aprovada separadamente. |
+| `npm run test:chat` | 37 aprovados. |
+| `npm run test:load` | 52 aprovados. O p95 de 100 admissões foi 78,9 ms. O cenário continuado concluiu 3 000 envios e atingiu quatro submissões simultâneas. |
+| `npm audit`, `npm audit --omit=dev` e `npm ls --all` | Zero vulnerabilidades reportadas e árvore de dependências válida. |
+| SQLite e arranque de produção | Instalação pelo lockfile, compilação e remoção das dependências de desenvolvimento. Dois arranques com socket simulado, sondas e rotas HTTP 200. As três bases passaram `integrity_check`, `foreign_key_check` e a verificação de permissões. |
+| Pesquisa de conversas arquivadas | Em 40 consultas por versão sobre 50 mil conversas sintéticas, das quais 400 arquivadas, a mediana da consulta SQLite passou de 5,13 ms para 0,18 ms. A medição cobre a consulta isolada. |
+| Navegadores | Chromium a 320 píxeis em árabe e Firefox a 1024 píxeis em português. Confirmados autenticação, histórico, tema escuro e ausência de deslocamento horizontal. |
+| Infraestrutura | Configuração Compose válida. Os dois Services e o StatefulSet passaram validação estrita do esquema Kubernetes 1.37.4. |
+
+### Limites da validação
+
+A entrega real de mensagens, os recetores externos e a execução num cluster Kubernetes ficaram por verificar. O daemon Docker estava indisponível e o WebKit não arrancou por falta de bibliotecas nativas. Os testes de SQLite cobrem bloqueios transitórios durante a janela de repetição. Uma paragem entre a aceitação remota e a gravação local pode continuar a deixar um resultado incerto.
+
+As correções estão nos commits `af5c6ef`, `d1e0776` e `578b462` da branch `bug_hunting`.
