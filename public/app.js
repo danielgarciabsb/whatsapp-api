@@ -152,7 +152,8 @@ let imageReader = null
 function scopeOf(path, method) {
   if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
   if (path === '/api/groups' || path === '/api/logout') return path
-  if (method === 'DELETE' || method === 'PUT' || (method === 'POST' && ['/api/channels', '/api/templates', '/api/placeholders'].includes(path))) return 'admin'
+  if (method === 'DELETE' || method === 'PUT' || (method === 'POST' &&
+      (['/api/channels', '/api/templates', '/api/placeholders'].includes(path) || /^\/api\/templates\/[^/]+\/duplicate$/.test(path)))) return 'admin'
   return 'query'
 }
 
@@ -2352,11 +2353,23 @@ function readWindow(prefix = '') {
     const [start, end] = row.querySelectorAll('input')
     return { start: start.value, end: end.value }
   })
+  const allDay = $('#' + prefix + 'window-allday').checked
+  const days = [1, 2, 3, 4, 5, 6, 7].filter(day => $('#' + prefix + 'window-day-' + day).checked)
+  let range
+  if (allDay) {
+    const candidate = { days: days.length ? days : [1], allDay: true, timeZone: 'UTC',
+      ...(intervals.length === 1 ? intervals[0] : { intervals }) }
+    range = intervals.length && !windowError(candidate)
+      ? (intervals.length === 1 ? intervals[0] : { intervals })
+      : { start: '00:00', end: '23:59' }
+  } else {
+    range = intervals.length === 1 ? intervals[0] : { intervals }
+  }
   return {
     enabled: $('#' + prefix + 'window-enabled').checked,
-    days: [1, 2, 3, 4, 5, 6, 7].filter(day => $('#' + prefix + 'window-day-' + day).checked),
-    ...(intervals.length === 1 ? intervals[0] : { intervals }),
-    allDay: $('#' + prefix + 'window-allday').checked,
+    days,
+    ...range,
+    allDay,
     timeZone: $('#' + prefix + 'window-timezone').value.trim()
   }
 }

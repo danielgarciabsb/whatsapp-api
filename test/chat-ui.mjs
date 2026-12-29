@@ -111,6 +111,22 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
   return { page, url, token, sockets, sent, modified, reads, receive, openChat, errors }
 }
 
+test('Conversas • recupera o estado quando a primeira consulta falha antes do SSE', async t => {
+  const { page, openChat, receive, errors } = await setup(t)
+  let calls = 0
+  await page.route('**/api/chat/status*', async route => {
+    calls++
+    if (calls === 1) return route.fulfill({ status: 503, contentType: 'application/json',
+      body: JSON.stringify({ error: 'Serviço temporariamente indisponível.' }) })
+    return route.continue()
+  })
+  await openChat()
+  receive('Recuperada', 'recovered-after-status')
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Recuperada' }).waitFor()
+  assert.ok(calls >= 2)
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • abre uma conversa privada pelo perfil do remetente de um grupo', async t => {
   const { page, receive, openChat, sent } = await setup(t, { mobile: true })
   await openChat()

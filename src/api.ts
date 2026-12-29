@@ -1261,8 +1261,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       description: 'Na primeira ativação, pode reconectar a conta para importar o histórico. Consulte GET /api/chat/status para acompanhar a sincronização.',
       response: chatResponses(object({ enabled: boolean, already: boolean, reconnecting: boolean }))
     }), async () => {
-      const owner = chatOwner()
-      return write(() => chat.activate(owner))
+      const { owner, sessionId } = wa.account()
+      return write(() => chat.activate(owner, sessionId))
     })
     protectedApp.get<{ Querystring: { q?: string, locale?: string } }>('/api/chat/conversations', chatRoute({
       summary: 'Listar e pesquisar conversas',
@@ -1273,11 +1273,14 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       }, ['q', 'locale']),
       response: chatResponses(arrayOf(chatSchema('ChatConversation')))
     }), async req => {
+      const { q, locale } = req.query
+      if ((q !== undefined && typeof q !== 'string') || (locale !== undefined && typeof locale !== 'string')) {
+        throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+      }
       const owner = chat.owner()
       if (!owner) return []
-      const { q, locale } = req.query
-      return readChat(owner, () => chat.conversations(owner, typeof q === 'string' ? q.slice(0, 200) : '',
-        typeof locale === 'string' ? catalog(locale).chat.group : undefined))
+      return readChat(owner, () => chat.conversations(owner, q ? q.slice(0, 200) : '',
+        locale ? catalog(locale).chat.group : undefined))
     })
     protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', chatRoute({
       summary: 'Abrir uma conversa por número ou ID de grupo',
@@ -1313,6 +1316,9 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         if (before !== undefined && typeof before !== 'string') throw new ApiError(400, 'Cursor inválido.')
         if (limit !== undefined && (typeof limit !== 'string' || /\D/.test(limit) || size < 1 || size > 100)) {
           throw new ApiError(400, 'Limite inválido. Escolha um inteiro entre 1 e 100.')
+        }
+        if (filter !== undefined && (typeof filter !== 'string' || !['photos', 'files', 'favorites'].includes(filter))) {
+          throw new ApiError(400, 'Filtro inválido.')
         }
         const owner = chatOwner()
         return readChat(owner, () => chat.messages(owner, req.params.jid, before, size, filter))
@@ -1412,6 +1418,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       }, ['size', 'group', 'chat', 'message']),
       response: { ...chatResponses({ description: 'Imagem do perfil.', content: binaryContent('image/jpeg', 'image/png', 'image/webp') }), 404: chatNotFound }
     }), async (req, reply) => {
+      if ((req.query.size !== undefined && req.query.size !== 'full') ||
+          (req.query.group !== undefined && typeof req.query.group !== 'string')) throw new ApiError(400, 'Pedido inválido.')
       const owner = chatOwner()
       const avatar = await readChat(owner, () => chat.avatar(owner, req.params.jid,
         req.query.size === 'full' ? 'image' : 'preview', req.query.group, mentionSource(req.query)))
@@ -1481,7 +1489,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const owner = chatOwner()
       const jid = typeof req.query.jid === 'string' ? req.query.jid : ''
       const id = typeof req.query.id === 'string' ? req.query.id : ''
-      if (!jid || !id || id.length > 200) throw new ApiError(400, 'Pedido inválido.')
+      if (!jid || !id || id.length > 200 ||
+          (req.query.thumbnail !== undefined && req.query.thumbnail !== '1')) throw new ApiError(400, 'Pedido inválido.')
       if (req.query.thumbnail === '1') {
         const thumbnail = await readChat(owner, () => chat.imageThumbnail(owner, jid, id))
         return reply.type('image/jpeg').header('Cache-Control', 'no-store').send(thumbnail)

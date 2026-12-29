@@ -3243,9 +3243,11 @@
       try {
         const response = await panelFetch('/api/chat/events', { signal: controller.signal })
         if (!response.ok || !response.body) throw new Error('stream')
+        const reconnected = attempt > 0 || !root._chatStatus
         subscribePresence()
         if (oldestPage) historyUpdates = true
-        if (root._chatStatus?.historyRequested) void refreshAll()
+        if (reconnected) void pollStatus(true)
+        else if (root._chatStatus?.historyRequested) void refreshAll()
         messageDialogTarget?.refresh?.()
         void refreshMessageData()
         attempt = 0

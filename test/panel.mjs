@@ -6024,6 +6024,32 @@ test('painel UX • horário compacto e estável ao alternar Todo o dia', async 
   }
 })
 
+test('controlos • Todo o dia ignora intervalos vazios e permite guardar', async t => {
+  const { page } = await setup(t, true)
+  const puts = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && request.url().endsWith('/api/send-controls')) puts.push(request.postDataJSON())
+  })
+  await page.click('#settings')
+  await page.waitForSelector('#limits-form button:enabled')
+  await page.check('#window-enabled')
+  await page.fill('#window-start', '09:00')
+  await page.fill('#window-end', '18:00')
+  await page.click('#send-window .add-interval')
+  await page.check('#window-allday')
+  assert.equal(await page.locator('#send-window .window-intervals :enabled').count(), 0)
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/send-controls') &&
+    response.request().method() === 'PUT')
+  await page.click('#limits-form button[type=submit]')
+  assert.equal((await saved).status(), 200)
+  assert.equal(await page.isHidden('#limits-error'), true)
+  assert.deepEqual(puts.at(-1).sendWindow, {
+    enabled: true, days: [1, 2, 3, 4, 5], start: '00:00', end: '23:59', allDay: true, timeZone: 'Europe/Lisbon'
+  })
+  await page.waitForSelector('#limits-saved:not([hidden])')
+  await checkWidth(page)
+})
+
 test('painel UX • seleciona horas e minutos por toque e teclado no mesmo campo', async t => {
   const { page } = await setup(t, true)
   await page.click('#settings')

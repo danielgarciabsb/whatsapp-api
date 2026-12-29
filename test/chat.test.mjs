@@ -1760,6 +1760,203 @@ test('Conversas • conserva as coordenadas zero nas localizações recebidas', 
   ])
 })
 
+test('Conversas • valida parâmetros repetidos e valores de consulta', async t => {
+  const { sockets, request, tick, dir } = await setup(t)
+  const socket = sockets[0]
+  const image = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#009966' } }).png().toBuffer()
+  socket.downloadMediaMessage = async () => mediaStream(image)
+  incoming(socket, message({ key: { id: 'query-photo' }, message: { imageMessage: { mimetype: 'image/png' } } }))
+  await tick()
+  const conversation = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  for (const query of ['jid=' + encodeURIComponent(phoneJid) + '&id=query-photo&thumbnail=2',
+    'jid=' + encodeURIComponent(phoneJid) + '&id=query-photo&thumbnail=1&thumbnail=1']) {
+    assert.equal((await request('/api/chat/media?' + query)).statusCode, 400, query)
+  }
+  assert.equal((await request('/api/chat/media?jid=' + encodeURIComponent(phoneJid) + '&id=query-photo&thumbnail=1')).statusCode, 200)
+  assert.equal((await request('/api/chat/conversations?q=a&q=b')).statusCode, 400)
+  assert.equal((await request('/api/chat/conversations?locale=en&locale=pt-PT')).statusCode, 400)
+  assert.equal((await request(conversation + '/messages?filter=photos&filter=photos')).statusCode, 400)
+  assert.equal((await request(conversation + '/avatar?size=full&size=full')).statusCode, 400)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  assert.ok(db.prepare('SELECT 1 FROM chat_messages WHERE id=?').get('query-photo'))
+})
+
+test('Conversas • ativar histórico repete a escrita quando o SQLite está ocupado', async t => {
+  const { dir, request } = await setup(t)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec('BEGIN IMMEDIATE')
+  const pending = request('/api/chat/activate', { method: 'POST', payload: {} })
+  setTimeout(() => {
+    try { db.exec('ROLLBACK') } catch {}
+  }, 45)
+  const response = await pending
+  assert.equal(response.statusCode, 200, response.body)
+  assert.equal(response.json().enabled, true)
+})
+
+test('Conversas • trocar a sessão durante a leitura devolve conflito de sessão', async t => {
+  const { sockets, request, tick, wa } = await setup(t)
+  const socket = sockets[0]
+  incoming(socket, message({ key: { id: 'read-session' } }))
+  await tick()
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  socket.readMessages = async () => { started.resolve(); await release.promise }
+  const pending = request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/read', { method: 'POST', payload: {} })
+  await started.promise
+  await wa.logout()
+  sockets.at(-1).open()
+  release.resolve()
+  const response = await pending
+  assert.equal(response.statusCode, 409, response.body)
+  assert.equal(response.headers['x-session-changed'], '1')
+})
+
+test('Conversas • envio espera pelo desbloqueio do SQLite antes de submeter', async t => {
+  const { dir, request, sent } = await setup(t)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec('BEGIN IMMEDIATE')
+  let settled = false
+  const pending = request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', {
+    method: 'POST', payload: { text: 'Aguarda SQLite', key: 'send-after-lock' }
+  })
+  void pending.then(() => { settled = true }, () => { settled = true })
+  await sleep(45)
+  assert.equal(settled, false)
+  assert.equal(sent.length, 0)
+  db.exec('ROLLBACK')
+  const response = await pending
+  assert.equal(response.statusCode, 201, response.body)
+  assert.equal(response.json().id, 'out-1')
+  assert.equal(sent.length, 1)
+})
+
+test('Conversas • trocar a sessão ao abrir uma conversa devolve conflito de sessão', async t => {
+  const { sockets, request, wa } = await setup(t)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const socket = sockets[0]
+  socket.onWhatsApp = async () => {
+    started.resolve()
+    await release.promise
+    return [{ exists: true, jid: phoneJid }]
+  }
+  t.after(() => release.resolve())
+  const pending = request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })
+  await started.promise
+  await wa.logout()
+  sockets.at(-1).open()
+  release.resolve()
+  const response = await pending
+  assert.equal(response.statusCode, 409, response.body)
+  assert.equal(response.headers['x-session-changed'], '1')
+})
+
+test('Conversas • trocar a sessão durante um envio devolve conflito e mantém resultado incerto', async t => {
+  const { dir, sockets, request, wa } = await setup(t)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const socket = sockets[0]
+  const sendMessage = socket.sendMessage.bind(socket)
+  socket.sendMessage = async (...args) => {
+    started.resolve()
+    await release.promise
+    return sendMessage(...args)
+  }
+  t.after(() => release.resolve())
+  const pending = request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages', {
+    method: 'POST', payload: { text: 'Olá', key: 'send-session-change' }
+  })
+  await started.promise
+  await wa.logout()
+  sockets.at(-1).open()
+  release.resolve()
+  const response = await pending
+  assert.equal(response.statusCode, 409, response.body)
+  assert.equal(response.headers['x-session-changed'], '1')
+  assert.equal(response.json().submission, 'unknown')
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    assert.equal(db.prepare('SELECT status FROM chat_sends WHERE key=?').get('send-session-change').status, 'unknown')
+  } finally { db.close() }
+})
+
+test('Conversas • repetir um encaminhamento concluído após apagar a origem devolve o resultado guardado', async t => {
+  const { sockets, request, tick, sent } = await setup(t)
+  assert.equal((await request('/api/chat/conversations', { method: 'POST', payload: { to: groupId } })).statusCode, 201)
+  const source = message({ key: { remoteJid: phoneJid, id: 'forward-deleted-source' } })
+  incoming(sockets[0], source)
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages/forward-deleted-source/actions'
+  const body = { action: 'forward', to: groupId, key: 'forward-after-delete' }
+  const first = await request(path, { method: 'POST', payload: body })
+  assert.equal(first.statusCode, 200, first.body)
+  sockets[0].ev.emit('messages.delete', { keys: [source.key] })
+  await tick()
+  const replay = await request(path, { method: 'POST', payload: body })
+  assert.equal(replay.statusCode, 200, replay.body)
+  assert.equal(replay.json().id, first.json().id)
+  assert.equal(sent.length, 1)
+})
+
+test('Conversas • associar um LID redige o conteúdo de visualização única nas duas moradas', async t => {
+  const { dir, sockets, request, tick, wa } = await setup(t)
+  incoming(sockets[0], message({ key: { id: 'seed-conversation' }, messageTimestamp: 50 }))
+  await tick()
+  const { owner } = wa.account()
+  const lid = '70000000000077@lid'
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  const secret = JSON.stringify({ viewOnceMessage: { message: { imageMessage: { caption: 'segredo', mimetype: 'image/png' } } } })
+  db.prepare(`INSERT INTO chat_messages(owner,chat_jid,id,from_me,sender,timestamp,type,text,status,media_status,raw,is_read,forwardable)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, lid, 'vo-merge', 0, lid, 100000, 'image', 'legenda', 4, 'view_once', secret, 1, 1)
+  db.prepare(`INSERT INTO chat_messages(owner,chat_jid,id,from_me,sender,timestamp,type,text,status,quoted_id,quoted_text,is_read)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, lid, 'vo-quote', 0, lid, 101000, 'text', 'resposta', 4, 'vo-merge', 'legenda', 1)
+  db.prepare(`INSERT INTO chat_messages(owner,chat_jid,id,from_me,sender,timestamp,type,text,status,quoted_id,quoted_text,is_read)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, phoneJid, 'vo-quote-new', 0, phoneJid, 101000, 'text', 'resposta', 4, 'vo-merge', 'legenda', 1)
+  db.prepare('INSERT INTO chat_webhook_queue(id,owner,body,next_at,expires_at) VALUES (?,?,?,?,?)')
+    .run('vo-event', owner, JSON.stringify({ message: { id: 'vo-merge', chatJid: lid, text: 'legenda', mediaMime: 'image/png' } }), Date.now() + 60000, Date.now() + 120000)
+  sockets[0].ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  await tick()
+  const row = db.prepare('SELECT chat_jid,text,raw,media_status FROM chat_messages WHERE owner=? AND id=?').get(owner, 'vo-merge')
+  assert.deepEqual({ ...row }, { chat_jid: phoneJid, text: '', raw: null, media_status: 'view_once' })
+  assert.equal(db.prepare('SELECT last_text FROM chat_conversations WHERE owner=? AND jid=?').get(owner, phoneJid).last_text, 'resposta')
+  assert.equal(db.prepare('SELECT 1 FROM chat_conversations WHERE owner=? AND jid=?').get(owner, lid), undefined)
+  for (const id of ['vo-quote', 'vo-quote-new']) {
+    assert.equal(db.prepare('SELECT quoted_text FROM chat_messages WHERE owner=? AND id=?').get(owner, id).quoted_text, null)
+  }
+  assert.deepEqual(JSON.parse(db.prepare('SELECT body FROM chat_webhook_queue WHERE id=?').get('vo-event').body).message,
+    { id: 'vo-merge', chatJid: lid, text: '', mediaMime: null, mediaName: null })
+})
+
+test('Conversas • migração limpa citações antigas de visualização única sem a mensagem original', async t => {
+  const { dir, sockets, request, restart, tick, wa } = await setup(t)
+  incoming(sockets[0], message({ key: { id: 'legacy-quote' } }))
+  await tick()
+  const { owner } = wa.account()
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    const raw = JSON.stringify({ extendedTextMessage: { text: 'Resposta antiga', contextInfo: {
+      stanzaId: 'legacy-once', quotedMessage: { viewOnceMessage: { message: {
+        imageMessage: { caption: 'Legenda privada', mimetype: 'image/png' }
+      } } }
+    } } })
+    db.prepare('UPDATE chat_messages SET raw=?,quoted_id=?,quoted_text=? WHERE owner=? AND id=?')
+      .run(raw, 'legacy-once', 'Legenda privada', owner, 'legacy-quote')
+    db.exec('PRAGMA user_version=3')
+  } finally { db.close() }
+  await restart()
+  const check = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    const row = check.prepare('SELECT raw,quoted_text FROM chat_messages WHERE owner=? AND id=?').get(owner, 'legacy-quote')
+    assert.equal(row.quoted_text, null)
+    assert.equal(JSON.parse(row.raw).extendedTextMessage.contextInfo.quotedMessage, undefined)
+  } finally { check.close() }
+})
+
 const webhookPath = '/api/chat/webhook'
 const webhookQueuePath = webhookPath + '/queue'
 const incoming = (socket, ...messages) => socket.ev.emit('messages.upsert', { type: 'notify', messages })
