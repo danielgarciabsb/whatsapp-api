@@ -3263,3 +3263,16 @@ test('canal • uma segunda origem mantém a vaga ocupada ao substituir um membr
   assert.deepEqual((await get('/api/channels/' + id)).json().recipients, [phone])
   assert.deepEqual((await get('/api/history/' + sendId + '/schedule')).json().recipients, [phone])
 })
+
+test('painel • expira a sessão no limite exato sem interromper o acesso REST', async t => {
+  const { app, socket, get } = await setup(t)
+  socket.open()
+  const login = await app.inject({ method: 'POST', url: '/auth/session', headers })
+  const { token, expiresAt } = login.json()
+  const read = () => app.inject({ url: '/api/status', headers: { authorization: 'Panel ' + token } })
+  t.mock.timers.enable({ apis: ['Date'], now: expiresAt - 1 })
+  assert.equal((await read()).statusCode, 200)
+  t.mock.timers.tick(1)
+  assert.equal((await read()).statusCode, 401)
+  assert.equal((await get('/api/status')).statusCode, 200)
+})
