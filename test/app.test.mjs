@@ -3318,3 +3318,27 @@ test('editar agendamento • uma falha ao repor a cache nunca recupera a imagem 
   assert.deepEqual((await get('/api/history')).json().items[0].cachedImages, [])
   assert.deepEqual(readdirSync(join(dirname(path), 'image-cache')), [])
 })
+
+test('OpenAPI • exporta esquemas 3.0 portáteis sem alterar a validação Unicode do servidor', async t => {
+  const { get, send, socket, sent } = await setup(t)
+  socket.open()
+  const spec = (await get('/docs/json')).json()
+  function check(node) {
+    if (!node || typeof node !== 'object') return
+    if (Array.isArray(node.required)) assert.ok(node.required.length > 0)
+    if (node.type === 'string') {
+      assert.equal(node.examples, undefined)
+      if (node.pattern) assert.doesNotMatch(node.pattern, /\\p\{/)
+    }
+    for (const value of Object.values(node)) check(value)
+  }
+  check(spec)
+  const schema = spec.paths['/api/messages/send'].post.requestBody.content['application/json'].schema
+  const fields = schema.oneOf[0].properties
+  assert.equal(fields.message.example, 'Olá!')
+  assert.equal(fields.to.example, phone)
+  assert.ok(new RegExp(fields.message.pattern).test('مرحبا'))
+  assert.match(fields.message['x-pattern-unicode'], /Default_Ignorable_Code_Point/)
+  assert.equal((await send({ to: phone, message: '\u200b' })).statusCode, 400)
+  assert.deepEqual(sent, [])
+})

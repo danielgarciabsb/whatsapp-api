@@ -332,6 +332,27 @@ function parseScheduledAt(value?: string) {
   return ms
 }
 
+// Normalizar só a cópia publicada. O Fastify valida com JSON Schema e
+// expressões Unicode, incluindo os ramos aninhados de oneOf.
+function normalizeOpenApi30(node: unknown) {
+  if (!node || typeof node !== 'object') return
+  const schema = node as Record<string, unknown>
+  if (Array.isArray(schema.required) && !schema.required.length) delete schema.required
+  if (schema.type === 'string') {
+    if (Array.isArray(schema.examples) && schema.examples.length === 1) {
+      schema.example = schema.examples[0]
+      delete schema.examples
+    }
+    if (schema.pattern === visibleText) {
+      // Os importadores sem a opção Unicode não reconhecem as classes \p{…}.
+      schema['x-pattern-unicode'] = visibleText
+      schema.pattern = String.raw`^(?![\s\S]*\u0000)[\s\S]*[^\s\u2800]`
+      schema.description ??= 'Texto Unicode visível sem NUL.'
+    }
+  }
+  for (const child of Object.values(schema)) normalizeOpenApi30(child)
+}
+
 export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':memory:', config = settings(), logging = false, chatPath = ':memory:') {
   if (!/^[\w.~-]{32,256}$/.test(token)) {
     throw new Error('API_TOKEN inválido. Configure .env conforme .env.example.')
@@ -409,7 +430,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     }),
     transformObject: document => {
       if (!('openapiObject' in document)) return document.swaggerObject
-      const { openapiObject } = document
+      const openapiObject = structuredClone(document.openapiObject)
       const operation = openapiObject.paths?.[webhookPath]?.put
       if (operation) operation.callbacks = {
         chatMessageReceived: { '{$request.body#/url}': { post: {
@@ -427,6 +448,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
           }
         } } }
       }
+      normalizeOpenApi30(openapiObject)
       return openapiObject
     },
     openapi: {

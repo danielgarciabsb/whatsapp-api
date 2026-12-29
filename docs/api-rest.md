@@ -30,6 +30,8 @@ Guarde o `sessionId` ao escolher os destinatários. Envie esse valor no cabeçal
 
 Para importar no Postman, selecione [openapi.json](openapi.json), defina o endereço base da instância e configure Bearer Token com o valor de `API_TOKEN`. A cópia no projeto reflete a versão documentada. Para obter a especificação da instância em execução, use `wa_api "$base/docs/json"`. O Swagger em `/docs#swagger` executa pedidos reais.
 
+Nos campos de texto Unicode, o `pattern` do OpenAPI permite uma verificação preliminar em ferramentas sem suporte para propriedades Unicode. A extensão `x-pattern-unicode` contém a expressão completa usada pelo servidor com a opção `u` do JavaScript. Por exemplo, uma mensagem composta apenas por caracteres invisíveis será recusada pelo servidor.
+
 ## Operações
 
 Todos os caminhos são relativos ao endereço base. O código indicado é o da resposta de sucesso. As operações de contactos, grupos, mensagens, canais e placeholders exigem `status: connected`.
