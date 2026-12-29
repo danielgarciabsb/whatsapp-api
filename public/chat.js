@@ -3197,12 +3197,13 @@
         if (message) { if (message.status < 2) message.status = 2; renderMessages() }
       }
     }
-    clearTimeout(eventTimer)
+    if (eventTimer !== null) return
     eventTimer = setTimeout(() => {
+      eventTimer = null
       if (!opened) return
       void loadConversations()
       if (currentJid) void loadMessages(currentJid)
-    }, 120)
+    }, 350)
   }
 
   async function readStream(streamGeneration) {
@@ -3273,6 +3274,7 @@
     continueStream = false
     generation++; listSeq++
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(pollTimer)
+    eventTimer = null
     clearTimeout(presenceRenewTimer)
     clearRemotePresence()
     streamAbort?.abort(); streamAbort = null

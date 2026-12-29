@@ -1045,10 +1045,12 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   const senderColor = locator => locator.evaluate(button => getComputedStyle(button).color)
   const lightColor = await senderColor(sender)
   assert.notEqual(lightColor, await senderColor(otherSender))
-  assert.ok(await sender.evaluate(button => {
-    const body = button.closest('.chat-message-bubble').querySelector('.chat-message-text')
-    return parseFloat(getComputedStyle(button).fontSize) < parseFloat(getComputedStyle(body).fontSize)
-  }))
+  await page.waitForFunction(() => {
+    const bubble = document.querySelector('[data-id="avatar-group"] .chat-message-bubble')
+    const sender = bubble?.querySelector('.chat-message-sender')
+    const body = bubble?.querySelector('.chat-message-text')
+    return sender && body && parseFloat(getComputedStyle(sender).fontSize) < parseFloat(getComputedStyle(body).fontSize)
+  })
   await page.click('#theme-toggle')
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
   const darkColor = await senderColor(sender)
@@ -2080,4 +2082,20 @@ test('Conversas • uma edição recebida atualiza também uma página antiga j�
   await old.waitFor({ state: 'detached' })
   assert.equal(await page.locator('[data-id="old-edit-54"]').count(), 1)
   assert.deepEqual(errors, [])
+})
+
+test('Conversas • atualiza a lista em tempo real durante uma sequência contínua de eventos', async t => {
+  const { page, openChat, receive } = await setup(t)
+  await openChat()
+  receive('Primeiro evento para confirmar o fluxo', 'prime-sse')
+  await page.locator('.chat-conversation-item').filter({ hasText: 'Primeiro evento para confirmar o fluxo' }).waitFor()
+  const groupJid = '120363012345678901@g.us'
+  let number = 0
+  const timer = setInterval(() => {
+    number++
+    receive('Atividade contínua ' + number, 'live-burst-' + number, { key: { remoteJid: groupJid, participant: phoneJid } })
+  }, 35)
+  try {
+    await page.locator('.chat-conversation-item').filter({ hasText: 'Atividade contínua' }).waitFor({ timeout: 2400 })
+  } finally { clearInterval(timer) }
 })
