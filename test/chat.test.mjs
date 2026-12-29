@@ -2381,3 +2381,175 @@ test('Conversas • a listagem indexa ativas e arquivadas, incluindo registos le
     assert.doesNotMatch(details, /TEMP B-TREE/)
   }
 })
+
+test('Conversas • associar um LID preserva a exclusão local e o histórico novo', async t => {
+  const { dir, sockets, request, restart, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000042@lid'
+  const now = Math.floor(Date.now() / 1000)
+  const photo = { imageMessage: { caption: 'Anexo antigo', mimetype: 'image/png' } }
+  const conversation = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const media = (jid, id) => request('/api/chat/media?' + new URLSearchParams({ jid, id }))
+  const fixture = (remoteJid, id, timestamp, body) => message({
+    key: { remoteJid, id }, messageTimestamp: timestamp, message: body
+  })
+  incoming(socket,
+    fixture(phoneJid, 'deleted-copy', now - 60, photo),
+    fixture(lid, 'deleted-copy', now - 60, photo),
+    fixture(lid, 'older-copy', now - 40, { conversation: 'Histórico anterior à exclusão' }))
+  await tick()
+  assert.equal((await media(lid, 'deleted-copy')).statusCode, 200)
+  assert.equal((await request(conversation, { method: 'DELETE' })).statusCode, 200)
+  incoming(socket, fixture(lid, 'new-copy', now + 5, { conversation: 'Mensagem posterior' }))
+  socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  await tick()
+  await restart()
+  const page = await request(conversation + '/messages')
+  assert.deepEqual(page.json().messages.map(row => row.id), ['new-copy'])
+  assert.equal(page.json().conversation.lastText, 'Mensagem posterior')
+  assert.equal((await media(phoneJid, 'deleted-copy')).statusCode, 404)
+  assert.equal((await media(lid, 'deleted-copy')).statusCode, 404)
+  assert.deepEqual(readdirSync(join(dir, 'chat-media')), [])
+})
+
+test('Conversas • uma exclusão recebida antes da mensagem sobrevive ao reinício e à importação', async t => {
+  const { sockets, request, restart, tick } = await setup(t)
+  const socket = sockets[0]
+  const forMe = message({ key: { id: 'early-local-delete' } })
+  const revoked = message({ key: { id: 'early-revoke' } })
+  socket.ev.emit('messages.delete', { keys: [forMe.key] })
+  socket.ev.emit('messages.update', [{
+    key: revoked.key, update: { messageStubType: proto.WebMessageInfo.StubType.REVOKE }
+  }])
+  await tick()
+  await restart()
+  socket.ev.emit('messaging-history.set', { messages: [forMe, revoked], chats: [] })
+  incoming(socket, forMe, revoked, message({ key: { id: 'still-visible' } }))
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  const result = await request(path)
+  assert.deepEqual(result.json().messages.map(row => row.id), ['still-visible'])
+  assert.equal(result.json().conversation.unread, 1)
+})
+
+test('Conversas • um download iniciado por LID termina na conversa canónica', async t => {
+  const { sockets, request, restart, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000043@lid'
+  const id = 'in-flight-lid-attachment'
+  const bytes = Buffer.from('anexo de teste associado durante o download')
+  const started = Promise.withResolvers()
+  const finished = Promise.withResolvers()
+  let calls = 0
+  socket.downloadMediaMessage = async ({ key }) => {
+    calls++
+    assert.equal(key.remoteJid, lid)
+    started.resolve()
+    return finished.promise
+  }
+  incoming(socket, message({ key: { remoteJid: lid, id },
+    message: { imageMessage: { caption: 'Anexo', mimetype: 'image/png' } } }))
+  await tick()
+  const media = jid => request('/api/chat/media?' + new URLSearchParams({ jid, id }))
+  const download = media(lid)
+  await started.promise
+  socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  await tick()
+  finished.resolve(bytes)
+  const result = await download
+  assert.equal(result.statusCode, 200, result.body)
+  assert.deepEqual(result.rawPayload, bytes)
+  await restart()
+  for (const address of [lid, phoneJid]) assert.deepEqual((await media(address)).rawPayload, bytes)
+  assert.equal(calls, 1)
+})
+
+test('Conversas • o reinício fecha a sincronização interrompida e reaproveita o histórico', async t => {
+  const { dir, sockets, request, restart, tick, wa } = await setup(t)
+  assert.equal((await request('/api/chat/activate', { method: 'POST', payload: {} })).statusCode, 200)
+  for (let i = 0; i < 100 && sockets.length < 2; i++) await sleep(10)
+  assert.equal(sockets.length, 2)
+  sockets[1].open()
+  const status = async () => (await request('/api/chat/status')).json()
+  sockets[1].ev.emit('messaging-history.set', { messages: [message()], chats: [], progress: 50 })
+  await tick()
+  assert.equal((await status()).syncing, true)
+  await restart()
+  const saved = await status()
+  assert.equal(saved.syncing, false)
+  assert.equal(saved.historyRequested, true)
+  assert.equal(saved.progress, 50)
+  const history = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')
+  assert.deepEqual(history.json().messages.map(row => row.id), ['m1'])
+  assert.equal((await request('/api/chat/activate', { method: 'POST', payload: {} })).json().already, true)
+  assert.equal(sockets.length, 2)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    assert.equal(db.prepare('SELECT syncing FROM chat_settings WHERE owner=?').get(wa.account().owner).syncing, 0)
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
+  } finally { db.close() }
+})
+
+test('Conversas • a exclusão sincronizada prevalece sobre a cópia visível do mesmo ID', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000044@lid'
+  const id = 'duplicate-deleted-on-other-device'
+  const first = message({ key: { remoteJid: lid, id } })
+  incoming(socket, first, message({ key: { remoteJid: phoneJid, id } }))
+  await tick()
+  socket.ev.emit('messages.delete', { keys: [first.key] })
+  await tick()
+  socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  await tick()
+  const result = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')
+  assert.equal(result.statusCode, 200, result.body)
+  assert.deepEqual(result.json().messages.map(row => [row.id, row.hidden, row.text]), [[id, true, '']])
+  assert.equal(result.json().conversation.unread, 0)
+})
+
+test('Conversas • rejeita uma citação ausente e conserva o recibo quando a citação é apagada depois', async t => {
+  const { sockets, request, tick, sent } = await setup(t)
+  const socket = sockets[0]
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  const send = payload => request(path, { method: 'POST', payload })
+  const missing = await send({ text: 'Resposta', key: 'missing-quote', replyTo: 'inexistente' })
+  assert.equal(missing.statusCode, 404, missing.body)
+  assert.equal(missing.json().submission, 'not_submitted')
+  assert.equal(sent.length, 0)
+
+  const quoted = message({ key: { id: 'existing-quote' } })
+  incoming(socket, quoted)
+  await tick()
+  const payload = { text: 'Resposta', key: 'quote-receipt', replyTo: quoted.key.id }
+  const first = await send(payload)
+  assert.equal(first.statusCode, 201, first.body)
+  assert.equal(first.json().quotedId, quoted.key.id)
+  assert.equal(sent[0].opts.quoted.key.id, quoted.key.id)
+  socket.ev.emit('messages.delete', { keys: [quoted.key] })
+  await tick()
+  const replay = await send(payload)
+  assert.equal(replay.statusCode, 201, replay.body)
+  assert.equal(replay.json().id, first.json().id)
+  assert.equal(sent.length, 1)
+})
+
+test('Conversas • eventos com um LID já associado não repetem a fusão SQLite', async t => {
+  const { dir, sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000045@lid'
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec(`CREATE TABLE alias_writes(jid TEXT);
+    CREATE TRIGGER alias_inserted AFTER INSERT ON chat_aliases BEGIN
+      INSERT INTO alias_writes VALUES (NEW.jid);
+    END`)
+  for (let i = 0; i < 20; i++) {
+    incoming(socket, message({ key: { remoteJid: lid, remoteJidAlt: phoneJid, id: 'repeat-alias-' + i } }))
+  }
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  assert.equal((await request(path)).json().messages.length, 20)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM alias_writes WHERE jid=?').get(lid).n, 1)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM alias_writes WHERE jid=?').get(phoneJid).n, 1)
+})

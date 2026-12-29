@@ -304,6 +304,8 @@ export class ChatService {
         if (!messageColumns.some(column => column.name === name)) this.db.exec(`ALTER TABLE chat_messages ADD COLUMN ${name} ${definition}`)
       }
       this.transaction(() => {
+        // Uma sincronização em curso pertence ao processo que a iniciou.
+        this.db.prepare('UPDATE chat_settings SET syncing=0 WHERE syncing=1').run()
         if (!messageColumns.some(column => column.name === 'hd_image_parent')) {
           this.db.exec('ALTER TABLE chat_messages ADD COLUMN hd_image_parent TEXT')
           this.backfillHdImages()
@@ -486,14 +488,18 @@ export class ChatService {
     return this.resolveJid(owner, jid)
   }
 
-  private learnAlias(owner: string, lidValue: unknown, pnValue: unknown, merge = true): void {
+  private learnAlias(owner: string, lidValue: unknown, pnValue: unknown): void {
     const lid = normalizeJid(lidValue)
     const pn = normalizeJid(pnValue)
     if (!lid.endsWith('@lid') || !pn.endsWith('@s.whatsapp.net')) return
-    if (!this.afterCommit) return this.transaction(() => this.learnAlias(owner, lid, pn, merge))
-    this.db.prepare('INSERT OR REPLACE INTO chat_aliases(owner,jid,canonical) VALUES (?,?,?)').run(owner, lid, pn)
-    this.db.prepare('INSERT OR REPLACE INTO chat_aliases(owner,jid,canonical) VALUES (?,?,?)').run(owner, pn, pn)
-    if (merge && lid !== pn) this.mergeJid(owner, lid, pn)
+    if (!this.afterCommit) return this.transaction(() => this.learnAlias(owner, lid, pn))
+    const save = this.db.prepare(`INSERT INTO chat_aliases(owner,jid,canonical) VALUES (?,?,?)
+      ON CONFLICT(owner,jid) DO UPDATE SET canonical=excluded.canonical WHERE canonical<>excluded.canonical`)
+    const { changes } = save.run(owner, lid, pn)
+    // Algumas bases antigas ainda podem ter uma conversa no endereço original.
+    if (!changes && !this.db.prepare('SELECT 1 FROM chat_conversations WHERE owner=? AND jid=?').get(owner, lid)) return
+    save.run(owner, pn, pn)
+    this.mergeJid(owner, lid, pn)
   }
 
   private mergeJid(owner: string, oldJid: string, newJid: string) {
@@ -502,6 +508,7 @@ export class ChatService {
       ON CONFLICT(owner,jid) DO UPDATE SET deleted_at=MAX(deleted_at,excluded.deleted_at)`).run(newJid, owner, oldJid)
     this.db.prepare(`INSERT OR IGNORE INTO chat_local_deleted_messages
       SELECT owner,?,id FROM chat_local_deleted_messages WHERE owner=? AND jid=?`).run(newJid, owner, oldJid)
+    const pruned = this.pruneDeletedAliases(owner, oldJid, newJid)
     this.db.prepare(`INSERT INTO chat_receipts(owner,chat_jid,id,recipient,state,timestamp)
       SELECT owner,?,id,?,state,timestamp FROM chat_receipts WHERE owner=? AND chat_jid=?
       ON CONFLICT(owner,chat_jid,id,recipient,state)
@@ -509,7 +516,10 @@ export class ChatService {
       .run(newJid, newJid, owner, oldJid)
     this.db.prepare('DELETE FROM chat_receipts WHERE owner=? AND chat_jid=?').run(owner, oldJid)
     const old = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, oldJid) as Row | undefined
-    if (!old) return
+    if (!old) {
+      if (pruned) this.refreshConversationPreview(owner, newJid)
+      return
+    }
     const current = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, newJid) as Row | undefined
     if (!current) {
       this.db.prepare('UPDATE chat_conversations SET jid=? WHERE owner=? AND jid=?').run(newJid, owner, oldJid)
@@ -523,10 +533,15 @@ export class ChatService {
     }
     const oldMedia = this.db.prepare('SELECT id,media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND media_status IS NOT NULL')
       .all(owner, oldJid)
+    const deletedCopies = this.db.prepare(`SELECT old.id,old.deleted FROM chat_messages old
+      JOIN chat_messages current ON current.owner=old.owner AND current.chat_jid=? AND current.id=old.id
+      WHERE old.owner=? AND old.chat_jid=? AND old.deleted>current.deleted`).all(newJid, owner, oldJid)
+    for (const copy of deletedCopies) this.removeMessage(owner, newJid, String(copy.id), copy.deleted === deletedForMe)
     this.db.prepare('UPDATE OR IGNORE chat_messages SET chat_jid=? WHERE owner=? AND chat_jid=?').run(newJid, owner, oldJid)
     this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=? AND id IN (SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?)')
       .run(owner, oldJid, owner, newJid)
     this.db.prepare('UPDATE chat_aliases SET canonical=? WHERE owner=? AND canonical=?').run(newJid, owner, oldJid)
+    if (pruned || deletedCopies.length) this.refreshConversationPreview(owner, newJid)
     for (const row of oldMedia) {
       const id = String(row.id)
       this.afterCommit!.push(() => {
@@ -534,6 +549,44 @@ export class ChatService {
         else this.removeMediaFile(owner, oldJid, id)
       })
     }
+  }
+
+  private pruneDeletedAliases(owner: string, oldJid: string, newJid: string) {
+    const deletion = this.db.prepare('SELECT deleted_at FROM chat_local_deletions WHERE owner=? AND jid=?')
+      .get(owner, newJid)
+    // O timestamp do WhatsApp tem resolução de segundos. Nesse segundo,
+    // apenas os IDs conhecidos distinguem a cópia apagada de uma mensagem nova.
+    const before = deletion ? Math.floor(Number(deletion.deleted_at) / 1000) * 1000 : 0
+    const parameters = { owner, oldJid, newJid }
+    if (before) this.db.prepare(`INSERT OR IGNORE INTO chat_local_deleted_messages
+      SELECT owner,:newJid,id FROM chat_messages
+      WHERE owner=:owner AND chat_jid IN (:oldJid,:newJid) AND timestamp<:before`)
+      .run({ ...parameters, before })
+    if (!this.wasMessageHistoryDeleted(owner, newJid)) return false
+    const known = 'SELECT id FROM chat_local_deleted_messages WHERE owner=:owner AND jid=:newJid'
+    this.db.prepare(`INSERT OR IGNORE INTO chat_local_deleted_messages
+      SELECT owner,:newJid,id FROM chat_messages
+      WHERE owner=:owner AND chat_jid IN (:oldJid,:newJid) AND hd_image_parent IN (${known})`)
+      .run(parameters)
+    this.db.prepare(`DELETE FROM chat_receipts
+      WHERE owner=:owner AND chat_jid IN (:oldJid,:newJid) AND id IN (${known})`).run(parameters)
+    const removed = this.db.prepare(`DELETE FROM chat_messages
+      WHERE owner=:owner AND chat_jid IN (:oldJid,:newJid) AND id IN (${known})
+      RETURNING chat_jid,id,media_status`).all(parameters)
+    if (removed.length && before) this.db.prepare(`DELETE FROM chat_conversations
+      WHERE owner=:owner AND jid IN (:oldJid,:newJid) AND last_at<:before
+        AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE owner=:owner AND chat_jid=chat_conversations.jid)`)
+      .run({ ...parameters, before })
+    for (const row of removed) {
+      if (row.media_status) this.afterCommit!.push(() => this.removeMediaFile(owner, String(row.chat_jid), String(row.id)))
+    }
+    return removed.length > 0
+  }
+
+  private wasMessageHistoryDeleted(owner: string, jid: string, id?: string) {
+    return !!(id === undefined
+      ? this.db.prepare('SELECT 1 FROM chat_local_deleted_messages WHERE owner=? AND jid=? LIMIT 1').get(owner, jid)
+      : this.db.prepare('SELECT 1 FROM chat_local_deleted_messages WHERE owner=? AND jid=? AND id=?').get(owner, jid, id))
   }
 
   private saveReceipt(owner: string, jid: string, id: string, receipt?: proto.IUserReceipt | null, confirmedState?: number) {
@@ -597,10 +650,10 @@ export class ChatService {
     if (ignoredJid(chatJid)) return null
     const fromMe = !!key.fromMe
     const timestamp = timestampOf(message)
+    const id = String(key.id)
+    if (this.wasMessageHistoryDeleted(owner, chatJid, id)) return null
     const deletion = this.db.prepare('SELECT deleted_at FROM chat_local_deletions WHERE owner=? AND jid=?').get(owner, chatJid)
     if (deletion) {
-      const id = String(key.id)
-      if (this.db.prepare('SELECT 1 FROM chat_local_deleted_messages WHERE owner=? AND jid=? AND id=?').get(owner, chatJid, id)) return null
       const deletedAt = Number(deletion.deleted_at)
       const since = source === 'history' || source === 'append' ? deletedAt : Math.floor(deletedAt / 1000) * 1000 - 1
       if (timestampOf(message, 0) <= since &&
@@ -654,8 +707,9 @@ export class ChatService {
     const raw = parsed.media || forwardable || parsed.mentions.length ? JSON.stringify(message.message, BufferJSON.replacer) : null
     const starred = Object.hasOwn(message, 'starred') && typeof message.starred === 'boolean' ? Number(message.starred) : null
     const hdParent = parsed.type === 'image' ? hdImageParent(message.message, String(key.id)) : null
-    if (hdParent && this.db.prepare('SELECT deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
-      .get(owner, chatJid, hdParent)?.deleted) return null
+    if (hdParent && (this.wasMessageHistoryDeleted(owner, chatJid, hdParent) ||
+        this.db.prepare('SELECT deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+          .get(owner, chatJid, hdParent)?.deleted)) return null
     if (existing) {
       if (existing.deleted) return null
       const nextStatus = Math.max(Number(existing.status), status)
@@ -725,7 +779,12 @@ export class ChatService {
     if (!this.afterCommit) return this.transaction(() => this.removeMessage(owner, jid, id, forMe))
     const row = this.db.prepare('SELECT 1 FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
       .get(owner, jid, id)
-    if (!row) return
+    if (!row) {
+      if (jidPattern.test(jid) && id.length <= 200) {
+        this.db.prepare('INSERT OR IGNORE INTO chat_local_deleted_messages VALUES (?,?,?)').run(owner, jid, id)
+      }
+      return
+    }
     const variants = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=? AND hd_image_parent=?')
       .all(owner, jid, id)
     this.db.prepare(`UPDATE chat_messages SET deleted=MAX(deleted,?), text='', quoted_text=NULL, media_status='gone',
@@ -831,9 +890,9 @@ export class ChatService {
           const id = normalizeJid(contact.id)
           const name = contact.name || contact.notify || contact.verifiedName
           if (id && name) this.rememberName(owner, id, name)
-          if (id && contact.phoneNumber) this.learnAlias(owner, id, contact.phoneNumber, true)
+          if (id && contact.phoneNumber) this.learnAlias(owner, id, contact.phoneNumber)
         }
-        for (const mapping of data?.lidPnMappings ?? []) this.learnAlias(owner, mapping.lid, mapping.pn, true)
+        for (const mapping of data?.lidPnMappings ?? []) this.learnAlias(owner, mapping.lid, mapping.pn)
         const sorted: WAMessage[] = [...(data?.messages ?? [])].sort((a, b) => timestampOf(a) - timestampOf(b))
         const incoming: ImportedMessage[] = []
         for (const message of sorted) {
@@ -945,7 +1004,7 @@ export class ChatService {
           const message = this.db.prepare('SELECT from_me,deleted FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
             .get(owner, jid, id)
           if (message ? !message.from_me || message.deleted : key.fromMe !== true ||
-              this.db.prepare('SELECT 1 FROM chat_local_deleted_messages WHERE owner=? AND jid=? AND id=?').get(owner, jid, id)) continue
+              this.wasMessageHistoryDeleted(owner, jid, id)) continue
           const status = this.saveReceipt(owner, jid, id, item.receipt, item.status)
           if (!status || !message) continue
           update.run(status, owner, jid, id)
@@ -962,7 +1021,7 @@ export class ChatService {
       const touched = new Set<string>()
       for (const key of keys) {
         if (!key?.remoteJid || !key?.id) continue
-        const jid = this.resolveJid(owner, normalizeJid(key.remoteJid))
+        const jid = this.resolveMessageJid(owner, key.remoteJid, key.remoteJidAlt)
         this.removeMessage(owner, jid, String(key.id), true)
         touched.add(jid)
       }
@@ -999,7 +1058,7 @@ export class ChatService {
     }
     if (event === 'lid-mapping.update') {
       if (data) {
-        this.transaction(() => this.learnAlias(owner, data.lid, data.pn, true))
+        this.learnAlias(owner, data.lid, data.pn)
         this.emit({ type: 'conversation' })
       }
       return
@@ -1649,21 +1708,20 @@ export class ChatService {
     }
     const imageHash = image ? createHash('sha256').update(image.mimetype).update(image.data).digest('hex') : ''
     const fingerprint = hash(text + '\u0000' + (replyTo || '') + '\u0000' + imageHash)
-    let quoted: WAMessage | undefined
-    if (replyTo) {
-      const target = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
-        .get(owner, jid, replyTo) as Row | undefined
-      if (target) {
-        const original = target.type !== 'text' && target.raw && this.canForward(target)
-          ? normalizeMessageContent(JSON.parse(target.raw, BufferJSON.reviver) as proto.IMessage) : undefined
-        quoted = { key: this.messageActionKey(target), message: original || { conversation: String(target.text || '') } } as WAMessage
-      }
-    }
     const content = image
       ? { image: image.data, mimetype: image.mimetype, ...(text ? { caption: text } : {}) }
       : { text, linkPreview: null }
     const fallback = image ? { imageMessage: { mimetype: image.mimetype, ...(text ? { caption: text } : {}) } } : { conversation: text }
-    return this.submitMessage(owner, sessionId, jid, requestKey, [fingerprint], content, fallback, quoted, image)
+    return this.submitMessage(owner, sessionId, jid, requestKey, [fingerprint], content, fallback, { replyTo, image })
+  }
+
+  private quoteMessage(owner: string, jid: string, id: string): WAMessage {
+    const target = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?
+      AND deleted=0 AND hd_image_parent IS NULL`).get(owner, this.resolveJid(owner, jid), id) as Row | undefined
+    if (!target || !this.hasActionKey(target)) throw new ApiError(404, 'Mensagem indisponível.')
+    const original = target.type !== 'text' && target.raw && this.canForward(target)
+      ? normalizeMessageContent(JSON.parse(target.raw, BufferJSON.reviver) as proto.IMessage) : undefined
+    return { key: this.messageActionKey(target), message: original || { conversation: String(target.text || '') } } as WAMessage
   }
 
   private assertSession(owner: string, sessionId: string | null) {
@@ -1697,7 +1755,7 @@ export class ChatService {
   }
 
   private async submitMessage(owner: string, sessionId: string, jid: string, requestKey: unknown, fingerprints: string[],
-    content: AnyMessageContent, fallback: proto.IMessage, quoted?: WAMessage, image?: SendImage) {
+    content: AnyMessageContent, fallback: proto.IMessage, { replyTo, image }: { replyTo?: string, image?: SendImage } = {}) {
     if (typeof requestKey !== 'string' || !keyPattern.test(requestKey)) throw new ApiError(400, 'Chave de envio inválida.')
     this.assertCanSubmit(owner, sessionId)
     const existing = this.findSend(owner, requestKey)
@@ -1717,6 +1775,7 @@ export class ChatService {
     try {
       const phones = await this.sendPhones(owner, [jid])
       this.assertCanSend(owner, sessionId, jid, phones)
+      const quoted = replyTo ? this.quoteMessage(owner, jid, replyTo) : undefined
       submitted = true
       const result = await this.wa.sendChat(jid, content, quoted)
       const outgoing = {
@@ -1909,10 +1968,11 @@ export class ChatService {
           return null
         })
         this.assertSession(owner, sessionId)
-        const current = find.get(owner, jid, id)
+        const canonical = this.resolveJid(owner, jid)
+        const current = find.get(owner, canonical, id)
         if (!current || current.deleted) throw new ApiError(404, 'Multimédia indisponível.')
         if (preferred) return preferred
-        return this.readMedia(owner, jid, current)
+        return this.readMedia(owner, canonical, current)
       }
     }
     return this.readMedia(owner, jid, row)
@@ -1943,23 +2003,26 @@ export class ChatService {
     let pending = this.downloading.get(cacheKey)
     if (!pending) {
       const active = this.db.prepare('SELECT media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND deleted=0')
+      const cachedMedia = (canonical: string, current?: Row) => current?.media_status === 'ready' &&
+        this.readMediaFile(join(this.mediaDir, this.mediaKey(owner, canonical, id)))
       pending = (async () => {
         try {
           const buffer = await this.wa.chatMedia(this.messageActionKey(row), String(row.raw))
-          const current = active.get(owner, jid, id)
+          const canonical = this.resolveJid(owner, jid)
+          const current = active.get(owner, canonical, id)
           if (!current) throw new ApiError(404, 'Multimédia indisponível.')
-          const cached = current.media_status === 'ready' && this.readMediaFile(file)
+          const cached = cachedMedia(canonical, current)
           if (cached) return { buffer: cached, mime, name }
-          this.cacheMedia(owner, jid, id, buffer)
+          this.cacheMedia(owner, canonical, id, buffer)
           return { buffer, mime, name }
         } catch (error) {
           if (error instanceof ApiError && error.statusCode === 404) {
-            const current = active.get(owner, jid, id)
-            if (current?.media_status === 'ready') {
-              const buffer = this.readMediaFile(file)
-              if (buffer) return { buffer, mime, name }
-            }
-            this.db.prepare('UPDATE chat_messages SET media_status=\'gone\' WHERE owner=? AND chat_jid=? AND id=?').run(owner, jid, id)
+            const canonical = this.resolveJid(owner, jid)
+            const current = active.get(owner, canonical, id)
+            const cached = cachedMedia(canonical, current)
+            if (cached) return { buffer: cached, mime, name }
+            if (current) this.db.prepare("UPDATE chat_messages SET media_status='gone' WHERE owner=? AND chat_jid=? AND id=?")
+              .run(owner, canonical, id)
           }
           throw error
         } finally { this.downloading.delete(cacheKey) }

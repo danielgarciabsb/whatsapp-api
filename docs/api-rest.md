@@ -125,7 +125,7 @@ Para consultar ou abrir o perfil de uma menção, envie `chat` com o JID da conv
 
 ### Enviar ou reenviar a partir de uma conversa
 
-Envie `text` e `key` para escrever numa conversa. Para citar, use `replyTo` com o ID de uma mensagem disponível nessa conversa. Para enviar uma imagem JPEG, PNG ou WebP de até 5 MiB e 25 megapíxeis, envie-a em `image` como data URL e use `text` para a legenda opcional. O HTTP 201 devolve a mensagem com o ID registado. Consulte os recibos para acompanhar a entrega e a leitura.
+Envie `text` e `key` para escrever numa conversa. Para citar, use `replyTo` com o ID de uma mensagem disponível nessa conversa. Uma nova submissão com uma citação indisponível devolve HTTP 404 e `submission=not_submitted`. Repetir a chave e o conteúdo de um envio ainda disponível no histórico devolve o resultado guardado, mesmo após apagar a mensagem citada. Para enviar uma imagem JPEG, PNG ou WebP de até 5 MiB e 25 megapíxeis, envie-a em `image` como data URL e use `text` para a legenda opcional. O HTTP 201 devolve a mensagem com o ID registado. Consulte os recibos para acompanhar a entrega e a leitura.
 
 Para copiar uma mensagem do histórico como novo envio, reutilize o `text` devolvido por `GET /api/chat/conversations/{jid}/messages`. Se for uma imagem, descarregue o ficheiro por `GET /api/chat/media` e converta os bytes numa data URL usando o tipo MIME da resposta. Para encaminhar outros tipos de multimédia, use a ação `forward` quando `canForward` for verdadeiro.
 
