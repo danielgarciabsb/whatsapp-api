@@ -774,7 +774,7 @@ export class SendQueue {
     const times = Array.isArray(scheduled) ? scheduled : [scheduled]
     requireFuture(times, now)
     const count = times.length
-    if (Array.isArray(scheduled) && (count * total > this.config.capacity || count > this.config.accountSends)) throw busy()
+    if (count * total > this.config.capacity || count > this.config.accountSends) throw busy()
     const jobs = this.timeline(owner, now, { total, direct, scheduled, origins }).slice(-count)
     if (jobs.some(job => job.incompatible)) throw incompatible()
     return { nextAt: new Date(Math.min(...jobs.map(job => job.next))).toISOString(),

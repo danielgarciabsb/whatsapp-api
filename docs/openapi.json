@@ -16051,7 +16051,7 @@
                           "me",
                           "everyone"
                         ],
-                        "default": "me"
+                      "description": "Omitir equivale a me."
                       }
                     }
                   }

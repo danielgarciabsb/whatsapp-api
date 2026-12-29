@@ -992,7 +992,7 @@
   function renderList() {
     if (!listEl) return
     const archiveCount = conversations.filter(conv => conv.archived === true).length
-    archiveEntry.hidden = showingArchived || !archiveCount || !!searchEl.value.trim()
+    archiveEntry.hidden = showingArchived || !archiveCount
     archiveEntry.querySelector('.chat-archive-count').textContent = archiveCount
     archiveBack.hidden = !showingArchived
     root.querySelector('#chat-heading').textContent = showingArchived ? t('archivedChats') : tr('conversations')
@@ -1018,14 +1018,10 @@
 
   function showArchive(show) {
     showingArchived = show
-    const wasSearching = !!searchEl.value.trim()
-    searchEl.value = ''
-    clearTimeout(searchTimer)
     renderList()
     listEl.scrollTop = 0
     if (show) archiveBack.focus()
     else (archiveEntry.hidden ? searchEl : archiveEntry).focus()
-    if (wasSearching) void loadConversations()
   }
 
   function closeNewConversation(restoreFocus = true) {
@@ -2107,6 +2103,8 @@
     }
     if (message.deleted) {
       bubble.append(el('p', 'chat-message-text', t('deleted')))
+    } else if (message.mediaStatus === 'view_once') {
+      bubble.append(el('p', 'chat-media-note', t('unavailable')))
     } else if (message.type === 'unsupported') {
       if (!message.text) bubble.append(el('p', 'chat-message-text', t('unsupported')))
     } else if (['image', 'video', 'audio', 'sticker', 'document'].includes(message.type)) {
@@ -2306,12 +2304,13 @@
       [t('messageData'), () => openMessageData(message)]
     ]
     if (!message.deleted) {
-      if (!message.id.startsWith('local-')) options.push([t('reply'), () => startQuote(message)])
+      const viewOnce = message.mediaStatus === 'view_once'
+      if (!viewOnce && !message.id.startsWith('local-')) options.push([t('reply'), () => startQuote(message)])
       if (message.text) options.push([t('copyMessage'), () => void copyMessage(message.displayText ?? message.text)])
       if (message.canModify) options.push([t('react'), () => showMessageDialog('react', message), !online || currentConversation?.canSend === false])
       if (message.canForward) options.push([t('forward'), () => showMessageDialog('forward', message), !online])
       if (message.canModify) {
-        options.push([t(message.starred ? 'unstarMessage' : 'starMessage'),
+        if (!viewOnce) options.push([t(message.starred ? 'unstarMessage' : 'starMessage'),
           () => void applyMessageAction(message, { action: 'star', starred: !message.starred }), !online])
         options.push([t('deleteMessage'), () => showMessageDialog('deleteMessage', message), !online, 'is-danger'])
       }
@@ -2670,6 +2669,10 @@
   }
 
   function renderMedia(container, message, allowAutoload = true) {
+    if (message.mediaStatus === 'view_once') {
+      container.replaceChildren(el('p', 'chat-media-note', t('unavailable')))
+      return
+    }
     const key = message.chatJid + '\n' + message.id
     const cached = mediaUrls.get(key)
     if (cached) { renderMediaContent(container, message, cached); return }

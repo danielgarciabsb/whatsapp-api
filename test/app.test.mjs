@@ -2455,6 +2455,18 @@ test('intervalo • acorda a fila, mantém quotas e recupera o valor após reini
   } finally { await restored.close() }
 })
 
+test('fila • só prevê um envio que cabe na capacidade configurada', async t => {
+  const { app, socket, get } = await setup(t, { capacity: 1 })
+  socket.open()
+  const estimate = payload => app.inject({ method: 'POST', url: '/api/queues/estimate', headers, payload })
+  const selection = { recipients: [phone, groupId], channelIds: [] }
+  assert.equal((await get('/api/queues/estimate?total=2')).statusCode, 429)
+  assert.equal((await estimate(selection)).statusCode, 429)
+  assert.equal((await get('/api/queues/estimate?total=1&direct=true')).statusCode, 200)
+  assert.equal((await estimate({ ...selection, recipients: [phone] })).statusCode, 200)
+  assert.equal((await get('/api/queue')).json().pending, 0)
+})
+
 test('controlos • pode atualizar quotas com um intervalo de arranque de zero', async t => {
   const { app, socket } = await setup(t, { interval: 0, hourly: 20, daily: 50 })
   socket.open()

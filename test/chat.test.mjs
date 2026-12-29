@@ -105,6 +105,25 @@ function message(overrides = {}) {
   }
 }
 
+test('Conversas • valida ações e digitação antes de alterar o WhatsApp', async t => {
+  const { sockets, request, tick, modified, presence } = await setup(t)
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [message()] })
+  await tick()
+  const conversation = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const typing = payload => request(conversation + '/typing', { method: 'POST', payload })
+  const action = payload => request(conversation + '/messages/m1/actions', { method: 'POST', payload })
+  assert.equal((await typing({ typing: 'false' })).statusCode, 400)
+  assert.equal((await typing({ typing: true, extra: true })).statusCode, 400)
+  assert.equal((await action({ action: 'star', starred: true, scope: 'everyone' })).statusCode, 400)
+  assert.deepEqual(presence, [])
+  assert.deepEqual(modified, [])
+  assert.equal((await typing()).statusCode, 200)
+  assert.equal((await typing({ typing: true })).statusCode, 200)
+  assert.deepEqual(presence.map(({ type }) => type), ['paused', 'composing'])
+  assert.equal((await action({ action: 'star', starred: true })).statusCode, 200)
+  assert.equal((await action({ action: 'delete' })).statusCode, 200)
+})
+
 test('conversas existentes mostram e pesquisam o nome guardado na agenda', async t => {
   const { dir, wa, request } = await setup(t)
   const open = () => request('/api/chat/conversations', { method: 'POST', payload: { to: phone } })
@@ -505,6 +524,87 @@ test('encaminhamento usa o conteúdo original, verifica o destino e impede envio
   assert.equal(sent[0].jid, groupId)
   assert.equal(sent[0].content.force, true)
   assert.deepEqual(sent[0].content.forward.message, image)
+})
+
+test('Conversas • protege multimédia de visualização única no histórico, no webhook e no download', async t => {
+  const receiver = await webhookReceiver(t)
+  const { dir, sockets, request, tick, wa } = await setup(t, { webhookOrigins: [receiver.origin] })
+  assert.equal((await setWebhook(request, receiver.origin)).statusCode, 200)
+  const mediaRequests = []
+  sockets[0].downloadMediaMessage = async ({ key }) => {
+    mediaRequests.push(key.id)
+    return Readable.from([Buffer.from('ficheiro fictício')])
+  }
+  const image = { imageMessage: { caption: 'Legenda de teste', mimetype: 'image/png' } }
+  const fixtures = [
+    ['private-photo', { ephemeralMessage: { message: { viewOnceMessageV2: { message: image } } } }],
+    ['private-audio', { audioMessage: { viewOnce: true, mimetype: 'audio/ogg' } }],
+    ['private-quote', { extendedTextMessage: { text: 'Resposta', contextInfo: { stanzaId: 'private-photo',
+      quotedMessage: { viewOnceMessage: { message: image } } } } }],
+    ['regular-photo', image]
+  ]
+  incoming(sockets[0], ...fixtures.map(([id, content]) => message({ key: { id }, message: content })))
+  await tick()
+  await waitForWebhook(() => receiver.deliveries.length === fixtures.length)
+  const conversation = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const messages = (await request(conversation + '/messages')).json().messages
+  assert.equal(messages.find(item => item.id === 'private-quote').quotedText, null)
+  const download = (id, thumbnail = false) => request('/api/chat/media?' + new URLSearchParams({
+    jid: phoneJid, id, ...(thumbnail ? { thumbnail: '1' } : {})
+  }))
+  for (const id of ['private-photo', 'private-audio']) {
+    const stored = messages.find(item => item.id === id)
+    assert.equal(stored.mediaStatus, 'view_once')
+    assert.equal(stored.text, '')
+    assert.equal(stored.canForward, false)
+    assert.equal((await download(id)).statusCode, 404)
+    assert.equal((await download(id, true)).statusCode, 404)
+    const event = receiver.deliveries.map(item => item.body.message).find(item => item.id === id)
+    assert.deepEqual([event.text, event.mediaMime, event.mediaName], ['', null, null])
+  }
+  assert.equal((await request(conversation + '/messages/private-photo/actions', {
+    method: 'POST', payload: { action: 'star', starred: true }
+  })).statusCode, 409)
+  assert.equal((await download('regular-photo')).statusCode, 200)
+  assert.deepEqual(mediaRequests, ['regular-photo'])
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM chat_messages WHERE owner=? AND media_status=? AND raw IS NOT NULL')
+      .get(wa.account().owner, 'view_once').count, 0)
+    const quote = db.prepare('SELECT raw FROM chat_messages WHERE owner=? AND id=?').get(wa.account().owner, 'private-quote')
+    assert.equal(JSON.parse(quote.raw).extendedTextMessage.contextInfo.quotedMessage, undefined)
+  } finally { db.close() }
+})
+
+test('Conversas • a migração limpa a cópia e entrega pendente de uma mensagem antiga de visualização única', async t => {
+  const { dir, request, restart, sockets, tick, wa } = await setup(t)
+  const id = 'legacy-private-photo'
+  const photo = { imageMessage: { caption: 'Legenda antiga', mimetype: 'image/png' } }
+  incoming(sockets[0], message({ key: { id }, message: photo }))
+  await tick()
+  const { owner } = wa.account()
+  const media = '/api/chat/media?' + new URLSearchParams({ jid: phoneJid, id })
+  assert.equal((await request(media)).statusCode, 200)
+  const mediaDir = join(dir, 'chat-media')
+  assert.equal(readdirSync(mediaDir).length, 1)
+
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    const raw = JSON.stringify({ viewOnceMessage: { message: photo } })
+    db.prepare('UPDATE chat_messages SET raw=? WHERE owner=? AND chat_jid=? AND id=?').run(raw, owner, phoneJid, id)
+    db.prepare('INSERT INTO chat_webhook_queue(id,owner,body,next_at,expires_at) VALUES (?,?,?,?,?)')
+      .run('fixture-pending', owner, JSON.stringify({ message: { id, chatJid: phoneJid, text: photo.imageMessage.caption,
+        mediaMime: 'image/png', mediaName: 'teste.png' } }), Date.now() + 60_000, Date.now() + 120_000)
+    db.exec('PRAGMA user_version=3')
+    await restart()
+    assert.equal((await request(media)).statusCode, 404)
+    assert.deepEqual(readdirSync(mediaDir), [])
+    const row = db.prepare('SELECT text,raw,media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+      .get(owner, phoneJid, id)
+    assert.deepEqual({ ...row }, { text: '', raw: null, media_status: 'view_once' })
+    assert.equal(JSON.parse(db.prepare('SELECT body FROM chat_webhook_queue WHERE id=?').get('fixture-pending').body).message.text, '')
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
+  } finally { db.close() }
 })
 
 test('alterações da foto do grupo não entram no histórico nem nas mensagens novas', async t => {

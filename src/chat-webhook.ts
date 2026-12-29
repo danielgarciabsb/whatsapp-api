@@ -287,6 +287,16 @@ export class ChatWebhook {
     return true
   }
 
+  redactMessage(owner: string, jid: string, id: string) {
+    this.db.prepare(`UPDATE chat_webhook_queue
+      SET body=json_set(body,'$.message.text','','$.message.mediaMime',NULL,'$.message.mediaName',NULL)
+      WHERE owner=? AND json_extract(body,'$.message.id')=? AND (
+        json_extract(body,'$.message.chatJid')=? OR json_extract(body,'$.message.chatJid') IN (
+          SELECT jid FROM chat_aliases WHERE owner=? AND canonical=?
+        )
+      )`).run(owner, id, jid, owner, jid)
+  }
+
   wake(delay = 0) {
     if (this.closed) return
     clearTimeout(this.timer)

@@ -230,6 +230,51 @@ test('Conversas • menu tátil exige duas confirmações para bloquear e omite 
   assert.deepEqual(errors, [])
 })
 
+test('Conversas • abre resultados arquivados sem limpar a pesquisa', async t => {
+  const { page, openChat, receive, sockets, errors } = await setup(t, { mobile: true })
+  await openChat()
+  const otherJid = '120363012345678901@g.us'
+  sockets.at(-1).ev.emit('chats.upsert', [{ id: phoneJid, archived: true }, { id: otherJid, archived: true }])
+  receive('Assunto guardado', 'archive-match')
+  receive('Outro assunto', 'archive-other', { key: { remoteJid: otherJid, participant: phoneJid } })
+  await page.getByRole('button', { name: 'Arquivadas 2', exact: true }).waitFor()
+
+  const search = page.getByRole('searchbox', { name: 'Pesquisar conversas' })
+  await search.fill('guardado')
+  await page.getByRole('button', { name: 'Arquivadas 1', exact: true }).tap({ timeout: 3500 })
+  const items = page.locator('.chat-conversation-item')
+  await items.filter({ hasText: 'Assunto guardado' }).waitFor()
+  assert.equal(await items.count(), 1)
+  assert.equal(await search.inputValue(), 'guardado')
+  await page.locator('.chat-archive-back').tap()
+  assert.equal(await search.inputValue(), 'guardado')
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • apresenta multimédia de visualização única sem descarregar nem mostrar a legenda', async t => {
+  const { page, openChat, receive, errors } = await setup(t, { mobile: true })
+  await page.waitForSelector('#settings:visible')
+  await page.click('#settings')
+  await page.check('#chat-auto-load-media')
+  let downloads = 0
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/chat/media') downloads++ })
+  await page.click('#settings-back')
+  await openChat()
+  receive('', 'view-once-photo', { message: { viewOnceMessageV2: { message: {
+    imageMessage: { mimetype: 'image/png', caption: 'Legenda de teste' }
+  } } } })
+  await page.locator('.chat-conversation-item').tap()
+  const message = page.locator('[data-id="view-once-photo"]')
+  await message.locator('.chat-media-note').waitFor()
+  assert.equal(await message.locator('.chat-media-button').count(), 0)
+  assert.doesNotMatch(await message.innerText(), /Legenda de teste/)
+  await message.locator('.chat-message-toggle').tap()
+  const actions = page.locator('#chat-message-menu')
+  assert.equal(await actions.getByRole('button', { name: /favorita|encaminhar|responder/i }).count(), 0)
+  assert.equal(downloads, 0)
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • sincroniza arquivadas e permite arquivar e desarquivar pelo menu', async t => {
   const { page, receive, openChat, sockets, modified, errors } = await setup(t, { mobile: true })
   await openChat()

@@ -216,9 +216,10 @@ const chatActionBody = {
     { title: 'Reagir', ...object({ action: chatAction('react'), text: { ...string, description: 'Um emoji. Use texto vazio para retirar a sua reação.' } }) },
     { title: 'Marcar como favorita', ...object({ action: chatAction('star'), starred: boolean }) },
     { title: 'Encaminhar', ...object({ action: chatAction('forward'), to: chatJid, key: chatKey }) },
-    { title: 'Apagar', ...optional({ action: chatAction('delete'), scope: { ...string, enum: ['me', 'everyone'], default: 'me' } }, ['scope']) }
+    { title: 'Apagar', ...optional({ action: chatAction('delete'), scope: { ...string, enum: ['me', 'everyone'], description: 'Omitir equivale a me.' } }, ['scope']) }
   ]
 }
+const chatTypingBody = optional({ typing: { ...boolean, default: false } }, ['typing'])
 const chatMentionQuery = {
   chat: { ...chatJid, description: 'JID da conversa onde aparece a menção. Forneça em conjunto com message.' },
   message: { ...chatId, description: 'ID da mensagem que contém a menção. Forneça em conjunto com chat.' }
@@ -1442,7 +1443,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         description: 'Envie uma ação por mensagem. Use canForward e canDeleteForEveryone do histórico para verificar as ações disponíveis. Reutilize key para repetir o mesmo encaminhamento para o mesmo destino. A resposta contém a mensagem atualizada ou, ao encaminhar, a mensagem enviada ao destino.',
         params: chatMessageParams, body: chatActionBody,
         response: { ...chatSendResponses(200), 404: chatNotFound }
-      }), bodyLimit: 4096 }, async req => {
+      }), schema: { ...hidden, body: chatActionBody }, bodyLimit: 4096 }, async req => {
         const owner = chatOwner()
         const account = wa.account()
         const body = req.body && typeof req.body === 'object' ? req.body : {}
@@ -1456,13 +1457,16 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const { owner, sessionId } = wa.account()
       return chat.markRead(owner, sessionId, req.params.jid)
     })
-    protectedApp.post<{ Params: { jid: string }, Body: { typing?: unknown } }>('/api/chat/conversations/:jid/typing', chatRoute({
-      summary: 'Indicar início ou fim da digitação',
-      params: chatParams, body: optional({ typing: { ...boolean, default: false } }, ['typing']),
-      response: chatResponses(object({ ok: boolean }))
-    }), async req => {
-      const owner = chatOwner(); wa.account()
-      return chat.typing(owner, req.params.jid, req.body?.typing)
+    protectedApp.post<{ Params: { jid: string }, Body: { typing: boolean } }>('/api/chat/conversations/:jid/typing', {
+      ...chatRoute({
+        summary: 'Indicar início ou fim da digitação',
+        params: chatParams, body: chatTypingBody, response: chatResponses(object({ ok: boolean }))
+      }),
+      schema: { ...hidden, body: chatTypingBody },
+      preValidation: async req => { if (req.body === undefined) req.body = { typing: false } }
+    }, async req => {
+      const { owner } = wa.account()
+      return chat.typing(owner, req.params.jid, req.body.typing)
     })
     protectedApp.get<{ Querystring: { jid?: string, id?: string, thumbnail?: string } }>('/api/chat/media', chatRoute({
       summary: 'Descarregar multimédia de uma mensagem',
