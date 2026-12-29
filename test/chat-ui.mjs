@@ -726,11 +726,18 @@ test('Conversas • opção persistente carrega figurinhas, imagens, vídeos, á
   const imageTrigger = page.locator('[data-id="image"]').getByRole('button', { name: 'Ampliar imagem' })
   const thumbnail = imageTrigger.locator('img')
   const imageDialog = page.getByRole('dialog', { name: 'Imagem' })
+  // Os recibos podem redesenhar a conversa. Ler a miniatura visível
+  // numa só passagem, antes de abrir o diálogo.
+  const before = await page.waitForFunction(() => {
+    const image = document.querySelector('[data-id="image"] .chat-media-image')
+    const width = image?.getBoundingClientRect().width
+    return image?.naturalWidth && width ? { src: image.src, width } : null
+  }).then(handle => handle.jsonValue())
   await thumbnail.click()
   const expanded = imageDialog.getByRole('img', { name: 'Imagem' })
   await expanded.waitFor()
-  assert.equal(await expanded.getAttribute('src'), await thumbnail.getAttribute('src'))
-  assert.ok((await expanded.boundingBox()).width > (await thumbnail.boundingBox()).width)
+  assert.equal(await expanded.getAttribute('src'), before.src)
+  assert.ok((await expanded.boundingBox()).width > before.width)
   await imageDialog.getByRole('button', { name: 'Fechar' }).click()
   await imageDialog.waitFor({ state: 'hidden' })
   await imageTrigger.and(page.locator(':focus')).waitFor()
