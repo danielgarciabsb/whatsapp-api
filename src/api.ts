@@ -498,7 +498,11 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
   const write = async <T>(work: () => T) => {
     const { sessionId } = wa.account()
     const { value } = await retryBusy(() => {
-      if (sessionId !== wa.account().sessionId) throw new ApiError(409, 'A sessão mudou.')
+      if (sessionId !== wa.account().sessionId) {
+        const error = new ApiError(409, 'A sessão mudou.')
+        error.sessionChanged = true
+        throw error
+      }
       return { value: work() }
     })
     return value
@@ -668,6 +672,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     const controlStatus = responses(object({ ...limits, intervalEnabled: flag,
       scheduleLimit: { ...count, description: 'Máximo de envios por operação, sujeito à quota da conta por minuto.' },
       queueCapacity: { ...count, description: 'Capacidade total da fila em destinos, incluindo todas as ocorrências.' },
+      batchLimit: { ...count, description: 'Máximo de destinos por lote ao criar ou editar um canal.' },
       hourlyUsed: { ...count, description: 'Destinos submetidos na última hora.' },
       dailyUsed: { ...count, description: 'Destinos submetidos nas últimas 24 horas.' },
       pending: { ...count, description: 'Destinos não pausados já elegíveis na fila.' },
@@ -817,7 +822,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         const items = library.list(kind, req.query.q)
         if (templates) return items
         const term = normalize(req.query.q?.trim() ?? '')
-        const custom = req.query.q ? library.list('placeholders') : items
+        const custom = items
         const automatic = automaticFor(req.query.locale, new Set(custom.map(row => String(row.name))))
         const fields = req.query.filterAutomatic === 'true'
           ? automatic.filter(item => normalize('{' + item.name + '} ' + item.aliases.map(alias => '{' + alias + '}').join(' ')
@@ -879,7 +884,11 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
           name = contacts.find(person => person.phone === to)?.name
         }
       }
-      if (account.signal.aborted || account.sessionId !== wa.account().sessionId) throw new ApiError(409, 'A sessão mudou.')
+      if (account.signal.aborted || account.sessionId !== wa.account().sessionId) {
+        const error = new ApiError(409, 'A sessão mudou.')
+        error.sessionChanged = true
+        throw error
+      }
       queue.blocks.check(account.owner, targets)
       const text = resolveMessage(message, data, to ?? '351912345678', to ? name : 'João Silva')
       return { message: text, length: Array.from(text).length, placeholderRevisions: data.revisions ?? {} }

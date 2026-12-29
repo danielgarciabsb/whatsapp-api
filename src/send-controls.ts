@@ -260,7 +260,7 @@ export class SendControls {
     const ahead = this.db.prepare(`SELECT count(*) AS n FROM tasks WHERE owner=? AND phase<>'submitting'
       AND paused_at IS NULL AND (scheduled IS NULL OR scheduled<=?)`).get(owner, now)!
     return { ...limits, scheduleLimit: this.config.accountSends, queueCapacity: this.config.capacity,
-      ...this.usage(owner, now), pending: Number(ahead.n),
+      batchLimit: this.config.batchSize, ...this.usage(owner, now), pending: Number(ahead.n),
       waitMs: Math.max(0, this.availability(owner, limits, now).at - now),
       restricted: !!hold, until: hold?.until_ms ? new Date(Number(hold.until_ms)).toISOString() : null }
   }

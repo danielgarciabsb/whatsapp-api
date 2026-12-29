@@ -676,7 +676,11 @@ export class SendQueue {
       await this.wa.checkRestriction()
     }
     return retryBusy(() => {
-      if (signal.aborted || sessionId !== this.wa.account().sessionId) throw new ApiError(409, 'A sessão mudou.')
+      if (signal.aborted || sessionId !== this.wa.account().sessionId) {
+        const error = new ApiError(409, 'A sessão mudou.')
+        error.sessionChanged = true
+        throw error
+      }
       if (enabled) this.restrict(owner)
       else {
         if (version !== this.restrictionVersion || this.holds.has(owner)) throw restricted()

@@ -3292,3 +3292,20 @@ test('Conversas • rejeita campos extra em bloqueio, arquivo e nova conversa', 
     assert.equal(response.statusCode, 400, url + ' ' + response.body)
   }
 })
+
+test('Conversas • a fusão de LID ignora nomes provisórios ao escolher o nome da conversa', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000048@lid'
+  const timestamp = Math.floor(Date.now() / 1000)
+  incoming(socket,
+    message({ key: { remoteJid: phoneJid, id: 'pn-fallback' }, messageTimestamp: timestamp, pushName: undefined }),
+    message({ key: { remoteJid: lid, id: 'lid-fallback' }, messageTimestamp: timestamp + 1, pushName: undefined }))
+  await tick()
+  socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  await tick()
+  const list = (await request('/api/chat/conversations')).json()
+  assert.equal(list.length, 1)
+  assert.equal(list[0].jid, phoneJid)
+  assert.equal(list[0].name, '+' + phone)
+})

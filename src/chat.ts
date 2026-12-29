@@ -618,7 +618,9 @@ export class ChatService {
         this.db.prepare('UPDATE chat_conversations SET jid=? WHERE owner=? AND jid=?').run(newJid, owner, oldJid)
       } else {
         const newer = old.last_at > current.last_at ? old : current
-        const name = current.name && current.name !== displayFallbackName(newJid) ? current.name : old.name
+        const currentName = current.name && current.name !== displayFallbackName(newJid) ? current.name : null
+        const oldName = old.name && old.name !== displayFallbackName(oldJid) ? old.name : null
+        const name = currentName || oldName || displayFallbackName(newJid)
         this.db.prepare(`UPDATE chat_conversations SET name=?, last_at=?, last_text=?, last_type=?, last_from_me=?,
           archived=COALESCE(archived,?) WHERE owner=? AND jid=?`)
           .run(name, newer.last_at, newer.last_text, newer.last_type, newer.last_from_me, old.archived, owner, newJid)
@@ -647,7 +649,9 @@ export class ChatService {
     const oldName = this.db.prepare('SELECT name FROM chat_names WHERE owner=? AND jid=?').get(owner, oldJid) as Row | undefined
     if (oldName) this.db.prepare('INSERT OR IGNORE INTO chat_names(owner,jid,name) VALUES (?,?,?)')
       .run(owner, newJid, String(oldName.name))
-    this.refreshConversationPreview(owner, newJid)
+    if (this.db.prepare('SELECT 1 FROM chat_messages WHERE owner=? AND chat_jid=? LIMIT 1').get(owner, newJid)) {
+      this.refreshConversationPreview(owner, newJid)
+    }
     for (const row of oldMedia) {
       const id = String(row.id)
       this.afterCommit!.push(() => {
@@ -1016,18 +1020,24 @@ export class ChatService {
     if (event === 'messages.upsert') {
       const messages: WAMessage[] = Array.isArray(data?.messages) ? data.messages : []
       if (!messages.length) return
-      const touched = new Map<string, boolean>()
+      const touched = new Map<string, { update: boolean, ids: Set<string> }>()
       let queued = false
       this.transaction(() => {
         for (const message of messages) {
           // Baileys uses append for messages received while disconnected and a separate event for history imports.
           const result = this.upsertMessage(owner, message, data.type === 'append' ? 'append' : 'live')
-          if (result) touched.set(result.jid, !!result.target || !!touched.get(result.jid))
+          if (result) {
+            const entry = touched.get(result.jid) ?? { update: false, ids: new Set<string>() }
+            touched.set(result.jid, entry)
+            if (result.target) { entry.update = true; entry.ids.add(result.id) }
+          }
           if (result?.queued) queued = true
         }
       })
       if (queued) this.afterCommit!.push(() => this.webhook.wake())
-      for (const [jid, update] of touched) this.emit({ type: 'message', jid, ...(update ? { update } : {}) })
+      for (const [jid, entry] of touched) this.emit({
+        type: 'message', jid, ...(entry.update ? { update: true, ids: [...entry.ids] } : {})
+      })
       return
     }
     if (event === 'messaging-history.set') {
@@ -1095,7 +1105,12 @@ export class ChatService {
       return
     }
     if (event === 'messages.update') {
-      const touched = new Set<string>()
+      const touched = new Map<string, Set<string>>()
+      const touch = (jid: string, id: string) => {
+        let ids = touched.get(jid)
+        if (!ids) touched.set(jid, ids = new Set())
+        ids.add(id)
+      }
       for (const item of data ?? []) {
         const key: any = item?.key
         if (!key?.remoteJid || !key?.id) continue
@@ -1106,31 +1121,31 @@ export class ChatService {
           this.db.prepare(`UPDATE chat_messages SET status=MAX(status,?),
             is_read=CASE WHEN from_me=0 AND ? THEN 1 ELSE is_read END WHERE owner=? AND chat_jid=? AND id=?`)
             .run(status, Number(readOnAnotherDevice), owner, jid, String(key.id))
-          touched.add(jid)
+          touch(jid, String(key.id))
         }
         if (typeof item.update?.starred === 'boolean') {
           this.db.prepare('UPDATE chat_messages SET starred=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status IS NOT ?')
             .run(Number(item.update.starred), owner, jid, String(key.id), viewOnceMedia)
-          touched.add(jid)
+          touch(jid, String(key.id))
         }
         if (item.update?.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
           this.removeMessage(owner, jid, String(key.id))
-          touched.add(jid)
+          touch(jid, String(key.id))
         } else if (item.update?.message) {
           const parsed = parseMessageContent({ key, message: item.update.message } as WAMessage)
           if (parsed.viewOnce) {
             this.redactViewOnce(owner, jid, String(key.id))
-            touched.add(jid)
+            touch(jid, String(key.id))
           } else if (parsed.text) {
             this.db.prepare(`UPDATE chat_messages SET text=?, edited=1, edited_mentions=?
               WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status IS NOT ?`)
               .run(parsed.text, JSON.stringify(parsed.mentions), owner, jid, String(key.id), viewOnceMedia)
             this.refreshConversationPreview(owner, jid)
-            touched.add(jid)
+            touch(jid, String(key.id))
           }
         }
       }
-      for (const jid of touched) this.emit({ type: 'message', jid, update: true })
+      for (const [jid, ids] of touched) this.emit({ type: 'message', jid, update: true, ids: [...ids] })
       return
     }
     if (event === 'messages.reaction') {
@@ -1139,7 +1154,7 @@ export class ChatService {
         const remote = normalizeJid(key.remoteJid)
         const alternative = normalizeJid(key.remoteJidAlt)
         const jid = this.resolveJid(owner, remote.endsWith('@lid') && alternative.endsWith('@s.whatsapp.net') ? alternative : remote)
-        if (this.saveReactions(owner, jid, key.id, [reaction])) this.emit({ type: 'message', jid, update: true })
+        if (this.saveReactions(owner, jid, key.id, [reaction])) this.emit({ type: 'message', jid, update: true, ids: [String(key.id)] })
       }
       return
     }
@@ -1170,14 +1185,16 @@ export class ChatService {
     }
     if (event === 'messages.delete') {
       const keys = Array.isArray(data?.keys) ? data.keys : []
-      const touched = new Set<string>()
+      const touched = new Map<string, Set<string>>()
       for (const key of keys) {
         if (!key?.remoteJid || !key?.id) continue
         const jid = this.resolveMessageJid(owner, key.remoteJid, key.remoteJidAlt)
         this.removeMessage(owner, jid, String(key.id), true)
-        touched.add(jid)
+        let ids = touched.get(jid)
+        if (!ids) touched.set(jid, ids = new Set())
+        ids.add(String(key.id))
       }
-      for (const jid of touched) this.emit({ type: 'message', jid, update: true })
+      for (const [jid, ids] of touched) this.emit({ type: 'message', jid, update: true, ids: [...ids] })
       return
     }
     if (event === 'chats.upsert' || event === 'chats.update') {
@@ -2101,7 +2118,7 @@ export class ChatService {
     }
     this.assertSession(owner, sessionId)
     const canonical = this.resolveJid(owner, jid)
-    this.emit({ type: 'message', jid: canonical, update: true })
+    this.emit({ type: 'message', jid: canonical, update: true, ids: [id] })
     const updated = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
       .get(owner, canonical, id) as Row | undefined
     if (!updated) throw new ApiError(404, 'Mensagem indisponível.')

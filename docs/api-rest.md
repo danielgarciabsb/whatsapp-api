@@ -381,7 +381,7 @@ Todas as rotas abaixo usam o token e a conta ligada. Recomenda-se o cabeçalho `
 
 | Rota | Utilização |
 | --- | --- |
-| `GET /api/send-controls` | Consulte `sendWindow`, `intervalEnabled`, `intervalMs`, `hourly`, `daily`, `partialChannelSend`, `duplicateAlert`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted` e `until`. |
+| `GET /api/send-controls` | Consulte `sendWindow`, `intervalEnabled`, `intervalMs`, `hourly`, `daily`, `partialChannelSend`, `duplicateAlert`, `hourlyUsed`, `dailyUsed`, `pending`, `waitMs`, `restricted`, `until`, `scheduleLimit`, `queueCapacity` e `batchLimit`. |
 | `PUT /api/send-controls` | Envie pelo menos um campo. Os restantes mantêm o valor guardado. Pode alterar o intervalo, as quotas, a janela semanal, `partialChannelSend` e `duplicateAlert`. Exemplo `{"intervalMs":5000,"hourly":60,"daily":200,"duplicateAlert":true}`. Intervalo de 1000 a 3600000 ms e quotas de 1 a 100000. |
 | `PUT /api/send-controls/interval` | `{"intervalEnabled":false}` desativa apenas a pausa entre mensagens. `{"intervalEnabled":true}` repõe o intervalo configurado. A resposta inclui o estado completo dos controlos da conta. |
 | `PUT /api/send-controls/hold` | `{"restricted":true}` suspende a conta e interrompe todos os destinos ainda por submeter, incluindo os agendados e pausados. `{"restricted":false}` verifica a conta antes de permitir novos envios. |
@@ -468,7 +468,7 @@ wa_api "$base/api/messages/async" -H 'Content-Type: application/json' \
 
 A resposta 202 inclui `receipts` por ordem cronológica. Cada elemento contém um `sendId` próprio, `status`, `total` de destinatários e `scheduledAt` em UTC. Os campos de topo identificam a primeira ocorrência. Guarde a chave do conjunto. Se perder a resposta, consulte `GET /api/messages/receipt` ou repita o pedido com a mesma chave e conteúdo. Alterar a ordem da lista mantém o recibo. Alterar os instantes com essa chave devolve 409.
 
-Consulte `GET /api/send-controls` antes de preparar o pedido. O campo `scheduleLimit` indica o limite de envios por operação definido por `SEND_ACCOUNT_PER_MINUTE` (30 por predefinição). O campo `queueCapacity` indica a capacidade total da fila em destinos. Com vários destinatários, multiplique a quantidade de horários pelo número de destinos únicos. A quota já utilizada no último minuto e os lugares ocupados na fila podem reduzir a disponibilidade no momento do pedido.
+Consulte `GET /api/send-controls` antes de preparar o pedido. O campo `scheduleLimit` indica o limite de envios por operação definido por `SEND_ACCOUNT_PER_MINUTE` (30 por predefinição). O campo `queueCapacity` indica a capacidade total da fila em destinos e `batchLimit` o máximo de destinatários por canal. Com vários destinatários, multiplique a quantidade de horários pelo número de destinos únicos. A quota já utilizada no último minuto e os lugares ocupados na fila podem reduzir a disponibilidade no momento do pedido.
 
 Cada ocorrência conta para o limite de envios por minuto da conta e ocupa uma vaga por destinatário na fila. Se uma falhar na admissão, a transação inteira é revertida. Em caso de aviso de repetição, confirme antes de repetir o pedido com `allowDuplicate: true`. As janelas e quotas aplicam-se à execução de cada envio. Consulte `GET /api/history?status=scheduled&order=scheduled` e use o ID da ocorrência a editar ou cancelar.
 

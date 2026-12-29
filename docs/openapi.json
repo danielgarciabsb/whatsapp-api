@@ -529,6 +529,7 @@
                     "intervalEnabled",
                     "scheduleLimit",
                     "queueCapacity",
+                    "batchLimit",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -692,6 +693,10 @@
                     "queueCapacity": {
                       "type": "integer",
                       "description": "Capacidade total da fila em destinos, incluindo todas as ocorrências."
+                    },
+                    "batchLimit": {
+                      "type": "integer",
+                      "description": "Máximo de destinos por lote ao criar ou editar um canal."
                     },
                     "hourlyUsed": {
                       "type": "integer",
@@ -954,6 +959,7 @@
                     "intervalEnabled",
                     "scheduleLimit",
                     "queueCapacity",
+                    "batchLimit",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -1117,6 +1123,10 @@
                     "queueCapacity": {
                       "type": "integer",
                       "description": "Capacidade total da fila em destinos, incluindo todas as ocorrências."
+                    },
+                    "batchLimit": {
+                      "type": "integer",
+                      "description": "Máximo de destinos por lote ao criar ou editar um canal."
                     },
                     "hourlyUsed": {
                       "type": "integer",
@@ -1239,6 +1249,7 @@
                     "intervalEnabled",
                     "scheduleLimit",
                     "queueCapacity",
+                    "batchLimit",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -1402,6 +1413,10 @@
                     "queueCapacity": {
                       "type": "integer",
                       "description": "Capacidade total da fila em destinos, incluindo todas as ocorrências."
+                    },
+                    "batchLimit": {
+                      "type": "integer",
+                      "description": "Máximo de destinos por lote ao criar ou editar um canal."
                     },
                     "hourlyUsed": {
                       "type": "integer",
@@ -1524,6 +1539,7 @@
                     "intervalEnabled",
                     "scheduleLimit",
                     "queueCapacity",
+                    "batchLimit",
                     "hourlyUsed",
                     "dailyUsed",
                     "pending",
@@ -1687,6 +1703,10 @@
                     "queueCapacity": {
                       "type": "integer",
                       "description": "Capacidade total da fila em destinos, incluindo todas as ocorrências."
+                    },
+                    "batchLimit": {
+                      "type": "integer",
+                      "description": "Máximo de destinos por lote ao criar ou editar um canal."
                     },
                     "hourlyUsed": {
                       "type": "integer",

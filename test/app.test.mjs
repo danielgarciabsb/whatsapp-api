@@ -1720,7 +1720,9 @@ test('personalização • prévia, texto literal, valores não recursivos, grup
   await app.inject({ method: 'PUT', url: '/api/placeholders/' + item.id, headers,
     payload: { ...custom, value: 'Nova', revision: item.revision } })
   assert.deepEqual((await post('/api/messages/send', reviewed, 'key')).json(), first.json())
-  assert.equal((await post('/api/messages/send', reviewed, 'new-key')).statusCode, 409)
+  const changed = await post('/api/messages/send', reviewed, 'new-key')
+  assert.equal(changed.statusCode, 409)
+  assert.equal(changed.json().errorKey, 'customPlaceholderValuesChanged')
   assert.equal(sent.length, 1)
   assert.equal((await post('/api/messages/send', { ...request, timeZone: 'UTC' }, 'key')).statusCode, 409)
   await send(request)
@@ -3641,4 +3643,19 @@ test('editar agendamento • aplica a personalização explícita quando o texto
   const disabled = await edit({ revision: (await draft()).revision, resolvePlaceholders: false })
   assert.equal(disabled.statusCode, 200, disabled.body)
   assert.equal(saved(), null)
+})
+
+test('placeholders • a pesquisa filtra também os registos personalizados', async t => {
+  const { app, socket, get } = await setup(t)
+  socket.open()
+  const created = await app.inject({ method: 'POST', url: '/api/placeholders', headers,
+    payload: { name: 'empresa', value: 'Minha Empresa' } })
+  assert.equal(created.statusCode, 201, created.body)
+  const missing = (await get('/api/placeholders?q=inexistente')).json()
+  assert.deepEqual(missing.custom, [])
+  assert.equal(missing.automatic.length, 13)
+  const found = (await get('/api/placeholders?q=empresa')).json()
+  assert.deepEqual(found.custom.map(row => row.name), ['empresa'])
+  const braces = (await get('/api/placeholders?q=%7Bempresa%7D')).json()
+  assert.deepEqual(braces.custom.map(row => row.name), ['empresa'])
 })

@@ -55,7 +55,7 @@ export class MessageLibrary {
       const current = (find.get(owner, key) as { revision?: string } | undefined)?.revision
       const expected = Object.hasOwn(revisions, key) ? revisions[key] : undefined
       if (String(current ?? '') !== String(expected ?? '')) {
-        throw new ApiError(409, 'Os valores personalizados mudaram. Reveja a prévia e confirme novamente.')
+        throw new ApiError(409, 'Os valores personalizados mudaram. Reveja a pré-visualização e confirme novamente.')
       }
     }
   }
