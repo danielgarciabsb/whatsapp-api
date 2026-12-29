@@ -358,8 +358,4 @@ Abra [o painel local](http://localhost:3000) enquanto o encaminhamento estiver a
 
 ## Desenvolvimento e validação
 
-- `npm run dev` executa o TypeScript com recarregamento automático.
-- `npm test` compila e executa testes com Fastify, sockets simulados e SQLite temporário. Os testes não contactam destinatários.
-- `npm run test:load` usa Fastify com pedidos simulados, SQLite temporário em disco e WhatsApp simulado. Mede o p95 de admissão de 100 pedidos e testa uma rajada de 1.000, duas instâncias, encerramento abrupto, expiração e indisponibilidade. O ensaio continuado acompanha a memória, as operações pendentes e a drenagem de 40 rondas de 75 envios. Para prolongá-lo, execute `LOAD_ROUNDS=300 npm run test:load` em Bash. Os ensaios de carga usam quotas próprias.
-- Para testar o painel, instale o Chromium com `npx playwright install chromium` e execute `npm run test:panel`. Os testes usam um servidor local isolado e simulam o WhatsApp em janelas de computador e telemóvel. Não usam a sessão em `data/`.
-- Para validar com uma conta de teste, leia o QR, consulte os grupos, reinicie o mesmo serviço e confirme que volta a ligar sem novo QR. Envie uma mensagem individual e outra para um grupo com autorização prévia. Confirme a receção nos dispositivos de teste. Por fim, desconecte a conta e verifique se aparece um novo QR.
+Consulte os [comandos de desenvolvimento e validação](../README.md#desenvolvimento-e-validação) para iniciar o servidor de desenvolvimento, executar os testes e validar com uma conta de teste.

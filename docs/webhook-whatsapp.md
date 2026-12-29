@@ -68,7 +68,7 @@ Em **Configurações → Conversas → Webhook**, abra **Fila do webhook**. Tamb
 
 ## Recetor Python local
 
-O teste usou `~/.local/state/whatsapp-webhook-test/receiver.py`. O recetor valida o evento e o cabeçalho `Idempotency-Key`, grava uma linha JSON por pedido em `events.jsonl` e devolve HTTP 204 após a gravação. O pedido tem limite de 1 MiB no exemplo. Use o identificador do evento para deduplicar antes de executar ações numa integração.
+O recetor de exemplo valida o evento e o cabeçalho `Idempotency-Key`, grava uma linha JSON por pedido em `events.jsonl` e devolve HTTP 204 após a gravação. O pedido tem limite de 1 MiB no exemplo. Use o identificador do evento para deduplicar antes de executar ações numa integração.
 
 Crie o diretório privado e guarde o código abaixo como `receiver.py`.
 
@@ -304,11 +304,11 @@ O download usa a conta ligada. Se a conta mudar durante a operação, a API devo
 | Situação | Comportamento |
 | --- | --- |
 | HTTP `2xx` | Termina a entrega. O recetor do exemplo responde `204`. |
-| SQLite temporariamente bloqueado ao guardar a resposta | Volta a tentar guardar a resposta do recetor. A entrega mantém-se em curso durante essa espera. |
+| Falha de armazenamento ao guardar a resposta | Volta a tentar guardar a resposta do recetor. A entrega mantém-se em curso durante essa espera. |
 | Rede, timeout, HTTP `408`, `429` ou `5xx` | Repete com o mesmo `Idempotency-Key`. A espera começa em 5 segundos, duplica até ao limite de uma hora e termina 24 horas após a entrada na fila. Cada pedido tem até 10 segundos. |
 | Redirecionamento, destino barrado ou outro erro HTTP | Termina a entrega com falha. A aplicação valida o destino em cada tentativa. |
 | Valor ativo indisponível (`credentials`) | Termina a entrega com falha sem fazer o POST. Verifique a chave privada ou substitua os valores das entradas ativas. |
-| A aplicação reinicia | Retoma as entregas ainda válidas em `data/chat.sqlite`. |
+| A aplicação reinicia | Retoma as entregas ainda válidas em `data/chat.sqlite`. Se o processo parar antes de guardar uma resposta `2xx`, pode repetir o POST com o mesmo `Idempotency-Key`. |
 | Credenciais ou cabeçalhos mudam | Cancela os pedidos em curso e usa a nova configuração nas entregas pendentes com o mesmo `Idempotency-Key`. Uma resposta `2xx` já recebida continua a ser gravada. |
 | O webhook é desativado ou o URL muda | Cancela as entregas pendentes do destino anterior. Um pedido que já chegou ao recetor pode ainda ser processado. |
 
@@ -319,8 +319,6 @@ Em **Configurações → Conversas**, use o contador e o resultado da última te
 - Se aparece `destination`, confirme o esquema, o anfitrião e a porta na lista de origens e reinicie a aplicação depois de corrigir o ambiente.
 - Se o painel indica HTTP 204, procure a linha com `origem=teste-real` no `events.jsonl` do recetor que recebeu o pedido.
 
-## Validação realizada
-
-Em 28 de dezembro de 2026, o recetor HTTP local devolveu 204 ao pedido de diagnóstico. Uma mensagem real de texto de um grupo apareceu em **Conversas** e no log. O painel confirmou a entrega com 204 e zero pendências. Um evento real de imagem trouxe `type: image`, `mediaMime: image/jpeg` e `mediaName: null`. A API devolveu um JPEG de 492 096 bytes, guardado com o ID da mensagem e a extensão `.jpg` no diretório privado do teste.
+## Testes automatizados
 
 Os testes automatizados verificam entrega individual e de grupo, reconexão, duplicados, exclusões do fluxo, timeout, novas tentativas com o mesmo ID, recuperação da fila, cancelamento e isolamento entre contas. Execute `npm test` para os testes de API e serviço, `npm run test:panel` para a página de Configurações e `npm run test:chat` para a interface de Conversas.
