@@ -36,6 +36,8 @@ Nos campos de texto Unicode, o `pattern` do OpenAPI permite uma verificação pr
 
 ## Operações
 
+Consulte a [referência HTTP](referencia-http.md) para ver pedidos completos, cabeçalhos, parâmetros e campos de cada corpo JSON.
+
 Consulte a [lista completa de endpoints](../README.md#endpoints-da-api) para ver métodos, autenticação e códigos de sucesso. Antes de enviar, confirme `status: connected` em `GET /api/status`.
 
 | Objetivo | Guia |
