@@ -45,7 +45,7 @@ Se usava uma chave personalizada do painel ou Bearer Token, use agora o valor de
 
 ### Recuperar o acesso ao painel
 
-1. Defina temporariamente `UI_AUTH_RECOVERY=true` para suspender a janela de Basic Auth. No serviço local, edite `.env` ou o ambiente do processo e reinicie. No Compose, edite `.env` e execute `docker compose up -d` para recriar o contentor. No Kubernetes, execute `kubectl set env statefulset/whatsapp UI_AUTH_RECOVERY=true` e aguarde `kubectl rollout status statefulset/whatsapp`.
+1. Defina temporariamente `UI_AUTH_RECOVERY=true` para suspender a janela de Basic Auth. No serviço local, edite `.env` ou o ambiente do processo e reinicie. No Compose, edite `.env` e execute `docker compose up -d` para recriar o contentor. No Kubernetes, execute `kubectl set env statefulset/whatsapp-api UI_AUTH_RECOVERY=true` e aguarde `kubectl rollout status statefulset/whatsapp-api`.
 2. No formulário de acesso, escolha a chave associada a **API_TOKEN** e entre com o valor atual de `API_TOKEN`. Em **Configurações → Acesso ao painel**, reveja os métodos de acesso e confirme que consegue iniciar sessão.
 3. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração da mesma forma. Os clientes REST continuam a usar `X-API-Key: <API_TOKEN>` durante todo o processo.
 
@@ -358,12 +358,12 @@ Escolha apenas um modo de execução por conta. Prepare o `.env` com `npm run se
 ```sh
 docker compose config --quiet
 docker compose up --build -d
-docker compose logs -f whatsapp
+docker compose logs -f whatsapp-api
 ```
 
 O Compose publica a porta apenas em `127.0.0.1`. O volume nomeado `session` monta `/app/data` e inclui as bases SQLite, `chat-media/`, `image-cache/` e os ficheiros auxiliares. A imagem declara o mesmo volume. Em `docker run`, monte explicitamente o volume existente para o reutilizar. O Compose usa `tmpfs` separado para `/tmp`.
 
-Para atualizar, mantenha o nome do projeto Compose e execute `docker compose up --build -d`. Use `docker compose down` para parar preservando o volume. A opção `-v` pode destruir os dados. Consulte [cópias e mudança de ambiente](../k8s/README.md#mudar-entre-execução-local-compose-e-kubernetes).
+O projeto padrão é `whatsapp-api` e a imagem é `whatsapp-api:1.0.0`. Se já usava outro nome de projeto, mantenha-o com `-p <projeto-anterior>` em todos os comandos para reutilizar o volume de sessão. Na primeira atualização de uma instalação existente, execute `docker compose down --remove-orphans` para parar o serviço antigo. Em seguida, execute `docker compose up --build -d`. Use o mesmo `-p` em ambos os comandos se aplicável. Use `docker compose down` para parar preservando o volume. A opção `-v` pode destruir os dados. Consulte [cópias e mudança de ambiente](../k8s/README.md#mudar-entre-execução-local-compose-e-kubernetes).
 
 ## Kubernetes
 

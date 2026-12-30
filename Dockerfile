@@ -7,6 +7,8 @@ COPY src/ src/
 RUN npm run build && npm prune --omit=dev --ignore-scripts
 
 FROM node:22-bookworm-slim
+LABEL org.opencontainers.image.title="whatsapp-api" \
+      org.opencontainers.image.version="1.0.0"
 WORKDIR /app
 ENV NODE_ENV=production CONTAINER=true
 RUN mkdir data && chown node:node data && chmod 700 data

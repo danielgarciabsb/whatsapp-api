@@ -1,18 +1,19 @@
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: whatsapp
+  name: whatsapp-api
 spec:
-  serviceName: whatsapp-headless
+  serviceName: whatsapp-api-headless
   # Uma única instância para a conta e a base de dados SQLite.
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: whatsapp-teste
+      app.kubernetes.io/name: whatsapp-api
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: whatsapp-teste
+        app.kubernetes.io/name: whatsapp-api
+        app.kubernetes.io/version: "1.0.0"
     spec:
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
@@ -21,7 +22,7 @@ spec:
           requiredDuringSchedulingIgnoredDuringExecution:
             - labelSelector:
                 matchLabels:
-                  app.kubernetes.io/name: whatsapp-teste
+                  app.kubernetes.io/name: whatsapp-api
               topologyKey: kubernetes.io/hostname
       volumes:
         - name: session
@@ -37,8 +38,8 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: whatsapp
-          image: whatsapp-teste:1.1.0
+        - name: whatsapp-api
+          image: whatsapp-api:1.0.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -56,7 +57,7 @@ spec:
                   key: API_TOKEN
           envFrom:
             - configMapRef:
-                name: whatsapp-config
+                name: whatsapp-api-config
           volumeMounts:
             - name: session
               mountPath: /app/data

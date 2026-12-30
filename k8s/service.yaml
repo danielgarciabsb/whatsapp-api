@@ -1,11 +1,11 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: whatsapp-headless
+  name: whatsapp-api-headless
 spec:
   clusterIP: None
   selector:
-    app.kubernetes.io/name: whatsapp-teste
+    app.kubernetes.io/name: whatsapp-api
   ports:
     - name: http
       port: 3000
@@ -14,11 +14,11 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: whatsapp
+  name: whatsapp-api
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: whatsapp-teste
+    app.kubernetes.io/name: whatsapp-api
   ports:
     - name: http
       port: 3000

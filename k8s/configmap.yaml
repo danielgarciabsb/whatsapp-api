@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: whatsapp-config
+  name: whatsapp-api-config
 data:
   CONTAINER: "true"
   PORT: "3000"

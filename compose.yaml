@@ -1,5 +1,7 @@
+name: whatsapp-api
 services:
-  whatsapp:
+  whatsapp-api:
+    image: whatsapp-api:1.0.0
     build: .
     init: true
     read_only: true
