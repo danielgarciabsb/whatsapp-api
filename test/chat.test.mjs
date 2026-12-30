@@ -3685,3 +3685,205 @@ test('reposição de fábrica • fecha SSE e cancela entregas de webhook em cur
   assert.deepEqual((await request(webhookPath)).json(), { enabled: false, url: '', pending: 0, lastAttempt: null })
   assert.equal(deliveries.length, 1)
 })
+
+test('Conversas • duas repetições após desbloquear o destinatário reservam a chave uma única vez', async t => {
+  const { dir, request, sent } = await setup(t)
+  const change = blocked => request('/api/blocks', { method: 'PUT', payload: { type: 'person', id: phone, blocked } })
+  const send = () => request('/api/chat/conversations/' + phoneJid + '/messages', {
+    method: 'POST', payload: { text: 'Nova tentativa', key: 'retry-concurrent' }
+  })
+  assert.equal((await change(true)).statusCode, 200)
+  assert.equal((await send()).json().submission, 'not_submitted')
+  assert.equal((await change(false)).statusCode, 200)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  db.exec('BEGIN IMMEDIATE')
+  const responses = Promise.all([send(), send()])
+  try { await sleep(45) } finally { db.exec('ROLLBACK') }
+  const results = await responses
+  assert.equal(sent.length, 1)
+  assert.ok(results.some(result => result.statusCode === 201))
+  for (const result of results) {
+    if (result.statusCode === 409) assert.equal(result.json().submission, 'unknown')
+    else assert.equal(result.json().id, 'out-1')
+  }
+  assert.equal((await send()).json().id, 'out-1')
+  assert.equal(sent.length, 1)
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
+})
+
+async function panelRequests(app) {
+  const login = await app.inject({ method: 'POST', url: '/auth/session', headers: auth })
+  assert.equal(login.statusCode, 200)
+  const headers = { authorization: 'Panel ' + login.json().token }
+  return {
+    request: (url, method = 'GET', payload) => app.inject({ method, url, headers, payload }),
+    async logout() {
+      assert.equal((await app.inject({ method: 'DELETE', url: '/auth/session', headers })).statusCode, 204)
+    }
+  }
+}
+
+test('Conversas • terminar sessão durante a espera pelo SQLite impede a submissão', async t => {
+  const { dir, app, sent, request } = await setup(t)
+  const panel = await panelRequests(app)
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  const path = '/api/chat/conversations/' + phoneJid + '/messages'
+  const payload = { text: 'A aguardar', key: 'pending-signout' }
+  db.exec('BEGIN IMMEDIATE')
+  const pending = panel.request(path, 'POST', payload).then(response => response)
+  try {
+    await sleep(35)
+    await panel.logout()
+  } finally { db.exec('ROLLBACK') }
+  assert.equal((await pending).statusCode, 401)
+  assert.equal(sent.length, 0)
+  assert.equal(db.prepare('SELECT count(*) AS total FROM chat_sends').get().total, 0)
+  assert.equal((await request(path, { method: 'POST', payload })).statusCode, 201)
+  assert.equal(sent.length, 1)
+})
+
+test('Conversas • terminar sessão durante a consulta de bloqueios impede alterações no WhatsApp', async t => {
+  const { app, sockets, blockCalls } = await setup(t)
+  const panel = await panelRequests(app)
+  sockets[0].fetchBlocklist = async () => { await panel.logout(); return [] }
+  const result = await panel.request('/api/chat/conversations/' + phoneJid + '/block', 'PUT', { blocked: true })
+  assert.equal(result.statusCode, 401)
+  assert.deepEqual(blockCalls, [])
+})
+
+test('Conversas • terminar sessão durante o download não entrega nem consome uma imagem de visualização única', async t => {
+  const { app, sockets, tick, request } = await setup(t)
+  const panel = await panelRequests(app)
+  incoming(sockets[0], message({ message: { imageMessage: { viewOnce: true, mimetype: 'image/png' } } }))
+  await tick()
+  const path = '/api/chat/media?jid=' + phoneJid + '&id=m1'
+  const download = sockets[0].downloadMediaMessage
+  sockets[0].downloadMediaMessage = async () => { await panel.logout(); return download() }
+  const result = await panel.request(path)
+  assert.equal(result.statusCode, 401)
+  assert.ok(!result.body.includes('imagem'))
+  sockets[0].downloadMediaMessage = download
+  assert.equal((await request(path)).statusCode, 200)
+  assert.equal((await request(path)).statusCode, 404)
+})
+
+test('Conversas • o encaminhamento pendente respeita a eliminação da origem', async t => {
+  const { request, sockets, sent, tick } = await setup(t)
+  const socket = sockets[0]
+  const target = '70000000000002@lid'
+  const source = message()
+  incoming(socket, source, message({ key: { remoteJid: target, id: 'target' } }))
+  await tick()
+  const block = await request('/api/blocks', { method: 'PUT', payload: { type: 'person', id: phone, blocked: true } })
+  assert.equal(block.statusCode, 200)
+  socket.signalRepository = { lidMapping: { async getPNsForLIDs() {
+    socket.ev.emit('messages.delete', { keys: [source.key] })
+    await tick()
+    return [{ lid: target, pn: '351922345678@s.whatsapp.net' }]
+  } } }
+  const result = await request('/api/chat/conversations/' + phoneJid + '/messages/m1/actions', {
+    method: 'POST', payload: { action: 'forward', key: 'forward-pending-delete', to: target }
+  })
+  assert.equal(result.statusCode, 404, result.body)
+  assert.equal(result.json().submission, 'not_submitted')
+  assert.equal(sent.length, 0)
+})
+
+test('API • terminar sessão durante a consulta impede a entrega de dados privados', async t => {
+  const { app, wa } = await setup(t)
+  const panel = await panelRequests(app)
+  wa.contacts = async () => { await panel.logout(); return [{ name: 'Contacto', phone }] }
+  const response = await panel.request('/api/contacts')
+  assert.equal(response.statusCode, 401)
+  assert.ok(!response.body.includes(phone))
+})
+
+test('API • terminar sessão durante a verificação de restrições mantém a suspensão', async t => {
+  const { app, wa, request } = await setup(t)
+  const panel = await panelRequests(app)
+  const path = '/api/send-controls/hold'
+  assert.equal((await panel.request(path, 'PUT', { restricted: true })).statusCode, 200)
+  wa.checkRestriction = () => panel.logout()
+  const response = await panel.request(path, 'PUT', { restricted: false })
+  assert.equal(response.statusCode, 401)
+  assert.equal((await request('/api/send-controls')).json().restricted, true)
+})
+
+test('multimédia • a cache de Conversas recusa uma ligação simbólica e recupera após remoção', { skip: process.platform === 'win32' }, async t => {
+  const { sockets, request, tick, dir } = await setup(t)
+  incoming(sockets[0], message({ message: { imageMessage: { mimetype: 'image/png' } } }))
+  await tick()
+  const path = '/api/chat/media?jid=' + phoneJid + '&id=m1'
+  assert.equal((await request(path)).body, 'imagem')
+  const folder = join(dir, 'chat-media')
+  const file = join(folder, readdirSync(folder)[0])
+  const external = join(dir, 'outside.txt')
+  fs.writeFileSync(external, 'outro ficheiro')
+  rmSync(file)
+  fs.symlinkSync(external, file)
+  const response = await request(path)
+  assert.equal(response.statusCode, 503)
+  assert.ok(!response.body.includes('outro ficheiro'))
+  rmSync(file)
+  assert.equal((await request(path)).body, 'imagem')
+  assert.equal(readFileSync(external, 'utf8'), 'outro ficheiro')
+})
+
+test('Conversas • erros de sincronização não registam conteúdo privado da exceção', async t => {
+  const { sockets, tick } = await setup(t)
+  const logged = []
+  t.mock.method(console, 'error', (...args) => logged.push(args))
+  const item = message()
+  Object.defineProperty(item, 'pushName', { get() { throw new Error('detalhe privado') } })
+  incoming(sockets[0], item)
+  await tick()
+  assert.equal(logged.length, 1)
+  assert.doesNotMatch(logged.flat().join(' '), /detalhe privado/)
+})
+
+test('Conversas • uma alteração já submetida não devolve conteúdo privado após terminar sessão', async t => {
+  const { app, request, tick, sockets } = await setup(t)
+  const panel = await panelRequests(app)
+  incoming(sockets[0], message({ message: { conversation: 'Texto reservado' } }))
+  await tick()
+  const path = '/api/chat/conversations/' + phoneJid + '/messages'
+  sockets[0].chatModify = () => panel.logout()
+  const result = await panel.request(path + '/m1/actions', 'POST', { action: 'star', starred: true })
+  assert.equal(result.statusCode, 401)
+  assert.ok(!result.body.includes('Texto reservado'))
+  assert.equal((await request(path)).json().messages[0].starred, true)
+})
+
+test('multimédia • documentos com conteúdo ativo são anexos isolados', async t => {
+  const { sockets, tick, request } = await setup(t)
+  for (const [id, mimetype] of [['svg', 'image/svg+xml'], ['html', 'text/html']]) {
+    incoming(sockets[0], message({ key: { id }, message: { documentMessage: { mimetype, fileName: 'teste.' + id } } }))
+    await tick()
+    const result = await request('/api/chat/media?jid=' + phoneJid + '&id=' + id)
+    assert.equal(result.statusCode, 200)
+    assert.match(result.headers['content-disposition'], /^attachment;/)
+    assert.match(result.headers['content-security-policy'], /sandbox/)
+    assert.equal(result.headers['x-content-type-options'], 'nosniff')
+    assert.equal(result.headers['cache-control'], 'no-store')
+  }
+})
+
+test('Conversas • apenas uma leitura autorizada na origem pode consumir multimédia de visualização única', async t => {
+  const { sockets, tick, request, app } = await setup(t)
+  const url = '/api/chat/media?jid=' + phoneJid + '&id=m1'
+  incoming(sockets[0], message({ message: { imageMessage: { viewOnce: true, mimetype: 'image/png' } } }))
+  await tick()
+  const panel = await panelRequests(app)
+  const download = sockets[0].downloadMediaMessage
+  assert.equal((await request(url, { headers: { 'sec-fetch-site': 'cross-site' } })).statusCode, 403)
+  sockets[0].downloadMediaMessage = async () => {
+    await panel.logout()
+    throw { output: { statusCode: 404 } }
+  }
+  assert.equal((await panel.request(url)).statusCode, 401)
+  sockets[0].downloadMediaMessage = download
+  assert.equal((await request(url, { headers: { 'sec-fetch-site': 'same-origin' } })).statusCode, 200)
+  assert.equal((await request(url)).statusCode, 404)
+})

@@ -2,7 +2,8 @@ import { lstatSync, readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { writePrivateFileAtomically } from './atomic-file.ts'
 
-export const apiTokenPattern = '^[A-Za-z0-9._~-]{32,256}$'
+// Recusar também o valor publicado no exemplo Kubernetes de versões anteriores.
+export const apiTokenPattern = '^(?!exemplo-ficticio-substituir-no-cluster$)[A-Za-z0-9._~-]{32,256}$'
 export type SaveApiToken = (previous: string, next: string) => void
 
 export function saveApiTokenFile(path: string, previous: string, next: string) {

@@ -1397,9 +1397,11 @@
     const offset = anchor?.getBoundingClientRect().top
     const previousTop = historyEl.scrollTop
     const byId = new Map(messages.map(message => [message.id, message]))
-    for (const message of incoming) byId.set(message.id, { ...byId.get(message.id), ...message })
+    for (const message of incoming) {
+      discardRestrictedMedia(message)
+      byId.set(message.id, { ...byId.get(message.id), ...message })
+    }
     messages = [...byId.values()].sort(compareMessageOrder)
-    if (quoteTarget && messages.find(message => message.id === quoteTarget.id)?.deleted) clearQuote()
     if (messageDataTarget) {
       const updated = messages.find(message => message.id === messageDataTarget.message.id)
       if (updated) {
@@ -1802,6 +1804,31 @@
     } finally { button.removeAttribute('aria-disabled') }
   }
 
+  function discardRestrictedMedia(message) {
+    if (!message.deleted && !isViewOnce(message)) return
+    const key = message.chatJid + '\n' + message.id
+    if (quoteTarget?.id === message.id) clearQuote()
+    for (const cacheKey of [key, 'thumbnail\n' + key]) {
+      const url = mediaUrls.get(cacheKey)
+      if (url) {
+        if (photoDialog.open && photoDialog.querySelector('img').src === url) photoDialog.close()
+        URL.revokeObjectURL(url)
+        mediaUrls.delete(cacheKey)
+      }
+      quoteThumbnails.delete(cacheKey)
+    }
+    // A abertura autorizada também recebe o evento de consumo enquanto descarrega.
+    if (message.deleted || !mediaLoading.get(key)?.viewOnce) mediaLoading.delete(key)
+    if (message.deleted && viewOnceTarget?.id === message.id && viewOnceTarget.jid === message.chatJid) {
+      viewOnceDialog.close()
+      cleanupViewOnce()
+    }
+    if (profileHistoryDialog.open) {
+      const entry = profileHistoryDialog.querySelector('[data-media-key="' + CSS.escape(key) + '"]')
+      if (entry && (message.deleted || !entry.dataset.viewOnce)) entry.remove()
+    }
+  }
+
   function purgeConversationMedia(jid) {
     for (const map of [mediaUrls, mediaLoading, mediaErrors, quoteThumbnails]) {
       for (const key of [...map.keys()]) {
@@ -2035,6 +2062,8 @@
         if (signal.aborted || !dialog.open) return
         for (const message of data.messages.reverse()) {
           const entry = el('article')
+          entry.dataset.mediaKey = message.chatJid + '\n' + message.id
+          if (isViewOnce(message)) entry.dataset.viewOnce = 'true'
           entry.append(el('small', '', formatDateTime(message.timestamp)))
           if (message.text || message.mediaName) {
             const text = el('p', '', message.displayText || message.text || message.mediaName)
@@ -2781,7 +2810,7 @@
 
   function updateMessageAfterAction(changed) {
     messages = messages.map(item => item.id === changed.id ? { ...item, ...changed } : item)
-    if (changed.deleted && quoteTarget?.id === changed.id) clearQuote()
+    discardRestrictedMedia(changed)
     if (messageDataTarget?.message.id === changed.id) {
       const updated = messages.find(item => item.id === changed.id)
       if (updated) messageDataTarget.message = updated
@@ -2984,7 +3013,7 @@
     }
     const url = await pending
     if (!tile.isConnected || signal.aborted) return
-    if (!url) { tile.remove(); return }
+    if (!url || quoteThumbnails.get(key) !== pending) { tile.remove(); return }
     const image = el('img')
     image.alt = ''
     image.src = url
@@ -3039,25 +3068,33 @@
     if (node.matches('video, audio')) node.play().catch(() => {})
   }
 
+  // Os URLs blob não conservam Content-Disposition nem a política da resposta.
+  async function mediaBlob(response) {
+    const blob = await response.blob()
+    return response.headers.get('Content-Disposition')?.startsWith('inline;')
+      ? blob : blob.slice(0, blob.size, 'application/octet-stream')
+  }
+
   async function loadViewOnce(container, message, button) {
     const key = message.chatJid + '\n' + message.id
     if (mediaLoading.has(key)) return
     const activeChat = currentJid
     const pending = { viewOnce: true }
+    const { signal } = mediaRequests
+    const current = () => !signal.aborted && mediaLoading.get(key) === pending
     mediaLoading.set(key, pending)
     mediaErrors.delete(key)
     button.disabled = true
-    const { signal } = mediaRequests
     try {
       const headers = {}
       if (sessionId) headers['X-WhatsApp-Session'] = sessionId
       const params = new URLSearchParams({ jid: message.chatJid, id: message.id })
       const response = await panelFetch('/api/chat/media?' + params, { headers, signal })
-      if (signal.aborted) return
+      if (!current()) return
       if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return }
       if (!response.ok) throw new Error(t('unavailable'))
-      const blob = await response.blob()
-      if (signal.aborted || currentJid !== activeChat) return
+      const blob = await mediaBlob(response)
+      if (!current() || currentJid !== activeChat) return
       const url = URL.createObjectURL(blob)
       const opened = { ...message, mediaStatus: 'view_once_opened' }
       const local = messages.find(item => item.id === message.id && item.chatJid === message.chatJid)
@@ -3066,12 +3103,12 @@
       if (container.isConnected) renderMedia(container, opened, false)
       openViewOnce(message, url)
     } catch (error) {
-      if (signal.aborted) return
+      if (!current()) return
       mediaErrors.set(key, error.message || t('unavailable'))
       mediaLoading.delete(key)
       if (container.isConnected) renderMedia(container, message, false)
     } finally {
-      if (!signal.aborted) mediaLoading.delete(key)
+      if (current()) mediaLoading.delete(key)
     }
   }
 
@@ -3080,6 +3117,7 @@
     if (mediaLoading.has(key)) return
     const pending = { containers: new Map([[container, allowAutoload]]) }
     const { signal } = mediaRequests
+    const current = () => !signal.aborted && mediaLoading.get(key) === pending
     mediaLoading.set(key, pending)
     mediaErrors.delete(key)
     button.disabled = true
@@ -3088,11 +3126,11 @@
       if (sessionId) headers['X-WhatsApp-Session'] = sessionId
       const params = new URLSearchParams({ jid: message.chatJid, id: message.id })
       const response = await panelFetch('/api/chat/media?' + params, { headers, signal })
-      if (signal.aborted) return
+      if (!current()) return
       if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return }
       if (!response.ok) throw new Error(t('unavailable'))
-      const blob = await response.blob()
-      if (signal.aborted) return
+      const blob = await mediaBlob(response)
+      if (!current()) return
       const url = URL.createObjectURL(blob)
       mediaUrls.set(key, url)
       for (const target of pending.containers.keys()) {
@@ -3101,13 +3139,13 @@
         if (followBottom && historyEl.contains(target)) scrollToBottom()
       }
     } catch (error) {
-      if (signal.aborted) return
+      if (!current()) return
       mediaErrors.set(key, error.message || t('unavailable'))
       mediaLoading.delete(key)
       for (const [target, auto] of pending.containers) {
         if (target.isConnected) renderMedia(target, message, auto)
       }
-    } finally { if (!signal.aborted) mediaLoading.delete(key) }
+    } finally { if (current()) mediaLoading.delete(key) }
   }
 
   function renderMediaContent(container, message, url) {
@@ -3121,7 +3159,7 @@
       node = el('video', 'chat-media-video'); node.src = url; node.controls = true; node.preload = 'metadata'
     } else if (message.type === 'audio') {
       node = el('audio', 'chat-audio'); node.src = url; node.controls = true; node.preload = 'metadata'
-    } else if (mime.startsWith('image/')) {
+    } else if (/^image\/(?:jpeg|png|gif|webp|avif|bmp)$/i.test(mime)) {
       node = el('img', 'chat-media-image'); node.src = url; node.alt = name
     } else {
       node = el('a', 'chat-media-link', name); node.href = url; node.download = name

@@ -6,8 +6,7 @@ import { promisify } from 'node:util'
 import { addAbortSignal } from 'node:stream'
 import { Contacts, phoneOf } from './contacts.ts'
 import { rmSync, existsSync, writeFileSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
-import { retryBusy, isBusy } from './storage.ts'
+import { retryBusy, isBusy, openPrivateDatabase } from './storage.ts'
 import {
   decodeMessageNode, DisconnectReason, downloadHistory, getHistoryMsg, processHistoryMessage,
   getBinaryNodeChild, getBinaryNodeChildren, getStatusFromReceiptType,
@@ -19,6 +18,7 @@ import QRCode from 'qrcode'
 import { settings } from './config.ts'
 import { ApiError, bounded, timeoutError } from './resilience.ts'
 export { ApiError }
+export const maxMediaBytes = 25 * 1024 * 1024
 
 function statusCode(error: unknown) {
   return (error as { output?: { statusCode?: number } })?.output?.statusCode
@@ -165,7 +165,7 @@ export class WhatsApp {
 
   private async openSession() {
     const store = await retryBusy(async () => {
-      const database = new DatabaseSync(this.dbPath)
+      const database = openPrivateDatabase(this.dbPath)
       try {
         database.exec('PRAGMA busy_timeout=5')
         return await useSqliteAuthState({ dbPath: this.dbPath, database })
@@ -789,7 +789,7 @@ export class WhatsApp {
         let size = 0
         for await (const chunk of addAbortSignal(signal, stream)) {
           size += chunk.length
-          if (size > 25 * 1024 * 1024) throw new ApiError(413, 'Multimédia demasiado grande.')
+          if (size > maxMediaBytes) throw new ApiError(413, 'Multimédia demasiado grande.')
           chunks.push(chunk)
         }
         return Buffer.concat(chunks, size)
@@ -914,7 +914,7 @@ export class WhatsApp {
   private async removeSession() {
     // Se outro escritor bloquear a limpeza, o marcador impede reabrir a sessão antiga.
     if (existsSync(this.dbPath)) await retryBusy(() => {
-      const db = new DatabaseSync(this.dbPath)
+      const db = openPrivateDatabase(this.dbPath)
       try { db.exec('BEGIN EXCLUSIVE; ROLLBACK') } finally { db.close() }
     })
     for (const suffix of ['', '-wal', '-shm', '-journal', '.logout']) {

@@ -687,7 +687,7 @@ export class SendQueue {
 
   private restrictionVersion = 0
 
-  async setHold(enabled: boolean) {
+  async setHold(enabled: boolean, checkAccess: () => void) {
     const { owner, signal, sessionId } = this.wa.account()
     const version = this.restrictionVersion
     if (!enabled) {
@@ -695,6 +695,7 @@ export class SendQueue {
       await this.wa.checkRestriction()
     }
     return retryBusy(() => {
+      checkAccess()
       if (signal.aborted || sessionId !== this.wa.account().sessionId) {
         const error = new ApiError(409, 'A sessão mudou.')
         error.sessionChanged = true

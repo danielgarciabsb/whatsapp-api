@@ -1,18 +1,18 @@
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import sharp from 'sharp'
 import {
   BufferJSON, getContentType, isJidBroadcast, isJidGroup, isJidNewsletter,
   jidNormalizedUser, normalizeMessageContent, proto, type AnyMessageContent, type GroupParticipant,
   type PresenceData, type WAMessage, type WAMessageKey
 } from '@whiskeysockets/baileys'
-import { ApiError } from './whatsapp.ts'
-import { instanceLock, mediaKey, retryBusy, transaction } from './storage.ts'
-import { writePrivateFileAtomically } from './atomic-file.ts'
+import { ApiError, maxMediaBytes } from './whatsapp.ts'
+import { instanceLock, mediaKey, retryBusy, transaction, openPrivateDatabase } from './storage.ts'
+import { readCachedFile, writePrivateFileAtomically } from './atomic-file.ts'
 import { isStorageError } from './resilience.ts'
 import type { WhatsApp } from './whatsapp.ts'
 import { decodeImage, rasterFormat, type SendImage } from './images.ts'
@@ -315,7 +315,7 @@ export class ChatService {
   constructor(private wa: WhatsApp, path: string, private blocks: Blocks, mediaDirectory?: string, webhookOrigins: readonly string[] = [], heldLock?: DatabaseSync) {
     if (!heldLock) this.lock = instanceLock(path)
     try {
-      this.db = new DatabaseSync(path)
+      this.db = openPrivateDatabase(path)
       this.db.exec(`
         PRAGMA journal_mode=WAL;
         PRAGMA synchronous=FULL;
@@ -420,8 +420,8 @@ export class ChatService {
           if (owner && owner !== event.owner) return
           if (event.event === 'presence.update') this.receive(event)
           else this.transaction(() => this.receive(event))
-        })).catch(error => {
-          console.error('Falha ao atualizar conversas:', error instanceof Error ? error.message : error)
+        })).catch(() => {
+          console.error('Falha ao atualizar conversas.', { event: event.event })
         })
       })
       this.wa.session?.on('online', this.onlineHandler)
@@ -595,8 +595,9 @@ export class ChatService {
     })
   }
 
-  async activate(owner: string, sessionId?: string) {
+  async activate(owner: string, sessionId: string, checkAccess: () => void) {
     const write = () => {
+      checkAccess()
       const row = this.db.prepare('SELECT history_requested FROM chat_settings WHERE owner=?').get(owner) as Row | undefined
       const already = !!row?.history_requested
       this.db.prepare(`INSERT INTO chat_settings(owner,history_requested,syncing,progress) VALUES (?,?,?,0)
@@ -604,10 +605,10 @@ export class ChatService {
         .run(owner, 1, 1)
       return already
     }
-    const already = sessionId ? await this.persist(owner, sessionId, write) : await retryBusy(write)
+    const already = await this.persist(owner, sessionId, write)
     let reconnecting = false
     if (!already) reconnecting = await this.wa.enableChatHistory?.(owner) ?? false
-    if (sessionId) this.assertSession(owner, sessionId)
+    this.assertSession(owner, sessionId)
     if (already) this.recoverRecent(owner, true)
     if (!already) setTimeout(() => {
       try { this.db.prepare('UPDATE chat_settings SET syncing=0 WHERE owner=? AND syncing=1 AND recent_requested_at IS NULL').run(owner) } catch {}
@@ -1487,7 +1488,7 @@ export class ChatService {
     return { status: Number(message.status), delivered: section(DELIVERY_ACK), read: section(READ), played: section(PLAYED) }
   }
 
-  async contactBlock(owner: string, sessionId: string, jidValue: string, blocked?: boolean) {
+  async contactBlock(owner: string, sessionId: string, jidValue: string, checkAccess: () => void, blocked?: boolean) {
     const jid = this.resolveJid(owner, jidValue)
     if (!jidPattern.test(jid) || !isOneToOne(jid) || ignoredJid(jid)) throw new ApiError(400, 'Contacto inválido.')
     const list = (await this.wa.chatBlocklist(owner, sessionId)).map(normalizeJid)
@@ -1501,6 +1502,7 @@ export class ChatService {
     const phones = new Map(mappings.map(({ lid, pn }) => [normalizeJid(lid), normalizeJid(pn)]))
     const identity = (address: string) => phoneJid(address) || phones.get(address) || this.resolveJid(owner, address)
     const match = list.find(address => identity(address) === identity(jid))
+    checkAccess()
     if (blocked === undefined) return { blocked: !!match }
     if (blocked !== !!match) await this.wa.updateChatBlock(owner, sessionId, match || identity(jid), blocked)
     this.assertSession(owner, sessionId)
@@ -1977,17 +1979,17 @@ export class ChatService {
     return { ok: true }
   }
 
-  async start(owner: string, sessionId: string, to: string) {
+  async start(owner: string, sessionId: string, to: string, checkAccess: () => void) {
     const value = typeof to === 'string' ? to.trim() : ''
     if (!/^(?:[1-9][0-9]{7,14}|[0-9-]+@g\.us)$/.test(value)) {
       throw new ApiError(400, 'Número ou grupo inválido.')
     }
     const target = await this.confirmedSession(owner, sessionId, async () => this.wa.chatTarget?.(value))
     if (!target) throw new ApiError(503, 'Serviço temporariamente indisponível.')
-    return this.openConversation(owner, sessionId, target)
+    return this.openConversation(owner, sessionId, checkAccess, target)
   }
 
-  async openContact(owner: string, sessionId: string, jidValue: string, source?: MentionSource | { group: string }) {
+  async openContact(owner: string, sessionId: string, jidValue: string, checkAccess: () => void, source?: MentionSource | { group: string }) {
     let jid: string
     let member: GroupParticipant | undefined
     if (source && 'group' in source) {
@@ -2000,11 +2002,12 @@ export class ChatService {
     this.assertSession(owner, sessionId)
     if (!isOneToOne(jid) || !jidPattern.test(jid)) throw new ApiError(404, 'Perfil indisponível.')
     const initialName = member && this.groupMemberName(owner, member)
-    return this.openConversation(owner, sessionId, { jid, kind: 'person', name: '', initialName })
+    return this.openConversation(owner, sessionId, checkAccess, { jid, kind: 'person', name: '', initialName })
   }
 
-  private async openConversation(owner: string, sessionId: string, target: { jid: string, kind: ChatKind, name: string, initialName?: string }) {
+  private async openConversation(owner: string, sessionId: string, checkAccess: () => void, target: { jid: string, kind: ChatKind, name: string, initialName?: string }) {
     const conversation = await this.persist(owner, sessionId, () => {
+      checkAccess()
       const jid = this.resolveJid(owner, normalizeJid(target.jid))
       if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
       const kind: ChatKind = target.kind === 'group' || jid.endsWith('@g.us') ? 'group' : 'person'
@@ -2036,18 +2039,18 @@ export class ChatService {
     }
   }
 
-  async send(owner: string, sessionId: string, jid: string, text: string, key: string, replyTo?: string, imageUrl?: unknown) {
+  async send(owner: string, sessionId: string, jid: string, text: string, key: string, checkAccess: () => void, replyTo?: string, imageUrl?: unknown) {
     return this.withSend(owner, async () => {
       let image: SendImage | undefined
       if (imageUrl !== undefined) {
         if (typeof imageUrl !== 'string') throw new ApiError(400, 'Imagem inválida. Escolha uma imagem JPEG, PNG ou WebP até 5 MiB.')
         try { image = await decodeImage(imageUrl) } finally { this.assertSession(owner, sessionId) }
       }
-      return this.sendMessage(owner, sessionId, jid, text, key, replyTo, image)
+      return this.sendMessage(owner, sessionId, jid, text, key, checkAccess, replyTo, image)
     })
   }
 
-  private async sendMessage(owner: string, sessionId: string, jidValue: string, rawText: string, requestKey: string, replyTo?: string, image?: SendImage) {
+  private async sendMessage(owner: string, sessionId: string, jidValue: string, rawText: string, requestKey: string, checkAccess: () => void, replyTo?: string, image?: SendImage) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     if (typeof rawText !== 'string') throw new ApiError(400, 'Mensagem inválida. Verifique o texto e os limites.')
@@ -2062,7 +2065,7 @@ export class ChatService {
       ? { image: image.data, mimetype: image.mimetype, ...(text ? { caption: text } : {}) }
       : { text, linkPreview: null }
     const fallback = image ? { imageMessage: { mimetype: image.mimetype, ...(text ? { caption: text } : {}) } } : { conversation: text }
-    return this.submitMessage(owner, sessionId, jid, requestKey, [fingerprint], content, fallback, { replyTo, image })
+    return this.submitMessage(owner, sessionId, jid, requestKey, [fingerprint], checkAccess, () => ({ content, fallback }), { replyTo, image })
   }
 
   private quoteMessage(owner: string, jid: string, id: string): WAMessage {
@@ -2114,28 +2117,36 @@ export class ChatService {
   }
 
   private async submitMessage(owner: string, sessionId: string, jid: string, requestKey: unknown, fingerprints: string[],
-    content: AnyMessageContent, fallback: proto.IMessage, { replyTo, image }: { replyTo?: string, image?: SendImage } = {}) {
+    checkAccess: () => void, prepare: () => { content: AnyMessageContent, fallback: proto.IMessage },
+    { replyTo, image }: { replyTo?: string, image?: SendImage } = {}) {
     if (typeof requestKey !== 'string' || !keyPattern.test(requestKey)) throw new ApiError(400, 'Chave de envio inválida.')
     this.assertCanSubmit(owner, sessionId)
-    const existing = this.findSend(owner, requestKey)
-    if (existing) {
-      const row = this.sentMessage(owner, existing)
-      if (existing.status === 'sent' && !row) throw uncertainSend()
-      if (this.resolveJid(owner, existing.chat_jid) !== jid || (existing.text_hash && !fingerprints.includes(existing.text_hash))) {
-        throw new ApiError(409, 'Esta chave de envio já pertence a outra mensagem.')
-      }
-      if (row) return this.rowToMessage(row)
-      if (existing.status !== 'not_submitted') throw uncertainSend()
-    }
-    await this.persist(owner, sessionId, () => {
-      if (existing) this.db.prepare('DELETE FROM chat_sends WHERE owner=? AND key=?').run(owner, requestKey)
-      this.db.prepare('INSERT INTO chat_sends(owner,key,chat_jid,text_hash,status,created_at) VALUES (?,?,?,?,?,?)')
-        .run(owner, requestKey, jid, fingerprints[0], 'pending', Date.now())
+    // Repetir a leitura e a reserva juntas se outra escrita bloquear a transação.
+    const replay = await this.persist(owner, sessionId, () => {
+      checkAccess()
+      return this.transaction(() => {
+        const existing = this.findSend(owner, requestKey)
+        if (existing) {
+          const row = this.sentMessage(owner, existing)
+          if (existing.status === 'sent' && !row) throw uncertainSend()
+          if (this.resolveJid(owner, existing.chat_jid) !== jid || (existing.text_hash && !fingerprints.includes(existing.text_hash))) {
+            throw new ApiError(409, 'Esta chave de envio já pertence a outra mensagem.')
+          }
+          if (row) return this.rowToMessage(row)
+          if (existing.status !== 'not_submitted') throw uncertainSend()
+          this.db.prepare('DELETE FROM chat_sends WHERE owner=? AND key=?').run(owner, requestKey)
+        }
+        this.db.prepare('INSERT INTO chat_sends(owner,key,chat_jid,text_hash,status,created_at) VALUES (?,?,?,?,?,?)')
+          .run(owner, requestKey, jid, fingerprints[0], 'pending', Date.now())
+      })
     })
+    if (replay) return replay
     let submitted = false
     try {
       const phones = await this.sendPhones(owner, [jid])
+      checkAccess()
       this.assertCanSend(owner, sessionId, jid, phones)
+      const { content, fallback } = prepare()
       const quoted = replyTo ? this.quoteMessage(owner, jid, replyTo) : undefined
       submitted = true
       const result = await this.confirmedSession(owner, sessionId, () => this.wa.sendChat(jid, content, quoted))
@@ -2178,7 +2189,7 @@ export class ChatService {
     }
   }
 
-  async messageAction(owner: string, sessionId: string, jidValue: string, id: string, body: MessageAction) {
+  async messageAction(owner: string, sessionId: string, jidValue: string, id: string, body: MessageAction, checkAccess: () => void) {
     this.assertSession(owner, sessionId)
     const jid = this.resolveJid(owner, jidValue)
     if (!jidPattern.test(jid) || !id || id.length > 200) throw new ApiError(400, 'Mensagem inválida.')
@@ -2208,15 +2219,23 @@ export class ChatService {
       const to = this.resolveJid(owner, body.to)
       if (!jidPattern.test(to) || !this.conversation(owner, to)) throw new ApiError(404, 'Conversa de destino indisponível.')
       if (!this.canForward(row)) throw new ApiError(409, 'Esta mensagem não está disponível para encaminhar.')
-      const stored = row.raw && normalizeMessageContent(JSON.parse(row.raw, BufferJSON.reviver) as proto.IMessage)
-      const message: proto.IMessage = !stored || (row.edited && row.type === 'text') ? { conversation: row.text } : stored
-      const media = message.imageMessage ?? message.videoMessage ?? message.documentMessage
-      if (media && row.edited) media.caption = row.text
-      const forward = { key, message } as WAMessage
       // O JID original permite reutilizar recibos de antes de o LID ser associado ao número.
       const sources = [...new Set([jid, normalizeJid(key.remoteJid) || jid])]
       const fingerprints = sources.map(source => hash('forward\u0000' + source + '\u0000' + id))
-      return this.withSend(owner, () => this.submitMessage(owner, sessionId, to, body.key, fingerprints, { forward, force: true }, message))
+      // A origem pode ter sido apagada, editada ou restringida durante a espera.
+      const prepare = () => {
+        const current = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+          .get(owner, this.resolveJid(owner, jid), id) as Row | undefined
+        if (!current || current.deleted) throw new ApiError(404, 'Mensagem indisponível.')
+        if (!this.canForward(current)) throw new ApiError(409, 'Esta mensagem não está disponível para encaminhar.')
+        const stored = current.raw && normalizeMessageContent(JSON.parse(current.raw, BufferJSON.reviver) as proto.IMessage)
+        const message: proto.IMessage = !stored || (current.edited && current.type === 'text') ? { conversation: current.text } : stored
+        const media = message.imageMessage ?? message.videoMessage ?? message.documentMessage
+        if (media && current.edited) media.caption = current.text
+        const forward = { key: this.messageActionKey(current), message } as WAMessage
+        return { content: { forward, force: true }, fallback: message }
+      }
+      return this.withSend(owner, () => this.submitMessage(owner, sessionId, to, body.key, fingerprints, checkAccess, prepare))
     }
 
     if (!this.hasActionKey(row)) throw new ApiError(409, 'A identificação da mensagem está incompleta.')
@@ -2228,6 +2247,7 @@ export class ChatService {
         throw new ApiError(400, 'Escolha um emoji para reagir.')
       }
       const phones = await this.sendPhones(owner, [address])
+      checkAccess()
       this.assertCanSend(owner, sessionId, address, phones)
       const sent = await this.confirmedSession(owner, sessionId, () => this.wa.sendChat(address, { react: { key, text } }))
       const senderTimestampMs = sent.message?.reactionMessage?.senderTimestampMs ?? Date.now()
@@ -2331,24 +2351,30 @@ export class ChatService {
     const preview = embedded?.length ? await resize(Buffer.from(embedded)) : undefined
     confirm()
     if (preview) return preview
-    const { buffer } = await this.media(owner, jid, id, { allowViewOnce: false })
+    const { buffer } = await this.media(owner, jid, id)
     const thumbnail = await resize(buffer)
     confirm()
     if (!thumbnail) throw unavailable()
     return thumbnail
   }
 
-  async media(owner: string, jidValue: string, id: string, { allowViewOnce = true } = {}) {
+  async media(owner: string, jidValue: string, id: string, checkViewOnceAccess?: () => void) {
     const { sessionId } = this.wa.getStatus()
     this.assertSession(owner, sessionId)
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     const find = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
     const row = find.get(owner, jid, id) as Row | undefined
-    if (!row || row.deleted || !row.media_status || row.media_status === viewOnceOpenedMedia || row.hd_image_parent ||
-        (!allowViewOnce && row.media_status === viewOnceMedia)) {
+    if (!row || row.deleted || !row.media_status || row.media_status === viewOnceOpenedMedia || row.hd_image_parent) {
       throw new ApiError(404, 'Multimédia indisponível.')
     }
-    if (row.type === 'image' && row.media_status !== viewOnceMedia) {
+    if (row.media_status === viewOnceMedia) {
+      if (!checkViewOnceAccess) throw new ApiError(404, 'Multimédia indisponível.')
+      return this.consumeViewOnceMedia(owner, jid, row, () => {
+        checkViewOnceAccess()
+        this.assertSession(owner, sessionId)
+      })
+    }
+    if (row.type === 'image') {
       const variant = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?
         AND hd_image_parent=? AND deleted=0 AND from_me=? ORDER BY timestamp DESC,id DESC LIMIT 1`)
         .get(owner, jid, id, row.from_me) as Row | undefined
@@ -2369,7 +2395,7 @@ export class ChatService {
     return this.readMedia(owner, jid, row)
   }
 
-  private async consumeViewOnceMedia(owner: string, jid: string, row: Row) {
+  private async consumeViewOnceMedia(owner: string, jid: string, row: Row, checkAccess: () => void) {
     if (!row.raw) throw new ApiError(404, 'Multimédia indisponível.')
     const id = String(row.id)
     const file = join(this.mediaDir, mediaKey(owner, jid, id))
@@ -2385,6 +2411,7 @@ export class ChatService {
       } catch (error) {
         if (error instanceof ApiError && error.statusCode === 404) {
           const canonical = this.resolveJid(owner, jid)
+          checkAccess()
           const expired = this.transaction(() => this.db.prepare(`UPDATE chat_messages SET raw=NULL, text='',
             media_status=?, media_mime=NULL, media_name=NULL
             WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status=? AND raw IS NOT NULL RETURNING id`)
@@ -2394,6 +2421,7 @@ export class ChatService {
         throw error
       }
       const canonical = this.resolveJid(owner, jid)
+      checkAccess()
       const consumed = this.transaction(() => {
         const changed = this.db.prepare(`UPDATE chat_messages SET raw=NULL, media_status=?, text='',
           forwardable=0, starred=0, forwarded=0, edited_mentions=NULL, media_mime=NULL, media_name=NULL
@@ -2411,7 +2439,7 @@ export class ChatService {
   }
 
   private readMediaFile(file: string) {
-    try { return readFileSync(file) }
+    try { return readCachedFile(file, maxMediaBytes) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw new MediaStorageError('Não foi possível ler a cópia local da multimédia. Tente novamente.')
@@ -2419,8 +2447,7 @@ export class ChatService {
   }
 
   private async readMedia(owner: string, jid: string, row: Row) {
-    if (row.media_status === viewOnceOpenedMedia) throw new ApiError(404, 'Multimédia indisponível.')
-    if (row.media_status === viewOnceMedia) return this.consumeViewOnceMedia(owner, jid, row)
+    if (isViewOnceMedia(row.media_status)) throw new ApiError(404, 'Multimédia indisponível.')
     const id = String(row.id)
     const file = join(this.mediaDir, mediaKey(owner, jid, id))
     const mime = typeof row.media_mime === 'string' ? row.media_mime : 'application/octet-stream'

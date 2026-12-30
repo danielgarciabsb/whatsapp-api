@@ -98,3 +98,50 @@ test('storage • cache configurado no mesmo disco ou noutro sistema de ficheiro
     assert.ok(!JSON.stringify(result).includes(cache))
   }
 })
+
+test('cache de reenvio • só lê ficheiros regulares da diretoria dentro do limite da imagem', async t => {
+  const { ImageCache } = await import('../dist/image-cache.js')
+  const root = directory(t)
+  const folder = join(root, 'cache')
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const cache = new ImageCache(db, folder, 5)
+  const image = { data: Buffer.from('imagem de teste'), mimetype: 'image/png' }
+  cache.put('owner', 'send', [image])
+  const file = join(folder, db.prepare('SELECT file FROM image_cache').get().file)
+  const external = join(root, 'outside.txt')
+  writeFileSync(external, 'outro ficheiro')
+  const read = () => cache.get('owner', 'send', 0)
+  assert.deepEqual(read(), image)
+  rmSync(file)
+  if (process.platform !== 'win32') {
+    symlinkSync(external, file)
+    assert.equal(read(), undefined)
+    rmSync(file)
+  }
+  writeFileSync(file, Buffer.alloc(5 * 1024 * 1024 + 1))
+  assert.equal(!!read(), false)
+  db.prepare('UPDATE image_cache SET file=?').run('../outside.txt')
+  assert.equal(read(), undefined)
+  cache.remove('owner', ['send'])
+  assert.equal(statSync(external).size, 14)
+})
+
+test('SQLite • apaga o conteúdo dos registos eliminados também após reabrir a base', async t => {
+  const { openPrivateDatabase } = await import('../dist/storage.js')
+  const { readFileSync } = await import('node:fs')
+  const path = paths(directory(t)).chat
+  const marker = 'conteúdo privado de teste '.repeat(60)
+  const db = openPrivateDatabase(path)
+  try {
+    db.exec('PRAGMA journal_mode=WAL; CREATE TABLE messages(text TEXT)')
+    db.prepare('INSERT INTO messages VALUES (?)').run(marker)
+  } finally { db.close() }
+  assert.ok(readFileSync(path).includes(marker))
+  const reopened = openPrivateDatabase(path)
+  try {
+    assert.equal(reopened.prepare('PRAGMA secure_delete').get().secure_delete, 1)
+    reopened.exec('DELETE FROM messages')
+  } finally { reopened.close() }
+  assert.ok(!readFileSync(path).includes(marker))
+})

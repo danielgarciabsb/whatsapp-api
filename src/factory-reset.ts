@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { instanceLock, transaction } from './storage.ts'
+import type { DatabaseSync } from 'node:sqlite'
+import { instanceLock, transaction, openPrivateDatabase } from './storage.ts'
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const persistent = (path?: string) => path && path !== ':memory:' ? path : undefined
@@ -23,7 +23,7 @@ function removeFiles(directory: string, owned: (name: string) => boolean) {
 // antigas, cujos nomes ainda não incluíam o identificador da instalação.
 function clearImages(path: string, directory: string) {
   if (!existsSync(path)) return
-  const db = new DatabaseSync(path)
+  const db = openPrivateDatabase(path)
   try {
     const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
     if (!table.get('image_cache')) return
@@ -39,7 +39,7 @@ function clearImages(path: string, directory: string) {
 // Uma interrupção antes ou depois do commit permite repetir a mesma limpeza.
 function clearDataTables(path: string, database: 'session' | 'channels') {
   if (!existsSync(path)) return
-  const db = new DatabaseSync(path)
+  const db = openPrivateDatabase(path)
   try {
     db.exec('PRAGMA foreign_keys=OFF')
     transaction(db, () => {

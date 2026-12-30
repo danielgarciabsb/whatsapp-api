@@ -2,6 +2,19 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+// A opção é local a cada ligação. Abrange os registos apagados das tabelas
+// SQLite, sem prometer a remoção de cópias em WAL, snapshots ou backups.
+export function openPrivateDatabase(path: string) {
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('PRAGMA secure_delete=ON')
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}
+
 export function mediaKey(owner: string, jid: string, id: string) {
   return createHash('sha256').update(owner + '\n' + jid + '\n' + id).digest('hex')
 }

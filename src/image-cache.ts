@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import type { SendImage } from './images.ts'
+import { maxImageBytes, type SendImage } from './images.ts'
 import { transaction } from './storage.ts'
-import { writePrivateFileAtomically } from './atomic-file.ts'
+import { readCachedFile, writePrivateFileAtomically } from './atomic-file.ts'
 
 export type CachedImage = { position: number, mimetype: string }
 const extension: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
+
+const validName = (name: string) => !!name && !/[\\/:]/.test(name) && name !== '.' && name !== '..'
 
 export class ImageCache {
   private readonly filePrefix: string
@@ -27,6 +29,7 @@ export class ImageCache {
     db.exec('CREATE TABLE IF NOT EXISTS image_cache_identity (id INTEGER PRIMARY KEY CHECK(id=1), namespace TEXT NOT NULL)')
     db.prepare('INSERT OR IGNORE INTO image_cache_identity VALUES (1,?)').run(randomUUID())
     const identity = db.prepare('SELECT namespace FROM image_cache_identity WHERE id=1').get() as { namespace: string }
+    if (!validName(identity.namespace)) throw new Error('Identificador de cache inválido.')
     this.filePrefix = identity.namespace + '-'
     this.sweep()
   }
@@ -65,9 +68,9 @@ export class ImageCache {
   get(owner: string, sendId: string, position: number) {
     const row = this.db.prepare('SELECT mimetype,file FROM image_cache WHERE owner=? AND send_id=? AND position=?')
       .get(owner, sendId, position) as { mimetype: string, file: string } | undefined
-    if (!row) return undefined
+    if (!row || !validName(row.file)) return undefined
     try {
-      return { data: readFileSync(join(this.directory, row.file)), mimetype: row.mimetype }
+      return { data: readCachedFile(join(this.directory, row.file), maxImageBytes), mimetype: row.mimetype }
     } catch {
       return undefined
     }
@@ -119,6 +122,7 @@ export class ImageCache {
   }
 
   private unlink(file: string) {
+    if (!validName(file)) return
     try { rmSync(join(this.directory, file), { force: true }) } catch {}
   }
 }

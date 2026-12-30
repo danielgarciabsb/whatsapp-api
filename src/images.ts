@@ -3,8 +3,8 @@ import { ApiError } from './resilience.ts'
 
 export type SendImage = { data: Buffer, mimetype: string }
 export const maxImages = 10
-const maxBytes = 5 * 1024 * 1024
-export const maxImageUrlLength = 'data:image/jpeg;base64,'.length + 4 * Math.ceil(maxBytes / 3)
+export const maxImageBytes = 5 * 1024 * 1024
+export const maxImageUrlLength = 'data:image/jpeg;base64,'.length + 4 * Math.ceil(maxImageBytes / 3)
 const invalid = () => new ApiError(400, 'Imagem inválida. Escolha uma imagem JPEG, PNG ou WebP até 5 MiB e 25 megapíxeis.')
 
 // Verificar o formato antes de deixar o Sharp selecionar o descodificador.
@@ -20,7 +20,7 @@ export async function decodeImage(url: string): Promise<SendImage> {
   if (!prefix) throw invalid()
   const encoded = url.slice(prefix[0].length)
   const data = Buffer.from(encoded, 'base64')
-  if (data.length > maxBytes) throw new ApiError(413, 'A imagem excede 5 MiB.')
+  if (data.length > maxImageBytes) throw new ApiError(413, 'A imagem excede 5 MiB.')
   // Buffer.from aceita caracteres inválidos e padding incompleto.
   if (!data.length || data.toString('base64') !== encoded) throw invalid()
   const format = prefix[1]

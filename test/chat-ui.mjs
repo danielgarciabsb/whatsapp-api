@@ -2499,3 +2499,61 @@ test('Conversas • apresenta o erro específico da API e limpa a citação quan
   await hint.filter({ hasText: 'Mensagem indisponível.' }).waitFor()
   assert.equal(await hint.textContent(), 'Mensagem indisponível.')
 })
+
+async function trackMediaUrls(page) {
+  await page.evaluate(() => {
+    const create = URL.createObjectURL.bind(URL)
+    const revoke = URL.revokeObjectURL.bind(URL)
+    window.mediaTypes = new Map()
+    URL.createObjectURL = blob => {
+      const url = create(blob)
+      window.mediaTypes.set(url, blob.type)
+      return url
+    }
+    URL.revokeObjectURL = url => {
+      revoke(url)
+      window.mediaTypes.delete(url)
+    }
+  })
+}
+
+test('Conversas • uma foto que passa a visualização única fecha a ampliação e liberta a cópia normal', async t => {
+  const { page, openChat, receive, errors } = await setup(t)
+  await openChat()
+  await trackMediaUrls(page)
+  const photo = viewOnce => receive('', 'restricted', { message: {
+    imageMessage: { mimetype: 'image/png', caption: 'Foto de teste', viewOnce }
+  } })
+  photo(false)
+  await page.locator('.chat-conversation-item').click()
+  const row = page.locator('.chat-history [data-id="restricted"]')
+  await row.locator('.chat-media-button').click()
+  await row.locator('.chat-media-expand').click()
+  const dialog = page.locator('.chat-photo-dialog:not(.chat-view-once-dialog)')
+  await dialog.waitFor()
+  const url = await dialog.locator('img').getAttribute('src')
+  assert.match(url, /^blob:/)
+  assert.equal(await page.evaluate(url => window.mediaTypes.get(url), url), 'image/png')
+  photo(true)
+  await row.locator('.chat-view-once-button').waitFor({ state: 'attached' })
+  assert.equal(await dialog.isVisible(), false)
+  assert.equal(await page.evaluate(url => window.mediaTypes.has(url), url), false)
+  await row.locator('.chat-view-once-button').click()
+  await page.locator('.chat-view-once-dialog img').waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • o navegador conserva documentos SVG como ficheiros binários para download', async t => {
+  const { page, openChat, receive, errors } = await setup(t)
+  await openChat()
+  await trackMediaUrls(page)
+  receive('', 'document-svg', { message: { documentMessage: { mimetype: 'image/svg+xml', fileName: 'teste.svg' } } })
+  await page.locator('.chat-conversation-item').click()
+  const row = page.locator('.chat-history [data-id="document-svg"]')
+  await row.locator('.chat-media-button').click()
+  const link = row.locator('.chat-media-link')
+  await link.waitFor()
+  assert.equal(await link.getAttribute('download'), 'teste.svg')
+  assert.equal(await link.evaluate(node => window.mediaTypes.get(node.href)), 'application/octet-stream')
+  assert.deepEqual(errors, [])
+})

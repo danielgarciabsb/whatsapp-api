@@ -456,15 +456,24 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     }
   })
   app.addHook('onRequest', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    reply.header('X-Content-Type-Options', 'nosniff')
+    reply.header('Vary', 'Sec-Fetch-Site')
+    reply.header('Cross-Origin-Resource-Policy', 'same-origin')
+    reply.header('X-Frame-Options', 'DENY')
+    reply.header('Referrer-Policy', 'no-referrer')
+    reply.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
     if (failed || resetting) {
       if (resetting && isReset(request.routeOptions.url)) throw new ApiError(409, 'Desconexão em curso.')
       throw unavailable()
     }
+    // O painel é servido na mesma origem. Clientes REST podem omitir Fetch Metadata.
+    const site = request.headers['sec-fetch-site']
+    const consumesMedia = request.method === 'GET' && request.routeOptions.url === '/api/chat/media'
+    if ((site === 'cross-site' || site === 'same-site') && (consumesMedia || !['GET', 'HEAD', 'OPTIONS'].includes(request.method))) {
+      throw new ApiError(403, 'Pedido inválido.')
+    }
     generation.add(request)
-    reply.header('Cache-Control', 'no-store')
-    reply.header('X-Content-Type-Options', 'nosniff')
-    reply.header('Referrer-Policy', 'no-referrer')
-    reply.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
   })
   let metrics = new Metrics()
   app.addHook('onResponse', async (req, reply) => {
@@ -479,8 +488,14 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
   const getPanelSession = (req: FastifyRequest) =>
     hasSignedOutCookie(req) ? undefined : panelAuth.session(req.headers.authorization)
   const usesPanelAuth = (req: FastifyRequest) => /^Panel /i.test(req.headers.authorization ?? '')
+  // Uma chave antiga pode voltar a ser configurada. O pedido continua vinculado
+  // à autorização que existia quando chegaram os cabeçalhos.
+  const accessByRequest = new WeakMap<FastifyRequest, AbortSignal>()
+  const currentAccess = (req: FastifyRequest) => usesPanelAuth(req)
+    ? getPanelSession(req) : panelAuth.restSession(req.headers['x-api-key'])
   const requireCurrentAccess = (req: FastifyRequest) => {
-    if (getPanelSession(req) || (!usesPanelAuth(req) && panelAuth.restAuthorized(req.headers['x-api-key']))) return
+    const access = accessByRequest.get(req)
+    if (access && !access.aborted && access === currentAccess(req)) return access
     if (usesPanelAuth(req)) throw invalidPanelSession()
     throw new ApiError(401, 'Chave de API ausente ou inválida.')
   }
@@ -550,10 +565,12 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         return reply.code(error.statusCode).send(failureDetails('Pedido inválido. Verifique o formato e os limites em /docs.'))
       case 429:
         return reply.code(429).send(failureDetails('Limite de pedidos atingido.'))
-      default:
-        request.log.error({ err: error }, 'Erro interno inesperado.')
-        if (!logging) console.error('Erro interno inesperado:', error)
+      default: {
+        const context = { reqId: request.id, route: request.routeOptions.url, method: request.method }
+        if (logging) request.log.error(context, 'Erro interno inesperado.')
+        else console.error('Erro interno inesperado.', context)
         return reply.code(500).send(failureDetails(catalogs[fallback].ui.couldNotCompleteTheRequest))
+      }
     }
   })
   app.setNotFoundHandler((_, reply) => reply.code(404).send(failureDetails('Rota inexistente.')))
@@ -729,9 +746,10 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
   const usage = new StorageUsage({
     channels: storage.channels, chat: storage.chat, session: wa.dbPath, cache: config.imageCacheDirectory
   })
-  app.get('/auth/storage', { schema: hidden, onRequest: requirePanel }, async () => {
-    try { return await usage.measure() }
-    catch { throw new ApiError(503, 'Armazenamento indisponível.') }
+  app.get('/auth/storage', { schema: hidden, onRequest: requirePanel }, async req => {
+    const report = await usage.measure().catch(() => { throw new ApiError(503, 'Armazenamento indisponível.') })
+    await requirePanel(req)
+    return report
   })
   app.get('/auth/api-token', { schema: hidden, onRequest: requirePanel }, async req => ({
     apiToken: panelAuth.revealApiToken(req.headers.authorization)
@@ -758,8 +776,12 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
 
   await app.register(async protectedApp => {
     protectedApp.addHook('onRequest', async (request, reply) => {
-      if (allowsDocsLogin(request)) return
-      if (panelAuth.restAuthorized(request.headers['x-api-key']) || getPanelSession(request)) return
+      if (allowsDocsLogin(request) && !usesPanelAuth(request)) return
+      const access = currentAccess(request)
+      if (access) {
+        accessByRequest.set(request, access)
+        return
+      }
       if (usesPanelAuth(request)) throw invalidPanelSession()
       reply.code(401)
       if (request.routeOptions.url === '/docs' && request.headers.accept?.includes('text/html')) {
@@ -774,6 +796,12 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         reply.header('X-Session-Changed', '1')
         throw new ApiError(409, 'A sessão mudou. Reveja os destinatários.')
       }
+    })
+    // Uma operação já submetida pode concluir depois da revogação. Proteger
+    // também o conteúdo privado devolvido nas respostas às escritas.
+    protectedApp.addHook('preSerialization', async (req, reply, payload) => {
+      if (reply.statusCode < 400) requireCurrentAccess(req)
+      return payload
     })
     protectedApp.get('/panel', { schema: hidden }, async (_, reply) => reply.type(html).send(panel))
     protectedApp.get('/docs', { schema: hidden }, serveLogin)
@@ -838,7 +866,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     protectedApp.put<{ Body: { restricted: boolean } }>(controls + '/hold', { schema: {
       summary: 'Suspender envios e interromper pendentes ou verificar a conta para retomar',
       headers: sessionHeaders, body: object({ restricted: flag }), response: controlStatus
-    } }, async req => queue.setHold(req.body.restricted))
+    } }, async req => queue.setHold(req.body.restricted, () => requireCurrentAccess(req)))
     protectedApp.put<{ Params: { sendId: string }, Body: { action: ControlAction } }>('/api/history/:sendId/control', {
       schema: { summary: 'Pausar, retomar ou cancelar os destinos pendentes', headers: sessionHeaders,
         params: object({ sendId: string }), body: object({ action: { ...string, enum: ['pause', 'resume', 'cancel'] } }),
@@ -1035,6 +1063,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         error.sessionChanged = true
         throw error
       }
+      requireCurrentAccess(req)
       queue.blocks.check(account.owner, targets)
       const text = resolveMessage(message, data, to ?? '351912345678', to ? name : 'João Silva')
       return { message: text, length: Array.from(text).length, placeholderRevisions: data.revisions ?? {} }
@@ -1054,6 +1083,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         const decoded = []
         for (const url of urls) {
           decoded.push(await decodeImage(url))
+          requireCurrentAccess(req)
           if (sessionId !== wa.account().sessionId) {
             reply.header('X-Session-Changed', '1')
             throw new ApiError(409, 'A sessão mudou. Reveja os destinatários.')
@@ -1326,9 +1356,12 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         throw error
       }
     }
-    const readChat = <T>(owner: string, read: () => Promise<T>) => {
+    const readChat = <T>(req: FastifyRequest, owner: string, read: () => Promise<T>) => {
       const current = { owner, sessionId: wa.getStatus().sessionId }
-      return read().finally(() => confirmChatSession(current))
+      return read().finally(() => {
+        requireCurrentAccess(req)
+        confirmChatSession(current)
+      })
     }
     const webhookResponses = { ...chatResponses(webhookStatus), 503: chatError('Conta ou sessão indisponível.') }
     protectedApp.get(webhookPath, chatRoute({
@@ -1419,7 +1452,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       response: chatResponses(object({ enabled: boolean, already: boolean, reconnecting: boolean }))
     }), async req => {
       const { owner, sessionId } = wa.account()
-      return write(req, () => chat.activate(owner, sessionId))
+      return write(req, () => chat.activate(owner, sessionId, () => requireCurrentAccess(req)))
     })
     protectedApp.get<{ Querystring: { q?: string, locale?: string } }>('/api/chat/conversations', chatRoute({
       summary: 'Listar e pesquisar conversas',
@@ -1436,7 +1469,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       }
       const owner = chat.owner()
       if (!owner) return []
-      return readChat(owner, () => chat.conversations(owner, q ? q.slice(0, 200) : '',
+      return readChat(req, owner, () => chat.conversations(owner, q ? q.slice(0, 200) : '',
         locale ? catalog(locale).chat.group : undefined))
     })
     protectedApp.post<{ Body: { to?: unknown } }>('/api/chat/conversations', {
@@ -1451,7 +1484,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     }, async (req, reply) => {
       const { owner, sessionId } = wa.account()
       const to = req.body && typeof req.body === 'object' && typeof req.body.to === 'string' ? req.body.to : ''
-      const conversation = await chat.start(owner, sessionId, to)
+      const conversation = await chat.start(owner, sessionId, to, () => requireCurrentAccess(req))
       return reply.code(201).send(conversation)
     })
     protectedApp.get<{ Params: { jid: string }, Querystring: { before?: string, limit?: string, filter?: string } }>('/api/chat/conversations/:jid/messages', chatRoute({
@@ -1481,7 +1514,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
           throw new ApiError(400, 'Filtro inválido.')
         }
         const owner = chatOwner()
-        return readChat(owner, () => chat.messages(owner, req.params.jid, before, size, filter))
+        return readChat(req, owner, () => chat.messages(owner, req.params.jid, before, size, filter))
       })
     const mentionSource = ({ chat, message }: { chat?: unknown, message?: unknown }) => {
       if (chat === undefined && message === undefined) return undefined
@@ -1496,7 +1529,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       params: chatParams, response: chatResponses(object({ blocked: boolean }))
     }), async (req, reply) => {
       const { owner, sessionId } = wa.account()
-      return reply.header('Cache-Control', 'no-store').send(await chat.contactBlock(owner, sessionId, req.params.jid))
+      return reply.header('Cache-Control', 'no-store').send(await chat.contactBlock(owner, sessionId, req.params.jid, () => requireCurrentAccess(req)))
     })
     protectedApp.put<{ Params: { jid: string }, Body: { blocked?: unknown } }>(chatBlockPath, {
       ...chatRoute({
@@ -1507,7 +1540,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     }, async req => {
       if (typeof req.body?.blocked !== 'boolean') throw new ApiError(400, 'Indique se o contacto deve ser bloqueado.')
       const { owner, sessionId } = wa.account()
-      return chat.contactBlock(owner, sessionId, req.params.jid, req.body.blocked)
+      return chat.contactBlock(owner, sessionId, req.params.jid, () => requireCurrentAccess(req), req.body.blocked)
     })
     protectedApp.put<{ Params: { jid: string }, Body: { archived?: unknown } }>(
       '/api/chat/conversations/:jid/archive', {
@@ -1533,7 +1566,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       }), async (req, reply) => {
         if (!req.params.id || req.params.id.length > 200) throw new ApiError(400, 'Mensagem inválida.')
         const owner = chatOwner()
-        const receipts = await readChat(owner, () => chat.receipts(owner, req.params.jid, req.params.id))
+        const receipts = await readChat(req, owner, () => chat.receipts(owner, req.params.jid, req.params.id))
         return reply.header('Cache-Control', 'no-store').send(receipts)
       })
     protectedApp.post<{ Params: { jid: string }, Querystring: { group?: string, chat?: string, message?: string } }>(
@@ -1547,7 +1580,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         const { group } = req.query
         const mention = mentionSource(req.query)
         if (group !== undefined && (typeof group !== 'string' || !group || mention)) throw new ApiError(400, 'Pedido inválido.')
-        return chat.openContact(owner, sessionId, req.params.jid, group ? { group } : mention)
+        return chat.openContact(owner, sessionId, req.params.jid, () => requireCurrentAccess(req), group ? { group } : mention)
       })
     protectedApp.delete<{ Params: { jid: string } }>('/api/chat/conversations/:jid', chatRoute({
       summary: 'Excluir uma conversa e o seu histórico local',
@@ -1574,7 +1607,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       response: { ...chatResponses(chatProfile), 404: chatNotFound }
     }), async (req, reply) => {
       const owner = chatOwner()
-      const profile = await readChat(owner, () => chat.profile(owner, req.params.jid, mentionSource(req.query)))
+      const profile = await readChat(req, owner, () => chat.profile(owner, req.params.jid, mentionSource(req.query)))
       return reply.header('Cache-Control', 'no-store').send(profile)
     })
     protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/presence', chatRoute({
@@ -1598,7 +1631,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       if ((req.query.size !== undefined && req.query.size !== 'full') ||
           (req.query.group !== undefined && typeof req.query.group !== 'string')) throw new ApiError(400, 'Pedido inválido.')
       const owner = chatOwner()
-      const avatar = await readChat(owner, () => chat.avatar(owner, req.params.jid,
+      const avatar = await readChat(req, owner, () => chat.avatar(owner, req.params.jid,
         req.query.size === 'full' ? 'image' : 'preview', req.query.group, mentionSource(req.query)))
       return reply.type(avatar.mime).send(avatar.buffer)
     })
@@ -1617,7 +1650,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         const key = typeof body.key === 'string' ? body.key : ''
         const replyTo = typeof body.replyTo === 'string' ? body.replyTo : undefined
         if (replyTo !== undefined && (!replyTo || replyTo.length > 200)) throw new ApiError(400, 'Citação inválida.')
-        const message = await chat.send(owner, sessionId, req.params.jid, text, key, replyTo, body.image)
+        const message = await chat.send(owner, sessionId, req.params.jid, text, key, () => requireCurrentAccess(req), replyTo, body.image)
         return reply.code(201).send(message)
       })
     protectedApp.post<{ Params: { jid: string, id: string }, Body: MessageAction }>('/api/chat/conversations/:jid/messages/:id/actions',
@@ -1630,7 +1663,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         const owner = chatOwner()
         const account = wa.account()
         const body = req.body && typeof req.body === 'object' ? req.body : {}
-        return chat.messageAction(owner, account.sessionId, req.params.jid, req.params.id, body)
+        return chat.messageAction(owner, account.sessionId, req.params.jid, req.params.id, body, () => requireCurrentAccess(req))
       })
     protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/read', chatRoute({
       summary: 'Marcar mensagens recebidas como lidas',
@@ -1667,16 +1700,17 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       if (!jid || !id || id.length > 200 ||
           (req.query.thumbnail !== undefined && req.query.thumbnail !== '1')) throw new ApiError(400, 'Pedido inválido.')
       if (req.query.thumbnail === '1') {
-        const thumbnail = await readChat(owner, () => chat.imageThumbnail(owner, jid, id))
+        const thumbnail = await readChat(req, owner, () => chat.imageThumbnail(owner, jid, id))
         return reply.type('image/jpeg').header('Cache-Control', 'no-store').send(thumbnail)
       }
-      const media = await readChat(owner, () => chat.media(owner, jid, id, { allowViewOnce: req.method === 'GET' }))
+      const checkViewOnceAccess = req.method === 'GET' ? () => requireCurrentAccess(req) : undefined
+      const media = await readChat(req, owner, () => chat.media(owner, jid, id, checkViewOnceAccess))
       const safe = (media.name || 'multimedia').replace(/[^\w.,() -]/g, '_').slice(0, 120) || 'multimedia'
       const mime = /^[\w.+-]+\/[\w.+-]+$/.test(media.mime) ? media.mime : 'application/octet-stream'
-      const inline = /^(image|audio|video)\//i.test(mime)
+      const inline = /^(?:image\/(?:jpeg|png|gif|webp|avif|bmp)|audio\/[\w.+-]+|video\/[\w.+-]+)$/i.test(mime)
       return reply.type(mime)
         .header('Content-Disposition', (inline ? 'inline' : 'attachment') + '; filename="' + safe + '"')
-        .header('Content-Security-Policy', "default-src 'none'; sandbox")
+        .header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
         .send(media.buffer)
     })
     protectedApp.get('/api/chat/events', { ...chatRoute({
@@ -1688,8 +1722,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         429: chatError('Limite de pedidos ou de ligações SSE atingido.')
       }
     }), exposeHeadRoute: false }, async (req, reply) => {
-      const access = getPanelSession(req) ?? panelAuth.restSession(req.headers['x-api-key'])
-      if (!access) throw invalidPanelSession()
+      const access = requireCurrentAccess(req)
       if (streams.size >= 8) throw new ApiError(429, 'Demasiadas ligações em tempo real.')
       const session = req.headers['x-whatsapp-session']
       reply.hijack()

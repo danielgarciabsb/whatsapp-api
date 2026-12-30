@@ -1,5 +1,5 @@
 import { blockedError, type Recipient } from './blocks.ts'
-import { instanceLock, transaction } from './storage.ts'
+import { instanceLock, transaction, openPrivateDatabase } from './storage.ts'
 import { messageKey } from './library.ts'
 import { SendQueue, type SendBody } from './queue.ts'
 import { serializeWindow, validWindow, type SendWindow, type Settings } from './config.ts'
@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { ApiError, type WhatsApp } from './whatsapp.ts'
 
 export type ChannelInput = { name: string, recipients: string[], sendWindow?: SendWindow | null, revision?: string }
@@ -64,7 +64,7 @@ export class Channels {
   constructor(private wa: WhatsApp, path: string, private config: Settings, heldLock?: DatabaseSync) {
     if (!heldLock) this.lock = instanceLock(path)
     try {
-      this.db = new DatabaseSync(path)
+      this.db = openPrivateDatabase(path)
       this.initialize()
       this.panelCredentials = new PanelCredentials(this.db)
       const directory = config.imageCacheDirectory ??

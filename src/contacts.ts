@@ -1,6 +1,6 @@
-import { transaction } from './storage.ts'
+import { transaction, openPrivateDatabase } from './storage.ts'
 import { randomUUID } from 'node:crypto'
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { jidNormalizedUser, type Contact, type LIDMapping } from '@whiskeysockets/baileys'
 
 function normalize(id: string) {
@@ -15,7 +15,7 @@ export class Contacts {
   private db: DatabaseSync
 
   constructor(path: string) {
-    this.db = new DatabaseSync(path)
+    this.db = openPrivateDatabase(path)
     try {
       this.db.exec(`PRAGMA busy_timeout = 5;
       CREATE TABLE IF NOT EXISTS session_probe (id INTEGER PRIMARY KEY, checked INTEGER);

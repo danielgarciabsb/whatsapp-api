@@ -2,6 +2,10 @@ services:
   whatsapp:
     build: .
     init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     stop_grace_period: 30s
     environment:
       API_TOKEN: ${API_TOKEN:?Execute npm run setup ou configure .env}

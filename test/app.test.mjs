@@ -479,7 +479,9 @@ test('erro interno inesperado devolve 500 localizado e regista-o sem expor detal
   assert.deepEqual(result.json(), { error: 'Não foi possível concluir o pedido.', errorKey: 'couldNotCompleteTheRequest' })
   assert.doesNotMatch(result.body, /internal-secret/)
   assert.equal(logged.length, 1)
-  assert.match(String(logged[0][1]), /internal-secret/)
+  assert.doesNotMatch(logged.flat().join(' ') + JSON.stringify(logged), /internal-secret/)
+  assert.equal(logged[0][1].route, '/api/qrcode')
+  assert.ok(logged[0][1].reqId)
 })
 
 test('filtra dados do grupo e revalida pertença, suspensão e administração antes do envio', async t => {
@@ -4175,4 +4177,49 @@ test('limpeza de armazenamento • mantém sessão, chaves e acesso Basic, elimi
     assert.ok(!existsSync(media))
     assert.ok(!existsSync(path + '.storage-clear'))
   } finally { await restored.close() }
+})
+
+test('configuração • recusa a chave pública do exemplo Kubernetes no arranque e na rotação', async t => {
+  const example = 'exemplo-ficticio-substituir-no-cluster'
+  await assert.rejects(() => buildApp({}, example, ':memory:'), /API_TOKEN/)
+  const { app, get } = await setup(t, {}, false, () => assert.fail('não deve guardar a chave'))
+  const update = await app.inject({ method: 'PUT', url: '/auth/api-token', headers: await panelHeaders(app),
+    payload: { apiToken: example } })
+  assert.equal(update.statusCode, 400)
+  assert.equal((await get('/api/status')).statusCode, 200)
+})
+
+test('painel • restringe operações do navegador à mesma origem e mantém clientes REST', async t => {
+  const { app } = await setup(t)
+  const login = site => app.inject({ method: 'POST', url: '/auth/session',
+    headers: { ...headers, ...(site && { 'sec-fetch-site': site }) } })
+  for (const site of ['same-site', 'cross-site']) {
+    const result = await login(site)
+    assert.equal(result.statusCode, 403)
+    assert.equal(result.headers['cache-control'], 'no-store')
+    assert.equal(result.headers['cross-origin-resource-policy'], 'same-origin')
+    assert.equal(result.headers['x-frame-options'], 'DENY')
+    assert.equal(result.headers['access-control-allow-origin'], undefined)
+    assert.ok(!result.json().token)
+  }
+  for (const site of ['same-origin', undefined]) assert.equal((await login(site)).statusCode, 200)
+})
+
+test('autorização • repor a chave inicial não reativa um pedido de uma autorização anterior', async t => {
+  const { app, wa } = await setup(t, {}, false, () => {})
+  const next = randomBytes(32).toString('hex')
+  const rotate = async (before, apiToken) => {
+    const result = await app.inject({ method: 'PUT', url: '/auth/api-token',
+      headers: await panelHeaders(app, before), payload: { apiToken } })
+    assert.equal(result.statusCode, 200)
+  }
+  wa.qrcode = async () => {
+    await rotate(token, next)
+    await rotate(next, token)
+    return { qrcode: 'valor fictício' }
+  }
+  const pending = await app.inject({ url: '/api/qrcode', headers })
+  assert.equal(pending.statusCode, 401)
+  assert.ok(!pending.body.includes('valor fictício'))
+  assert.equal((await app.inject({ url: '/api/status', headers })).statusCode, 200)
 })
