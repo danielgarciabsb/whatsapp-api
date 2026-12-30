@@ -722,16 +722,25 @@
     }
 
     _buildYears() {
-      this._firstYear = todayDate().getUTCFullYear()
+      const today = todayDate().getUTCFullYear()
+      const years = this.values.map(value => new Date(panelTime.timestamp(value)).getUTCFullYear())
+        .filter(Number.isFinite)
+      if (this._view) years.push(this._view.getUTCFullYear())
+      const first = Math.min(today, ...years)
+      const lastDefault = today + yearsAhead
+      const selectedLast = years.length ? Math.max(...years) : today
+      const last = selectedLast > lastDefault ? selectedLast + yearsAhead : lastDefault
+      this._firstYear = first
+      this._lastYear = last
       const digits = new Intl.NumberFormat(i18n.locale, { useGrouping: false })
-      this._year.replaceChildren(...Array.from({ length: yearsAhead + 1 }, (_, index) => {
-        const year = this._firstYear + index
+      this._year.replaceChildren(...Array.from({ length: last - first + 1 }, (_, index) => {
+        const year = first + index
         return new Option(digits.format(year), year)
       }))
     }
 
     _inRange(year) {
-      return year >= this._firstYear && year <= this._firstYear + yearsAhead
+      return year >= this._firstYear && year <= this._lastYear
     }
 
     _shift(delta) {

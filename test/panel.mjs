@@ -2851,6 +2851,35 @@ test('agendamentos • permite saltar diretamente para outro mês e ano', async 
   await checkWidth(page)
 })
 
+test('agendamentos • permite editar um ano válido além dos dez anos seguintes', async t => {
+  const { page } = await setup(t)
+  await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
+  const result = await page.evaluate(() => {
+    const picker = document.createElement('schedule-picker')
+    picker.id = 'long-future-picker'
+    document.body.append(picker)
+    picker.value = '2045-01-02T09:00:00.000Z'
+    picker.querySelector('.sp-trigger').click()
+    const year = picker.querySelector('.sp-year')
+    const months = [...picker.querySelectorAll('.sp-month option')].map(option => option.value)
+    return {
+      year: year.value,
+      hasSelected: [...year.options].some(option => option.value === '2045'),
+      nextDisabled: picker.querySelector('.sp-next').disabled,
+      yearNextDisabled: picker.querySelector('.sp-nav[data-step="12"]').disabled,
+      months: picker.querySelector('.sp-month').value,
+      options: [...year.options].map(option => option.value)
+    }
+  })
+  assert.equal(result.year, '2045')
+  assert.equal(result.hasSelected, true)
+  assert.equal(result.nextDisabled, false)
+  assert.equal(result.yearNextDisabled, false)
+  assert.equal(result.months, '0')
+  assert.ok(result.options.includes('2055'))
+  await page.evaluate(() => document.querySelector('#long-future-picker').remove())
+})
+
 test('disposição • o calendário mantém espaço para a sexta semana e para o rodapé', async t => {
   const { page } = await setup(t)
   await page.clock.setFixedTime(new Date('2030-08-01T10:00:00'))
