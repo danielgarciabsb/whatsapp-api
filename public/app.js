@@ -1288,6 +1288,13 @@ function syncSelectAll(mode) {
   input.indeterminate = selected > 0 && selected < candidates.length
 }
 
+function rememberSelectionFocus(list) {
+  const box = list.querySelector('.select-target:focus')
+  return () => {
+    if (box) list.querySelector('.select-target[value="' + CSS.escape(box.value) + '"]')?.focus({ preventScroll: true })
+  }
+}
+
 function setVisibleSelectionItems(mode, items) {
   visibleSelectionItems[mode] = items
   syncSelectAll(mode)
@@ -5206,8 +5213,10 @@ function renderContacts() {
     list.append(row)
   }
   unobserveDirectoryPhotos($('#contacts'))
+  const restoreFocus = rememberSelectionFocus($('#contacts'))
   $('#contacts').replaceChildren(list)
   setVisibleSelectionItems('person', items)
+  restoreFocus()
   if (!$('#block-list').hidden) renderBlocks()
   refreshTargetOptions()
 }
@@ -5222,6 +5231,7 @@ function renderGroups() {
   $('#empty').hidden = matches.length > 0
   $('#empty').textContent = online ? tr('noGroupsFound') : tr('linkWhatsappToSeeGroups')
   unobserveDirectoryPhotos($('#groups'))
+  const restoreFocus = rememberSelectionFocus($('#groups'))
   $('#groups').replaceChildren()
   const items = []
   for (const group of matches) {
@@ -5254,6 +5264,7 @@ function renderGroups() {
     $('#groups').append(row)
   }
   setVisibleSelectionItems('group', items)
+  restoreFocus()
   if (!$('#block-list').hidden) renderBlocks()
   refreshTargetOptions()
 }
@@ -5488,6 +5499,7 @@ function renderChannels() {
   $('#channel-info').hidden = !!matches.length
   $('#channel-info').textContent = !online ? tr('linkWhatsappToSeeChannels')
     : channels.length ? tr('noChannelsFound') : tr('createAChannelToBringPeopleAnd')
+  const restoreFocus = rememberSelectionFocus($('#channels'))
   $('#channels').replaceChildren()
   const items = []
   const names = historyNames()
@@ -5568,6 +5580,7 @@ function renderChannels() {
     $('#channels').append(row)
   }
   setVisibleSelectionItems('channel', items)
+  restoreFocus()
   if (!$('#block-list').hidden) renderBlocks()
   refreshTargetOptions()
 }

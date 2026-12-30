@@ -3831,6 +3831,32 @@ test('multimédia • a cache de Conversas recusa uma ligação simbólica e rec
   assert.equal(readFileSync(external, 'utf8'), 'outro ficheiro')
 })
 
+test('Conversas • a paginação usa o índice a partir do cursor e preserva empates e filtros', async t => {
+  const { dir, sockets, tick, request } = await setup(t)
+  const photo = id => message({ key: { id }, messageTimestamp: 1000, message: { imageMessage: { mimetype: 'image/png' } } })
+  incoming(sockets[0], photo('a'), photo('b'), photo('c'), message({ key: { id: 'd' }, messageTimestamp: 999 }))
+  await tick()
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'), { readOnly: true })
+  t.after(() => db.close())
+  const plans = []
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    if (sql.startsWith('SELECT * FROM chat_messages WHERE') && sql.includes('ORDER BY timestamp DESC,id DESC LIMIT ?')) {
+      plans.push(prepare.call(db, 'EXPLAIN QUERY PLAN ' + sql).all().map(row => row.detail).join(' '))
+    }
+    return prepare.call(this, sql)
+  })
+  for (const filter of ['', '&filter=photos']) {
+    const path = '/api/chat/conversations/' + phoneJid + '/messages?limit=2' + filter
+    const latest = (await request(path)).json()
+    assert.deepEqual(latest.messages.map(row => row.id), ['b', 'c'])
+    const older = (await request(path + '&before=' + latest.next)).json()
+    assert.deepEqual(older.messages.map(row => row.id), filter ? ['a'] : ['d', 'a'])
+    assert.equal(older.next, null)
+    assert.match(plans.at(-1), /chat_messages_page.*timestamp.*</)
+  }
+})
+
 test('Conversas • erros de sincronização não registam conteúdo privado da exceção', async t => {
   const { sockets, tick } = await setup(t)
   const logged = []

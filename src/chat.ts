@@ -1858,8 +1858,8 @@ export class ChatService {
       ? this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND hd_image_parent IS NULL${where} ORDER BY timestamp DESC,id DESC LIMIT ?`)
         .all(owner, jid, limit + 1) as Row[]
       : this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND hd_image_parent IS NULL${where}
-          AND (timestamp<? OR (timestamp=? AND id<?)) ORDER BY timestamp DESC,id DESC LIMIT ?`)
-        .all(owner, jid, cursorTime, cursorTime, cursorId, limit + 1) as Row[]
+          AND (timestamp,id)<(?,?) ORDER BY timestamp DESC,id DESC LIMIT ?`)
+        .all(owner, jid, cursorTime, cursorId, limit + 1) as Row[]
     const hasMore = rows.length > limit
     const page = rows.slice(0, limit).reverse()
     const first = page[0]

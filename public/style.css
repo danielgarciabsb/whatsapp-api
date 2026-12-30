@@ -1547,6 +1547,10 @@ nav { flex-wrap: wrap }
   #block-list .field { flex-basis: 145px }
   #panel .tabs button { font-size: 13px }
 }
+@media (max-width: 359px) {
+  #contacts li { display: grid; grid-template-columns: minmax(0, 1fr) 44px; row-gap: 0 }
+  #contacts .selectable { grid-row: span 2 }
+}
 .block-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-block: 8px }
 .block-bulk label { margin-inline-end: auto }
 .block-bulk button { min-height: 44px }

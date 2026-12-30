@@ -7356,3 +7356,18 @@ test('limpeza de armazenamento • mantém o acesso e elimina os rascunhos nos o
   assert.equal(await other.evaluate(() => sessionStorage.getItem('whatsapp.pending.example')), null)
   await other.close()
 })
+
+test('diretório • a atualização em segundo plano mantém o foco na seleção do mesmo contacto', async t => {
+  const { page, wa } = await setup(t, true, {}, 'ar')
+  await page.setViewportSize({ width: 320, height: 700 })
+  const box = page.locator('#contacts .select-target[value="' + phone + '"]')
+  await box.check()
+  await box.focus()
+  wa.contacts = () => [{ phone, name: 'Contacto atualizado' }]
+  await page.clock.install()
+  await page.clock.fastForward(11000)
+  await page.locator('#contacts strong').filter({ hasText: 'Contacto atualizado' }).waitFor()
+  assert.ok(await box.evaluate(node => document.activeElement === node))
+  await page.keyboard.press('Space')
+  assert.equal(await box.isChecked(), false)
+})
