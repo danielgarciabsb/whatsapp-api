@@ -42,6 +42,17 @@ kubectl port-forward service/whatsapp-api 3000:3000
 
 Abra [o painel](http://localhost:3000). As sondas `/health/live` e `/health/ready` verificam o processo e a disponibilidade das bases mesmo antes de associar a conta. O pod tem 30 segundos para encerrar. A raiz é só de leitura, com dados persistentes em `/app/data` e ficheiros temporários em `/tmp`.
 
+## Acesso via NodePort
+
+Aplique o [Service NodePort opcional](service.nodeport.example.yaml) no mesmo namespace da aplicação.
+
+```sh
+kubectl apply -f k8s/service.nodeport.example.yaml
+kubectl get service whatsapp-api-nodeport
+```
+
+Aceda ao painel e à API em `http://<IP-do-nó>:30300`. O IP e a porta precisam de estar acessíveis a partir da sua rede. Se a porta 30300 já estiver ocupada, escolha outra dentro do intervalo NodePort do cluster. Restrinja o acesso por firewall a redes de confiança, pois o Service expõe HTTP.
+
 ## Migração do controlador anterior
 
 A nova instalação usa o controlador `whatsapp-api` e monta o PVC existente `session-whatsapp-0`, incluindo nas instalações antigas em que o StatefulSet criava o PVC com `volumeClaimTemplates`.
