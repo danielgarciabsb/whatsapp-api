@@ -621,6 +621,30 @@ test('Conversas • recebe em tempo real, responde, cita e volta ao Envio sem pe
   assert.deepEqual(errors, [])
 })
 
+test('Conversas • volta a carregar a miniatura de uma citação após falha transitória', async t => {
+  const { page, openChat, receive, errors } = await setup(t)
+  await openChat()
+  let attempts = 0
+  await page.route(url => url.pathname === '/api/chat/media' && url.searchParams.get('thumbnail') === '1', route => {
+    if (++attempts === 1) return route.fulfill({ status: 503 })
+    return route.continue()
+  })
+  const failed = page.waitForResponse(response => response.status() === 503 &&
+    new URL(response.url()).searchParams.get('thumbnail') === '1')
+  receive('', 'quote-retry-photo', { message: { imageMessage: { mimetype: 'image/png' } } })
+  await page.locator('.chat-conversation-item').click()
+  receive('', 'quote-retry-reply', { message: { extendedTextMessage: {
+    text: 'Resposta de teste', contextInfo: { stanzaId: 'quote-retry-photo', quotedMessage: { conversation: '' } }
+  } } })
+  await failed
+  await page.locator('[data-id="quote-retry-reply"] .chat-quote-thumbnail').waitFor({ state: 'detached' })
+  await page.locator('[data-id="quote-retry-photo"] .chat-message-toggle').click()
+  await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).click()
+  await page.locator('.chat-quote-preview img').waitFor()
+  assert.equal(attempts, 2)
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • menu da mensagem permite consultar, copiar, reagir, favoritar, encaminhar e apagar', async t => {
   const { page, url, sent, modified, receive, openChat, errors } = await setup(t)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url })
@@ -954,18 +978,18 @@ test('Conversas • lista os membros atuais no perfil do grupo', async t => {
   await rows.last().locator('.chat-avatar-image').waitFor()
   const response = await photoResponse
   assert.equal(response.status(), 200)
-  assert.equal(response.headers()['cache-control'], 'private, max-age=3600')
+  assert.equal(response.headers()['cache-control'], 'no-store')
   const headers = await response.request().allHeaders()
-  const cachedStatuses = await page.evaluate(async ({ url, authorization, session }) => {
-    const fetchPhoto = async value => {
-      const photo = await fetch(url, { headers: { authorization, 'X-WhatsApp-Session': value } })
+  const photoStatuses = await page.evaluate(async ({ url, authorization, session }) => {
+    const fetchPhoto = async (value, credential = authorization) => {
+      const photo = await fetch(url, { headers: { authorization: credential, 'X-WhatsApp-Session': value } })
       await photo.arrayBuffer()
       return photo.status
     }
-    return [await fetchPhoto(session), await fetchPhoto('other-session')]
+    return [await fetchPhoto(session), await fetchPhoto('other-session'), await fetchPhoto(session, '')]
   }, { url: response.url(), authorization: headers.authorization, session: headers['x-whatsapp-session'] })
-  assert.deepEqual(cachedStatuses, [200, 409])
-  assert.equal(memberPhotoLookups, 1)
+  assert.deepEqual(photoStatuses, [200, 409, 401])
+  assert.equal(memberPhotoLookups, 2)
   const formerMemberUrl = response.url().replace(encodeURIComponent(memberLid), encodeURIComponent(phoneJid))
   assert.equal((await page.request.get(formerMemberUrl, { headers })).status(), 404)
   await profile.getByRole('button', { name: 'Fechar' }).click()

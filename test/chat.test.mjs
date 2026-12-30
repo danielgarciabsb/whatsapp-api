@@ -1841,6 +1841,27 @@ test('Conversas • conserva as coordenadas zero nas localizações recebidas', 
   ])
 })
 
+test('miniaturas • descodifica elementos raster e ignora formatos fora do contrato de imagens', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>')
+  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#009966' } }).png().toBuffer()
+  socket.downloadMediaMessage = async ({ key }) => mediaStream(key.id === 'raster-fallback' ? png : svg)
+  incoming(socket,
+    message({ key: { id: 'raster-embedded' }, message: { imageMessage: { jpegThumbnail: png, mimetype: 'image/png' } } }),
+    message({ key: { id: 'raster-fallback' }, message: { imageMessage: { jpegThumbnail: svg, mimetype: 'image/png' } } }),
+    message({ key: { id: 'other-format' }, message: { imageMessage: { mimetype: 'image/svg+xml' } } }))
+  await tick()
+  const thumbnail = id => request('/api/chat/media?' + new URLSearchParams({ jid: phoneJid, id, thumbnail: '1' }))
+  const embedded = await thumbnail('raster-embedded')
+  const fallback = await thumbnail('raster-fallback')
+  assert.equal(embedded.statusCode, 200)
+  assert.equal(fallback.statusCode, 200)
+  assert.equal(embedded.headers['content-type'], 'image/jpeg')
+  assert.deepEqual(fallback.rawPayload, embedded.rawPayload)
+  assert.equal((await thumbnail('other-format')).statusCode, 404)
+})
+
 test('Conversas • valida parâmetros repetidos e valores de consulta', async t => {
   const { sockets, request, tick, dir } = await setup(t)
   const socket = sockets[0]
@@ -2092,6 +2113,32 @@ async function webhookReceiver(t, respond = (_, res) => res.writeHead(204).end()
   })
   return { origin: 'http://127.0.0.1:' + server.address().port, deliveries }
 }
+
+test('webhook • usa a versão redigida numa mensagem reclassificada durante uma entrega', async t => {
+  const firstClosed = Promise.withResolvers()
+  const receiver = await webhookReceiver(t, (delivery, response) => {
+    if (delivery.body.message.text) response.once('close', firstClosed.resolve)
+    else response.writeHead(204).end()
+  })
+  const { request, sockets, tick } = await setup(t, { webhookOrigins: [receiver.origin] })
+  assert.equal((await setWebhook(request, receiver.origin)).statusCode, 200)
+  const key = { id: 'classification-update' }
+  const image = { imageMessage: { caption: 'Legenda de teste', mimetype: 'image/png' } }
+  incoming(sockets[0], message({ key, message: image }))
+  await waitForWebhook(() => receiver.deliveries.length === 1)
+  incoming(sockets[0], message({ key, message: { viewOnceMessageV2: { message: image } } }))
+  await tick()
+  const state = await waitForWebhook(async () => {
+    const status = (await request(webhookPath)).json()
+    return status.lastAttempt?.status === 204 && status
+  })
+  await firstClosed.promise
+  assert.equal(state.pending, 0)
+  assert.equal(receiver.deliveries.length, 2)
+  const [first, second] = receiver.deliveries
+  assert.equal(second.headers['idempotency-key'], first.headers['idempotency-key'])
+  assert.deepEqual([second.body.message.text, second.body.message.mediaMime, second.body.message.mediaName], ['', null, null])
+})
 
 test('webhook respeita Retry-After em segundos e em data até à expiração da entrega', async t => {
   const until = new Date(Date.now() + 180_000).toUTCString()
@@ -3451,6 +3498,7 @@ test('Conversas • avatar de menção verifica a pertença ao grupo indicado', 
   const allowed = await request(path)
   assert.equal(allowed.statusCode, 200, allowed.body)
   assert.deepEqual(allowed.rawPayload, Buffer.from([1, 2, 3]))
+  assert.equal(allowed.headers['cache-control'], 'no-store')
   assert.equal(calls, 1)
 })
 

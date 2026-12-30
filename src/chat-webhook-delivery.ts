@@ -19,6 +19,10 @@ type StoredConfig = {
 }
 type SecretField = 'username' | 'value'
 
+const nonceLength = 12
+const authTagLength = 16
+const sealedPrefixLength = nonceLength + authTagLength
+
 const protectedHeaders = new Set([
   'connection', 'content-encoding', 'content-length', 'content-type', 'expect', 'host', 'http2-settings', 'idempotency-key',
   'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'via'
@@ -171,8 +175,8 @@ export class WebhookCredentials {
       try {
         const key = this.readKey(true)
         for (const { entry, field, value } of replacements) {
-          const nonce = randomBytes(12)
-          const cipher = createCipheriv('aes-256-gcm', key, nonce)
+          const nonce = randomBytes(nonceLength)
+          const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength })
           cipher.setAAD(this.context(owner, origin, entry, field))
           const bytes = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
           entry[field] = Buffer.concat([nonce, cipher.getAuthTag(), bytes]).toString('base64')
@@ -204,10 +208,10 @@ export class WebhookCredentials {
       return Object.fromEntries(entries.map(entry => {
         const read = (field: SecretField) => {
           const sealed = Buffer.from(entry[field]!, 'base64')
-          const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12))
+          const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, nonceLength), { authTagLength })
           decipher.setAAD(this.context(owner, origin, entry, field))
-          decipher.setAuthTag(sealed.subarray(12, 28))
-          return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8')
+          decipher.setAuthTag(sealed.subarray(nonceLength, sealedPrefixLength))
+          return Buffer.concat([decipher.update(sealed.subarray(sealedPrefixLength)), decipher.final()]).toString('utf8')
         }
         const name = headerName(entry)
         checkName(name)

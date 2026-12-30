@@ -15,7 +15,7 @@ import { instanceLock, retryBusy, transaction } from './storage.ts'
 import { writePrivateFileAtomically } from './atomic-file.ts'
 import { isStorageError } from './resilience.ts'
 import type { WhatsApp } from './whatsapp.ts'
-import { decodeImage, type SendImage } from './images.ts'
+import { decodeImage, rasterFormat, type SendImage } from './images.ts'
 import { phoneOf } from './contacts.ts'
 import { blockedError, type Blocks } from './blocks.ts'
 import { ChatWebhook } from './chat-webhook.ts'
@@ -677,7 +677,7 @@ export class ChatService {
           media.wa_key, owner, jid, id)
         this.stripViewOnceReferences(owner, jid, id)
       }
-      this.webhook.redactMessage(owner, newJid, id)
+      this.afterCommit!.push(this.webhook.redactMessage(owner, newJid, id))
       this.afterCommit!.push(() => this.removeMediaFile(owner, newJid, id))
     }
     this.db.prepare('UPDATE OR IGNORE chat_messages SET chat_jid=? WHERE owner=? AND chat_jid=?').run(newJid, owner, oldJid)
@@ -885,7 +885,7 @@ export class ChatService {
         const becameViewOnce = !existingViewOnce
         if (becameViewOnce) {
           this.stripViewOnceReferences(owner, chatJid, id)
-          this.webhook.redactMessage(owner, chatJid, id)
+          this.afterCommit!.push(this.webhook.redactMessage(owner, chatJid, id))
           this.afterCommit!.push(() => this.removeMediaFile(owner, chatJid, id))
         }
         const nextRaw = viewOnceOpened ? null : (existingViewOnce && existing.raw) || viewOnceRaw
@@ -986,7 +986,7 @@ export class ChatService {
     for (const row of rows) {
       const messageId = String(row.id)
       this.stripViewOnceReferences(owner, jid, messageId)
-      this.webhook.redactMessage(owner, jid, messageId)
+      this.afterCommit!.push(this.webhook.redactMessage(owner, jid, messageId))
       this.afterCommit!.push(() => this.removeMediaFile(owner, jid, messageId))
     }
     this.refreshConversationPreview(owner, jid)
@@ -2244,22 +2244,36 @@ export class ChatService {
   async imageThumbnail(owner: string, jidValue: string, id: string) {
     const { sessionId } = this.wa.getStatus()
     const jid = this.resolveJid(owner, jidValue)
-    const row = this.db.prepare(`SELECT raw, forwardable FROM chat_messages
+    const find = this.db.prepare(`SELECT raw, forwardable FROM chat_messages
       WHERE owner=? AND chat_jid=? AND id=? AND type='image' AND deleted=0
         AND COALESCE(media_status,'') NOT IN (?,?)`)
-      .get(owner, jid, id, viewOnceMedia, viewOnceOpenedMedia)
-    if (!row || row.forwardable === 0) throw new ApiError(404, 'Miniatura indisponível.')
+    const current = () => find.get(owner, this.resolveJid(owner, jid), id, viewOnceMedia, viewOnceOpenedMedia)
+    const unavailable = () => new ApiError(404, 'Miniatura indisponível.')
+    const row = current()
+    if (!row || row.forwardable === 0) throw unavailable()
     const original = row.raw ? JSON.parse(String(row.raw), BufferJSON.reviver) as proto.IMessage : undefined
-    if (original && !isForwardable(original)) throw new ApiError(404, 'Miniatura indisponível.')
+    if (original && !isForwardable(original)) throw unavailable()
     const embedded = normalizeMessageContent(original)?.imageMessage?.jpegThumbnail
-    const resize = (buffer: Buffer) => sharp(buffer, { limitInputPixels: 25_000_000 })
-      .autoOrient().resize(144, 144, { fit: 'cover' }).jpeg({ quality: 78 }).toBuffer()
-    if (embedded?.length) {
-      try { return await resize(Buffer.from(embedded)) } catch {}
+    const resize = async (buffer: Buffer) => {
+      if (!rasterFormat(buffer)) return
+      try {
+        return await sharp(buffer, { limitInputPixels: 25_000_000 })
+          .autoOrient().resize(144, 144, { fit: 'cover' }).jpeg({ quality: 78 }).toBuffer()
+      } catch { return undefined }
     }
-    this.assertSession(owner, sessionId)
-    const { buffer } = await this.media(owner, jid, id)
-    try { return await resize(buffer) } catch { throw new ApiError(404, 'Miniatura indisponível.') }
+    const confirm = () => {
+      this.assertSession(owner, sessionId)
+      const row = current()
+      if (!row || row.forwardable === 0) throw unavailable()
+    }
+    const preview = embedded?.length ? await resize(Buffer.from(embedded)) : undefined
+    confirm()
+    if (preview) return preview
+    const { buffer } = await this.media(owner, jid, id, { allowViewOnce: false })
+    const thumbnail = await resize(buffer)
+    confirm()
+    if (!thumbnail) throw unavailable()
+    return thumbnail
   }
 
   async media(owner: string, jidValue: string, id: string, { allowViewOnce = true } = {}) {

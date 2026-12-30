@@ -2853,16 +2853,21 @@
     if (!pending) {
       const headers = { 'X-WhatsApp-Session': sessionId }
       const params = new URLSearchParams({ jid, id, thumbnail: '1' })
+      const current = () => quoteThumbnails.get(key) === pending && !signal.aborted
+      const forget = () => { if (current()) quoteThumbnails.delete(key) }
       pending = panelFetch('/api/chat/media?' + params, { headers, signal }).then(async response => {
-        if (signal.aborted) return null
+        if (!current()) return null
         if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return null }
-        if (!response.ok) return null
+        if (!response.ok) {
+          if (response.status === 429 || response.status >= 500) forget()
+          return null
+        }
         const blob = await response.blob()
-        if (signal.aborted) return null
+        if (!current()) return null
         const url = URL.createObjectURL(blob)
         mediaUrls.set(key, url)
         return url
-      }).catch(() => null)
+      }).catch(() => { forget(); return null })
       quoteThumbnails.set(key, pending)
     }
     const url = await pending

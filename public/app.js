@@ -875,7 +875,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) hideA
 
 function renderPanelTokenConfirmation() {
   const confirm = $('#panel-token-confirmation')
-  confirm.hidden = !!apiTokenAccess || !['#panel-basic-username', '#panel-basic-secret'].some(id => $(id).value)
+  const changedMethod = [...document.querySelectorAll('[data-panel-method]')].some(group =>
+    group.querySelector('[name=enabled]').checked !== panelAuthStatus?.[group.dataset.panelMethod]?.enabled)
+  const changedCredential = ['#panel-basic-username', '#panel-basic-secret'].some(id => $(id).value)
+  confirm.hidden = !!apiTokenAccess || !panelAuthStatus || !(changedMethod || changedCredential)
   $('#panel-current-api-token').required = !confirm.hidden
   if (confirm.hidden) $('#panel-current-api-token').value = ''
 }
@@ -974,11 +977,11 @@ async function loadPanelAuth() {
     $('#api-token-edit').hidden = apiTokenAccess !== 'write'
     $('#api-token-value').readOnly = apiTokenAccess !== 'write'
     $('#api-token-external').hidden = apiTokenAccess !== 'read'
-    renderPanelTokenConfirmation()
     for (const group of document.querySelectorAll('[data-panel-method]')) {
       group.querySelector('[name=enabled]').checked = panelAuthStatus[group.dataset.panelMethod].enabled
       group.disabled = false
     }
+    renderPanelTokenConfirmation()
     renderPanelAuthStatus()
     renderPanelAuthWarning()
     $('#panel-auth-save').disabled = false

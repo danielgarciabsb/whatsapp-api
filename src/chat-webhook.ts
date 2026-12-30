@@ -162,6 +162,8 @@ export class ChatWebhook {
       );
       CREATE INDEX IF NOT EXISTS chat_webhook_due ON chat_webhook_queue(next_at);
       CREATE INDEX IF NOT EXISTS chat_webhook_owner_expiry ON chat_webhook_queue(owner,expires_at,id);
+      CREATE INDEX IF NOT EXISTS chat_webhook_message
+        ON chat_webhook_queue(owner,json_extract(body,'$.message.id'));
       DROP INDEX IF EXISTS chat_webhook_owner;
     `)
     if (!this.db.prepare('PRAGMA table_info(chat_webhook_queue)').all().some(column => column.name === 'last_error')) {
@@ -288,13 +290,21 @@ export class ChatWebhook {
   }
 
   redactMessage(owner: string, jid: string, id: string) {
-    this.db.prepare(`UPDATE chat_webhook_queue
+    const updated = this.db.prepare(`UPDATE chat_webhook_queue
       SET body=json_set(body,'$.message.text','','$.message.mediaMime',NULL,'$.message.mediaName',NULL)
       WHERE owner=? AND json_extract(body,'$.message.id')=? AND (
         json_extract(body,'$.message.chatJid')=? OR json_extract(body,'$.message.chatJid') IN (
           SELECT jid FROM chat_aliases WHERE owner=? AND canonical=?
         )
-      )`).run(owner, id, jid, owner, jid)
+      ) AND (json_extract(body,'$.message.text')<>'' OR json_extract(body,'$.message.mediaMime') IS NOT NULL
+        OR json_extract(body,'$.message.mediaName') IS NOT NULL)
+      RETURNING id`).all(owner, id, jid, owner, jid)
+    return () => {
+      for (const { id } of updated) {
+        const active = this.active.get(String(id))
+        if (active && !active.acknowledged) active.controller.abort()
+      }
+    }
   }
 
   removeMessages(owner: string, jid?: string, id?: string) {

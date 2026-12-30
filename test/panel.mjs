@@ -769,6 +769,7 @@ test('acesso ao painel • desativa e reativa Basic Auth com as credenciais guar
   const basicToggle = basic.getByLabel('Ativar método')
   const save = page.locator('#panel-auth-save')
   const apiToggle = page.locator('[data-panel-method="apiKey"]').getByLabel('Ativar método')
+  await page.waitForSelector('#panel-auth-save:enabled')
   assert.ok(await apiToggle.isChecked())
   await apiToggle.uncheck()
   await basicToggle.check()
@@ -799,7 +800,15 @@ test('acesso ao painel • desativa e reativa Basic Auth com as credenciais guar
     await freshPage.close()
   }
 
-  await page.locator('[data-panel-method="apiKey"]').getByLabel('Ativar método').check()
+  await basicToggle.check()
+  const proof = page.locator('#panel-current-api-token')
+  assert.ok(await proof.isVisible())
+  assert.equal(await proof.getAttribute('required'), '')
+  await basicToggle.uncheck()
+  assert.ok(await proof.isHidden())
+  await apiToggle.check()
+  assert.ok(await proof.isVisible())
+  await proof.fill(token)
   await save.click()
   await page.waitForSelector('#token')
   const form = await fetch(base + '/settings')
@@ -3392,7 +3401,7 @@ test('O toque na margem junto à estrela seleciona apenas o contacto em RTL', as
     assert.equal(await row.locator('.favorite').getAttribute('aria-pressed'), 'false')
     assert.ok(await page.isHidden('#composer'))
     await box.press('Space')
-    assert.ok(!await box.isChecked())
+    await row.locator('.select-target:not(:checked)').waitFor()
   }
 })
 
@@ -6934,7 +6943,7 @@ test('configurações • limpar o URL do webhook remove as credenciais guardada
     data: {
       enabled: false, url: origin,
       delivery: {
-        enabledTypes: ['apiToken'],
+        enabledTypes: ['apiKey'],
         credentials: [{ type: 'apiKey', enabled: true, name: 'X-API-Key', value: 'chave-de-teste-webhook' }],
         headers: []
       }
@@ -7153,8 +7162,8 @@ test('chave da API • revela ao clicar e permite voltar a entrar com a nova cha
   assert.match(await page.textContent('#confirmation-description'), /A chave atual deixará de funcionar/)
   await checkWidth(page)
   await page.click('#confirmation .plain[value=cancel]')
+  await page.waitForSelector('#api-token-edit [type=submit]:enabled')
   assert.equal(saved, undefined)
-  assert.ok(await save.isEnabled())
   await save.click()
   await page.waitForSelector('#confirmation[open]')
   await page.click('#confirmation [value=confirm]')

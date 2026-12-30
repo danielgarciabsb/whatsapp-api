@@ -473,6 +473,14 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
   const hasSignedOutCookie = (req: FastifyRequest) => panelAuth.hasSignedOutMarker(signedOutMarker(req))
   const getPanelSession = (req: FastifyRequest) =>
     hasSignedOutCookie(req) ? undefined : panelAuth.session(req.headers.authorization)
+  const usesPanelAuth = (req: FastifyRequest) => /^Panel /i.test(req.headers.authorization ?? '')
+  const requireCurrentAccess = (req: FastifyRequest) => {
+    if (getPanelSession(req) || (!usesPanelAuth(req) && panelAuth.restAuthorized(req.headers['x-api-key']))) return
+    if (usesPanelAuth(req)) throw invalidPanelSession()
+    throw new ApiError(401, 'Chave de API ausente ou inválida.')
+  }
+  const allowsDocsLogin = (req: FastifyRequest) => req.routeOptions.url === '/docs' &&
+    (panelAuth.isOpen() || panelAuth.requiresBasicGate() || hasSignedOutCookie(req))
   const isBasicAttempt = (req: FastifyRequest) => panelAuth.requiresBasicGate() && !hasSignedOutCookie(req) &&
     (req.method === 'GET' || req.method === 'HEAD') && /^Basic /i.test(req.headers.authorization ?? '') &&
     (req.routeOptions.url === '/docs' || panelPages.includes(req.routeOptions.url ?? ''))
@@ -546,9 +554,10 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
   app.setNotFoundHandler((_, reply) => reply.code(404).send(failureDetails('Rota inexistente.')))
 
   // Uma espera pelo SQLite pode atravessar uma mudança de associação.
-  const write = async <T>(work: () => T) => {
+  const write = async <T>(req: FastifyRequest, work: () => T) => {
     const { sessionId } = wa.account()
     const { value } = await retryBusy(() => {
+      requireCurrentAccess(req)
       if (sessionId !== wa.account().sessionId) {
         const error = new ApiError(409, 'A sessão mudou.')
         error.sessionChanged = true
@@ -727,27 +736,22 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
 
   await app.register(async protectedApp => {
     protectedApp.addHook('onRequest', async (request, reply) => {
-      const { authorization } = request.headers
-      if (request.routeOptions.url === '/docs' &&
-          (panelAuth.isOpen() || panelAuth.requiresBasicGate() || hasSignedOutCookie(request))) return
+      if (allowsDocsLogin(request)) return
       if (panelAuth.restAuthorized(request.headers['x-api-key']) || getPanelSession(request)) return
-      if (/^Panel /i.test(authorization ?? '')) throw invalidPanelSession()
+      if (usesPanelAuth(request)) throw invalidPanelSession()
       reply.code(401)
       if (request.routeOptions.url === '/docs' && request.headers.accept?.includes('text/html')) {
         return reply.type(html).send(login)
       }
       return reply.send(failureDetails('Chave de API ausente ou inválida.'))
     })
-    protectedApp.addHook('preHandler', (req, reply, done) => {
-      if (/^Panel /i.test(req.headers.authorization ?? '') && !getPanelSession(req)) {
-        return done(invalidPanelSession())
-      }
+    protectedApp.addHook('preHandler', async (req, reply) => {
+      if (usesPanelAuth(req) || !allowsDocsLogin(req)) requireCurrentAccess(req)
       const expected = req.headers['x-whatsapp-session']
       if (expected !== undefined && expected !== wa.getStatus().sessionId) {
         reply.header('X-Session-Changed', '1')
-        return done(new ApiError(409, 'A sessão mudou. Reveja os destinatários.'))
+        throw new ApiError(409, 'A sessão mudou. Reveja os destinatários.')
       }
-      done()
     })
     protectedApp.get('/panel', { schema: hidden }, async (_, reply) => reply.type(html).send(panel))
     protectedApp.get('/docs', { schema: hidden }, serveLogin)
@@ -804,11 +808,11 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       async () => queue.controls.status(wa.account().owner))
     protectedApp.put<{ Body: Partial<Limits> }>(controls, { schema: { summary: 'Alterar limites da conta', headers: sessionHeaders,
       body: { ...optional(limits, Object.keys(limits)), minProperties: 1, description: 'Os campos omitidos mantêm o valor atual.' },
-      response: controlStatus } }, async req => write(() => queue.updateLimits(req.body)))
+      response: controlStatus } }, async req => write(req, () => queue.updateLimits(req.body)))
     protectedApp.put<{ Body: { intervalEnabled: boolean } }>(controls + '/interval', { schema: {
       summary: 'Ativar ou desativar o intervalo sem alterar o valor configurado',
       headers: sessionHeaders, body: object({ intervalEnabled: flag }), response: controlStatus
-    } }, async req => write(() => queue.setIntervalEnabled(req.body.intervalEnabled)))
+    } }, async req => write(req, () => queue.setIntervalEnabled(req.body.intervalEnabled)))
     protectedApp.put<{ Body: { restricted: boolean } }>(controls + '/hold', { schema: {
       summary: 'Suspender envios e interromper pendentes ou verificar a conta para retomar',
       headers: sessionHeaders, body: object({ restricted: flag }), response: controlStatus
@@ -817,7 +821,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       schema: { summary: 'Pausar, retomar ou cancelar os destinos pendentes', headers: sessionHeaders,
         params: object({ sendId: string }), body: object({ action: { ...string, enum: ['pause', 'resume', 'cancel'] } }),
         response: responses(object({ changed: count })) }
-    }, async req => write(() => queue.control(req.params.sendId, req.body.action)))
+    }, async req => write(req, () => queue.control(req.params.sendId, req.body.action)))
     protectedApp.get('/api/queue', { schema: { summary: 'Ocupação e processamento da fila',
       response: responses(object({ pending: count, scheduled: count, pendingReads: count, blocked: count, capacity: count, active: count, oldestSeconds: { type: 'number' },
         state: { ...string, enum: ['paused', 'processing', 'idle'] }, circuit: { ...string, enum: ['closed', 'open', 'half_open'] } }))
@@ -865,7 +869,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       tags: ['Bloqueados'], summary: 'Bloquear ou desbloquear um destinatário nesta conta', headers: sessionHeaders,
       description: 'Os agendamentos futuros mantêm-se pendentes. A fila verifica o bloqueio ao tentar enviar. Desbloquear não repete envios que já falharam.',
       body: { ...blockState, oneOf: recipientVariants }, response: responses(blockState)
-    } }, async req => write(() => {
+    } }, async req => write(req, () => {
       channels.setBlocks([req.body], req.body.blocked)
       chat.blocksChanged()
       return req.body
@@ -878,7 +882,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
           items: { ...object(recipientKey), oneOf: recipientVariants } } }),
         response: responses(object({ blocked: boolean, total: count }))
       }
-    }, async req => write(() => {
+    }, async req => write(req, () => {
       const { recipients, blocked } = req.body
       channels.setBlocks(recipients, blocked)
       chat.blocksChanged()
@@ -893,7 +897,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       tags: ['Favoritos'], summary: 'Adicionar ou remover um favorito da conta', headers: sessionHeaders,
       body: { ...favoriteState, oneOf: recipientVariants },
       response: responses(favoriteState)
-    } }, async req => write(() => channels.setFavorite(req.body)))
+    } }, async req => write(req, () => channels.setFavorite(req.body)))
 
     const base = '/api/channels'
     const item = base + '/:id'
@@ -956,22 +960,22 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
             description: 'Envie {} para copiar o texto e acrescentar “ (cópia)” ao nome. A cópia tem ID e revisão próprios.',
             params, body: optional({ name: fields.name, revision: { ...string, description: 'Revisão esperada do original.' } }, ['name', 'revision']),
             response: { ...responses(record, 201), 409: conflict } }
-        }, async (req, reply) => reply.code(201).send(await write(() => library.duplicate(req.params.id, req.body))))
+        }, async (req, reply) => reply.code(201).send(await write(req, () => library.duplicate(req.params.id, req.body))))
       }
       protectedApp.post<{ Body: Entry }>(path, { schema: {
         tags, summary: 'Criar ' + label, body: object(fields), response: { ...responses(record, 201), 409: conflict }
-      } }, async (req, reply) => reply.code(201).send(await write(() => library.save(kind, req.body))))
+      } }, async (req, reply) => reply.code(201).send(await write(req, () => library.save(kind, req.body))))
       protectedApp.get<Route>(itemPath, { schema: {
         tags, summary: 'Consultar ' + label, params, response: responses(record)
       } }, async req => library.get(kind, req.params.id))
       protectedApp.put<Edit>(itemPath, { schema: {
         tags, summary: 'Editar ' + label, params, body: object({ ...fields, revision: editRevision }),
         response: { ...responses(record), 409: conflict }
-      } }, async req => write(() => library.save(kind, req.body, req.params.id)))
+      } }, async req => write(req, () => library.save(kind, req.body, req.params.id)))
       protectedApp.delete<Route & { Querystring: { revision: string } }>(itemPath, { schema: {
         tags, summary: 'Excluir ' + label, params, querystring: object({ revision: editRevision }),
         response: { ...responses(object({ deleted: boolean })), 409: conflict }
-      } }, async req => write(() => library.remove(kind, req.params.id, req.query.revision)))
+      } }, async req => write(req, () => library.remove(kind, req.params.id, req.query.revision)))
     }
 
     type Preview = { Body: MessageSource & { to?: string, recipients?: string[], timeZone?: string, locale?: string } }
@@ -1057,7 +1061,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         description: 'Mantém o ID e os destinatários originais. Envie o conteúdo completo, incluindo as imagens a manter.',
         headers: sessionHeaders, body: messageBody({ revision: string, scheduledAt: { ...string, description: 'Data e hora futuras em ISO 8601.' } }, options),
         response: { ...responses(object(receipt)), 409: sendFailure } }
-    }, async req => write(() => queue.editSchedule(req.params.sendId, req.body.revision, parseScheduledAt(req.body.scheduledAt)!, req.body)))
+    }, async req => write(req, () => queue.editSchedule(req.params.sendId, req.body.revision, parseScheduledAt(req.body.scheduledAt)!, req.body)))
     protectedApp.get('/api/messages/receipt', {
       schema: { summary: 'Recuperar o recibo da conta sem voltar a enviar',
         headers: { ...sendHeaders, required: ['Idempotency-Key'] },
@@ -1074,7 +1078,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         description: 'Prazo total de 20 segundos por omissão. Para álbuns, devolve o ID do álbum após submeter todas as imagens. Um resultado incerto exige verificação manual.', response: accepted(object({ id: string })) }
     }, async (req, reply) => {
       const { to } = req.body
-      const result = await write(() => queue.admit({
+      const result = await write(req, () => queue.admit({
         replayOnly: req.headers['idempotency-replay-only'] === '1',
         key: keyOf(req), content: ['sync', to, messageKey(req.body)], direct: true, body: req.body,
         deadline: Date.now() + config.syncTimeout - Math.floor(reply.elapsedTime), expand: () => ({ recipients: [to] })
@@ -1088,7 +1092,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     }, async (req, reply) => {
       const { to } = req.body
       const scheduledAtMs = parseSchedule(req.body)
-      return reply.code(202).send(await write(() => queue.admit({
+      return reply.code(202).send(await write(req, () => queue.admit({
         key: keyOf(req), content: ['async', to, messageKey(req.body), scheduledAtMs], direct: true, body: req.body, scheduledAt: scheduledAtMs,
         expand: () => ({ recipients: [to] })
       })))
@@ -1126,7 +1130,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       schema: { headers: sendHeaders, summary: 'Enviar à seleção revista',
         body: messageBody({ ...selection, version: string }, { ...scheduling, ...options }),
         response: accepted(admission) }
-    }, async (req, reply) => reply.code(202).send(await write(() => channels.submitBatch(req.body, keyOf(req), parseSchedule(req.body)))))
+    }, async (req, reply) => reply.code(202).send(await write(req, () => channels.submitBatch(req.body, keyOf(req), parseSchedule(req.body)))))
     protectedApp.get<{ Params: { sendId: string } }>(batch + '/:sendId', {
       schema: { summary: 'Consultar resultados da seleção múltipla', params: object({ sendId: string }),
         response: responses(object({ ...report, results })) }
@@ -1220,7 +1224,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         body: object({ schedules: { type: 'array', minItems: 1, items: object(scheduleSelection) } }),
         response: { ...responses(object({ deleted: count })), 409: conflict }
       }
-    }, async req => write(() => channels.cancelSchedules(req.body.schedules)))
+    }, async req => write(req, () => channels.cancelSchedules(req.body.schedules)))
     protectedApp.get('/api/history/availability', {
       schema: { tags: ['Histórico'], summary: 'Verificar se existem registos que podem ser excluídos',
         response: responses(object({ canClear: boolean })) }
@@ -1228,14 +1232,14 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     protectedApp.delete('/api/history', {
       schema: { tags: ['Histórico'], summary: 'Excluir todos os envios terminados e os resultados locais da conta',
         response: responses(object({ deleted: count })) }
-    }, async () => write(() => channels.clearHistory()))
+    }, async req => write(req, () => channels.clearHistory()))
     protectedApp.delete<{ Params: { sendId: string }, Querystring: { cancel?: string } }>('/api/history/:sendId', {
       schema: { tags: ['Histórico'], summary: 'Cancelar um agendamento pendente (cancel=1) ou excluir um envio terminado e os resultados locais',
         description: 'Com cancel=1, só um agendamento ainda pendente é cancelado e um envio iniciado ou concluído devolve 409. Sem cancel, um envio terminado é excluído conforme o contrato anterior.',
         params: object({ sendId: string }),
         querystring: { type: 'object', additionalProperties: false, properties: { cancel: { ...string, enum: ['1'], description: 'Intentar apenas o cancelamento de um agendamento pendente.' } } },
         response: { ...responses(object({ deleted: boolean })), 409: conflict } }
-    }, async req => write(() => channels.deleteSend(req.params.sendId, req.query.cancel === '1')))
+    }, async req => write(req, () => channels.deleteSend(req.params.sendId, req.query.cancel === '1')))
     protectedApp.get<{ Params: { sendId: string, position: string } }>('/api/history/:sendId/images/:position', {
       schema: { tags: ['Histórico'], summary: 'Obter uma imagem do cache para preencher novamente um envio',
         description: 'Devolve a imagem em data URL quando ainda existe no cache local. O cache mantém no máximo IMAGE_CACHE_LIMIT imagens e remove as mais antigas.',
@@ -1254,7 +1258,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     protectedApp.post<{ Body: ChannelInput }>(base, {
       bodyLimit: selectionBodyLimit,
       schema: { tags, summary: 'Criar canal', body, response: responses(object({ ...channel, recipients }), 201) }
-    }, async (req, reply) => reply.code(201).send(await write(() => channels.save(req.body))))
+    }, async (req, reply) => reply.code(201).send(await write(req, () => channels.save(req.body))))
     protectedApp.get<Route>(item, {
       schema: { tags, summary: 'Consultar canal e destinatários', params, response: detail }
     }, async req => channels.get(req.params.id))
@@ -1262,18 +1266,18 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       bodyLimit: selectionBodyLimit,
       schema: { tags, summary: 'Substituir nome e destinatários', params,
         body: { ...body, properties: { ...fields, revision } }, response: { ...detail, 409: conflict } }
-    }, async req => write(() => channels.save(req.body, req.params.id)))
+    }, async req => write(req, () => channels.save(req.body, req.params.id)))
     protectedApp.delete<Route & { Querystring: { revision?: string } }>(item, {
       schema: { tags, summary: 'Excluir canal e histórico', params,
         querystring: { type: 'object', properties: { revision } }, response: { ...responses(object({ deleted: boolean })), 409: conflict } }
-    }, async req => write(() => channels.remove(req.params.id, req.query.revision)))
+    }, async req => write(req, () => channels.remove(req.params.id, req.query.revision)))
     protectedApp.post<Route & { Body: Scheduled & { version?: string, expectedRecipients?: string[] } }>(item + '/send', {
       ...selectionSendOptions,
       schema: { tags, headers: sendHeaders, summary: 'Enviar de forma assíncrona ao canal', params,
         body: messageBody({}, { ...options, version: { ...string, description: 'Versão opcional dos destinatários devolvida pelo canal.' },
           expectedRecipients: { ...recipients, description: 'Destinos efetivos revistos, pela ordem do canal. Se mudarem, devolve 409.' }, ...scheduling }),
         response: accepted(admission) }
-    }, async (req, reply) => reply.code(202).send(await write(() => channels.submit(req.params.id, req.body, keyOf(req), parseSchedule(req.body)))))
+    }, async (req, reply) => reply.code(202).send(await write(req, () => channels.submit(req.params.id, req.body, keyOf(req), parseSchedule(req.body)))))
     protectedApp.get<Route>(item + '/sends', {
       schema: { tags, summary: 'Listar envios do canal', params, response: responses({ type: 'array', items: object(report) }) }
     }, async req => channels.history(req.params.id))
@@ -1323,6 +1327,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       const { url: rawUrl, enabled, delivery } = req.body
       const url = await chat.webhook.validate(current.owner, { url: rawUrl, enabled })
       const result = await retryBusy(() => {
+        requireCurrentAccess(req)
         confirmChatSession(current)
         return chat.webhook.save(current.owner, { url, enabled, delivery })
       })
@@ -1336,6 +1341,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       if (typeof expected !== 'string' || !expected) throw new ApiError(400, 'Indique o cabeçalho X-WhatsApp-Session.')
       const current = webhookSession()
       return retryBusy(() => {
+        requireCurrentAccess(req)
         confirmChatSession({ owner: current.owner, sessionId: expected })
         return write(current.owner)
       })
@@ -1389,9 +1395,9 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       summary: 'Ativar a importação do histórico',
       description: 'Na primeira ativação, pode reconectar a conta para importar o histórico. Consulte GET /api/chat/status para acompanhar a sincronização.',
       response: chatResponses(object({ enabled: boolean, already: boolean, reconnecting: boolean }))
-    }), async () => {
+    }), async req => {
       const { owner, sessionId } = wa.account()
-      return write(() => chat.activate(owner, sessionId))
+      return write(req, () => chat.activate(owner, sessionId))
     })
     protectedApp.get<{ Querystring: { q?: string, locale?: string } }>('/api/chat/conversations', chatRoute({
       summary: 'Listar e pesquisar conversas',
@@ -1527,6 +1533,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       const { sessionId } = wa.getStatus()
       if (!sessionId) throw new ApiError(503, 'Sessão indisponível.')
       return retryBusy(() => {
+        requireCurrentAccess(req)
         if (wa.getStatus().sessionId !== sessionId || chat.owner() !== owner) {
           const error = new ApiError(409, 'A sessão mudou.')
           error.sessionChanged = true
@@ -1568,8 +1575,6 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       const owner = chatOwner()
       const avatar = await readChat(owner, () => chat.avatar(owner, req.params.jid,
         req.query.size === 'full' ? 'image' : 'preview', req.query.group, mentionSource(req.query)))
-      reply.header('Vary', 'Authorization, X-API-Key, X-WhatsApp-Session')
-      if (req.headers['x-whatsapp-session']) reply.header('Cache-Control', 'private, max-age=3600')
       return reply.type(avatar.mime).send(avatar.buffer)
     })
     protectedApp.post<{ Params: { jid: string }, Body: { text?: unknown, key?: unknown, replyTo?: unknown, image?: unknown } }>('/api/chat/conversations/:jid/messages', {
@@ -1658,8 +1663,8 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         429: chatError('Limite de pedidos ou de ligações SSE atingido.')
       }
     }), exposeHeadRoute: false }, async (req, reply) => {
-      const panelSession = getPanelSession(req)
-      if (!panelSession && !panelAuth.restAuthorized(req.headers['x-api-key'])) throw invalidPanelSession()
+      const access = getPanelSession(req) ?? panelAuth.restSession(req.headers['x-api-key'])
+      if (!access) throw invalidPanelSession()
       if (streams.size >= 8) throw new ApiError(429, 'Demasiadas ligações em tempo real.')
       const session = req.headers['x-whatsapp-session']
       reply.hijack()
@@ -1678,7 +1683,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         clearInterval(ping)
         unsubscribe()
         streams.delete(res)
-        panelSession?.removeEventListener('abort', end)
+        access.removeEventListener('abort', end)
       }
       const end = () => { cleanup(); res.end() }
       const send = (chunk: string) => {
@@ -1698,13 +1703,13 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       })
       const ping = setInterval(() => send(': ping\n\n'), 15000)
       ping.unref()
-      panelSession?.addEventListener('abort', end, { once: true })
+      access.addEventListener('abort', end, { once: true })
       req.raw.on('close', cleanup)
       res.on('close', cleanup)
       res.on('error', cleanup)
       send(': connected\n\n')
     })
-    protectedApp.delete('/api/chat', hiddenRoute, async () => write(() => chat.clear(chatOwner())))
+    protectedApp.delete('/api/chat', hiddenRoute, async req => write(req, () => chat.clear(chatOwner())))
     protectedApp.post('/api/logout', {
       schema: {
         summary: 'Apagar a sessão local e iniciar um novo vínculo',

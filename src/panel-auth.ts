@@ -96,6 +96,7 @@ export class PanelAuth {
   private hashing = 0
   private closed = false
   private apiToken: Buffer
+  private apiAccess = new AbortController()
 
   constructor(private store: PanelCredentials, apiToken: string, private recovery: boolean) {
     this.access = store.read()
@@ -106,6 +107,10 @@ export class PanelAuth {
     if (typeof apiKey !== 'string') return false
     const provided = Buffer.from(apiKey)
     return provided.length === this.apiToken.length && timingSafeEqual(provided, this.apiToken)
+  }
+
+  restSession(apiKey: string | string[] | undefined) {
+    if (!this.closed && this.restAuthorized(apiKey)) return this.apiAccess.signal
   }
 
   methods() {
@@ -250,6 +255,8 @@ export class PanelAuth {
     if (current !== this.access || previous !== this.apiToken.toString()) throw invalidPanelSession()
     save(previous, next)
     this.apiToken = Buffer.from(next)
+    this.apiAccess.abort()
+    this.apiAccess = new AbortController()
     this.revokeAll()
     return true
   }
@@ -283,7 +290,9 @@ export class PanelAuth {
     const current = this.access
     const { enabled, secret, username } = input.basic
     const previous = current.basic
-    if ((secret || username) && !this.canManageApiToken(authorization) && !this.restAuthorized(input.currentApiToken)) {
+    const basicChanged = !!secret || !!username || enabled !== (previous?.enabled ?? false)
+    if (!basicChanged && input.apiKey.enabled === current.apiKey) return false
+    if (!this.canManageApiToken(authorization) && !this.restAuthorized(input.currentApiToken)) {
       throw invalidCredentialsForToken()
     }
     if ((secret && !validBasic(secret)) || (username && (!validBasic(username) || username.includes(':')))) {
@@ -295,8 +304,6 @@ export class PanelAuth {
     if ((enabled || secret || username) && ((!secret && !previous?.secret) || (!username && !previous?.username))) {
       throw new ApiError(400, 'Preencha a credencial de cada método que pretende configurar.')
     }
-    const basicChanged = !!secret || !!username || enabled !== (previous?.enabled ?? false)
-    if (!basicChanged && input.apiKey.enabled === current.apiKey) return false
     const updated: AccessSettings = { apiKey: input.apiKey.enabled, basic: previous }
     if (basicChanged) {
       const prepare = async () => {
@@ -332,6 +339,7 @@ export class PanelAuth {
 
   close() {
     this.closed = true
+    this.apiAccess.abort()
     this.revokeAll()
   }
 }
