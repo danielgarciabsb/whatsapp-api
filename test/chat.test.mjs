@@ -2217,6 +2217,15 @@ test('Conversas • edição e revogação protocolares exigem a autoria da mens
 
   socket.ev.emit('messages.update', [{
     key: { ...victim, participant: phoneJid },
+    update: { message: { editedMessage: { message: { conversation: 'Editada por update' } } } }
+  }])
+  await tick()
+  stored = await read()
+  assert.equal(stored.text, 'Editada por update')
+  assert.equal(stored.edited, true)
+
+  socket.ev.emit('messages.update', [{
+    key: { ...victim, participant: phoneJid },
     update: { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE }
   }])
   await tick()

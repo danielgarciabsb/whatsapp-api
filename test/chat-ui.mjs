@@ -561,7 +561,7 @@ test('Conversas • mostra menções como texto na lista e abre o perfil pela me
     ?.textContent.startsWith('Olá @351912345678 '))
 
   socket.ev.emit('messages.update', [{
-    key: { remoteJid: group, id: 'mentions' },
+    key: { remoteJid: group, participant: sender, id: 'mentions' },
     update: { message: { extendedTextMessage: {
       text: 'Editado: @70000000000002 e @70000000000001.',
       contextInfo: { mentionedJid: [unsaved] }
