@@ -1465,7 +1465,7 @@ test('multimédia • falha na cache de uma imagem enviada preserva o recibo e p
 
 test('edição e revogação atualizam a mensagem local e limpar remove apenas dados da conta', async t => {
   const { sockets, request, tick, dir } = await setup(t)
-  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [message({ key: { id: 'e1' }, message: { conversation: 'Original' } })] })
+  sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [message({ key: { id: 'e1', fromMe: true }, message: { conversation: 'Original' } })] })
   await tick()
   sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [{
     key: { remoteJid: phoneJid, id: 'edit1', fromMe: true },
@@ -1477,7 +1477,7 @@ test('edição e revogação atualizam a mensagem local e limpar remove apenas d
   assert.equal(page.messages.find(item => item.id === 'e1').text, 'Editada')
   assert.equal(page.messages.find(item => item.id === 'e1').edited, true)
 
-  sockets[0].ev.emit('messages.update', [{ key: { remoteJid: phoneJid, id: 'e1' }, update: { message: null, messageStubType: 1 } }])
+  sockets[0].ev.emit('messages.update', [{ key: { remoteJid: phoneJid, id: 'e1', fromMe: true }, update: { message: null, messageStubType: 1 } }])
   await tick()
   page = (await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')).json()
   assert.equal(page.messages.find(item => item.id === 'e1').deleted, true)
@@ -2137,6 +2137,92 @@ test('Conversas • migração limpa citações antigas de visualização única
     assert.equal(row.quoted_text, null)
     assert.equal(JSON.parse(row.raw).extendedTextMessage.contextInfo.quotedMessage, undefined)
   } finally { check.close() }
+})
+
+test('Conversas • nova associação PN conserva o histórico já fundido do LID', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000066@lid'
+  const pn1 = '351933333333@s.whatsapp.net'
+  const pn2 = '351944444444@s.whatsapp.net'
+  incoming(socket, message({ key: { remoteJid: lid, id: 'remap-photo' },
+    message: { imageMessage: { mimetype: 'image/png' } } }))
+  await tick()
+  socket.ev.emit('lid-mapping.update', { lid, pn: pn1 })
+  await tick()
+  const view = async jid => (await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/messages')).json()
+  assert.equal((await view(pn1)).messages[0].id, 'remap-photo')
+  socket.ev.emit('lid-mapping.update', { lid, pn: pn2 })
+  await tick()
+  const remapped = await view(pn2)
+  assert.deepEqual(remapped.messages.map(row => row.id), ['remap-photo'])
+  assert.equal((await view(pn1)).messages.length, 0)
+  assert.deepEqual((await request('/api/chat/conversations')).json().map(row => row.jid), [pn2])
+  incoming(socket, message({ key: { remoteJid: lid, id: 'remap-next' }, message: { conversation: 'Depois' } }))
+  await tick()
+  assert.deepEqual((await view(pn2)).messages.map(row => row.id).sort(), ['remap-next', 'remap-photo'])
+  assert.equal((await request('/api/chat/conversations')).json().length, 1)
+  const media = await request('/api/chat/media?jid=' + encodeURIComponent(pn2) + '&id=remap-photo')
+  assert.equal(media.statusCode, 200, media.body)
+  assert.equal(media.rawPayload.toString(), 'imagem')
+})
+
+test('Conversas • edição e revogação protocolares exigem a autoria da mensagem', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const victim = { remoteJid: groupId, participant: phoneJid, id: 'spoof-target', fromMe: false }
+  const attacker = '351922222222@s.whatsapp.net'
+  incoming(socket, message({ key: victim, message: { conversation: 'Original' } }))
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(groupId) + '/messages'
+  const read = async () => (await request(path)).json().messages.find(row => row.id === 'spoof-target')
+
+  const attackerKey = { ...victim, participant: attacker, id: 'attacker-message' }
+  incoming(socket, message({
+    key: attackerKey,
+    message: { protocolMessage: {
+      key: victim, type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+      editedMessage: { conversation: 'Forjada por protocolo' }
+    } }
+  }))
+  socket.ev.emit('messages.update', [{
+    key: { ...victim, participant: attacker },
+    update: { message: { editedMessage: { message: { conversation: 'Forjada por update' } } } }
+  }])
+  incoming(socket, message({
+    key: attackerKey,
+    message: { protocolMessage: { key: victim, type: proto.Message.ProtocolMessage.Type.REVOKE } }
+  }))
+  socket.ev.emit('messages.update', [{
+    key: { ...victim, participant: attacker },
+    update: { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE }
+  }])
+  await tick()
+  let stored = await read()
+  assert.equal(stored.text, 'Original')
+  assert.equal(stored.edited, false)
+  assert.equal(stored.deleted, false)
+
+  incoming(socket, message({
+    key: { ...victim, id: 'legitimate-edit' },
+    message: { protocolMessage: {
+      key: victim, type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+      editedMessage: { conversation: 'Editada pelo autor' }
+    } }
+  }))
+  await tick()
+  stored = await read()
+  assert.equal(stored.text, 'Editada pelo autor')
+  assert.equal(stored.edited, true)
+
+  socket.ev.emit('messages.update', [{
+    key: { ...victim, participant: phoneJid },
+    update: { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE }
+  }])
+  await tick()
+  stored = await read()
+  assert.equal(stored.deleted, true)
+  assert.equal(stored.text, '')
 })
 
 const webhookPath = '/api/chat/webhook'

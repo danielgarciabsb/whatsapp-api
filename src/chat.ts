@@ -654,9 +654,19 @@ export class ChatService {
     if (!this.afterCommit) return this.transaction(() => this.learnAlias(owner, lid, pn))
     const save = this.db.prepare(`INSERT INTO chat_aliases(owner,jid,canonical) VALUES (?,?,?)
       ON CONFLICT(owner,jid) DO UPDATE SET canonical=excluded.canonical WHERE canonical<>excluded.canonical`)
+    const current = this.db.prepare('SELECT canonical FROM chat_aliases WHERE owner=? AND jid=?')
+      .get(owner, lid) as { canonical: string } | undefined
+    const previous = current?.canonical && current.canonical !== lid && current.canonical !== pn
+      ? current.canonical : undefined
     const { changes } = save.run(owner, lid, pn)
+    const pending = this.db.prepare('SELECT 1 FROM chat_conversations WHERE owner=? AND jid=?').get(owner, lid)
     // Algumas bases antigas ainda podem ter uma conversa no endereço original.
-    if (!changes && !this.db.prepare('SELECT 1 FROM chat_conversations WHERE owner=? AND jid=?').get(owner, lid)) return
+    if (!changes && !previous && !pending) return
+    if (previous) {
+      // O binômio PN anterior pode conter o histórico já fundido deste LID.
+      save.run(owner, previous, previous)
+      this.mergeJid(owner, previous, pn)
+    }
     save.run(owner, pn, pn)
     this.mergeJid(owner, lid, pn)
   }
@@ -723,7 +733,7 @@ export class ChatService {
     this.db.prepare('UPDATE OR IGNORE chat_messages SET chat_jid=? WHERE owner=? AND chat_jid=?').run(newJid, owner, oldJid)
     this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=? AND id IN (SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?)')
       .run(owner, oldJid, owner, newJid)
-    this.db.prepare('UPDATE chat_aliases SET canonical=? WHERE owner=? AND canonical=?').run(newJid, owner, oldJid)
+    this.db.prepare('UPDATE chat_aliases SET canonical=? WHERE owner=? AND canonical=? AND jid<>canonical').run(newJid, owner, oldJid)
     const oldName = this.db.prepare('SELECT name FROM chat_names WHERE owner=? AND jid=?').get(owner, oldJid) as Row | undefined
     if (oldName) this.db.prepare('INSERT OR IGNORE INTO chat_names(owner,jid,name) VALUES (?,?,?)')
       .run(owner, newJid, String(oldName.name))
@@ -860,12 +870,16 @@ export class ChatService {
       if (protocol.type === proto.Message.ProtocolMessage.Type.REVOKE || protocol.type === 0) {
         const target = String(protocol.key?.id ?? '')
         if (target) {
+          const existing = this.messageTarget(owner, chatJid, target)
+          if (existing && !this.actorMatches(owner, chatJid, existing, key)) return null
           this.removeMessage(owner, chatJid, target)
           return { jid: chatJid, id: target, target: true }
         }
       }
       if (protocol.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT) {
         const target = String(protocol.key?.id ?? key.id)
+        const existing = this.messageTarget(owner, chatJid, target)
+        if (existing && !this.actorMatches(owner, chatJid, existing, key)) return null
         const { text, mentions, viewOnce } = parseMessageContent({ message: protocol.editedMessage }, false)
         if (viewOnce) {
           this.redactViewOnce(owner, chatJid, target)
@@ -1109,6 +1123,28 @@ export class ChatService {
     if (!updated.changes && archived) this.ensureConversation(owner, jid, undefined, true)
   }
 
+  private messageTarget(owner: string, jid: string, id: string) {
+    return this.db.prepare('SELECT from_me,sender FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
+      .get(owner, jid, id) as { from_me: number, sender: string | null } | undefined
+  }
+
+  // Uma alteração protocolar só pode atingir a mensagem do próprio autor.
+  private actorMatches(owner: string, jid: string, target: { from_me: number, sender: string | null }, actorKey: any) {
+    const targetFromMe = Number(target.from_me) === 1
+    const actorFromMe = actorKey?.fromMe === true
+    if (targetFromMe !== actorFromMe) return false
+    if (actorFromMe) return true
+    const targetSender = normalizeJid(target.sender ?? jid)
+    const targetResolved = this.resolveJid(owner, targetSender)
+    const candidates = [actorKey?.participant, actorKey?.participantAlt, actorKey?.senderPn,
+      actorKey?.participantPn, actorKey?.remoteJid].map(normalizeJid).filter(Boolean)
+    return candidates.some(candidate => {
+      if (candidate === targetSender || candidate === targetResolved) return true
+      const resolved = this.resolveJid(owner, candidate)
+      return resolved === targetSender || resolved === targetResolved
+    })
+  }
+
   private receive({ owner, event, data }: { owner: string, event: string, data: any }) {
     if (event === 'messages.sent') {
       const target = typeof data?.jid === 'string' ? normalizeJid(data.jid) : ''
@@ -1249,19 +1285,30 @@ export class ChatService {
           touch(jid, String(key.id))
         }
         if (item.update?.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
-          this.removeMessage(owner, jid, String(key.id))
-          touch(jid, String(key.id))
+          const target = this.messageTarget(owner, jid, String(key.id))
+          const actorKey = item.update?.key && typeof item.update.key === 'object'
+            ? { ...item.update.key, fromMe: item.update.key.fromMe ?? key.fromMe,
+                participant: item.update.key.participant ?? key.participant,
+                participantAlt: item.update.key.participantAlt ?? key.participantAlt }
+            : key
+          if (!target || this.actorMatches(owner, jid, target, actorKey)) {
+            this.removeMessage(owner, jid, String(key.id))
+            touch(jid, String(key.id))
+          }
         } else if (item.update?.message) {
-          const parsed = parseMessageContent({ key, message: item.update.message } as WAMessage)
-          if (parsed.viewOnce) {
-            this.redactViewOnce(owner, jid, String(key.id))
-            touch(jid, String(key.id))
-          } else if (parsed.text) {
-            this.db.prepare(`UPDATE chat_messages SET text=?, edited=1, edited_mentions=?
-              WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND COALESCE(media_status,'') NOT IN (?,?)`)
-              .run(parsed.text, JSON.stringify(parsed.mentions), owner, jid, String(key.id), viewOnceMedia, viewOnceOpenedMedia)
-            this.refreshConversationPreview(owner, jid)
-            touch(jid, String(key.id))
+          const target = this.messageTarget(owner, jid, String(key.id))
+          if (!target || this.actorMatches(owner, jid, target, key)) {
+            const parsed = parseMessageContent({ key, message: item.update.message } as WAMessage)
+            if (parsed.viewOnce) {
+              this.redactViewOnce(owner, jid, String(key.id))
+              touch(jid, String(key.id))
+            } else if (parsed.text) {
+              this.db.prepare(`UPDATE chat_messages SET text=?, edited=1, edited_mentions=?
+                WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND COALESCE(media_status,'') NOT IN (?,?)`)
+                .run(parsed.text, JSON.stringify(parsed.mentions), owner, jid, String(key.id), viewOnceMedia, viewOnceOpenedMedia)
+              this.refreshConversationPreview(owner, jid)
+              touch(jid, String(key.id))
+            }
           }
         }
       }
