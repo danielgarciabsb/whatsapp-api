@@ -59,7 +59,7 @@ function flag(key: string, fallback: boolean) {
 
 function defaultWindow(): SendWindow {
   const sendWindow = {
-    enabled: flag('SEND_WINDOW_ENABLED', true),
+    enabled: flag('SEND_WINDOW_ENABLED', false),
     days: (process.env.SEND_WINDOW_DAYS ?? '1,2,3,4,5').split(',').map(Number),
     start: process.env.SEND_WINDOW_START ?? '09:00',
     end: process.env.SEND_WINDOW_END ?? '18:00',

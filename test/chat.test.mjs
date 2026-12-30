@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { deflateSync } from 'node:zlib'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
@@ -828,6 +829,65 @@ test('recebe, guarda sem duplicar, marca como lida e responde com idempotência'
   assert.equal(retry.statusCode, 409)
   assert.equal(retry.json().submission, 'unknown')
   socket.sendMessage = originalSend
+})
+
+test('Conversas • recupera conversas recentes da própria conta sem repetir pedidos nem enviar mensagens', async t => {
+  const { sockets, request, tick, sent, dir, wa } = await setup(t)
+  const requests = []
+  const activate = () => request('/api/chat/activate', { method: 'POST', payload: {} })
+  const list = async () => (await request('/api/chat/conversations')).json()
+  await activate()
+  for (let i = 0; i < 100 && sockets.length < 2; i++) await sleep(10)
+  const socket = sockets[1]
+  socket.sendPeerDataOperationMessage = async data => { requests.push(data); return 'teste' }
+  socket.open()
+  await tick()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].peerDataOperationRequestType, proto.Message.PeerDataOperationRequestType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST)
+  assert.ok(requests[0].recentConversationsOnDemandRequest.conversationCount > 0)
+  await activate()
+  assert.equal(requests.length, 1)
+  const expire = () => {
+    const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+    try { db.prepare('UPDATE chat_settings SET recent_requested_at=1,syncing=0 WHERE owner=?').run(wa.account().owner) }
+    finally { db.close() }
+  }
+  expire()
+  socket.update({ connection: 'open' })
+  assert.equal(requests.length, 1)
+  await activate()
+  assert.equal(requests.length, 2)
+  const syncType = proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+  const payload = deflateSync(proto.HistorySync.encode({
+    syncType, conversations: [
+      { id: phoneJid, name: 'Maria', messages: [{ message: message() }] },
+      { id: groupId, name: 'Equipa', conversationTimestamp: 1700000000, messages: [] }
+    ]
+  }).finish())
+  const notify = fromMe => socket.ev.emit('messages.upsert', { type: 'notify', messages: [
+    message({ key: { id: 'notice', fromMe }, message: { protocolMessage: {
+      type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+      historySyncNotification: { syncType, initialHistBootstrapInlinePayload: payload }
+    } } })
+  ] })
+  notify(false)
+  await sleep(20)
+  assert.deepEqual(await list(), [])
+  notify(true)
+  for (let i = 0; i < 50 && !(await list()).length; i++) await sleep(10)
+  assert.deepEqual((await list()).map(entry => [entry.jid, entry.lastText]), [[phoneJid, 'Olá'], [groupId, '']])
+  assert.equal((await request('/api/chat/status')).json().syncing, false)
+  expire()
+  await activate()
+  assert.equal(requests.length, 2)
+  assert.equal(sockets.length, 2)
+  assert.deepEqual(sent, [])
+  assert.equal((await request('/api/chat', { method: 'DELETE' })).statusCode, 200)
+  notify(true)
+  await sleep(20)
+  assert.deepEqual(await list(), [])
+  await activate()
+  assert.equal(requests.length, 2)
 })
 
 test('primeira abertura ativa histórico, reconecta uma vez e importa grupos, contactos e LID', async t => {
@@ -3267,6 +3327,26 @@ test('Conversas • eventos com um LID já associado não repetem a fusão SQLit
   assert.equal(db.prepare('SELECT count(*) AS n FROM alias_writes WHERE jid=?').get(phoneJid).n, 1)
 })
 
+test('Conversas • verifica a pertença ao grupo antes de abrir o chat de um membro', async t => {
+  const { sockets, request, tick, sent } = await setup(t)
+  const socket = sockets[0]
+  incoming(socket, message({ key: { remoteJid: groupId, participant: '987654321@lid' } }))
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/open'
+  const open = query => request(path + '?' + query, { method: 'POST' })
+  const group = 'group=' + encodeURIComponent(groupId)
+  assert.equal((await open(group)).statusCode, 404)
+  socket.groupMetadata = async id => ({ id, participants: [{ id: '971234567@lid', phoneNumber: phoneJid }] })
+  assert.equal((await open('group=99999%40g.us')).statusCode, 404)
+  assert.equal((await open(group + '&' + group)).statusCode, 400)
+  assert.equal((await open(group + '&chat=12345%40g.us&message=m1')).statusCode, 400)
+  assert.equal((await request(path, { method: 'POST' })).statusCode, 404)
+  const response = await open(group)
+  assert.equal(response.statusCode, 200, response.body)
+  assert.equal(response.json().jid, phoneJid)
+  assert.deepEqual(sent, [])
+})
+
 test('Conversas • valida consultas de menção e identificadores de recibo', async t => {
   const { sockets, request, tick } = await setup(t)
   incoming(sockets[0], message())
@@ -3471,6 +3551,28 @@ test('Conversas • a fusão de LID ignora nomes provisórios ao escolher o nome
   assert.equal(list[0].name, '+' + phone)
 })
 
+
+test('Conversas • sem histórico só permite miniaturas de contactos e grupos da conta', async t => {
+  const { wa, sockets: [socket], request, tick } = await setup(t)
+  socket.ev.emit('contacts.upsert', [{ id: phoneJid, name: 'Maria' }])
+  socket.groupFetchAllParticipating = async () => ({ [groupId]: await socket.groupMetadata(groupId) })
+  await wa.groups()
+  await tick()
+  const calls = []
+  wa.chatAvatar = async (owner, jid, type) => {
+    calls.push([jid, type])
+    return { buffer: Buffer.from('foto'), mime: 'image/jpeg' }
+  }
+  const path = jid => '/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar'
+  for (const jid of [phoneJid, groupId]) {
+    assert.equal((await request(path(jid))).statusCode, 200, jid)
+    assert.equal((await request(path(jid) + '?size=full')).statusCode, 404)
+  }
+  for (const jid of ['351922345678@s.whatsapp.net', '120363012345678902@g.us']) {
+    assert.equal((await request(path(jid))).statusCode, 404)
+  }
+  assert.deepEqual(calls, [[phoneJid, 'preview'], [groupId, 'preview']])
+})
 
 test('Conversas • avatar de menção verifica a pertença ao grupo indicado', async t => {
   const { sockets, request, tick } = await setup(t)

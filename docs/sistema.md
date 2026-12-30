@@ -54,7 +54,7 @@ Se usava uma chave personalizada do painel ou Bearer Token, use agora o valor de
 | Página | Acesso | O que fazer |
 | --- | --- | --- |
 | [Painel](http://localhost:3000/) | Após iniciar sessão | Associar a conta, consultar o estado e enviar mensagens. |
-| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Gerir o acesso ao painel, a conta, o idioma, o histórico e o webhook das conversas. Abra **Diagnóstico** para consultar o estado e a capacidade da fila de envios. |
+| [Configurações](http://localhost:3000/settings) | Engrenagem à esquerda de Documentação | Gerir o acesso ao painel, a conta, o idioma, o histórico e o webhook das conversas. Consulte [Armazenamento](#armazenamento) para verificar o espaço livre. Abra **Diagnóstico** para consultar o estado e a capacidade da fila de envios. |
 | [Documentação](http://localhost:3000/docs) | Cabeçalho do painel | Pesquisar o guia do sistema ou executar pedidos autenticados no Swagger. |
 | [Conversas](http://localhost:3000/chat) | Cabeçalho do painel | Receber mensagens, consultar conversas e responder diretamente. A primeira abertura ativa o histórico e reconecta uma vez. |
 
@@ -66,7 +66,9 @@ Se usava uma chave personalizada do painel ou Bearer Token, use agora o valor de
 
 A lista mostra os contactos sincronizados pelo WhatsApp com nome e número disponíveis. Pode ser parcial. O painel atualiza a lista automaticamente enquanto o separador **Pessoas** estiver ativo. Use **Atualizar contactos** para consultar a cópia local de imediato.
 
-A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
+Em **Conversas**, a pesquisa inclui contactos sem histórico. Se ainda não houver mensagens locais, a agenda também aparece na barra lateral. Escolher um contacto abre a conversa sem enviar mensagens. Após **Limpar dados**, a primeira abertura de **Conversas** pede as conversas recentes ao telemóvel. Se o histórico continuar vazio, mantenha o telemóvel ligado à Internet e use **Atualizar conversas** após 30 segundos. A lista e as mensagens disponíveis dependem do que o WhatsApp reenviar.
+
+A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. Ao reabrir uma sessão com a agenda local vazia, por exemplo após **Limpar dados**, pede de novo a lista completa ao WhatsApp. Quando já existem contactos guardados, pede apenas as alterações. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
 Use **📷 Anexar imagem** junto aos emojis, arraste ficheiros para o editor ou cole-os. Pode acrescentar imagens até um total de **10 por mensagem**. A pré-visualização mostra a ordem e a quantidade. Use os botões sob cada miniatura para substituir ou remover essa imagem. Cada ficheiro JPEG, PNG ou WebP pode ter até **5 MiB e 25 megapíxeis**. Se algum ficheiro for inválido ou a seleção exceder o limite, os anexos anteriores ficam intactos.
 
@@ -148,7 +150,7 @@ Marque as caixas individuais ou use **Selecionar todos** para incluir todas as p
 
 ### Limites e janela de envio
 
-Em **Configurações → Limites de envio**, ajuste o intervalo mínimo, as quotas por hora e por dia e a janela semanal (dias, horas, dia inteiro e fuso horário). A configuração inicial é de 120 segundos, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Guardar sem indicar a janela preserva a já configurada; desativar a janela remove a restrição. Fora dela, os envios assíncronos ficam na fila até à próxima abertura sem consumir quota, e os envios síncronos recebem `429` com `Retry-After` em segundos. O painel apresenta a previsão de conclusão quando existe espera. Consulte os [controlos da API](api-rest.md#controlos-de-envio) para o formato completo.
+Em **Configurações → Limites de envio**, ajuste o intervalo mínimo, as quotas por hora e por dia e a janela semanal (dias, horas, dia inteiro e fuso horário). A configuração inicial é de 120 segundos, 20 tentativas por hora e 50 em 24 horas. A janela de envio está desativada por omissão. Se a ativar sem alterar o horário, os envios decorrem de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Guardar sem indicar a janela preserva a já configurada; desativar a janela remove a restrição. Fora dela, os envios assíncronos ficam na fila até à próxima abertura sem consumir quota, e os envios síncronos recebem `429` com `Retry-After` em segundos. O painel apresenta a previsão de conclusão quando existe espera. Consulte os [controlos da API](api-rest.md#controlos-de-envio) para o formato completo.
 
 O alerta de envio repetido fica desativado por omissão. Ative **Alertar antes de envio repetido** para pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário nos últimos dez minutos. O modal permite cancelar ou enviar novamente. Com o alerta desativado, os envios repetidos são submetidos sem confirmação.
 
@@ -244,6 +246,26 @@ Os canais, modelos e placeholders são associados ao identificador normalizado d
 - **Para restaurar**, considere que uma cópia antiga pode conter pendentes já enviados depois da cópia. Pare a instância de destino, preserve uma cópia dos dados atuais e aguarde até expirar a validade desses trabalhos. Reponha o conjunto de ficheiros no volume correto, com permissões para o utilizador do serviço. Inicie uma única instância. Verifique a ligação, a conta associada e o histórico antes de enviar. Uma sessão revogada exige nova associação.
 - **Para remover um envio**, escolha Excluir no histórico enquanto a respetiva conta estiver ligada. A exclusão não modifica cópias de segurança existentes.
 
+### Armazenamento
+
+Abra [Configurações → Armazenamento](http://localhost:3000/settings#storage-title) para medir o espaço mesmo sem uma conta associada. **Atualizar** repete a leitura. A hora usa o fuso do painel. Se a atualização falhar, a última leitura mantém a data original.
+
+- A primeira barra mostra a ocupação do sistema de ficheiros de `data/`. O espaço utilizado inclui tudo o que está indisponível para o processo, incluindo reservas e dados de outras aplicações. A barra fica amarela a partir de 80% e vermelha a partir de 90%. Em volumes sem quota, a capacidade pode ultrapassar o tamanho pedido no PVC.
+- A barra por categoria distribui o total da aplicação pelos tamanhos lógicos dos ficheiros, em unidades decimais. Cada base inclui WAL, SHM e journal. As imagens incorporadas na fila contam apenas em `channels.sqlite`. Os anexos de `chat-media/` são classificados pelo tipo da mensagem. Ficheiros sem correspondência e auxiliares entram em **Outros ficheiros**.
+- Use um diretório dedicado para `IMAGE_CACHE_DIR`. Se o cache estiver noutro sistema de ficheiros, aparece uma medição separada. Cada volume mostra a sua parcela da aplicação e o total inclui ambos. A leitura é aproximada durante alterações simultâneas e não elimina dados.
+
+A rota interna `GET /auth/storage` exige uma sessão do painel. Devolve `measuredAt`, `applicationBytes`, `categories` (chave, bytes e percentagem do total), `data` e `externalCache` (nulo se integrado). Cada volume inclui `capacityBytes`, `usedBytes`, `availableBytes`, `usedPercent` e `applicationBytes`. Falhas de leitura devolvem 503 sem detalhes locais.
+
+#### Limpar dados e manter a autenticação
+
+**Limpar dados** aplica-se a todas as contas desta instalação. Confirme o âmbito com **Continuar** e, no segundo diálogo, introduza a chave `API_TOKEN` e escolha **Excluir definitivamente**. A rota interna `POST /auth/storage/clear` verifica a sessão do painel e a chave da instalação, mesmo com acesso livre. A operação é irreversível.
+
+O servidor suspende a fila, cancela tarefas pendentes e aguarda os pedidos em curso. Um envio já submetido ao WhatsApp pode ser entregue. São removidos os contactos locais, conversas e anexos, webhooks e respetivas credenciais, canais, favoritos, bloqueios locais, histórico, agendamentos, modelos, campos personalizados, limites e cache desta instalação. As preferências guardadas pelo painel são limpas. Ficheiros alheios à aplicação, cópias de segurança, `.env` e a configuração da infraestrutura ficam intactos.
+
+A autenticação do painel, a chave da API e a associação ao WhatsApp são preservadas. O servidor reabre a ligação sem pedir a desvinculação do dispositivo. O painel atualiza a medição quando a limpeza termina. As bases de dados recriadas e os dados de autenticação continuam a ocupar espaço. O WhatsApp pode voltar a sincronizar contactos e mensagens.
+
+Se a limpeza for interrompida, reinicie a aplicação com o mesmo volume. A presença do marcador `.storage-clear` permite retomar a limpeza antes de abrir as filas, mantendo a autenticação. A **Reposição de fábrica** é uma operação separada que também remove a associação e o acesso personalizado ao painel.
+
 ## Configuração
 
 Para ligar um recetor local ao webhook e acompanhar as entregas, consulte o [guia do webhook do WhatsApp](webhook-whatsapp.md).
@@ -260,7 +282,7 @@ Para ligar um recetor local ao webhook e acompanhar as entregas, consulte o [gui
 | `SEND_IP_PER_MINUTE`, `SEND_ACCOUNT_PER_MINUTE` | 10 pedidos por IP e 30 admissões por conta entre todas as rotas de envio. |
 | `SEND_CONCURRENCY`, `SEND_INTERVAL_MS` | 1 envio ativo e 120000 ms entre submissões. |
 | `SEND_HOURLY_LIMIT`, `SEND_DAILY_LIMIT` | 20 tentativas por hora e 50 por 24 horas, por conta. |
-| `SEND_WINDOW_ENABLED`, `SEND_WINDOW_DAYS` | Janela ativa por omissão, de segunda a sexta (`1,2,3,4,5`; `1` é segunda-feira e `7` é domingo). |
+| `SEND_WINDOW_ENABLED`, `SEND_WINDOW_DAYS` | Janela desativada por omissão (`false`). Os dias pré-selecionados são de segunda a sexta (`1,2,3,4,5`). O domingo corresponde a `7`. |
 | `SEND_WINDOW_START`, `SEND_WINDOW_END`, `SEND_WINDOW_ALL_DAY` | Das `09:00` às `18:00`, hora local; o início é incluído e o fim é excluído. Se o fim for anterior ao início, termina no dia seguinte. Com `SEND_WINDOW_ALL_DAY=true`, o dia de abertura fica inteiro e as horas são ignoradas. |
 | `SEND_WINDOW_TIME_ZONE` | Fuso horário IANA da janela, por omissão `Europe/Lisbon`. |
 | `READ_CONCURRENCY` | Consultas externas simultâneas, por omissão o valor de `SEND_CONCURRENCY`. |
@@ -315,40 +337,15 @@ docker compose up --build -d
 docker compose logs -f whatsapp
 ```
 
-O Compose publica a porta apenas em `127.0.0.1`. A imagem escuta em todas as interfaces dentro do contentor. O volume `session` guarda a sessão separadamente de `data/` do anfitrião. Use `docker compose down` para parar preservando o volume. Evite executar duas instâncias sobre a mesma sessão.
+O Compose publica a porta apenas em `127.0.0.1`. O volume nomeado `session` monta `/app/data` e inclui as bases SQLite, `chat-media/`, `image-cache/` e os ficheiros auxiliares. A imagem declara o mesmo volume. Em `docker run`, monte explicitamente o volume existente para o reutilizar. O Compose usa `tmpfs` separado para `/tmp`.
+
+Para atualizar, mantenha o nome do projeto Compose e execute `docker compose up --build -d`. Use `docker compose down` para parar preservando o volume. A opção `-v` pode destruir os dados. Consulte [cópias e mudança de ambiente](../k8s/README.md#mudar-entre-execução-local-compose-e-kubernetes).
 
 ## Kubernetes
 
-O ficheiro [k8s/statefulset.yaml](../k8s/statefulset.yaml) cria o StatefulSet `whatsapp`, o serviço headless `whatsapp-headless` e o serviço interno `whatsapp` na porta 3000. Mantenha uma réplica por conta. A sonda `/health/live` verifica o processo. A sonda `/health/ready` testa a inicialização e a escrita na fila, na sessão e nas conversas. Ambas estão isentas de autenticação e quotas. Sem ligação ao WhatsApp, o painel continua disponível para associação por QR Code.
+O [guia Kubernetes](../k8s/README.md) explica a criação do Secret, instalação por Kustomize, atualização, expansão, cópias, restauro e a alternativa de PV local. A instalação padrão usa um StatefulSet de uma réplica e o PVC dinâmico `session-whatsapp-0` de 10 GiB. O Deployment com estratégia `Recreate` é uma alternativa exclusiva.
 
-O Pod usa um volume temporário em `/tmp` para preparar os anexos dos envios. A sessão, as bases SQLite e os ficheiros persistentes ficam no volume montado em `/app/data`.
-
-O pod usa o PVC `session-whatsapp-0` de 1 GiB em `/app/data`. Use uma StorageClass predefinida com suporte a `ReadWriteOnce`, bloqueios de ficheiros do SQLite e escrita pelo grupo 1000. Em alternativa, indique `storageClassName` em `volumeClaimTemplates[].spec` antes da primeira instalação. O volume é independente da sessão local e do Docker Compose. Com um volume novo, pare a instância anterior e associe a conta pelo QR Code. O PVC é reutilizado ao recriar o pod.
-
-Para autorizar um destino interno do webhook no Kubernetes, defina `CHAT_WEBHOOK_ALLOWED_ORIGINS` no ambiente do contentor com a origem do serviço recetor.
-
-Construa a imagem na raiz do projeto e disponibilize-a nos nós do cluster. O exemplo usa um cluster local com kind.
-
-```sh
-docker build -t whatsapp-teste:1.0.0 .
-kind load docker-image whatsapp-teste:1.0.0
-```
-
-Para um cluster remoto, publique a imagem num registo acessível aos nós e ajuste `image` no manifesto. Use uma nova etiqueta a cada versão.
-
-Confirme o contexto e o namespace de destino. Na primeira instalação, crie o Secret `whatsapp-api` no mesmo namespace, usando apenas o valor de `API_TOKEN` do ambiente ou de `.env`. Os comandos seguintes usam Bash e Node.js 22.
-
-```bash
-kubectl config current-context
-set -o pipefail
-node --env-file=.env -e 'process.stdout.write(process.env.API_TOKEN)' |
-  kubectl create secret generic whatsapp-api --from-file=API_TOKEN=/dev/stdin
-kubectl apply -f k8s/statefulset.yaml
-kubectl rollout status statefulset/whatsapp
-kubectl port-forward service/whatsapp 3000:3000
-```
-
-Abra [o painel local](http://localhost:3000) enquanto o encaminhamento estiver ativo. Depois de atualizar o Secret, execute `kubectl rollout restart statefulset/whatsapp` para carregar o novo token. A remoção do StatefulSet mantém o PVC por omissão. O volume contém credenciais, contactos, canais e relatórios.
+**Instalações anteriores de 1 GiB** devem seguir a [migração do controlador](../k8s/README.md#migração-do-statefulset-anterior) antes de aplicar o Kustomize. O PVC existente é reutilizado e pode ser expandido separadamente.
 
 ## Diagnóstico
 

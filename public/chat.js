@@ -11,7 +11,7 @@
     const date = new Date(ts)
     const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
     try {
-      if (withDate) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date)
+      if (withDate) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date)
       const now = new Date()
       if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date)
       return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' }).format(date)
@@ -150,6 +150,7 @@
   let activationRetryTimer
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let listLoad
+  let directory, openingContact
   let latestPageStart = null, latestLoad, olderLoad, reading
   let historyState = 'idle', switchTimer, pendingHeadPhoto
   let oldestPage, historyImported = false, historyUpdates = false
@@ -195,133 +196,149 @@
       target.click()
     }
   })
-  const avatars = new Map()
-  const avatarMaxAge = 60 * 60 * 1000
-  const missingAvatarMaxAge = 5 * 60 * 1000
-  let avatarRetryAt = 0
-  let avatarRequests = new AbortController()
-  const avatarObserver = new IntersectionObserver(entries => {
-    for (const { target, isIntersecting } of entries) {
-      if (!isIntersecting) continue
-      avatarObserver.unobserve(target)
-      if (target.isConnected) void showAvatar(target)
+  const { avatars, avatarObserver, setAvatar, avatarKey, avatarImage, clearAvatars } =
+    createAvatarLoader(() => sessionId, () => online, handleSessionChanged)
+
+  function createAvatarLoader(getSession, isOnline, onSessionChanged) {
+    const avatars = new Map()
+    const avatarMaxAge = 60 * 60 * 1000
+    const missingAvatarMaxAge = 5 * 60 * 1000
+    let avatarRetryAt = 0
+    let avatarRequests = new AbortController()
+    const avatarObserver = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue
+        avatarObserver.unobserve(target)
+        if (target.isConnected) void showAvatar(target)
+      }
+    })
+
+    function avatarKey(jid, fullSize, group = '', mention = '') {
+      return JSON.stringify([jid, fullSize, group, mention])
     }
-  })
 
-  function avatarKey(jid, fullSize, group = '', mention = '') {
-    return JSON.stringify([jid, fullSize, group, mention])
-  }
+    function avatarImage(url) {
+      const image = el('img', 'chat-avatar-image')
+      image.alt = ''
+      image.src = url
+      return image
+    }
 
-  function avatarImage(url) {
-    const image = el('img', 'chat-avatar-image')
-    image.alt = ''
-    image.src = url
-    return image
-  }
-
-  function showInitials(avatar) {
-    if (avatar.firstElementChild || avatar.textContent !== avatar.dataset.initials) avatar.textContent = avatar.dataset.initials
-    avatar.setAttribute('aria-hidden', 'true')
-    if (avatar === profileAvatar) avatar.disabled = true
-  }
-
-  function setAvatar(avatar, name, jid, kind, group = '', mention = '') {
-    const fullSize = avatar === profileAvatar
-    const cached = jid && avatars.get(avatarKey(jid, fullSize, group, mention))
-    const fresh = cached && !cached.pending && cached.expires > Date.now()
-    avatar.dataset.initials = initials(name)
-    if (fresh && cached.url && avatar.firstElementChild?.src === cached.url) return
-    avatarObserver.unobserve(avatar)
-    if (!cached?.url || fullSize) showInitials(avatar)
-    else if (avatar.firstElementChild?.src !== cached.url) {
-      const image = avatar === headAvatar && pendingHeadPhoto?.src === cached.url
-        ? pendingHeadPhoto : avatarImage(cached.url)
-      image.onerror = () => { if (image.parentNode === avatar) showInitials(avatar) }
+    function showInitials(avatar) {
+      if (avatar.firstElementChild || avatar.textContent !== avatar.dataset.initials) avatar.textContent = avatar.dataset.initials
       avatar.setAttribute('aria-hidden', 'true')
-      avatar.replaceChildren(image)
+      if (avatar === profileAvatar) avatar.disabled = true
     }
-    avatar.classList.toggle('is-group', kind === 'group')
-    avatar.style.background = jid && kind !== 'group' ? colorFor(jid) : ''
-    avatar.dataset.jid = jid || ''
-    avatar.dataset.group = group
-    avatar.dataset.mention = mention
-    if (jid && sessionId && (fullSize || !fresh)) avatarObserver.observe(avatar)
-  }
 
-  async function showAvatar(avatar) {
-    const { jid, group, mention } = avatar.dataset
-    const { signal } = avatarRequests
-    if (!sessionId || !jid) return
-    const isCurrent = () => !signal.aborted && avatar.isConnected && avatar.dataset.jid === jid &&
-      avatar.dataset.group === group && avatar.dataset.mention === mention
-    let url = avatar === profileAvatar ? await avatarUrl(jid, true, signal, group, mention) : null
-    if (!isCurrent()) return
-    url ||= await avatarUrl(jid, false, signal, group, mention)
-    if (!isCurrent() || avatar.firstElementChild?.src === url) return
-    if (!url) {
-      showInitials(avatar)
-      return
+    function setAvatar(avatar, name, jid, kind, group = '', mention = '') {
+      const fullSize = avatar === profileAvatar
+      const cached = jid && avatars.get(avatarKey(jid, fullSize, group, mention))
+      const fresh = cached && !cached.pending && cached.expires > Date.now()
+      avatar.dataset.initials = initials(name)
+      if (fresh && cached.url && avatar.firstElementChild?.src === cached.url) return
+      avatarObserver.unobserve(avatar)
+      if (!cached?.url || fullSize) showInitials(avatar)
+      else if (avatar.firstElementChild?.src !== cached.url) {
+        const image = avatar === headAvatar && pendingHeadPhoto?.src === cached.url
+          ? pendingHeadPhoto : avatarImage(cached.url)
+        image.onerror = () => { if (image.parentNode === avatar) showInitials(avatar) }
+        avatar.setAttribute('aria-hidden', 'true')
+        avatar.replaceChildren(image)
+      }
+      avatar.classList.toggle('is-group', kind === 'group')
+      avatar.style.background = jid && kind !== 'group' ? colorFor(jid) : ''
+      avatar.dataset.jid = jid || ''
+      avatar.dataset.group = group
+      avatar.dataset.mention = mention
+      if (jid && getSession() && (fullSize || !fresh)) avatarObserver.observe(avatar)
     }
-    const image = avatarImage(url)
-    image.onload = () => {
+
+    async function showAvatar(avatar) {
+      const { jid, group, mention } = avatar.dataset
+      const { signal } = avatarRequests
+      if (!getSession() || !jid) return
+      const isCurrent = () => !signal.aborted && avatar.isConnected && avatar.dataset.jid === jid &&
+        avatar.dataset.group === group && avatar.dataset.mention === mention
+      let url = avatar === profileAvatar ? await avatarUrl(jid, true, signal, group, mention) : null
       if (!isCurrent()) return
-      avatar.replaceChildren(image)
-      if (avatar === profileAvatar) {
-        avatar.disabled = false
-        avatar.removeAttribute('aria-hidden')
+      url ||= await avatarUrl(jid, false, signal, group, mention)
+      if (!isCurrent() || avatar.firstElementChild?.src === url) return
+      if (!url) {
+        showInitials(avatar)
+        return
       }
-    }
-  }
-
-  async function avatarUrl(jid, fullSize, signal, group, mention) {
-    const key = avatarKey(jid, fullSize, group, mention)
-    let entry = avatars.get(key)
-    if (!entry || entry.expires <= Date.now()) {
-      if (signal.aborted) return null
-      if (!online || Date.now() < avatarRetryAt) return entry?.url ?? null
-      entry = { expires: Infinity, url: entry?.url ?? null }
-      entry.pending = fetchAvatar(jid, fullSize, sessionId, signal, group, mention).then(({ blob, maxAge }) => {
-        if (signal.aborted) return
-        if (blob !== undefined) {
-          if (entry.url) URL.revokeObjectURL(entry.url)
-          entry.url = blob ? URL.createObjectURL(blob) : null
+      const image = avatarImage(url)
+      image.onload = () => {
+        if (!isCurrent()) return
+        avatar.replaceChildren(image)
+        if (avatar === profileAvatar) {
+          avatar.disabled = false
+          avatar.removeAttribute('aria-hidden')
         }
-        entry.expires = Date.now() + maxAge
-        entry.pending = null
-      })
-      avatars.set(key, entry)
+      }
     }
-    await entry.pending
-    return entry.url
-  }
 
-  async function fetchAvatar(jid, fullSize, session, signal, group, mention) {
-    try {
-      const endpoint = '/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar'
-      const query = new URLSearchParams(mention)
-      if (fullSize) query.set('size', 'full')
-      if (group) query.set('group', group)
-      const response = await panelFetch(query.size ? endpoint + '?' + query : endpoint, {
-        headers: { 'X-WhatsApp-Session': session }, signal
-      })
-      if (response.headers.get('X-Session-Changed')) {
-        handleSessionChanged()
-        return { maxAge: 30000 }
+    async function avatarUrl(jid, fullSize, signal, group, mention) {
+      const key = avatarKey(jid, fullSize, group, mention)
+      let entry = avatars.get(key)
+      if (!entry || entry.expires <= Date.now()) {
+        if (signal.aborted) return null
+        if (!isOnline() || Date.now() < avatarRetryAt) return entry?.url ?? null
+        entry = { expires: Infinity, url: entry?.url ?? null }
+        entry.pending = fetchAvatar(jid, fullSize, getSession(), signal, group, mention).then(({ blob, maxAge }) => {
+          if (signal.aborted) return
+          if (blob !== undefined) {
+            if (entry.url) URL.revokeObjectURL(entry.url)
+            entry.url = blob ? URL.createObjectURL(blob) : null
+          }
+          entry.expires = Date.now() + maxAge
+          entry.pending = null
+        })
+        avatars.set(key, entry)
       }
-      if (response.ok) {
-        const age = Number(response.headers.get('Age')) || 0
-        const servedAt = Date.parse(response.headers.get('Date'))
-        const elapsed = Math.max(age * 1000, Date.now() - (Number.isFinite(servedAt) ? servedAt : Date.now()))
-        return { blob: await response.blob(), maxAge: Math.max(0, avatarMaxAge - elapsed) }
-      }
-      if (response.status === 404) return { blob: null, maxAge: missingAvatarMaxAge }
-      if (response.status === 429 && !signal.aborted) {
-        const seconds = Number(response.headers.get('Retry-After'))
-        avatarRetryAt = Math.max(avatarRetryAt, Date.now() + (seconds > 0 ? seconds : 60) * 1000)
-        return { maxAge: avatarRetryAt - Date.now() }
-      }
-    } catch {}
-    return { maxAge: 30000 }
+      await entry.pending
+      return entry.url
+    }
+
+    async function fetchAvatar(jid, fullSize, session, signal, group, mention) {
+      try {
+        const endpoint = '/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar'
+        const query = new URLSearchParams(mention)
+        if (fullSize) query.set('size', 'full')
+        if (group) query.set('group', group)
+        const response = await panelFetch(query.size ? endpoint + '?' + query : endpoint, {
+          headers: { 'X-WhatsApp-Session': session }, signal
+        })
+        if (response.headers.get('X-Session-Changed')) {
+          if (!signal.aborted) onSessionChanged()
+          return { maxAge: 30000 }
+        }
+        if (response.ok) {
+          const age = Number(response.headers.get('Age')) || 0
+          const servedAt = Date.parse(response.headers.get('Date'))
+          const elapsed = Math.max(age * 1000, Date.now() - (Number.isFinite(servedAt) ? servedAt : Date.now()))
+          return { blob: await response.blob(), maxAge: Math.max(0, avatarMaxAge - elapsed) }
+        }
+        if (response.status === 404) return { blob: null, maxAge: missingAvatarMaxAge }
+        if (response.status === 429 && !signal.aborted) {
+          const seconds = Number(response.headers.get('Retry-After'))
+          avatarRetryAt = Math.max(avatarRetryAt, Date.now() + (seconds > 0 ? seconds : 60) * 1000)
+          return { maxAge: avatarRetryAt - Date.now() }
+        }
+      } catch {}
+      return { maxAge: 30000 }
+    }
+
+    function clearAvatars() {
+      avatarObserver.disconnect()
+      avatarRequests.abort()
+      avatarRequests = new AbortController()
+      avatarRetryAt = 0
+      for (const { url } of avatars.values()) { if (url) URL.revokeObjectURL(url) }
+      avatars.clear()
+    }
+
+    return { avatars, avatarObserver, setAvatar, avatarKey, avatarImage, clearAvatars }
   }
 
   function build() {
@@ -515,7 +532,7 @@
     profileFields = profileEl.querySelector('.chat-profile-fields')
     profileChatButton = profileEl.querySelector('.chat-profile-action button')
     profileChatStatus = profileEl.querySelector('.chat-profile-action p')
-    profileChatButton.onclick = openProfileConversation
+    profileChatButton.onclick = () => openProfileConversation()
     conversationMenuButton = conversationHead.querySelector('.chat-conversation-menu-toggle')
     conversationMenu = root.querySelector('#chat-conversation-menu')
     conversationMenuButton.onclick = toggleConversationMenu
@@ -645,7 +662,13 @@
     sendBtn.addEventListener('click', () => void sendMessage())
     newBtn.addEventListener('click', openNewConversation)
     newClose.addEventListener('click', () => closeNewConversation())
-    refreshBtn.addEventListener('click', () => { void refreshAll(); refreshBtn.classList.add('is-spinning'); setTimeout(() => refreshBtn.classList.remove('is-spinning'), 700) })
+    refreshBtn.addEventListener('click', () => {
+      directory = null
+      if (online && !hasChatHistory() && !searchEl.value.trim() && !root._chatStatus?.syncing) void activateHistory()
+      void refreshAll()
+      refreshBtn.classList.add('is-spinning')
+      setTimeout(() => refreshBtn.classList.remove('is-spinning'), 700)
+    })
     newSearch.addEventListener('input', () => renderNewResults())
     newSearch.addEventListener('keydown', event => {
       if (event.key === 'Enter') { event.preventDefault(); newResults.querySelector('button:not([disabled])')?.click() }
@@ -875,12 +898,7 @@
     for (const url of mediaUrls.values()) { try { URL.revokeObjectURL(url) } catch {} }
     mediaUrls.clear(); mediaLoading.clear(); mediaErrors.clear()
     quoteThumbnails.clear()
-    avatarObserver.disconnect()
-    avatarRequests.abort()
-    avatarRequests = new AbortController()
-    avatarRetryAt = 0
-    for (const { url } of avatars.values()) { if (url) URL.revokeObjectURL(url) }
-    avatars.clear()
+    clearAvatars()
   }
 
   function conversationVisible() {
@@ -893,6 +911,7 @@
   }
 
   function handleSessionChanged() {
+    directory = openingContact = null
     blockedDrafts.clear()
     closeNewConversation()
     showingArchived = false
@@ -906,6 +925,7 @@
     const changed = status.sessionId !== sessionId
     const wasOnline = online
     if (changed) {
+      directory = openingContact = null
       closeNewConversation()
       showingArchived = false
       for (const [jid, draft] of blockedDrafts) {
@@ -1050,8 +1070,13 @@
     } else badge?.remove()
   }
 
+  function hasChatHistory() {
+    return conversations.some(item => item.lastText || item.lastType !== 'text')
+  }
+
   function renderList() {
     if (!listEl) return
+    listEl.querySelector('.chat-directory')?.remove()
     const archiveCount = conversations.filter(conv => conv.archived === true).length
     archiveEntry.hidden = showingArchived || !archiveCount
     archiveEntry.querySelector('.chat-archive-count').textContent = archiveCount
@@ -1072,10 +1097,65 @@
       item.remove()
     }
     if (!visible.length) {
-      const text = online ? (listError || t(showingArchived ? 'emptyArchive' : 'emptyList')) : t('offline')
+      const text = online ? (listError || t(showingArchived ? 'emptyArchive' : root._chatStatus?.syncing ? 'syncing' : 'emptyList')) : t('offline')
       const empty = el('p', 'chat-list-empty' + (online && listError ? ' is-error' : ''), text)
       listEl.replaceChildren(empty)
     } else listEl.querySelector('.chat-list-empty')?.remove()
+    if (online && sessionId && !showingArchived && !listError && (!hasChatHistory() || searchEl.value.trim())) {
+      showContacts()
+    }
+  }
+
+  // A agenda pode chegar antes do histórico. Só criar uma conversa ao escolher o contacto.
+  function showContacts() {
+    if (!directory) {
+      const pending = directory = { contacts: null }
+      request('/api/contacts').then(contacts => {
+        if (directory !== pending) return
+        pending.contacts = Array.isArray(contacts) ? contacts : []
+        renderList()
+      }).catch(() => { if (directory === pending) directory = null })
+    }
+    if (!directory.contacts?.length) return
+    const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    const query = normalize(searchEl.value.trim())
+    const listed = new Set(conversations.map(item => item.jid))
+    const section = el('section', 'chat-directory')
+    section.append(el('h2', '', tr('contacts')))
+    for (const { phone, name } of directory.contacts) {
+      if (!phone || listed.has(phone + '@s.whatsapp.net') || (query && !normalize(name + ' +' + phone).includes(query))) continue
+      const item = el('button', 'chat-new-item')
+      item.type = 'button'
+      const avatar = el('span', 'chat-avatar', initials(name))
+      avatar.setAttribute('aria-hidden', 'true')
+      avatar.style.background = colorFor(phone)
+      const info = el('span', 'chat-new-info')
+      info.append(el('strong', '', name), el('small', '', '+' + phone))
+      item.append(avatar, info)
+      item.onclick = () => void openListedContact(phone)
+      section.append(item)
+    }
+    if (section.childElementCount > 1) listEl.append(section)
+  }
+
+  async function openListedContact(to) {
+    if (openingContact || sending || newStarting) return
+    const operation = openingContact = {}
+    try {
+      const conversation = await request('/api/chat/conversations', { method: 'POST', body: { to } })
+      if (operation !== openingContact) return
+      searchEl.value = ''
+      mergeConversation(conversation)
+      void loadConversations()
+      await selectConversation(conversation)
+    } catch (error) {
+      if (operation === openingContact) {
+        listError = error.message || t('failed')
+        renderList()
+      }
+    } finally {
+      if (operation === openingContact) openingContact = null
+    }
   }
 
   function showArchive(show) {
@@ -1106,7 +1186,7 @@
   }
 
   async function openNewConversation() {
-    if (!newBackdrop || !newBackdrop.hidden || sending) return
+    if (!newBackdrop || !newBackdrop.hidden || sending || openingContact) return
     newConversationRequest = new AbortController()
     const { signal } = newConversationRequest
     resetMessageActions()
@@ -1119,8 +1199,11 @@
     newLoading = true; newError = ''; newTargets = null
     renderNewResults()
     try {
-      const [contacts, groups] = await Promise.all([request('/api/contacts', { signal }), request('/api/groups', { signal })])
+      const [people, memberships] = await Promise.allSettled([request('/api/contacts', { signal }), request('/api/groups', { signal })])
       if (signal.aborted) return
+      const contacts = people.value, groups = memberships.value
+      const failed = [people, memberships].find(result => result.status === 'rejected')
+      if (failed) newError = failed.reason?.message || t('offline')
       newTargets = [
         ...(Array.isArray(contacts) ? contacts : []).map(person => ({ kind: 'person', id: String(person.phone || ''), name: String(person.name || ''), detail: '+' + String(person.phone || '') })),
         ...(Array.isArray(groups) ? groups : []).map(group => ({ kind: 'group', id: String(group.id || ''), name: String(group.name || group.id || ''), detail: t('group') + (group.canSend === false ? ' · ' + i18n.text('noPermission') : ''), canSend: group.canSend !== false }))
@@ -1521,31 +1604,36 @@
     profileCopyStatus.classList.toggle('is-error', !copied)
   }
 
-  async function openProfileConversation() {
-    if (!currentJid || sending || profileEl.hidden) return
-    const participant = profileParticipant
+  async function openProfileConversation(member, button = profileChatButton, status = profileChatStatus) {
+    if (!currentJid || sending || profileEl.hidden || profileEl.hasAttribute('aria-busy')) return
+    const participant = member || profileParticipant
     const jid = currentJid, seq = messageSeq, session = sessionId
     if (!participant) {
       setProfileOpen(false)
       textarea.focus()
       return
     }
-    const button = profileChatButton
-    const active = () => currentHistory(jid, seq) && sessionId === session && !profileEl.hidden && profileParticipant === participant
+    const { signal } = profileRequest
+    const active = () => currentHistory(jid, seq) && sessionId === session && !signal.aborted
+    profileEl.setAttribute('aria-busy', 'true')
     button.disabled = true
-    profileChatStatus.textContent = ''
+    status.textContent = ''
+    if (member) button.after(status)
     try {
-      const query = mentionProfileQuery()
+      const query = member ? new URLSearchParams({ group: jid }).toString() : mentionProfileQuery()
       const endpoint = '/api/chat/conversations/' + encodeURIComponent(participant.jid) + '/open'
-      const conversation = await request(query ? endpoint + '?' + query : endpoint, { method: 'POST' })
+      const conversation = await request(query ? endpoint + '?' + query : endpoint, { method: 'POST', signal })
       if (!active()) return
       setProfileOpen(false)
       mergeConversation(conversation)
       await selectConversation(conversation)
     } catch (error) {
-      if (active()) profileChatStatus.textContent = error.message || t('actionFailed')
+      if (active()) status.textContent = error.message || t('actionFailed')
     } finally {
-      if (active()) button.disabled = false
+      if (!signal.aborted) {
+        profileEl.removeAttribute('aria-busy')
+        button.disabled = false
+      }
     }
   }
 
@@ -1802,13 +1890,20 @@
     }
     const list = el('ul', 'chat-group-members')
     list.setAttribute('role', 'list')
+    const status = el('p')
+    status.setAttribute('role', 'status')
     for (const member of members) {
       const row = el('li')
+      const button = el('button')
+      button.type = 'button'
+      button.disabled = !member.jid
+      button.title = t('openContactConversation')
+      button.onclick = () => void openProfileConversation(member, button, status)
       const number = formatProfileNumber(member.phone)
       const name = member.self ? t('self') : member.name?.trim()
       const avatar = el('span', 'chat-avatar')
       setAvatar(avatar, name, member.jid, 'person', group)
-      const identity = el('div', 'chat-group-member-identity')
+      const identity = el('span', 'chat-group-member-identity')
       const title = el('span', '', name || number || t('numberUnavailable'))
       title.dir = !name && number ? 'ltr' : 'auto'
       identity.append(title)
@@ -1817,8 +1912,9 @@
         detail.dir = number ? 'ltr' : 'auto'
         identity.append(detail)
       }
-      row.append(avatar, identity)
-      if (member.admin) row.append(el('small', '', t('groupAdmin')))
+      button.append(avatar, identity)
+      if (member.admin) button.append(el('small', '', t('groupAdmin')))
+      row.append(button)
       list.append(row)
     }
     section.append(list)
@@ -1886,6 +1982,8 @@
 
   async function loadProfile(jid) {
     profileRequest?.abort()
+    profileEl.removeAttribute('aria-busy')
+    profileChatButton.disabled = false
     const { signal } = profileRequest = new AbortController()
     try {
       const query = mentionProfileQuery()
@@ -1983,7 +2081,6 @@
     profileEl.hidden = !show
     profileToggle.setAttribute('aria-expanded', String(show && !participant))
     if (show) {
-      profileChatButton.disabled = false
       profileChatStatus.textContent = ''
       profileCopyStatus.textContent = ''
       resetMessageActions()
@@ -2038,6 +2135,11 @@
     requestAnimationFrame(() => { if (historyEl) historyEl.scrollTop = historyEl.scrollHeight })
   }
 
+  function groupParticipant(message) {
+    // History imports can use the group JID when the participant is missing.
+    return message.sender !== message.chatJid ? message.sender : null
+  }
+
   function renderMessages() {
     const active = document.activeElement
     const focusedCheckbox = historyEl.contains(active) && active.matches('.chat-message-checkbox') ? active.dataset.messageId : null
@@ -2074,11 +2176,19 @@
       fragment.append(el('div', 'chat-history-loading', t('loading')))
     }
     let previousDay = ''
+    let previousSender = null
     for (const message of visibleMessages) {
-      const day = dayLabel(message.timestamp)
-      if (day !== previousDay) { fragment.append(el('div', 'chat-day', day)); previousDay = day }
+      const day = new Date(message.timestamp).toDateString()
+      if (day !== previousDay) {
+        fragment.append(el('div', 'chat-day', dayLabel(message.timestamp)))
+        previousDay = day
+        previousSender = null
+      }
+      const sender = message.fromMe ? 'me' : currentConversation?.kind === 'group' ? groupParticipant(message) : message.chatJid
+      const continuation = sender != null && sender === previousSender
+      previousSender = sender
       const audio = message.type === 'audio' && audioPlayers.get(mediaUrls.get(message.chatJid + '\n' + message.id))
-      const article = messageNode(message, audio)
+      const article = messageNode(message, audio, continuation)
       fragment.append(messageSelection ? selectableMessageRow(message, article) : article)
     }
     historyEl.replaceChildren(fragment)
@@ -2134,8 +2244,7 @@
   }
 
   function messageTextNode(message) {
-    const text = el('p', 'chat-message-text')
-    text.dir = 'auto'
+    const text = el('span', 'chat-message-text')
     const render = () => appendFormatted(text, message.text, message.mentions, mention => mentionLink(message, mention))
     render()
     if (expandedMessages.has(message.id)) return text
@@ -2169,14 +2278,16 @@
     return text
   }
 
-  function messageNode(message, audio) {
+  function messageNode(message, audio, continuation) {
     const article = el('article', 'chat-message' + (message.fromMe ? ' is-me' : '') + (message.deleted ? ' is-deleted' : ''))
     article.dataset.id = message.id
+    if (continuation) article.classList.add('is-continuation')
     const incomingGroupMessage = !message.fromMe && currentConversation?.kind === 'group'
-    const senderJid = message.sender !== message.chatJid ? message.sender : null
-    if (incomingGroupMessage) {
+    if (incomingGroupMessage) article.classList.add('has-sender-avatar')
+    const showSender = incomingGroupMessage && !continuation
+    const senderJid = groupParticipant(message)
+    if (showSender) {
       const avatar = el('span', 'chat-avatar chat-message-avatar')
-      article.classList.add('has-sender-avatar')
       setAvatar(avatar, message.senderName || '?', senderJid, 'person')
       article.append(avatar)
     }
@@ -2190,7 +2301,7 @@
     actions.title = t('messageActions')
     actions.addEventListener('click', () => openMessageMenu(actions, message))
     bubble.append(actions)
-    if (incomingGroupMessage && message.senderName) {
+    if (showSender && message.senderName) {
       const sender = el(senderJid ? 'button' : 'div', 'chat-message-sender', message.senderName)
       sender.style.setProperty('--chat-sender-hue', String(hueFor(senderJid || message.senderName)))
       if (senderJid) {
@@ -2216,14 +2327,16 @@
       if (message.quotedType === 'image' && message.quotedId) quote.append(quoteThumbnail(message.chatJid, message.quotedId))
       bubble.append(quote)
     }
+    const body = el('div', 'chat-message-body')
+    body.dir = 'auto'
     if (message.deleted) {
-      bubble.append(el('p', 'chat-message-text', t('deleted')))
+      body.append(el('span', 'chat-message-text', t('deleted')))
     } else if (isViewOnce(message)) {
       const media = el('div', 'chat-media')
       bubble.append(media)
       renderMedia(media, message, false)
     } else if (message.type === 'unsupported') {
-      if (!message.text) bubble.append(el('p', 'chat-message-text', t('unsupported')))
+      if (!message.text) body.append(el('span', 'chat-message-text', t('unsupported')))
     } else if (['image', 'video', 'audio', 'sticker', 'document'].includes(message.type)) {
       if (message.type === 'image' || message.type === 'sticker') article.classList.add('has-visual-media')
       const media = el('div', 'chat-media')
@@ -2231,7 +2344,7 @@
       if (audio) media.append(audio)
       else renderMedia(media, message)
     }
-    if (message.text && !message.deleted) bubble.append(messageTextNode(message))
+    if (message.text && !message.deleted) body.append(messageTextNode(message))
     const meta = el('div', 'chat-message-meta')
     if (message.edited && !message.deleted) meta.append(el('span', '', t('edited')))
     if (message.starred) {
@@ -2243,9 +2356,8 @@
     }
     meta.append(el('time', '', formatTime(message.timestamp, true)))
     if (message.fromMe) meta.append(statusMark(message))
-    if (message.type === 'text' && bubble.children.length === 2 && bubble.lastElementChild.matches('.chat-message-text') &&
-        !message.deleted && !message.edited && !message.starred) article.classList.add('is-plain-text')
-    bubble.append(meta)
+    body.append(meta)
+    bubble.append(body)
     if (message.reactions?.length) {
       const counts = new Map()
       for (const emoji of message.reactions) counts.set(emoji, (counts.get(emoji) || 0) + 1)
@@ -3412,6 +3524,7 @@
       return
     }
     if (event?.type === 'clear') {
+      directory = openingContact = null
       stopTyping(); closeNewConversation(false); blockedDrafts.clear(); clearMedia(); resetHistory(); listSeq++; conversations = []; currentJid = null; showingArchived = false; listError = null
       renderList(); renderConversation()
       return
@@ -3425,6 +3538,7 @@
       return
     }
     if (event?.type === 'conversation') {
+      directory = null
       messageDialogTarget?.refresh?.()
       void refreshMessageData()
     }
@@ -3549,6 +3663,7 @@
 
   function close() {
     if (!opened) return
+    directory = openingContact = null
     saveBlockedDraft()
     stopTyping()
     opened = false
@@ -3581,5 +3696,5 @@
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }
   }
 
-  window.WhatsAppChat = { open, close }
+  window.WhatsAppChat = { open, close, createAvatarLoader, clearDrafts: () => blockedDrafts.clear() }
 })()

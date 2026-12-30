@@ -20,7 +20,7 @@ services:
       SEND_INTERVAL_MS: "${SEND_INTERVAL_MS:-120000}"
       SEND_HOURLY_LIMIT: "${SEND_HOURLY_LIMIT:-20}"
       SEND_DAILY_LIMIT: "${SEND_DAILY_LIMIT:-50}"
-      SEND_WINDOW_ENABLED: "${SEND_WINDOW_ENABLED:-true}"
+      SEND_WINDOW_ENABLED: "${SEND_WINDOW_ENABLED:-false}"
       SEND_WINDOW_DAYS: "${SEND_WINDOW_DAYS:-1,2,3,4,5}"
       SEND_WINDOW_START: "${SEND_WINDOW_START:-09:00}"
       SEND_WINDOW_END: "${SEND_WINDOW_END:-18:00}"
@@ -39,6 +39,8 @@ services:
       RETRY_BASE_MS: "${RETRY_BASE_MS:-1000}"
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,nodev
     volumes:
       - session:/app/data
 volumes:

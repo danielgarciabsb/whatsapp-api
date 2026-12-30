@@ -43,6 +43,10 @@ export class Contacts {
     this.db.exec('DELETE FROM panel_session')
   }
 
+  hasContacts(owner: string) {
+    return !!this.db.prepare('SELECT 1 FROM panel_contacts WHERE owner=? LIMIT 1').get(owner)
+  }
+
   sessionId(owner: string, renew: boolean) {
     const current = this.db.prepare('SELECT session_id FROM panel_session WHERE owner=?').get(owner)
     if (current && !renew) return String(current.session_id)

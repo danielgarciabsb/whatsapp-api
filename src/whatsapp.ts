@@ -1,13 +1,16 @@
 import { restricted } from './send-controls.ts'
 import type { SendImage } from './images.ts'
 import { EventEmitter } from 'node:events'
+import { inflate } from 'node:zlib'
+import { promisify } from 'node:util'
 import { addAbortSignal } from 'node:stream'
 import { Contacts, phoneOf } from './contacts.ts'
 import { rmSync, existsSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
 import {
-  decodeMessageNode, DisconnectReason, getBinaryNodeChild, getBinaryNodeChildren, getStatusFromReceiptType,
+  decodeMessageNode, DisconnectReason, downloadHistory, getHistoryMsg, processHistoryMessage,
+  getBinaryNodeChild, getBinaryNodeChildren, getStatusFromReceiptType,
   isJidGroup, jidNormalizedUser, makeWASocket, useSqliteAuthState,
   type AnyMessageContent, type BaileysEventMap, type BinaryNode, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, type WAMessageKey, BufferJSON, proto
 } from '@whiskeysockets/baileys'
@@ -37,6 +40,20 @@ function retryDelay(statusCode: number | undefined, attempt: number) {
 }
 
 const reconnect: ReconnectPolicy = ({ statusCode, attempt }) => retryDelay(statusCode, attempt)
+const contactsCollection = 'critical_unblock_low'
+const inflateHistory = promisify(inflate)
+
+// O Baileys 7.3 conhece o pedido de conversas recentes, mas ainda não processa
+// a resposta de tipo 9. Reutilizar o importador de histórico sob demanda.
+async function recentHistory(notification: proto.Message.IHistorySyncNotification, signal: AbortSignal) {
+  const limit = 32 * 1024 * 1024
+  const inline = notification.initialHistBootstrapInlinePayload
+  const history = inline
+    ? proto.HistorySync.decode(await inflateHistory(inline, { maxOutputLength: limit }))
+    : await downloadHistory(notification, { signal }, undefined, limit)
+  history.syncType = proto.HistorySync.HistorySyncType.ON_DEMAND
+  return processHistoryMessage(history)
+}
 
 function identities(contact: Contact) {
   return [contact.id, contact.lid, contact.phoneNumber]
@@ -169,6 +186,12 @@ export class WhatsApp {
     const savedId = store.state.creds.me?.id
     let savedOwner: string | undefined
     try { savedOwner = savedId ? jidNormalizedUser(savedId) : undefined } catch {}
+    const people = this.people = await retryBusy(() => new Contacts(this.dbPath))
+    // Sem a agenda local, a versão anterior só traria alterações posteriores à limpeza.
+    // Pedir a lista completa antes de abrir o socket, preservando as chaves de sincronização.
+    if (savedOwner && !people.hasContacts(savedOwner)) {
+      await keys.set({ 'app-state-sync-version': { [contactsCollection]: null } })
+    }
     const syncHistory = this.chatHistoryResolver
       ? (savedOwner ? this.chatHistoryResolver(savedOwner) : false)
       : this.syncChatHistory
@@ -185,8 +208,21 @@ export class WhatsApp {
     })
     this.socket = socket
     this.socketSyncHistory = syncHistory
-    const people = this.people = await retryBusy(() => new Contacts(this.dbPath))
     const owner = () => this.socket === socket && socket.user?.id && jidNormalizedUser(socket.user.id)
+    if (syncHistory) socket.ev.on('messages.upsert', ({ messages }) => {
+      const account = owner()
+      if (!account || account !== savedOwner) return
+      for (const message of messages) {
+        if (!message.key?.fromMe || !message.message) continue
+        const notification = getHistoryMsg(message.message)
+        if (notification?.syncType !== proto.Message.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND) continue
+        const signal = this.connection.signal
+        void recentHistory(notification, AbortSignal.any([signal, AbortSignal.timeout(this.timeout)])).then(data => {
+          if (signal.aborted || owner() !== account) return
+          this.chatEvents.emit('event', { owner: account, event: 'messaging-history.set', data: { ...data, recent: true } })
+        }).catch(() => console.error('Não foi possível importar as conversas recentes.'))
+      }
+    })
     for (const event of ['messages.upsert', 'messaging-history.set', 'messaging-history.status',
       'messages.update', 'messages.reaction', 'message-receipt.update', 'messages.delete', 'chats.upsert', 'chats.update',
       'contacts.upsert', 'contacts.update', 'lid-mapping.update', 'presence.update', 'groups.upsert', 'groups.update']) {
@@ -253,7 +289,7 @@ export class WhatsApp {
     socket.ev.on('lid-mapping.update', mapping => save(account => people.map(account, mapping)))
     const syncContacts = () => {
       if (this.status === 'connected' && store.state.creds.myAppStateKeyId) {
-        void socket.resyncAppState(['critical_unblock_low'], true)
+        void socket.resyncAppState([contactsCollection], true)
           .catch(() => console.error('Não foi possível sincronizar os contactos.'))
       }
     }
@@ -443,6 +479,20 @@ export class WhatsApp {
 
   setChatHistoryResolver(resolver: (owner: string) => boolean) {
     this.chatHistoryResolver = resolver
+  }
+
+  canRequestRecentChats(owner: string) {
+    return this.socketSyncHistory && this.status === 'connected' && this.chatOwner() === owner &&
+      typeof this.socket?.sendPeerDataOperationMessage === 'function'
+  }
+
+  async requestRecentChats(owner: string) {
+    if (!this.canRequestRecentChats(owner)) return
+    const socket = this.connected()
+    await bounded(() => socket.sendPeerDataOperationMessage({
+      peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST,
+      recentConversationsOnDemandRequest: { conversationCount: 100, messagesPerConversation: 10 }
+    }), this.timeout, this.connection.signal)
   }
 
   async enableChatHistory(owner?: string) {
@@ -653,6 +703,11 @@ export class WhatsApp {
       .catch(() => undefined)
     if (account.signal.aborted || this.socket !== socket) throw new ApiError(409, 'A conta mudou.')
     return group?.id === jid && Array.isArray(group.participants) ? group.participants : null
+  }
+
+  isDirectoryTarget(owner: string, jid: string) {
+    if (jid.endsWith('@g.us')) return this.groupNames?.owner === owner && this.groupNames.names.has(jid)
+    return !!this.chatSavedContact(owner, jid)?.phone
   }
 
   chatContactIds(owner: string) {
@@ -902,6 +957,7 @@ export class WhatsApp {
       this.status = 'disconnected'
       this.invalidate()
       this.identity = undefined
+      this.groupNames = undefined
       this.qr = this.image = undefined
       if (remote && socket) {
         await bounded(() => socket.logout(), Math.min(this.timeout, 8000), this.connection.signal).catch(() => {})

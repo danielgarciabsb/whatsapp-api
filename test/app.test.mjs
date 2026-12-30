@@ -638,6 +638,44 @@ test('contactos sincronizados ficam isolados por conta e são apagados ao descon
   assert.deepEqual(await list(), [])
 })
 
+test('contactos • recupera uma lista apagada com versão antiga e mantém as sincronizações incrementais seguintes', async t => {
+  const { socket, sockets, wa, get } = await setup(t)
+  const collection = 'critical_unblock_low'
+  const version = 'app-state-sync-version'
+  socket.options.auth.creds.myAppStateKeyId = 'example'
+  socket.resyncAppState = async () => {}
+  socket.open()
+  const sessionId = wa.account().sessionId
+  await socket.options.auth.keys.set({
+    [version]: { [collection]: { version: 42 }, regular: { version: 7 } },
+    'app-state-sync-key': { example: { keyData: Buffer.from('fixture') } }
+  })
+  // Uma limpeza antiga deixou a agenda vazia, mas a versão continuou no estado do Baileys.
+  const reconnect = async () => {
+    await wa.reconnect()
+    const active = sockets.at(-1)
+    const keys = active.options.auth.keys
+    const synced = Promise.withResolvers()
+    active.resyncAppState = async names => {
+      const current = await keys.get(version, names)
+      if (!current[collection]) {
+        await keys.set({ [version]: { [collection]: { version: 43 } } })
+        active.ev.emit('contacts.upsert', [{ id: phone + '@s.whatsapp.net', name: 'Ana' }])
+      }
+      synced.resolve(current[collection]?.version)
+    }
+    active.update({ connection: 'open' })
+    assert.equal(wa.account().sessionId, sessionId)
+    assert.equal((await keys.get(version, ['regular'])).regular.version, 7)
+    assert.ok((await keys.get('app-state-sync-key', ['example'])).example)
+    return synced.promise
+  }
+  assert.equal(await reconnect(), undefined)
+  assert.deepEqual((await get('/api/contacts')).json(), [{ name: 'Ana', phone }])
+  assert.equal(await reconnect(), 43)
+  assert.deepEqual((await get('/api/contacts')).json(), [{ name: 'Ana', phone }])
+})
+
 const channel = { name: 'Equipa', recipients: [phone, '351900000000', groupId] }
 const call = (app, method, suffix, payload) => app.inject({ method, url: '/api/channels' + suffix, headers, payload })
 
@@ -4016,4 +4054,125 @@ test('chave da API • painel aberto não dá acesso à chave nem permite criar 
   assert.equal((await save({ apiKey, basic: { enabled: true }, currentApiToken: 'chave-ficticia-incorreta' })).statusCode, 403)
   assert.equal((await save({ apiKey, basic: { enabled: true }, currentApiToken: token })).statusCode, 200)
   assert.equal((await request('GET', '/auth/settings', anonymous)).statusCode, 401)
+})
+
+test('armazenamento • exige sessão do painel, funciona sem associação e oculta dados e erros locais', async t => {
+  const { app, wa, path } = await setup(t, {}, true)
+  const url = '/auth/storage'
+  assert.equal(wa.getStatus().paired, false)
+  assert.equal((await app.inject(url)).statusCode, 401)
+  assert.equal((await app.inject({ url, headers })).statusCode, 401)
+  const login = await app.inject({ method: 'POST', url: '/auth/session', headers })
+  const panel = { authorization: 'Panel ' + login.json().token }
+  const read = () => app.inject({ url, headers: panel })
+  const privateDir = join(dirname(path), 'private-contact')
+  fs.mkdirSync(privateDir)
+  writeFileSync(join(privateDir, phone), 'private-message')
+  const result = await read()
+  assert.equal(result.statusCode, 200)
+  assert.equal(result.headers['cache-control'], 'no-store')
+  assert.ok(result.json().applicationBytes > 0)
+  for (const value of [phone, token, login.json().token, dirname(path), 'private-contact', 'private-message', 'sqlite']) {
+    assert.ok(!result.body.includes(value))
+  }
+  if (process.platform !== 'win32' && process.getuid() !== 0) {
+    fs.chmodSync(privateDir, 0)
+    try {
+      const error = await read()
+      assert.equal(error.statusCode, 503)
+      assert.equal(error.json().errorKey, 'storageUnavailable')
+      assert.doesNotMatch(error.body, /private-contact|EACCES|whatsapp-test/)
+    } finally { fs.chmodSync(privateDir, 0o700) }
+    assert.equal((await read()).statusCode, 200)
+  }
+})
+
+test('limpeza de armazenamento • mantém sessão, chaves e acesso Basic, elimina dados e bloqueia pedidos simultâneos', async t => {
+  const { app, wa, path, socket, sockets, get, sent } = await setup(t, { uiAuthRecovery: false }, true)
+  socket.open()
+  const sessionId = wa.account().sessionId
+  const basic = { enabled: true, username: 'exemplo', secret: 'senha-ficticia-de-teste' }
+  const login = server => server.inject({ method: 'POST', url: '/auth/session', headers: {
+    authorization: 'Basic ' + Buffer.from(basic.username + ':' + basic.secret).toString('base64')
+  } })
+  const saved = await app.inject({ method: 'PUT', url: '/auth/settings', headers: await panelHeaders(app),
+    payload: { basic, apiKey: { enabled: false } } })
+  assert.equal(saved.statusCode, 200)
+  const panel = { authorization: 'Panel ' + (await login(app)).json().token }
+  const dir = dirname(path)
+  const media = join(dir, 'chat-media', 'a'.repeat(64))
+  const image = join(dir, 'image-cache', 'fixture.jpg')
+  const other = join(dir, 'image-cache', 'other.jpg')
+  const chat = join(dir, 'chat.sqlite')
+  for (const file of [media, image, other, chat + '.webhook-key']) writeFileSync(file, 'fixture')
+  const db = new DatabaseSync(path)
+  db.exec(`INSERT INTO image_cache(owner,send_id,position,mimetype,file) VALUES('a','1',0,'image/jpeg','fixture.jpg');
+    INSERT INTO channels(id,owner,name,created_at,updated_at) VALUES('id','another','channel','1','1');
+    INSERT INTO message_templates VALUES('id','another','name','message','1','1','1')`)
+  db.close()
+  const session = new DatabaseSync(wa.dbPath)
+  session.exec(`INSERT INTO panel_contacts(owner,id,name,phone) VALUES('a','1','name','123');
+    INSERT INTO signal_keys(type,id,value) VALUES('fixture','1','test'),
+      ('app-state-sync-version','critical_unblock_low','{"version":42}'),
+      ('app-state-sync-version','regular','{"version":7}')`)
+  session.close()
+  const messages = new DatabaseSync(chat)
+  messages.exec("INSERT INTO chat_webhook_settings VALUES('example','https://example.invalid/',1,NULL)")
+  messages.close()
+  const scheduledAt = new Date(Date.now() + 600000).toISOString()
+  const schedule = { method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message, scheduledAt } }
+  assert.equal((await app.inject(schedule)).statusCode, 202)
+  const clear = (headers, apiToken = token) => app.inject({ method: 'POST', url: '/auth/storage/clear',
+    headers, payload: { apiToken } })
+  assert.equal((await clear(headers)).statusCode, 401)
+  assert.equal((await clear(panel, 'wrong')).statusCode, 403)
+  assert.ok(existsSync(media))
+  const gate = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  socket.destroy = async () => { started.resolve(); await gate.promise }
+  const result = clear(panel).then(response => response.statusCode)
+  assert.equal(await Promise.race([started.promise, result]), undefined)
+  try {
+    assert.ok(existsSync(path + '.storage-clear'))
+    assert.ok(!existsSync(path + '.factory-reset'))
+    assert.equal((await app.inject(schedule)).statusCode, 503)
+    assert.equal((await app.inject({ method: 'POST', url: factoryReset, headers: panel, payload: { apiToken: token } })).statusCode, 409)
+  } finally { gate.resolve() }
+  assert.equal(await result, 204)
+  assert.equal(socket.loggedOut, undefined)
+  const versions = await sockets.at(-1).options.auth.keys.get('app-state-sync-version', ['critical_unblock_low', 'regular'])
+  assert.deepEqual(versions, { regular: { version: 7 } })
+  assert.equal(sockets.at(-1).user.id, me.id)
+  sockets.at(-1).update({ connection: 'open' })
+  assert.equal(wa.account().sessionId, sessionId)
+  assert.deepEqual((await get('/auth/methods')).json().methods, ['basic'])
+  assert.equal((await app.inject({ url: '/auth/storage', headers: panel })).statusCode, 200)
+  assert.equal((await login(app)).statusCode, 200)
+  assert.equal((await get('/api/queue')).json().pending, 0)
+  assert.equal((await get('/health/ready')).statusCode, 200)
+  assert.deepEqual(sent, [])
+  assert.ok(existsSync(other))
+  for (const file of [media, image, chat + '.webhook-key', path + '.storage-clear']) assert.ok(!existsSync(file))
+  for (const [file, tables] of [[path, ['channels', 'tasks', 'message_templates', 'image_cache']],
+    [chat, ['chat_webhook_settings', 'chat_messages']], [wa.dbPath, ['panel_contacts']]]) {
+    const database = new DatabaseSync(file)
+    try {
+      for (const table of tables) assert.equal(database.prepare('SELECT count(*) AS n FROM ' + table).get().n, 0)
+      if (file === wa.dbPath) assert.equal(database.prepare("SELECT value FROM signal_keys WHERE type='fixture'").get().value, 'test')
+    } finally { database.close() }
+  }
+  await app.close()
+  await wa.stop()
+  // Simular uma limpeza interrompida. O arranque não pode confundi-la com uma reposição de fábrica.
+  writeFileSync(path + '.storage-clear', '')
+  writeFileSync(media, 'fixture')
+  const restored = await buildApp(wa, token, path, testSettings(), false, chat)
+  try {
+    await wa.start()
+    assert.equal(sockets.at(-1).user.id, me.id)
+    assert.equal((await login(restored)).statusCode, 200)
+    assert.deepEqual((await restored.inject('/auth/methods')).json().methods, ['basic'])
+    assert.ok(!existsSync(media))
+    assert.ok(!existsSync(path + '.storage-clear'))
+  } finally { await restored.close() }
 })

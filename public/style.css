@@ -440,10 +440,10 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 .settings-preferences label { font-size: 14px; font-weight: 650 }
 #settings-page :is(#language, #timezone) { width: 100%; min-height: 44px }
 #factory-reset-warning { margin-top: var(--space-2); color: var(--danger); font-size: 14px }
-#factory-reset, #confirmation:has(#factory-token) [value=confirm] {
+:is(#factory-reset, #storage-clear), #confirmation:has(#factory-token, #storage-token) [value=confirm] {
   background: #b3261e; color: white; border-color: transparent; white-space: normal; max-width: 100%;
 }
-#factory-reset:enabled:hover, #confirmation:has(#factory-token) [value=confirm]:enabled:hover { background: #941f19 }
+:is(#factory-reset, #storage-clear):enabled:hover, #confirmation:has(#factory-token, #storage-token) [value=confirm]:enabled:hover { background: #941f19 }
 #confirmation .field:focus-within { outline: 2px solid var(--accent); outline-offset: -2px }
 .settings-action h3 { margin: 0 0 var(--space-1); font-size: 16px }
 #chat-webhook-title { font-size: 16px }
@@ -861,6 +861,11 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 
 .target-name svg { vertical-align: middle; margin-inline-end: 6px; color: var(--muted) }
 .selectable { position: relative; padding-inline-start: 96px; min-height: 44px }
+#contacts .selectable, #groups .selectable { padding-inline-start: 144px }
+.directory .selectable .chat-avatar {
+  position: absolute; top: 50%; inset-inline-start: 94px; transform: translateY(-50%);
+  width: 40px; height: 40px;
+}
 .directory .select-area {
   position: absolute; inset-inline-start: 0; top: 50%; transform: translateY(-50%);
   display: flex; align-items: center; justify-content: center;
@@ -993,6 +998,56 @@ html { scroll-padding-top: var(--sticky-offset, 0px) }
   #activity-summary .activity-icon { display: none }
   #activity-summary span { text-wrap: balance }
   .activity-notice { padding-block: var(--space-2); gap: 0 var(--space-2) }
+}
+#storage-settings {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  column-gap: var(--space-2); font-variant-numeric: tabular-nums;
+}
+#storage-settings #storage-title { margin: 0 }
+#storage-refresh { gap: var(--space-2); color: var(--accent) }
+#storage-status, #storage-report { grid-column: 1 / -1 }
+#storage-cleanup { grid-column: 1 / -1; margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line) }
+#storage-clear-feedback { color: var(--accent); font-size: 14px; font-weight: 600 }
+#storage-status.error { color: var(--danger) }
+#storage-report h3 { font-size: 16px; margin: var(--space-5) 0 var(--space-2) }
+.storage-volume { margin-top: var(--space-3) }
+.storage-line { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: space-between; align-items: baseline }
+.storage-line span { color: var(--muted); font-size: 14px }
+.storage-bar { display: flex; height: 12px; background: var(--subtle); border-radius: 6px; overflow: hidden; margin-block: var(--space-2) }
+.storage-bar span { background: var(--category, var(--green)) }
+.storage-volume[data-level="warning"] { --category: #e7af24; --alert: var(--warning) }
+.storage-volume[data-level="critical"] { --category: #dc4940; --alert: var(--danger) }
+.storage-volume [role=alert] { color: var(--alert); font-weight: 650; font-size: 14px }
+.storage-volume dl {
+  margin: var(--space-3) 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2); padding: var(--space-3); background: var(--page); border-radius: 12px;
+}
+.storage-volume dt, .storage-legend li span + span { font-size: 14px; color: var(--muted) }
+.storage-volume dd { margin: 0; font-weight: 650 }
+.storage-legend { padding: 0; font-size: 15px }
+.storage-legend li {
+  display: grid; grid-template-columns: 10px 1fr auto minmax(7em, auto);
+  align-items: center; gap: var(--space-2); padding-block: 6px;
+}
+.storage-legend li::before { content: ''; width: 10px; height: 10px; border-radius: 3px; background: var(--category) }
+.storage-legend bdi { text-align: end; font-weight: 600 }
+#storage-report [data-category=image] { --category: #119a76 }
+#storage-report [data-category=video] { --category: #4686df }
+#storage-report [data-category=audio] { --category: #9865d4 }
+#storage-report [data-category=document] { --category: #db9434 }
+#storage-report [data-category=sticker] { --category: #d76691 }
+#storage-report [data-category=chat] { --category: #16aec4 }
+#storage-report [data-category=channels] { --category: #da6f42 }
+#storage-report [data-category=cache] { --category: #86963c }
+#storage-report [data-category=session] { --category: #6570b6 }
+#storage-report [data-category=other] { --category: #849397 }
+.storage-total { border-top: 1px solid var(--line); margin-block: var(--space-2); padding-top: var(--space-3) }
+@media (max-width: 520px) {
+  .storage-volume dl { grid-template-columns: 1fr }
+  .storage-volume dl div { display: flex; justify-content: space-between; gap: var(--space-2); align-items: baseline }
+  .storage-legend li { grid-template-columns: 10px 1fr auto; row-gap: 0 }
+  .storage-legend li span + span { grid-area: 2 / 2 }
+  .storage-legend bdi { grid-area: 1 / 3 / 3; align-self: center }
 }
 #diagnostics { margin-top: var(--space-3); border: 1px solid var(--line); border-radius: 12px }
 #diagnostics summary {
@@ -1484,7 +1539,8 @@ nav { flex-wrap: wrap }
 }
 @media (max-width: 510px) {
   #contacts li { column-gap: 2px }
-  #contacts .selectable { padding-inline-start: 88px; line-height: 1.3 }
+  #contacts .selectable, #groups .selectable { padding-inline-start: 126px; line-height: 1.3 }
+  .directory .selectable .chat-avatar { inset-inline-start: 88px; width: 32px; height: 32px; font-size: 13px }
   #contacts strong { font-size: 14px }
   #panel #contacts code { font-size: 12px; letter-spacing: -.02em }
   #block-list .controls { flex-wrap: wrap }
@@ -1494,7 +1550,7 @@ nav { flex-wrap: wrap }
 .block-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-block: 8px }
 .block-bulk label { margin-inline-end: auto }
 .block-bulk button { min-height: 44px }
-#block-list li > div:first-child { position: relative; padding-inline-start: 48px; min-height: 44px }
+#block-list li > div:first-child { position: relative; padding-inline-start: 94px; min-height: 44px }
 #block-list .block-action { margin-inline-start: auto }
 .block-review { padding-inline-start: 20px; margin: 8px 0 }
 .block-review li { padding-block: 4px; color: var(--text) }
@@ -1522,15 +1578,22 @@ nav { flex-wrap: wrap }
 #block-options li { padding-block: 6px }
 #block-options li:first-child { border-top: 0 }
 #block-options li > div:first-child { padding-inline-start: 82px; display: flex; flex-direction: column; justify-content: center }
-.block-type-icon {
+#block-list .chat-avatar, .block-type-icon {
   position: absolute; inset-inline-start: 44px; top: 50%; transform: translateY(-50%);
-  width: 30px; height: 30px; padding: 5px; border-radius: 50%; color: var(--accent); background: var(--tint);
+  width: 30px; height: 30px; font-size: 12px;
+}
+#blocks :is(.chat-avatar, .block-type-icon) { width: 40px; height: 40px; font-size: 15px }
+.block-type-icon {
+  padding: 5px; border-radius: 50%; color: var(--accent); background: var(--tint);
   stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
 @media (max-width: 560px) {
   #panel #new-block { width: 100% }
+  #blocks li > div:first-child { padding-inline-start: 84px }
+  #blocks :is(.chat-avatar, .block-type-icon) { width: 32px; height: 32px; font-size: 13px }
   #block-options li > div:first-child { padding-inline-start: 74px }
-  #block-options .block-type-icon { width: 26px; height: 26px; padding: 4px }
+  #block-options :is(.block-type-icon, .chat-avatar) { width: 26px; height: 26px; font-size: 11px }
+  #block-options .block-type-icon { padding: 4px }
 }
 
 #channel-send-window { margin-top: var(--space-2); }

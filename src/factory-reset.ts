@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { instanceLock } from './storage.ts'
+import { instanceLock, transaction } from './storage.ts'
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const persistent = (path?: string) => path && path !== ':memory:' ? path : undefined
@@ -35,11 +35,33 @@ function clearImages(path: string, directory: string) {
   } finally { db.close() }
 }
 
+// A sessão do Baileys e os métodos de acesso nunca saem das bases originais.
+// Uma interrupção antes ou depois do commit permite repetir a mesma limpeza.
+function clearDataTables(path: string, database: 'session' | 'channels') {
+  if (!existsSync(path)) return
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('PRAGMA foreign_keys=OFF')
+    transaction(db, () => {
+      if (database === 'session') {
+        db.exec('DROP TABLE IF EXISTS panel_contacts; DROP TABLE IF EXISTS session_probe')
+        return
+      }
+      const tables = db.prepare(`SELECT name FROM sqlite_schema WHERE type='table'
+        AND name NOT GLOB 'sqlite_*' AND name NOT IN ('panel_credentials', 'panel_access_settings')`).all()
+      for (const { name } of tables) db.exec('DROP TABLE "' + String(name).replaceAll('"', '""') + '"')
+    })
+    db.exec('VACUUM')
+  } finally { db.close() }
+}
+
+export type ResetMode = 'factory' | 'storage'
+
 // Os bloqueios de instância sobrevivem ao fecho e à recriação das bases.
 export class Installation {
   readonly channelsLock?: DatabaseSync
   readonly chatLock?: DatabaseSync
-  private marker?: string
+  private markers?: Record<ResetMode, string>
   private completed?: string
   resetId?: string
 
@@ -49,12 +71,13 @@ export class Installation {
       this.chatLock = instanceLock(chat)
       const path = persistent(channels) ?? persistent(chat) ?? persistent(session)
       if (path) {
-        this.marker = path + '.factory-reset'
+        this.markers = { factory: path + '.factory-reset', storage: path + '.storage-clear' }
         this.completed = path + '.reset-id'
-        if (existsSync(this.marker)) this.erase()
+        if (existsSync(this.markers.storage)) this.erase('storage')
+        else if (existsSync(this.markers.factory)) this.erase('factory')
         else if (existsSync(this.completed)) {
           const id = readFileSync(this.completed, 'utf8')
-          if (uuid.test(id)) this.resetId = id
+          if (uuid.test(id.replace(/^storage:/, ''))) this.resetId = id
         }
       }
     } catch (error) {
@@ -63,14 +86,15 @@ export class Installation {
     }
   }
 
-  beginReset() {
-    if (this.marker) writeFileSync(this.marker, '', { flag: 'wx', mode: 0o600, flush: true })
+  beginReset(mode: ResetMode) {
+    if (this.markers) writeFileSync(this.markers[mode], '', { flag: 'wx', mode: 0o600, flush: true })
   }
 
-  erase() {
-    if (this.marker && !existsSync(this.marker)) throw new Error('Reposição não iniciada.')
+  erase(mode: ResetMode) {
+    const marker = this.markers?.[mode]
+    if (marker && !existsSync(marker)) throw new Error('Reposição não iniciada.')
     const session = persistent(this.session)
-    if (session) {
+    if (session && mode === 'factory') {
       removeDatabase(session)
       rmSync(session + '.logout', { force: true })
     }
@@ -84,13 +108,15 @@ export class Installation {
     }
     if (persistent(this.channels)) {
       clearImages(this.channels, this.cache ?? join(dirname(this.channels), 'image-cache'))
-      removeDatabase(this.channels)
+      if (mode === 'storage') clearDataTables(this.channels, 'channels')
+      else removeDatabase(this.channels)
     }
-    this.resetId = randomUUID()
-    if (this.marker && this.completed) {
+    if (session && mode === 'storage') clearDataTables(session, 'session')
+    this.resetId = (mode === 'storage' ? 'storage:' : '') + randomUUID()
+    if (marker && this.completed) {
       // A troca atómica publica a geração para os navegadores que estavam offline.
-      writeFileSync(this.marker, this.resetId, { flush: true, mode: 0o600 })
-      renameSync(this.marker, this.completed)
+      writeFileSync(marker, this.resetId, { flush: true, mode: 0o600 })
+      renameSync(marker, this.completed)
     }
   }
 
