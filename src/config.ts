@@ -1,5 +1,7 @@
 function integer(key: string, fallback: number, min = 1) {
-  const value = Number(process.env[key] ?? fallback)
+  const raw = process.env[key]
+  if (raw !== undefined && !/^[0-9]+$/.test(raw)) throw new Error(`${key} inválido.`)
+  const value = raw === undefined ? fallback : Number(raw)
   if (!Number.isSafeInteger(value) || value < min || value > 2147483647) {
     throw new Error(`${key} inválido.`)
   }

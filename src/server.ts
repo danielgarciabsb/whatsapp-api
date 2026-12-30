@@ -13,8 +13,10 @@ const saveApiToken: SaveApiToken | undefined = dotenvExists && !tokenFromEnviron
       process.env.API_TOKEN = next
     }
   : undefined
-const port = Number(process.env.PORT ?? 3000)
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT inválido.')
+const rawPort = process.env.PORT ?? '3000'
+if (!/^[0-9]+$/.test(rawPort)) throw new Error('PORT inválido.')
+const port = Number(rawPort)
+if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('PORT inválido.')
 const host = process.env.CONTAINER === 'true' ? '0.0.0.0' : '127.0.0.1'
 mkdirSync('data', { recursive: true, mode: 0o700 })
 const wa = new WhatsApp('data/session.sqlite')

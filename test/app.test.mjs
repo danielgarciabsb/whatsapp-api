@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import { setImmediate } from 'node:timers/promises'
 import sharp from 'sharp'
 import { saveApiTokenFile } from '../dist/api-token-file.js'
@@ -80,6 +81,32 @@ async function setup(t, config = {}, persistentChat = false, saveApiToken) {
   const send = payload => app.inject({ method: 'POST', url: '/api/messages/send', headers, payload })
   return { path, wa, app, get, send, sent, sockets, socket: sockets[0] }
 }
+
+test('configuração • rejeita inteiros vazios ou não decimais e preserva os limites válidos', async t => {
+  for (const [key, value] of [['SEND_INTERVAL_MS', ''], ['SEND_INTERVAL_MS', '   '],
+    ['SEND_INTERVAL_MS', '0x10'], ['SEND_HOURLY_LIMIT', '1e2'], ['READ_RETRIES', '-1']]) {
+    const previous = process.env[key]
+    process.env[key] = value
+    try { assert.throws(() => settings(), new RegExp(key), key + '=' + JSON.stringify(value)) }
+    finally { if (previous === undefined) delete process.env[key]; else process.env[key] = previous }
+  }
+  const previous = process.env.SEND_INTERVAL_MS
+  try {
+    process.env.SEND_INTERVAL_MS = '0'
+    assert.equal(settings().interval, 0)
+    process.env.SEND_INTERVAL_MS = '15000'
+    assert.equal(settings().interval, 15000)
+    delete process.env.SEND_INTERVAL_MS
+    assert.equal(settings().interval, 120000)
+  } finally { if (previous === undefined) delete process.env.SEND_INTERVAL_MS; else process.env.SEND_INTERVAL_MS = previous }
+  const dir = mkdtempSync(join(tmpdir(), 'whatsapp-config-'))
+  try {
+    const result = spawnSync(process.execPath, ['--experimental-transform-types', new URL('../src/server.ts', import.meta.url).pathname],
+      { cwd: dir, env: { ...process.env, PORT: '0x10' }, encoding: 'utf8', timeout: 10000 })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /PORT inválido/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
 
 test('token obrigatório antes da validação e da leitura de dados protegidos', async t => {
   const { app, get } = await setup(t)
