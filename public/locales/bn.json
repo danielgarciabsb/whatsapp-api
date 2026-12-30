@@ -61,6 +61,17 @@
     "evening": "শুভ সন্ধ্যা"
   },
   "ui": {
+    "factoryResetTitle": "ফ্যাক্টরি রিসেট",
+    "factoryResetHint": "সব ডেটা মুছে অ্যাপের মূল সেটিংস ফিরিয়ে আনুন।",
+    "factoryResetWarning": "এই পরিবর্তন স্থায়ী এবং এটি পূর্বাবস্থায় ফেরানো যাবে না।",
+    "factoryResetButton": "ফ্যাক্টরি সেটিংস ফিরিয়ে আনুন",
+    "factoryResetQuestion": "ফ্যাক্টরি সেটিংস ফিরিয়ে আনবেন?",
+    "factoryResetScope": "সব চ্যাট, পরিচিতি, চ্যানেল, বার্তা, সময়সূচি, ইতিহাস, লগইন তথ্য ও নিজস্ব সেটিংস স্থায়ীভাবে মুছে যাবে।",
+    "factoryResetDisconnect": "WhatsApp অ্যাকাউন্টের সংযোগ বিচ্ছিন্ন হবে।",
+    "factoryResetFinal": "সতর্কতা! এই কাজটি পূর্বাবস্থায় ফেরানো যাবে না",
+    "factoryResetLoss": "সব স্থানীয় ডেটা স্থায়ীভাবে মুছে যাবে। সেগুলো আর ফিরিয়ে আনা যাবে না।",
+    "factoryResetPrompt": "নিশ্চিত করতে এই ইনস্টলেশনের API_TOKEN লিখুন।",
+    "factoryResetErase": "সব মুছে রিসেট করুন",
     "conversations": "চ্যাট",
     "peopleDescription": "WhatsApp পরিচিতি খুঁজুন এবং কাকে বার্তা পাঠাবেন তা বেছে নিন।",
     "groupsDescription": "WhatsApp গ্রুপগুলো দেখুন এবং কোন গ্রুপে বার্তা পাঠাবেন তা বেছে নিন।",

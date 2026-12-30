@@ -432,6 +432,12 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 }
 .settings-preferences label { font-size: 14px; font-weight: 650 }
 #settings-page :is(#language, #timezone) { width: 100%; min-height: 44px }
+#factory-reset-warning { margin-top: var(--space-2); color: var(--danger); font-size: 14px }
+#factory-reset, #confirmation:has(#factory-token) [value=confirm] {
+  background: #b3261e; color: white; border-color: transparent; white-space: normal; max-width: 100%;
+}
+#factory-reset:enabled:hover, #confirmation:has(#factory-token) [value=confirm]:enabled:hover { background: #941f19 }
+#confirmation .field:focus-within { outline: 2px solid var(--accent); outline-offset: -2px }
 .settings-action h3 { margin: 0 0 var(--space-1); font-size: 16px }
 #chat-webhook-title { font-size: 16px }
 #chat-webhook-form .row { justify-content: flex-start; flex-wrap: wrap; gap: var(--space-2) }

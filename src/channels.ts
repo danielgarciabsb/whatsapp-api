@@ -61,8 +61,8 @@ export class Channels {
   private images!: ImageCache
   private temporaryImages?: string
 
-  constructor(private wa: WhatsApp, path: string, private config: Settings) {
-    this.lock = instanceLock(path)
+  constructor(private wa: WhatsApp, path: string, private config: Settings, heldLock?: DatabaseSync) {
+    if (!heldLock) this.lock = instanceLock(path)
     try {
       this.db = new DatabaseSync(path)
       this.initialize()

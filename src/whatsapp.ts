@@ -132,7 +132,7 @@ export class WhatsApp {
     await this.start()
   }
 
-  constructor(private dbPath: string, private makeSocket = makeWASocket) {}
+  constructor(readonly dbPath: string, private makeSocket = makeWASocket) {}
 
   async start() {
     try {
@@ -800,7 +800,10 @@ export class WhatsApp {
         throw error
       })
       if (!result?.key.id) throw new ApiError(502, 'Envio sem identificador. Verifique a conversa.')
-      this.chatEvents.emit('event', { owner: account.owner, event: 'messages.sent', data: { jid, result, content } })
+      // Uma submissão antiga pode ser confirmada depois de recriar o serviço de conversas.
+      if (this.socket === socket) {
+        this.chatEvents.emit('event', { owner: account.owner, event: 'messages.sent', data: { jid, result, content } })
+      }
       return { key: result.key, id: result.key.id }
     }
     const submit = async (text = message, images: SendImage[] = [], deadline = Infinity) => {
@@ -884,17 +887,30 @@ export class WhatsApp {
     }
   }
 
-  async stop() {
+  async stop(factoryReset = false) {
     try {
       await this.reconnecting
       await this.resetting
       await this.retiring
+    } catch (error) {
+      // A falha da ligação antiga não deve impedir a remoção dos dados locais.
+      if (!factoryReset) throw error
     } finally {
+      const socket = this.socket
+      const remote = factoryReset && this.status === 'connected'
+      this.socket = undefined
       this.status = 'disconnected'
       this.invalidate()
       this.identity = undefined
       this.qr = this.image = undefined
-      await this.release()
+      if (remote && socket) {
+        await bounded(() => socket.logout(), Math.min(this.timeout, 8000), this.connection.signal).catch(() => {})
+      }
+      await this.release(socket)
+      if (factoryReset) {
+        this.syncChatHistory = this.renewSession = false
+        this.storageFailures = 0
+      }
     }
   }
 }

@@ -61,6 +61,17 @@
     "evening": "晚上好"
   },
   "ui": {
+    "factoryResetTitle": "恢复出厂设置",
+    "factoryResetHint": "清除所有数据并恢复应用的初始设置。",
+    "factoryResetWarning": "此操作永久生效，无法撤销。",
+    "factoryResetButton": "恢复出厂设置",
+    "factoryResetQuestion": "要恢复出厂设置吗？",
+    "factoryResetScope": "所有聊天、联系人、频道、消息、定时任务、历史记录、凭据和自定义设置都将被永久删除。",
+    "factoryResetDisconnect": "WhatsApp 账号将断开连接。",
+    "factoryResetFinal": "警告！此操作不可逆",
+    "factoryResetLoss": "所有本地数据将被永久清除，无法恢复。",
+    "factoryResetPrompt": "请输入此安装实例的 API_TOKEN 以确认。",
+    "factoryResetErase": "清除全部数据并重置",
     "conversations": "聊天",
     "peopleDescription": "搜索 WhatsApp 联系人并选择收件人。",
     "groupsDescription": "查看 WhatsApp 群组并选择要发送消息的群组。",

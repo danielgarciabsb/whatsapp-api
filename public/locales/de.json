@@ -61,6 +61,17 @@
     "evening": "Guten Abend"
   },
   "ui": {
+    "factoryResetTitle": "Zurücksetzen auf Werkseinstellungen",
+    "factoryResetHint": "Löschen Sie alle Daten und stellen Sie die ursprünglichen Einstellungen der App wieder her.",
+    "factoryResetWarning": "Dieser Vorgang ist endgültig und kann nicht rückgängig gemacht werden.",
+    "factoryResetButton": "Auf Werkseinstellungen zurücksetzen",
+    "factoryResetQuestion": "Auf Werkseinstellungen zurücksetzen?",
+    "factoryResetScope": "Alle Chats, Kontakte, Kanäle, Nachrichten, geplanten Sendungen, Verläufe, Zugangsdaten und persönlichen Einstellungen werden dauerhaft gelöscht.",
+    "factoryResetDisconnect": "Die Verbindung zum WhatsApp-Konto wird getrennt.",
+    "factoryResetFinal": "Achtung! Diese Aktion ist unwiderruflich",
+    "factoryResetLoss": "Alle lokalen Daten werden dauerhaft gelöscht. Sie können nicht wiederhergestellt werden.",
+    "factoryResetPrompt": "Geben Sie zur Bestätigung den API_TOKEN dieser Installation ein.",
+    "factoryResetErase": "Alles löschen und zurücksetzen",
     "conversations": "Chats",
     "peopleDescription": "Durchsuchen Sie Ihre WhatsApp-Kontakte und wählen Sie Empfänger aus.",
     "groupsDescription": "Wählen Sie aus Ihren WhatsApp-Gruppen aus, wohin Sie Nachrichten senden möchten.",

@@ -61,6 +61,17 @@
     "evening": "Selamat malam"
   },
   "ui": {
+    "factoryResetTitle": "Reset pabrik",
+    "factoryResetHint": "Hapus semua data dan pulihkan setelan awal aplikasi.",
+    "factoryResetWarning": "Operasi ini bersifat permanen dan tidak dapat dibatalkan.",
+    "factoryResetButton": "Pulihkan setelan pabrik",
+    "factoryResetQuestion": "Pulihkan setelan pabrik?",
+    "factoryResetScope": "Semua percakapan, kontak, saluran, pesan, jadwal, riwayat, kredensial, dan setelan khusus akan dihapus secara permanen.",
+    "factoryResetDisconnect": "Koneksi akun WhatsApp akan diputus.",
+    "factoryResetFinal": "Peringatan! Tindakan ini tidak dapat dibatalkan",
+    "factoryResetLoss": "Semua data lokal akan dihapus secara permanen dan tidak dapat dipulihkan.",
+    "factoryResetPrompt": "Masukkan API_TOKEN instalasi ini untuk mengonfirmasi.",
+    "factoryResetErase": "Hapus semua dan reset",
     "conversations": "Chat",
     "peopleDescription": "Cari kontak WhatsApp dan pilih siapa yang ingin Anda kirimi pesan.",
     "groupsDescription": "Lihat grup WhatsApp dan pilih grup tujuan pesan.",

@@ -307,8 +307,8 @@ export class ChatService {
   private historyUnread = new Map<string, Map<string, HistoryUnread>>()
   private groupMembers = new Map<string, { at: number, members: string[][] }>()
 
-  constructor(private wa: WhatsApp, path: string, private blocks: Blocks, mediaDirectory?: string, webhookOrigins: readonly string[] = []) {
-    this.lock = instanceLock(path)
+  constructor(private wa: WhatsApp, path: string, private blocks: Blocks, mediaDirectory?: string, webhookOrigins: readonly string[] = [], heldLock?: DatabaseSync) {
+    if (!heldLock) this.lock = instanceLock(path)
     try {
       this.db = new DatabaseSync(path)
       this.db.exec(`
@@ -502,7 +502,8 @@ export class ChatService {
     this.db.prepare('INSERT OR REPLACE INTO chat_readiness VALUES(1,?)').run(Date.now())
   }
 
-  close() {
+  suspend() {
+    if (this.closed) return
     this.closed = true
     this.wa.setChatHistoryResolver?.(() => false)
     this.webhook?.close()
@@ -513,6 +514,10 @@ export class ChatService {
     this.wa.session?.off('restricted', this.sessionHandler)
     this.listeners.clear()
     this.historyUnread.clear()
+  }
+
+  close() {
+    this.suspend()
     try { this.db?.close() } finally {
       try { this.lock?.close() } finally {
         if (this.temporaryMedia) rmSync(this.temporaryMedia, { recursive: true, force: true })

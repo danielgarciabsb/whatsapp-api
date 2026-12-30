@@ -848,7 +848,7 @@ test('configurações • atalhos, descrições acessíveis e largura em ambos o
   const { page } = await setup(t, false, { interval: 30000 })
   await page.click('#settings')
   const shortcuts = page.locator('.settings-shortcuts a')
-  const sections = ['preferences-title', 'panel-auth-title', 'send-settings-title', 'chat-settings-title', 'account-title', 'history-settings-title', 'diagnostics-title']
+  const sections = ['preferences-title', 'panel-auth-title', 'send-settings-title', 'chat-settings-title', 'account-title', 'factory-reset-title', 'history-settings-title', 'diagnostics-title']
   assert.deepEqual(await shortcuts.evaluateAll(links => links.map(link => link.hash.slice(1))), sections)
   assert.deepEqual(await page.locator('#settings-page section > h2').evaluateAll(headings => headings.map(h => h.id)), sections)
   assert.ok(await page.isHidden('#queue'))
@@ -7018,4 +7018,77 @@ test('agendamentos • editar um instante na hora repetida preserva o instante o
   assert.ok(!(await page.isDisabled('.sp-confirm')))
   await page.click('.sp-confirm')
   assert.equal(await page.locator('#schedule').evaluate(el => el.draft.values[0]), scheduledAt)
+})
+
+for (const mobile of [false, true]) {
+  test('reposição de fábrica • confirmações e primeiro acesso ' + (mobile ? 'móvel' : 'desktop'), async t => {
+    const { page, wa, token } = await setup(t, mobile)
+    if (mobile) {
+      wa.getStatus = () => ({ status: 'disconnected', paired: false, qrAvailable: true, sessionId: null })
+      wa.qrcode = async () => ({ qrcode: null })
+    }
+    await page.click('#settings')
+    if (mobile) await page.waitForSelector('#account-status:text("Sem conta associada")')
+    const reset = page.locator('#factory-reset')
+    const confirm = page.locator('#confirmation [value=confirm]')
+    const cancel = page.locator('#confirmation .plain')
+    const input = page.locator('#factory-token')
+    let requests = 0
+    page.on('request', request => { if (request.url().endsWith('/auth/factory-reset')) requests++ })
+    await reset.click()
+    await checkWidth(page)
+    await cancel.click()
+    await reset.click()
+    await confirm.click()
+    await input.fill('cancelar')
+    await checkWidth(page)
+    await cancel.click()
+    assert.equal(requests, 0)
+    await page.evaluate(() => {
+      for (const key of ['theme', 'locale', 'whatsapp.timeZone', 'whatsapp.chat.autoLoadMedia', 'whatsapp.emojis.recent', 'other']) {
+        localStorage.setItem(key, 'old')
+      }
+      sessionStorage.setItem('whatsapp.pending.example', 'pending')
+    })
+    await reset.click()
+    await confirm.click()
+    assert.equal(await input.inputValue(), '')
+    assert.equal(await input.getAttribute('type'), 'password')
+    await input.fill('wrong')
+    await confirm.click()
+    await page.waitForSelector('#notice[open]')
+    await page.keyboard.press('Escape')
+    assert.equal(await page.evaluate(() => localStorage.getItem('theme')), 'old')
+    await reset.click()
+    await confirm.click()
+    await input.fill(token)
+    await confirm.click()
+    await page.waitForURL(url => url.pathname === '/')
+    await page.waitForSelector('#token:enabled')
+    assert.equal(requests, 2)
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => localStorage[key] === 'old')), ['other'])
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('whatsapp.pending.example')), null)
+    await page.fill('#token', token)
+    await page.click('#access button[type=submit]')
+    await page.waitForSelector('#settings:visible')
+  })
+}
+
+test('reposição de fábrica • outro navegador limpa as preferências sem perder a página pedida', async t => {
+  const { page, token } = await setup(t)
+  const login = await page.request.post(new URL('/auth/session', page.url()).href, { headers: { 'X-API-Key': token } })
+  const { token: session } = await login.json()
+  const reset = await page.request.post(new URL('/auth/factory-reset', page.url()).href, {
+    headers: { authorization: 'Panel ' + session }, data: { apiToken: token }
+  })
+  assert.equal(reset.status(), 204)
+  await page.evaluate(() => localStorage.setItem('locale', 'de'))
+  await page.goto(new URL('/settings', page.url()).href)
+  await page.waitForSelector('#token:enabled')
+  assert.equal(new URL(page.url()).pathname, '/settings')
+  assert.equal(await page.evaluate(() => localStorage.getItem('locale')), null)
+  await page.evaluate(() => localStorage.setItem('locale', 'es'))
+  await page.reload()
+  await page.waitForSelector('#token:enabled')
+  assert.equal(await page.getAttribute('html', 'lang'), 'es')
 })

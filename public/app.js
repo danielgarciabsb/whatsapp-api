@@ -150,7 +150,7 @@ let attachedImages = []
 let imageReader = null
 function scopeOf(path, method) {
   if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
-  if (path === '/api/groups' || path === '/api/logout') return path
+  if (path === '/api/groups' || path === '/api/logout' || path === '/auth/factory-reset') return path
   if (method === 'DELETE' || method === 'PUT' || (method === 'POST' &&
       (['/api/channels', '/api/templates', '/api/placeholders'].includes(path) || /^\/api\/templates\/[^/]+\/duplicate$/.test(path)))) return 'admin'
   return 'query'
@@ -1119,6 +1119,7 @@ function initPanel() {
   }
   $('#settings-back').onclick = () => navigate(location.pathname === webhookQueuePage ? '/settings#chat-settings-title' : '/')
   $('#clear-history').onclick = clearHistory
+  $('#factory-reset').onclick = factoryReset
   $('#logout').onclick = async () => {
     const current = session
     const details = element('div', '', 'confirmation-details')
@@ -6023,6 +6024,70 @@ function setHistoryAvailability(state, message = '') {
     : state === 'error' ? message : state === 'available' ? tr('available') : ''
 }
 
+const resetKey = 'whatsapp.factoryReset'
+
+function clearPanelSession() {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key === signedOutKey || key.startsWith('whatsapp.pending.')) sessionStorage.removeItem(key)
+    }
+  } catch {}
+}
+
+function clearPanelPreferences(id) {
+  clearPanelSession()
+  let changed = false
+  try {
+    for (const key of ['theme', 'locale', 'whatsapp.timeZone', 'whatsapp.chat.autoLoadMedia', 'whatsapp.emojis.recent']) {
+      if (localStorage.getItem(key) !== null) {
+        localStorage.removeItem(key)
+        changed = true
+      }
+    }
+    if (id) localStorage.setItem(resetKey, id)
+  } catch {}
+  return changed
+}
+
+window.addEventListener('storage', event => {
+  if (event.key !== resetKey || !event.newValue) return
+  clearPanelSession()
+  leavePanel('/')
+})
+
+async function factoryReset() {
+  const button = $('#factory-reset')
+  const active = () => !$('#settings-page').hidden && !button.disabled
+  if (!await askConfirmation(tr('factoryResetQuestion'), tr('factoryResetScope'), tr('continue'),
+    false, element('p', tr('factoryResetDisconnect'))) || !active()) return
+  const label = element('label', tr('factoryResetPrompt'))
+  const field = element('span', '', 'field')
+  const input = Object.assign(document.createElement('input'), {
+    id: 'factory-token', type: 'password', autocomplete: 'off', maxLength: 256, dir: 'ltr'
+  })
+  field.append(input)
+  label.append(field)
+  const confirmation = askConfirmation(tr('factoryResetFinal'), tr('factoryResetLoss'), tr('factoryResetErase'), false, label)
+  const confirm = $('#confirmation [value=confirm]')
+  confirm.disabled = true
+  input.oninput = () => { confirm.disabled = !input.value.trim() }
+  input.focus()
+  const accepted = await confirmation
+  confirm.disabled = false
+  const apiToken = input.value.trim()
+  input.value = ''
+  if (!accepted || !apiToken || !active()) return
+  button.disabled = true
+  try {
+    const response = await request('/auth/factory-reset', 'POST', { apiToken })
+    clearPanelPreferences(response.headers.get('X-Factory-Reset'))
+    leavePanel('/')
+  } catch (error) {
+    button.disabled = false
+    showNotice(error)
+  }
+}
+
 async function clearHistory() {
   const current = session
   const button = $('#clear-history')
@@ -6720,6 +6785,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     const response = await fetch('/auth/methods', { signal: AbortSignal.timeout(10000) })
     if (!response.ok) throw new Error(tr('couldNotReachTheServer'))
+    const id = response.headers.get('X-Factory-Reset')
+    // Os navegadores que estavam fechados fazem a limpeza no próximo acesso.
+    if (id) {
+      try {
+        if (localStorage.getItem(resetKey) !== id && clearPanelPreferences(id)) return location.reload()
+      } catch {}
+    }
     const { methods, signedOut } = await response.json()
     loginMethods = methods
     needsSignIn ||= signedOut === true

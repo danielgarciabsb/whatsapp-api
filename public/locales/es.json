@@ -61,6 +61,17 @@
     "evening": "Buenas noches"
   },
   "ui": {
+    "factoryResetTitle": "Restablecimiento de fábrica",
+    "factoryResetHint": "Borra todos los datos y restaura la configuración original de la aplicación.",
+    "factoryResetWarning": "Esta operación es permanente y no se puede deshacer.",
+    "factoryResetButton": "Restablecer ajustes de fábrica",
+    "factoryResetQuestion": "¿Restablecer ajustes de fábrica?",
+    "factoryResetScope": "Se eliminarán de forma permanente todas las conversaciones, contactos, canales, mensajes, programaciones, historiales, credenciales y ajustes personalizados.",
+    "factoryResetDisconnect": "Se desconectará la cuenta de WhatsApp.",
+    "factoryResetFinal": "¡Atención! Esta acción es irreversible",
+    "factoryResetLoss": "Se borrarán definitivamente todos los datos locales. No podrás recuperarlos.",
+    "factoryResetPrompt": "Introduce la clave API_TOKEN de la instalación para confirmar.",
+    "factoryResetErase": "Borrar todo y restablecer",
     "conversations": "Conversaciones",
     "peopleDescription": "Busca tus contactos de WhatsApp y elige a quién escribir.",
     "groupsDescription": "Consulta tus grupos de WhatsApp y elige dónde enviar mensajes.",

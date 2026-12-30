@@ -61,6 +61,17 @@
     "evening": "Bonsoir"
   },
   "ui": {
+    "factoryResetTitle": "Réinitialisation d’usine",
+    "factoryResetHint": "Effacez toutes les données et restaurez les paramètres d’origine de l’application.",
+    "factoryResetWarning": "Cette opération est définitive et ne peut pas être annulée.",
+    "factoryResetButton": "Rétablir les paramètres d’usine",
+    "factoryResetQuestion": "Rétablir les paramètres d’usine ?",
+    "factoryResetScope": "Toutes les discussions, tous les contacts, canaux, messages, envois programmés, historiques, identifiants et paramètres personnalisés seront définitivement supprimés.",
+    "factoryResetDisconnect": "Le compte WhatsApp sera déconnecté.",
+    "factoryResetFinal": "Attention ! Cette action est irréversible",
+    "factoryResetLoss": "Toutes les données locales seront définitivement effacées. Vous ne pourrez pas les récupérer.",
+    "factoryResetPrompt": "Saisissez la clé API_TOKEN de cette installation pour confirmer.",
+    "factoryResetErase": "Tout effacer et réinitialiser",
     "conversations": "Discussions",
     "peopleDescription": "Recherchez vos contacts WhatsApp et choisissez à qui écrire.",
     "groupsDescription": "Consultez vos groupes WhatsApp et choisissez où envoyer des messages.",

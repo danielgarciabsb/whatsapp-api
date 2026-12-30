@@ -34,7 +34,7 @@ const metadata = {
   id: groupId, subject: 'Projeto', participants: [{ id: '778899@lid' }]
 }
 
-async function setup(t, config = {}) {
+async function setup(t, config = {}, persistentChat = false) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-test-'))
   const sockets = []
   const sent = []
@@ -67,7 +67,8 @@ async function setup(t, config = {}) {
     return socket
   })
   const path = join(dir, 'channels.sqlite')
-  const app = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, interval: 0, ...config })
+  const app = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, interval: 0, ...config },
+    false, persistentChat ? join(dir, 'chat.sqlite') : ':memory:')
   t.after(async () => {
     await app.close()
     await wa.stop()
@@ -3689,4 +3690,182 @@ test('REST • aceita a chave de API apenas pelo cabeçalho X-API-Key', async t 
   assert.equal((await read({ 'x-api-key': token + 'x' })).statusCode, 401)
   assert.equal((await read({ 'x-api-key': [token, token] })).statusCode, 401)
   assert.equal((await read({ authorization: 'Bearer ' + token })).statusCode, 401)
+})
+
+const factoryReset = '/auth/factory-reset'
+async function panelHeaders(app, key = token) {
+  const login = await app.inject({ method: 'POST', url: '/auth/session', headers: { 'x-api-key': key } })
+  assert.equal(login.statusCode, 200)
+  return { authorization: 'Panel ' + login.json().token }
+}
+
+test('reposição de fábrica • exige sessão e chave da instalação mesmo sem WhatsApp', async t => {
+  const { app, sockets, socket, get } = await setup(t)
+  socket.update({ qr: 'offline' })
+  const panel = await panelHeaders(app)
+  const secret = 'panel-example'
+  const saved = await app.inject({ method: 'PUT', url: '/auth/settings', headers: panel,
+    payload: { apiKey: { enabled: true, secret }, basic: { enabled: false } } })
+  assert.equal(saved.statusCode, 200)
+  const current = await panelHeaders(app, secret)
+  const reset = (headers, apiToken = token) => app.inject({ method: 'POST', url: factoryReset, headers, payload: { apiToken } })
+  assert.equal((await reset(headers)).statusCode, 401)
+  assert.equal((await reset(panel)).statusCode, 401)
+  assert.equal((await reset(current, secret)).statusCode, 403)
+  assert.deepEqual((await get('/auth/methods')).json().methods, ['apiKey'])
+  assert.equal(sockets.length, 1)
+  assert.equal((await reset(current)).statusCode, 204)
+  assert.equal(socket.loggedOut, undefined)
+  assert.equal(socket.destroyed, true)
+  assert.equal((await reset(current)).statusCode, 401)
+  assert.deepEqual((await get('/auth/methods')).json().methods, ['apiToken'])
+  await panelHeaders(app)
+  sockets[1].update({ qr: 'new-test-qr' })
+  assert.match((await get('/api/qrcode')).json().qrcode, /^data:image\/png/)
+})
+
+test('reposição de fábrica • suspende trabalho, exclui pedidos simultâneos e elimina dados mesmo se o logout remoto falhar', async t => {
+  const { wa, app, path, socket, sockets, get, sent } = await setup(t, {}, true)
+  socket.open()
+  const directory = dirname(path)
+  const chat = join(directory, 'chat.sqlite')
+  const media = join(directory, 'chat-media', 'a'.repeat(64))
+  const other = join(directory, 'image-cache', 'other.png')
+  const old = join(directory, 'image-cache', 'old.png')
+  const key = chat + '.webhook-key'
+  const recovery = join(directory, '.chat-recovery-example.json')
+  for (const file of [media, other, old, key, recovery]) writeFileSync(file, 'fixture')
+  const db = new DatabaseSync(path)
+  db.exec("INSERT INTO image_cache(owner,send_id,position,mimetype,file) VALUES('a','1',0,'image/png','old.png')")
+  db.close()
+  const messages = new DatabaseSync(chat)
+  messages.exec("INSERT INTO chat_webhook_settings VALUES('example','https://example.invalid/',1,NULL)")
+  messages.prepare("INSERT INTO chat_webhook_queue VALUES('id','example','{}',0,?,?,NULL)").run(Date.now() + 60000, Date.now() + 120000)
+  messages.close()
+  const scheduledAt = new Date(Date.now() + 600000).toISOString()
+  const schedule = { method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message, scheduledAt } }
+  assert.equal((await app.inject(schedule)).statusCode, 202)
+  const current = await panelHeaders(app)
+  const reset = () => app.inject({ method: 'POST', url: factoryReset, headers: current, payload: { apiToken: token } })
+  const started = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  socket.logout = async () => { started.resolve(); await gate.promise; throw new Error('offline') }
+  const first = reset().then(response => response.statusCode)
+  assert.equal(await Promise.race([started.promise, first]), undefined)
+  try {
+    assert.equal((await reset()).statusCode, 409)
+    assert.equal((await app.inject(schedule)).statusCode, 503)
+    assert.equal((await get('/health/ready')).statusCode, 503)
+    assert.ok(existsSync(path + '.factory-reset'))
+  } finally { gate.resolve() }
+  assert.equal(await first, 204)
+  assert.ok(existsSync(other))
+  for (const file of [media, old, key, recovery, path + '.factory-reset']) assert.ok(!existsSync(file))
+  assert.equal((await get('/health/ready')).statusCode, 200)
+  assert.equal(sockets[1].user, undefined)
+  sockets[1].open()
+  assert.equal((await get('/api/queue')).json().pending, 0)
+  assert.equal((await get('/api/chat/webhook')).json().enabled, false)
+  await app.close()
+  await wa.stop()
+  const restored = await buildApp(wa, token, path, testSettings(), false, chat)
+  try {
+    await wa.start()
+    sockets.at(-1).open()
+    assert.equal((await restored.inject({ url: '/api/queue', headers })).json().pending, 0)
+    const clean = new DatabaseSync(chat)
+    assert.equal(clean.prepare('SELECT count(*) AS n FROM chat_webhook_queue').get().n, 0)
+    clean.close()
+    assert.deepEqual(sent, [])
+  } finally { await restored.close() }
+})
+
+test('reposição de fábrica • retoma antes de abrir sessão ou iniciar serviços', async t => {
+  const { wa, app, path, socket, sockets } = await setup(t, {}, true)
+  socket.open()
+  await app.close()
+  await wa.stop()
+  const marker = path + '.factory-reset'
+  writeFileSync(marker, '')
+  const db = new DatabaseSync(path)
+  db.exec('INSERT INTO panel_access_settings VALUES(1)')
+  db.close()
+  const restored = await buildApp(wa, token, path, testSettings(), false, join(dirname(path), 'chat.sqlite'))
+  try {
+    await wa.start()
+    assert.deepEqual((await restored.inject('/auth/methods')).json().methods, ['apiToken'])
+    assert.equal(sockets.at(-1).user, undefined)
+    assert.equal(existsSync(marker), false)
+  } finally { await restored.close() }
+})
+
+test('reposição de fábrica • confirmação tardia de envio não recria conversas', async t => {
+  const { app, path, socket } = await setup(t, {}, true)
+  socket.open()
+  const started = Promise.withResolvers()
+  const delivery = Promise.withResolvers()
+  socket.sendMessage = () => { started.resolve(); return delivery.promise }
+  const request = await app.inject({ method: 'POST', url: '/api/messages/async', headers, payload: { to: phone, message } })
+  assert.equal(request.statusCode, 202)
+  await started.promise
+  const result = await app.inject({ method: 'POST', url: factoryReset, headers: await panelHeaders(app), payload: { apiToken: token } })
+  assert.equal(result.statusCode, 204)
+  assert.ok(socket.loggedOut)
+  delivery.resolve({ key: { id: 'late' } })
+  await setImmediate()
+  const db = new DatabaseSync(join(dirname(path), 'chat.sqlite'))
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM chat_messages').get().n, 0)
+  } finally { db.close() }
+})
+
+test('reposição de fábrica • limpa só a cache da instalação numa diretoria partilhada com ligação simbólica', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'shared-reset-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const cache = join(dir, 'cache')
+  fs.symlinkSync(dir, cache, 'dir')
+  const { app, path } = await setup(t, { imageCacheDirectory: cache })
+  const db = new DatabaseSync(path)
+  const { namespace } = db.prepare('SELECT namespace FROM image_cache_identity').get()
+  db.close()
+  const owned = join(dir, namespace + '-file.png')
+  const other = join(dir, 'other.png')
+  for (const file of [owned, other]) writeFileSync(file, 'fixture')
+  const response = await app.inject({ method: 'POST', url: factoryReset, headers: await panelHeaders(app),
+    payload: { apiToken: token } })
+  assert.equal(response.statusCode, 204)
+  assert.ok(!existsSync(owned))
+  assert.ok(existsSync(other))
+})
+
+test('reposição de fábrica • o limite de tentativas não impede Desconectar', async t => {
+  const { app, socket } = await setup(t, { logout: 1 })
+  socket.open()
+  const wrong = { method: 'POST', url: factoryReset, headers: await panelHeaders(app), payload: { apiToken: 'wrong' } }
+  assert.equal((await app.inject(wrong)).statusCode, 403)
+  assert.equal((await app.inject(wrong)).statusCode, 429)
+  assert.equal((await app.inject({ method: 'POST', url: '/api/logout', headers })).statusCode, 200)
+})
+
+test('reposição de fábrica • uma reconexão em curso que falhe não impede a limpeza local', async t => {
+  const { app, wa, path, sockets, socket } = await setup(t)
+  socket.open()
+  const headers = await panelHeaders(app)
+  const destroy = Promise.withResolvers()
+  socket.destroy = () => destroy.promise
+  const makeSocket = wa.makeSocket
+  wa.makeSocket = options => {
+    wa.makeSocket = makeSocket
+    throw new Error('falha simulada')
+  }
+  const reconnect = assert.rejects(wa.reconnect(), /falha simulada/)
+  const reset = app.inject({ method: 'POST', url: factoryReset, headers, payload: { apiToken: token } }).then(r => r.statusCode)
+  const until = Date.now() + 2000
+  while (!existsSync(path + '.factory-reset') && Date.now() < until) await setImmediate()
+  destroy.resolve()
+  assert.ok(existsSync(path + '.factory-reset'))
+  await reconnect
+  assert.equal(await reset, 204)
+  assert.equal(sockets.at(-1).user, undefined)
+  assert.ok(!existsSync(path + '.factory-reset'))
 })

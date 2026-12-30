@@ -16,6 +16,7 @@ import { createRequire } from 'node:module'
 import { clockPattern, settings } from './config.ts'
 import { isStorageError } from './resilience.ts'
 import { retryBusy } from './storage.ts'
+import { Installation } from './factory-reset.ts'
 import { Metrics } from './metrics.ts'
 import Fastify, { type FastifyRequest, type FastifyReply, type FastifySchema } from 'fastify'
 import rateLimit from '@fastify/rate-limit'
@@ -82,12 +83,13 @@ const accepted = (schema: object) => ({
   504: { ...sendFailure, description: 'Prazo esgotado. O resultado pode ser incerto.' }
 })
 const sendRoutes = new Set(['/api/messages/send', '/api/messages/async', '/api/messages/batch', '/api/channels/:id/send'])
+const factoryResetPath = '/auth/factory-reset'
 const chatAvatarRoute = '/api/chat/conversations/:jid/avatar'
 function quota(req: FastifyRequest) {
   const path = req.routeOptions.url ?? ''
   if (req.method === 'POST' && path === '/auth/session') return 'panelLogin'
   if (req.method === 'POST' && sendRoutes.has(path)) return 'ipSends'
-  if (path === '/api/logout') return 'logout'
+  if (path === '/api/logout' || path === factoryResetPath) return 'logout'
   if (path === '/api/groups') return 'groups'
   if (['PUT', 'DELETE'].includes(req.method) || (req.method === 'POST' && ['/api/channels', '/api/templates', '/api/templates/:id/duplicate', '/api/placeholders'].includes(path))) return 'admin'
   return 'queries'
@@ -368,19 +370,41 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   if (!/^[\w.~-]{32,256}$/.test(token)) {
     throw new Error('API_TOKEN inválido. Configure .env conforme .env.example.')
   }
-  const channels = await retryBusy(() => new Channels(wa, channelsPath, config))
-  let chat: ChatService | undefined
+  const installation = await retryBusy(() => new Installation(channelsPath, chatPath, wa.dbPath, config.imageCacheDirectory))
   try {
-    chat = await retryBusy(() => new ChatService(wa, chatPath, channels.queue.blocks, undefined, config.chatWebhookAllowedOrigins))
-    return await configureApp(wa, token, channels, chat, config, logging)
+    const services = await openServices(wa, token, installation, config)
+    try {
+      return await configureApp(wa, token, installation, services, config, logging)
+    } catch (error) {
+      services.close()
+      throw error
+    }
   } catch (error) {
-    try { chat?.close() } finally { channels.close() }
+    installation.close()
     throw error
   }
 }
 
-async function configureApp(wa: WhatsApp, token: string, channels: Channels, chat: ChatService, config: ReturnType<typeof settings>, logging: boolean) {
-  const panelAuth = new PanelAuth(channels.panelCredentials, token, config.uiAuthRecovery)
+async function openServices(wa: WhatsApp, token: string, storage: Installation, config: ReturnType<typeof settings>) {
+  const channels = await retryBusy(() => new Channels(wa, storage.channels, config, storage.channelsLock))
+  let chat: ChatService | undefined
+  const close = () => {
+    try { chat?.close() } finally { channels.close() }
+  }
+  try {
+    chat = await retryBusy(() => new ChatService(wa, storage.chat, channels.queue.blocks, undefined,
+      config.chatWebhookAllowedOrigins, storage.chatLock))
+    const panelAuth = new PanelAuth(channels.panelCredentials, token, config.uiAuthRecovery)
+    return { channels, chat, queue: channels.queue, panelAuth, close }
+  } catch (error) {
+    close()
+    throw error
+  }
+}
+
+async function configureApp(wa: WhatsApp, token: string, storage: Installation,
+    services: Awaited<ReturnType<typeof openServices>>, config: ReturnType<typeof settings>, logging: boolean) {
+  let { channels, chat, queue, panelAuth } = services
   const app = Fastify({
     logger: logging, logController: new Fastify.LogController({ disableRequestLogging: true }),
     requestIdHeader: false, bodyLimit,
@@ -407,13 +431,36 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       done(error, value)
     })
   })
-  app.addHook('onRequest', async (_, reply) => {
+  let resetting: Promise<void> | undefined
+  let failed = false
+  let generation = new WeakSet<FastifyRequest>()
+  let active = 0
+  let drained: (() => void) | undefined
+  const unavailable = () => new ApiError(503, 'Servidor indisponível.')
+  // Bloquear também pedidos cujo corpo ainda estava a chegar e aguardar os
+  // handlers em curso, mesmo se o cliente já tiver fechado a ligação.
+  app.addHook('onRoute', route => {
+    const handler = route.handler
+    route.handler = async function (request, reply) {
+      if (!generation.has(request)) throw unavailable()
+      if (request.routeOptions.url === factoryResetPath) return handler.call(this, request, reply)
+      active++
+      try { return await handler.call(this, request, reply) }
+      finally { if (--active === 0) drained?.() }
+    }
+  })
+  app.addHook('onRequest', async (request, reply) => {
+    if (failed || resetting) {
+      if (resetting && request.routeOptions.url === factoryResetPath) throw new ApiError(409, 'Desconexão em curso.')
+      throw unavailable()
+    }
+    generation.add(request)
     reply.header('Cache-Control', 'no-store')
     reply.header('X-Content-Type-Options', 'nosniff')
     reply.header('Referrer-Policy', 'no-referrer')
     reply.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
   })
-  const metrics = new Metrics()
+  let metrics = new Metrics()
   app.addHook('onResponse', async (req, reply) => {
     const status = reply.statusCode
     const category = ({ 401: 'auth', 403: 'permission', 409: 'conflict', 429: 'limit',
@@ -431,7 +478,9 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
   await app.register(rateLimit, {
     global: false, max: req => config[isBasicAttempt(req) ? 'panelLogin' : quota(req)], timeWindow: '1 minute',
     keyGenerator: req => {
-      const bucket = isBasicAttempt(req) ? 'panelBasic' : req.routeOptions.url === chatAvatarRoute ? 'avatars' : quota(req)
+      const bucket = isBasicAttempt(req) ? 'panelBasic'
+        : req.routeOptions.url === chatAvatarRoute ? 'avatars'
+        : req.routeOptions.url === factoryResetPath ? 'factoryReset' : quota(req)
       return bucket + ':' + rateLimit.normalizeIP(req.ip)
     },
     allowList: req => req.routeOptions.config.rateLimit === false
@@ -508,10 +557,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     })
     return value
   }
-  const { queue } = channels
   let ready = false
   app.addHook('onReady', async () => { ready = true })
-  app.addHook('preClose', async () => { ready = false; await queue.drain() })
   const health = (summary: string) => ({ config: { rateLimit: false as const }, schema: {
     summary, security: [], response: responses(object({ ok: boolean }))
   } })
@@ -522,14 +569,50 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     return { ok: true }
   })
   const streams = new Set<import('node:http').ServerResponse>()
-  app.addHook('preClose', async () => {
+  function revokeAccess() {
     panelAuth.close()
     for (const stream of streams) { try { stream.end() } catch {} }
     streams.clear()
+  }
+  let servicesClosed = false
+  function closeServices() {
+    if (servicesClosed) return
+    servicesClosed = true
+    services.close()
+  }
+  app.addHook('preClose', async () => {
+    ready = false
+    await resetting?.catch(() => {})
+    if (!servicesClosed) await queue.drain()
+    revokeAccess()
   })
   app.addHook('onClose', async () => {
-    try { chat.close() } finally { channels.close() }
+    try { closeServices() } finally { storage.close() }
   })
+
+  async function resetInstallation() {
+    storage.beginReset()
+    generation = new WeakSet()
+    try {
+      revokeAccess()
+      queue.stop()
+      chat.suspend()
+      const idle = active ? new Promise<void>(resolve => { drained = resolve }) : Promise.resolve()
+      await Promise.all([idle, wa.stop?.(true)])
+      drained = undefined
+      closeServices()
+      storage.erase()
+      services = await openServices(wa, token, storage, config)
+      servicesClosed = false
+      ;({ channels, chat, queue, panelAuth } = services)
+      metrics = new Metrics()
+      await wa.start?.()
+    } catch (error) {
+      // Nunca reabrir os serviços antigos após uma remoção parcial.
+      failed = true
+      throw error
+    }
+  }
   const login = asset('index.html').toString('utf8')
   const panel = asset('panel.html')
   const guide = asset('guide.html')
@@ -586,9 +669,21 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
   const credentialField = { ...string, maxLength: credentialLimit }
   const credential = optional({ enabled: boolean, secret: credentialField }, ['secret'])
   const basicCredential = optional({ ...credential.properties, username: credentialField }, ['secret', 'username'])
-  app.get('/auth/methods', { schema: hidden }, async req => ({
-    methods: panelAuth.methods(), ...(hasSignedOutCookie(req) ? { signedOut: true } : {})
-  }))
+  app.get('/auth/methods', { schema: hidden }, async (req, reply) => {
+    if (storage.resetId) reply.header('X-Factory-Reset', storage.resetId)
+    return { methods: panelAuth.methods(), ...(hasSignedOutCookie(req) ? { signedOut: true } : {}) }
+  })
+  app.post<{ Body: { apiToken: string } }>(factoryResetPath, {
+    schema: { ...hidden, body: object({ apiToken: credentialField }) }, onRequest: requirePanel
+  }, async (req, reply) => {
+    await requirePanel(req)
+    if (!panelAuth.restAuthorized(req.body.apiToken)) throw new ApiError(403, 'Chave de API ausente ou inválida.')
+    if (resetting) throw new ApiError(409, 'Desconexão em curso.')
+    resetting = resetInstallation()
+    try { await resetting }
+    finally { resetting = undefined }
+    return reply.header('Set-Cookie', panelCookie(req)).header('X-Factory-Reset', storage.resetId!).code(204).send()
+  })
   app.post('/auth/session', { schema: hidden }, async (req, reply) => {
     const signedOut = hasSignedOutCookie(req)
     const session = await panelAuth.login(req.headers, signedOut)

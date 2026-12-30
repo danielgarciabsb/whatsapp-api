@@ -61,6 +61,17 @@
     "evening": "Buonasera"
   },
   "ui": {
+    "factoryResetTitle": "Ripristino di fabbrica",
+    "factoryResetHint": "Cancella tutti i dati e ripristina le impostazioni originali dell’app.",
+    "factoryResetWarning": "Questa operazione è permanente e non può essere annullata.",
+    "factoryResetButton": "Ripristina impostazioni di fabbrica",
+    "factoryResetQuestion": "Ripristinare le impostazioni di fabbrica?",
+    "factoryResetScope": "Verranno eliminati definitivamente tutte le chat, i contatti, i canali, i messaggi, gli invii programmati, le cronologie, le credenziali e le impostazioni personalizzate.",
+    "factoryResetDisconnect": "L’account WhatsApp verrà disconnesso.",
+    "factoryResetFinal": "Attenzione! Questa azione è irreversibile",
+    "factoryResetLoss": "Tutti i dati locali verranno cancellati definitivamente. Non sarà possibile recuperarli.",
+    "factoryResetPrompt": "Inserisci la chiave API_TOKEN dell’installazione per confermare.",
+    "factoryResetErase": "Cancella tutto e ripristina",
     "conversations": "Chat",
     "peopleDescription": "Cerca i tuoi contatti WhatsApp e scegli a chi scrivere.",
     "groupsDescription": "Consulta i tuoi gruppi WhatsApp e scegli dove inviare messaggi.",

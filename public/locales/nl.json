@@ -61,6 +61,17 @@
     "evening": "Goedenavond"
   },
   "ui": {
+    "factoryResetTitle": "Fabrieksinstellingen",
+    "factoryResetHint": "Wis alle gegevens en herstel de oorspronkelijke instellingen van de app.",
+    "factoryResetWarning": "Deze bewerking is definitief en kan niet ongedaan worden gemaakt.",
+    "factoryResetButton": "Fabrieksinstellingen herstellen",
+    "factoryResetQuestion": "Fabrieksinstellingen herstellen?",
+    "factoryResetScope": "Alle chats, contacten, kanalen, berichten, geplande verzendingen, geschiedenis, inloggegevens en aangepaste instellingen worden definitief verwijderd.",
+    "factoryResetDisconnect": "De verbinding met het WhatsApp-account wordt verbroken.",
+    "factoryResetFinal": "Let op! Deze actie is onomkeerbaar",
+    "factoryResetLoss": "Alle lokale gegevens worden definitief gewist. Je kunt ze niet herstellen.",
+    "factoryResetPrompt": "Voer de API_TOKEN van deze installatie in om te bevestigen.",
+    "factoryResetErase": "Alles wissen en herstellen",
     "conversations": "Chats",
     "peopleDescription": "Doorzoek je WhatsApp-contacten en kies wie je een bericht wilt sturen.",
     "groupsDescription": "Bekijk je WhatsApp-groepen en kies waar je berichten wilt sturen.",

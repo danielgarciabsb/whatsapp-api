@@ -61,6 +61,17 @@
     "evening": "शुभ संध्या"
   },
   "ui": {
+    "factoryResetTitle": "फ़ैक्टरी रीसेट",
+    "factoryResetHint": "सारा डेटा मिटाएँ और ऐप की मूल सेटिंग वापस लाएँ।",
+    "factoryResetWarning": "यह बदलाव स्थायी है और इसे वापस नहीं लिया जा सकता।",
+    "factoryResetButton": "फ़ैक्टरी सेटिंग बहाल करें",
+    "factoryResetQuestion": "फ़ैक्टरी सेटिंग बहाल करें?",
+    "factoryResetScope": "सभी चैट, संपर्क, चैनल, संदेश, तय किए गए कार्य, इतिहास, लॉगिन विवरण और कस्टम सेटिंग हमेशा के लिए मिट जाएँगे।",
+    "factoryResetDisconnect": "WhatsApp खाते का कनेक्शन टूट जाएगा।",
+    "factoryResetFinal": "चेतावनी! यह कार्रवाई वापस नहीं ली जा सकती",
+    "factoryResetLoss": "सारा स्थानीय डेटा हमेशा के लिए मिट जाएगा। इसे वापस पाना संभव नहीं होगा।",
+    "factoryResetPrompt": "पुष्टि करने के लिए इस इंस्टॉलेशन का API_TOKEN दर्ज करें।",
+    "factoryResetErase": "सब कुछ मिटाकर रीसेट करें",
     "conversations": "चैट",
     "peopleDescription": "अपने WhatsApp संपर्क खोजें और चुनें कि किसे संदेश भेजना है।",
     "groupsDescription": "अपने WhatsApp समूह देखें और चुनें कि किस समूह में संदेश भेजना है।",

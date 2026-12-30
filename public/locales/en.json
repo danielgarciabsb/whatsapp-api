@@ -61,6 +61,17 @@
     "evening": "Good evening"
   },
   "ui": {
+    "factoryResetTitle": "Factory reset",
+    "factoryResetHint": "Erase all data and restore the app’s original settings.",
+    "factoryResetWarning": "This operation is permanent and cannot be undone.",
+    "factoryResetButton": "Restore factory settings",
+    "factoryResetQuestion": "Restore factory settings?",
+    "factoryResetScope": "This will permanently delete all chats, contacts, channels, messages, schedules, history, credentials and custom settings.",
+    "factoryResetDisconnect": "The WhatsApp account will be disconnected.",
+    "factoryResetFinal": "Warning! This action is irreversible",
+    "factoryResetLoss": "All local data will be permanently erased. You won’t be able to recover it.",
+    "factoryResetPrompt": "Enter this installation’s API_TOKEN to confirm.",
+    "factoryResetErase": "Erase everything and reset",
     "conversations": "Chats",
     "peopleDescription": "Search your WhatsApp contacts and choose who to message.",
     "groupsDescription": "Browse your WhatsApp groups and choose where to send messages.",

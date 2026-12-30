@@ -28,6 +28,7 @@
     <a href="#send-settings-title">Envios</a>
     <a href="#chat-settings-title">Conversas</a>
     <a href="#account-title">Conta WhatsApp</a>
+    <a href="#factory-reset-title">Reposição de fábrica</a>
     <a href="#history-settings-title">Histórico</a>
     <a href="#diagnostics-title">Diagnóstico</a>
   </nav>
@@ -242,6 +243,17 @@
         <p class="settings-hint" id="logout-hint" hidden>Ao confirmar, a sessão local é removida. Para voltar a ligar, leia um novo código QR.</p>
       </div>
       <button type="button" class="outline" id="logout" aria-describedby="logout-hint" hidden>Desconectar</button>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="factory-reset-title">
+    <h2 id="factory-reset-title" tabindex="-1">Reposição de fábrica</h2>
+    <div class="settings-action">
+      <div>
+        <p class="settings-hint" id="factory-reset-hint">Apague todos os dados e restaure as configurações originais da aplicação.</p>
+        <p id="factory-reset-warning"><span aria-hidden="true">⚠</span> <strong>Esta operação é permanente e não pode ser desfeita.</strong></p>
+      </div>
+      <button type="button" class="outline" id="factory-reset" aria-describedby="factory-reset-hint factory-reset-warning">Repor definições de fábrica</button>
     </div>
   </section>
 

@@ -3501,3 +3501,38 @@ test('Conversas • apagar mensagem, conversa ou histórico remove entregas pend
   assert.ok(db.prepare('SELECT 1 FROM chat_local_deleted_messages WHERE owner=? AND jid=? AND id=?')
     .get(owner, phoneJid, 'clear-pending'))
 })
+
+test('reposição de fábrica • fecha SSE e cancela entregas de webhook em curso antes do logout', async t => {
+  let cancelled = false
+  const { origin, deliveries } = await webhookReceiver(t, (_, res) => {
+    res.on('close', () => { cancelled = true })
+  })
+  const { app, dir, sockets, request, restart, url } = await setup(t, { webhookOrigins: [origin] })
+  const settings = { enabledTypes: ['apiKey'], credentials: [
+    { type: 'apiKey', enabled: true, name: 'X-Test-Key', value: 'exemplo' }
+  ], headers: [] }
+  assert.equal((await setWebhookDelivery(request, origin, settings)).statusCode, 200)
+  const key = join(dir, 'chat.sqlite.webhook-key')
+  assert.ok(fs.existsSync(key))
+  const login = await app.inject({ method: 'POST', url: '/auth/session', headers: auth })
+  const headers = { authorization: 'Panel ' + login.json().token }
+  const stream = await fetch(url + '/api/chat/events', { headers, signal: AbortSignal.timeout(10000) })
+  assert.equal(stream.status, 200)
+  const ended = stream.text()
+  incoming(sockets[0], message())
+  await waitForWebhook(() => deliveries.length === 1)
+  const gate = Promise.withResolvers()
+  sockets[0].logout = () => gate.promise
+  const reset = app.inject({ method: 'POST', url: '/auth/factory-reset', headers, payload: { apiToken: token } }).then(r => r.statusCode)
+  try {
+    await waitForWebhook(() => cancelled)
+    assert.match(await ended, /connected/)
+  } finally { gate.resolve() }
+  assert.equal(await reset, 204)
+  assert.ok(!fs.existsSync(key))
+  sockets[1].open()
+  await restart()
+  assert.equal((await request(webhookQueuePath)).json().total, 0)
+  assert.deepEqual((await request(webhookPath)).json(), { enabled: false, url: '', pending: 0, lastAttempt: null })
+  assert.equal(deliveries.length, 1)
+})

@@ -59,6 +59,14 @@ Escolha **Enviadas hoje**, **Agendadas** ou **Falhas hoje** para abrir o [histó
 
 Para mudar de conta, abra a página **Configurações** (`/settings`) à esquerda de **Documentação** e escolha **Desconectar**. A confirmação apaga a sessão local do WhatsApp. Se a ligação estiver indisponível ou o pedido falhar, confirme a remoção no telemóvel.
 
+### Reposição de fábrica
+
+Em **Configurações → Reposição de fábrica**, escolha **Repor definições de fábrica**. Leia o aviso, selecione **Continuar** e introduza o `API_TOKEN` da instalação. Pode cancelar até escolher **Apagar tudo e repor**. A opção funciona mesmo com o WhatsApp desligado.
+
+A reposição é permanente. Apaga a sessão local, conversas, contactos, multimédia, canais, favoritos, modelos, histórico, agendamentos, webhooks, credenciais do painel e definições personalizadas. As mensagens no telemóvel permanecem intactas. Se o WhatsApp estiver desligado, verifique os dispositivos associados no telemóvel.
+
+O servidor preserva o `.env` e as definições de infraestrutura. Se a reposição for interrompida, a limpeza é retomada no arranque antes de ativar as filas. O painel limpa as preferências deste navegador e volta ao primeiro acesso. Os outros navegadores limpam as preferências quando voltarem a abrir a aplicação. Entre com o `API_TOKEN` original e leia o novo QR para associar a conta.
+
 ### Enviar pelo painel
 
 Pode enviar texto e imagens a uma pessoa, a um grupo ou a uma [lista de destinatários](#canais).
