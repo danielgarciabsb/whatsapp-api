@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import type { BlockChange, Recipient } from './blocks.ts'
 import type { Limits, ControlAction } from './send-controls.ts'
 import { catalog, catalogs, failureDetails, fallback, locales } from './i18n.ts'
@@ -547,7 +548,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     },
     openapi: {
       info: { title: 'WhatsApp API', version: '1.0.0',
-        description: 'Uma conta local. O identificador de envio não confirma a entrega.' },
+        description: 'Uma conta local. O identificador de envio não confirma a entrega.\n\nCopyright (c) 2026 https://github.com/danielgarciabsb' },
       components: { securitySchemes: { apiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' } }, schemas: chatSchemas },
       security: [{ apiKeyAuth: [] }]
     }

@@ -63,6 +63,8 @@ body, h1, h2, p, ul { margin: 0 }
 [hidden] { display: none !important }
 /* Foco de teclado visível e consistente nos dois temas. */
 :is(a, button, summary):focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 4px }
+.site-footer { padding: var(--space-2) var(--gutter); text-align: center; color: var(--muted) }
+.site-footer a { color: inherit; overflow-wrap: anywhere }
 header { background: var(--surface); border-bottom: 1px solid var(--line) }
 nav, .brand, #settings, #docs-link, .row, .controls, .field, .badge, #panel button, #login button, #exit {
   display: flex; align-items: center; gap: var(--space-2);

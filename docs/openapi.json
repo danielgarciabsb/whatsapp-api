@@ -3,7 +3,7 @@
   "info": {
     "title": "WhatsApp API",
     "version": "1.0.0",
-    "description": "Uma conta local. O identificador de envio não confirma a entrega."
+    "description": "Uma conta local. O identificador de envio não confirma a entrega.\n\nCopyright (c) 2026 https://github.com/danielgarciabsb"
   },
   "components": {
     "securitySchemes": {

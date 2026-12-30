@@ -1,7 +1,7 @@
 body:has(#chat-view:not([hidden])) {
   --chat-gutter: clamp(12px, 1.4vw, 20px);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   height: 100dvh;
 }
 body:has(#chat-view:not([hidden])) > main { min-width: 0; min-height: 0; }
