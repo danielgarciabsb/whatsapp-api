@@ -3072,6 +3072,7 @@ for (const mobile of [false, true]) test('i18n • interface language in setting
   const { page } = await setup(t, mobile, {}, 'en-GB')
   assert.equal(await page.getAttribute('html', 'lang'), 'en')
   assert.ok(await page.isHidden('#language'))
+  assert.equal(await page.evaluate(() => localStorage.getItem('locale')), null)
   await page.click('#settings')
   const language = page.getByLabel('Interface language', { exact: true })
   assert.equal(await language.inputValue(), 'en')
@@ -3269,10 +3270,23 @@ test('i18n • datepicker labels and accessible names follow the interface langu
   assert.deepEqual(errors, [])
 })
 
+test('i18n • segue o idioma principal do navegador até haver uma escolha manual', async t => {
+  const { page } = await setup(t, false, {}, 'pt-BR')
+  assert.equal(await page.getAttribute('html', 'lang'), 'pt-BR')
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'language', { value: 'ja-JP' })
+    Object.defineProperty(navigator, 'languages', { value: ['ja-JP', 'fr'] })
+  })
+  await page.reload()
+  assert.equal(await page.getAttribute('html', 'lang'), 'en')
+  assert.equal(await page.evaluate(() => localStorage.getItem('locale')), null)
+})
+
 test('i18n • unsupported browser, local emoji search and long translations on mobile', async t => {
   // A sequência abre as definições e o painel 15 vezes no mesmo minuto.
   const { page } = await setup(t, true, { queries: 180 }, 'ja-JP')
-  assert.equal(await page.getAttribute('html', 'lang'), 'pt-PT')
+  assert.equal(await page.getAttribute('html', 'lang'), 'en')
+  assert.equal(await page.evaluate(() => localStorage.getItem('locale')), null)
   await page.setViewportSize({ width: 320, height: 640 })
   for (const locale of ['zh', 'hi', 'ar', 'bn', 'ru', 'ur', 'id', 'de', 'nl', 'fr', 'es', 'it', 'pt-BR', 'en']) {
     await changeLanguage(page, locale)
@@ -7140,7 +7154,7 @@ for (const mobile of [false, true]) {
 }
 
 test('reposição de fábrica • outro navegador limpa as preferências sem perder a página pedida', async t => {
-  const { page, token } = await setup(t)
+  const { page, token } = await setup(t, false, {}, 'fr-CA')
   const origin = new URL(page.url()).origin
   await page.evaluate(() => localStorage.setItem('locale', 'de'))
   // Simular um painel fechado durante a reposição, sem consultas em segundo
@@ -7156,6 +7170,7 @@ test('reposição de fábrica • outro navegador limpa as preferências sem per
   await page.waitForSelector('#token:enabled')
   assert.equal(new URL(page.url()).pathname, '/settings')
   assert.equal(await page.evaluate(() => localStorage.getItem('locale')), null)
+  assert.equal(await page.getAttribute('html', 'lang'), 'fr')
   await page.evaluate(() => localStorage.setItem('locale', 'es'))
   await page.reload()
   await page.waitForSelector('#token:enabled')

@@ -192,9 +192,9 @@ O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos n
 
 ### Idioma da aplicação e das mensagens
 
-O painel escolhe o idioma do navegador na primeira visita. Altere o idioma da interface em Configurações. A escolha fica em `localStorage` e mantém a sessão e os rascunhos. A região usada para interpretar números nacionais continua a ser a do navegador.
+Em cada abertura, o painel usa o idioma principal do navegador ou inglês se esse idioma não estiver disponível. Só uma alteração em Configurações guarda a preferência em `localStorage` nesse navegador. A reposição de fábrica volta a ativar a deteção automática. A região usada para interpretar números nacionais continua a ser a do navegador.
 
-O editor usa sempre o idioma definido em Configurações para preencher datas, horas e saudações. Por exemplo, com inglês e uma mensagem enviada às 14h, `{greeting}, {primeironome}!` produz `Good afternoon, João!`. O texto livre, os nomes e os valores personalizados permanecem iguais. A fila guarda o idioma escolhido ao agendar.
+O editor usa o idioma da interface para preencher datas, horas e saudações. Por exemplo, com inglês e uma mensagem enviada às 14h, `{greeting}, {primeironome}!` produz `Good afternoon, João!`. O texto livre, os nomes e os valores personalizados permanecem iguais. A fila guarda o idioma escolhido ao agendar.
 
 Os idiomas disponíveis são `pt-PT`, `pt-BR`, `en`, `es`, `fr`, `de`, `it`, `nl`, `zh` (chinês simplificado), `hi` (hindi), `ar` (árabe), `bn` (bengali), `ru` (russo), `id` (indonésio) e `ur` (urdu). As traduções são locais. Para acrescentar um idioma, copie `public/locales/pt-PT.json` para um ficheiro com o código BCP 47, traduza os valores e indique `label` e `dir` (`ltr` ou `rtl`). Preserve as chaves, as variáveis e os identificadores em `fields`. Um nome automático deve identificar o mesmo campo em todos os idiomas que o utilizam. Pode acrescentar palavras-chave de emojis em `public/emoji/<código>.json` (dados Unicode CLDR, licença nessa pasta). Reinicie o servidor e execute `npm test`, `npm run test:panel` e `npm run test:chat`. As traduções em falta usam português de Portugal.
 

@@ -8,16 +8,14 @@ const i18n = (() => {
       const saved = localStorage.getItem('locale')
       if (codes.includes(saved)) return saved
     } catch {}
-    for (const tag of navigator.languages?.length ? navigator.languages : [navigator.language]) {
-      try {
-        const { baseName, language } = new Intl.Locale(tag)
-        if (codes.includes(baseName)) return baseName
-        if (language === 'pt') return 'pt-PT'
-        const match = codes.find(code => code.split('-')[0] === language)
-        if (match) return match
-      } catch {}
+    try {
+      const { baseName, language } = new Intl.Locale(navigator.language || navigator.languages?.[0])
+      if (codes.includes(baseName)) return baseName
+      if (language === 'pt') return 'pt-PT'
+      return codes.find(code => code.split('-')[0] === language) ?? 'en'
+    } catch {
+      return 'en'
     }
-    return 'pt-PT'
   }
   let locale = preferred()
   const current = () => catalogs[locale]
