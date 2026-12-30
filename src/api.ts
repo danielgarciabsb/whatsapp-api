@@ -539,6 +539,9 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
           }
         } } }
       }
+      const typing = (openapiObject.paths as Record<string, any> | undefined)?.['/api/chat/conversations/{jid}/typing']?.post as
+        { requestBody?: { required?: boolean } } | undefined
+      if (typing?.requestBody) typing.requestBody.required = false
       normalizeOpenApi30(openapiObject)
       return openapiObject
     },

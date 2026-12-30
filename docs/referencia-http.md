@@ -2177,6 +2177,8 @@ Content-Length: 15
 | --- | --- | --- | --- |
 | `typing` | booleano | Não | Indica o início da escrita com true e o fim com false. Por omissão `false`. |
 
+O corpo é opcional em `POST /api/chat/conversations/{jid}/typing`; omitir equivale a `{"typing":false}`.
+
 <a id="get-api-chat-media"></a>
 
 ### GET /api/chat/media
@@ -2475,7 +2477,7 @@ Use `name` para a credencial `apiKey` e `username` para `basic`. Para criar uma 
 | `delivery.headers` | lista de objeto | Sim | Cabeçalhos personalizados enviados ao recetor do webhook. Máximo de elementos `32`. |
 | `delivery.headers[].id` | texto | Não | ID devolvido pela API. Omita-o para criar uma entrada. |
 | `delivery.headers[].enabled` | booleano | Sim | Ativa a configuração ou a entrada. |
-| `delivery.headers[].name` | texto | Sim | Nome do recurso. Para placeholders, comece com uma letra minúscula e use letras minúsculas, dígitos ou sublinhados. Comprimento mínimo `1`. Comprimento máximo `128`. |
+| `delivery.headers[].name` | texto | Sim | Nome do cabeçalho personalizado enviado ao recetor. Comprimento mínimo `1`. Comprimento máximo `128`. |
 | `delivery.headers[].value` | texto | Não | Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado. Comprimento mínimo `1`. Comprimento máximo `4096`. |
 
 <a id="get-api-chat-webhook-queue"></a>
