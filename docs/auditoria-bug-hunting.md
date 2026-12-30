@@ -31,10 +31,12 @@ Os 627 cenários tiveram resultado positivo, incluindo os retestes focalizados d
 
 ## Ficheiros modificados
 
-- Frontend e documentação de acesso: `public/app.js`, `public/chat.js`, `public/panel.html`, `README.md`.
-- API, permissões e integração: `src/api.ts`, `src/panel-auth.ts`, `src/chat.ts`, `src/images.ts`, `src/chat-webhook.ts`, `src/chat-webhook-delivery.ts`.
-- Testes: `test/app.test.mjs`, `test/chat.test.mjs`, `test/chat-ui.mjs`, `test/panel.mjs`.
-- Relatório: `docs/auditoria-bug-hunting.md`.
+| Área | Ficheiros |
+| --- | --- |
+| Frontend e documentação de acesso | [app.js](../public/app.js), [chat.js](../public/chat.js), [panel.html](../public/panel.html), [README.md](../README.md) |
+| API, permissões e integração | [api.ts](../src/api.ts), [panel-auth.ts](../src/panel-auth.ts), [chat.ts](../src/chat.ts), [images.ts](../src/images.ts), [chat-webhook.ts](../src/chat-webhook.ts), [chat-webhook-delivery.ts](../src/chat-webhook-delivery.ts) |
+| Testes | [app.test.mjs](../test/app.test.mjs), [chat.test.mjs](../test/chat.test.mjs), [chat-ui.mjs](../test/chat-ui.mjs), [panel.mjs](../test/panel.mjs) |
+| Relatório | [auditoria-bug-hunting.md](auditoria-bug-hunting.md) |
 
 ## Limites e riscos residuais
 
