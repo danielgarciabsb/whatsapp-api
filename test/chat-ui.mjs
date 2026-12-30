@@ -267,27 +267,68 @@ test('Conversas • abre resultados arquivados sem limpar a pesquisa', async t =
   assert.deepEqual(errors, [])
 })
 
-test('Conversas • apresenta multimédia de visualização única sem descarregar nem mostrar a legenda', async t => {
+test('Conversas • abre foto, vídeo e áudio de visualização única uma vez', async t => {
   const { page, openChat, receive, errors } = await setup(t, { mobile: true })
   await page.waitForSelector('#settings:visible')
   await page.click('#settings')
   await page.check('#chat-auto-load-media')
-  let downloads = 0
-  page.on('request', request => { if (new URL(request.url()).pathname === '/api/chat/media') downloads++ })
+  const downloads = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/chat/media') downloads.push(new URL(request.url()).searchParams.get('id'))
+  })
   await page.click('#settings-back')
   await openChat()
   receive('', 'view-once-photo', { message: { viewOnceMessageV2: { message: {
     imageMessage: { mimetype: 'image/png', caption: 'Legenda de teste' }
   } } } })
+  receive('', 'view-once-video', { message: { viewOnceMessageV2Extension: { message: {
+    videoMessage: { mimetype: 'video/mp4', caption: 'Vídeo de teste' }
+  } } } })
+  receive('', 'view-once-audio', { message: { audioMessage: { viewOnce: true, mimetype: 'audio/wav' } } })
+  receive('', 'view-once-unavailable', { message: { viewOnceMessageV2: {} } })
   await page.locator('.chat-conversation-item').tap()
-  const message = page.locator('[data-id="view-once-photo"]')
-  await message.locator('.chat-media-note').waitFor()
-  assert.equal(await message.locator('.chat-media-button').count(), 0)
-  assert.doesNotMatch(await message.innerText(), /Legenda de teste/)
-  await message.locator('.chat-message-toggle').tap()
+  const photo = page.locator('[data-id="view-once-photo"]')
+  const video = page.locator('[data-id="view-once-video"]')
+  const audio = page.locator('[data-id="view-once-audio"]')
+  const unavailable = page.locator('[data-id="view-once-unavailable"]')
+  await photo.locator('.chat-view-once-button').waitFor()
+  await unavailable.getByText('Recebeu uma mensagem de visualização única. Por motivos de privacidade, só pode abrir esta mensagem no seu telemóvel.', { exact: true }).waitFor()
+  assert.equal(await unavailable.locator('.chat-media-button').count(), 0)
+  assert.equal(await photo.locator('.chat-message-text').count(), 0)
+  assert.doesNotMatch(await page.locator('.chat-history').innerText(), /Legenda de teste|Vídeo de teste/)
+  assert.deepEqual(downloads, [])
+  await photo.locator('.chat-message-toggle').tap()
   const actions = page.locator('#chat-message-menu')
   assert.equal(await actions.getByRole('button', { name: /favorita|encaminhar|responder/i }).count(), 0)
-  assert.equal(downloads, 0)
+  await page.keyboard.press('Escape')
+  await actions.waitFor({ state: 'hidden' })
+
+  const dialog = page.locator('.chat-view-once-dialog')
+  await photo.locator('.chat-view-once-button').tap()
+  await dialog.waitFor()
+  const image = dialog.getByRole('img', { name: 'Ver foto uma vez' })
+  await image.waitFor()
+  await page.waitForFunction(() => document.querySelector('.chat-view-once-dialog img')?.src.startsWith('blob:'))
+  await dialog.getByRole('button', { name: 'Fechar' }).tap()
+  await dialog.waitFor({ state: 'hidden' })
+  await photo.locator('.chat-media-note').filter({ hasText: 'Visualização única já aberta' }).waitFor()
+  assert.equal(await photo.locator('.chat-view-once-button').count(), 0)
+
+  await video.locator('.chat-view-once-button').tap()
+  await dialog.waitFor()
+  await dialog.locator('video').waitFor()
+  await dialog.getByRole('button', { name: 'Fechar' }).tap()
+  await dialog.waitFor({ state: 'hidden' })
+  await video.locator('.chat-media-note').filter({ hasText: 'Visualização única já aberta' }).waitFor()
+
+  await audio.locator('.chat-view-once-button').tap()
+  await dialog.waitFor()
+  await dialog.locator('audio').waitFor()
+  await dialog.getByRole('button', { name: 'Fechar' }).tap()
+  await dialog.waitFor({ state: 'hidden' })
+  await audio.locator('.chat-media-note').filter({ hasText: 'Visualização única já aberta' }).waitFor()
+
+  assert.deepEqual(downloads, ['view-once-photo', 'view-once-video', 'view-once-audio'])
   assert.deepEqual(errors, [])
 })
 
@@ -329,9 +370,14 @@ test('Conversas • traduz a navegação, o compositor e os erros da API', async
   await page.getByRole('heading', { name: 'Discussions' }).waitFor()
   await page.getByRole('searchbox', { name: 'Rechercher des discussions' }).waitFor()
   receive('Olá, Maria!', 'locale-message')
+  receive('', 'locale-view-once', { message: { viewOnceMessageV2: {} } })
   await page.locator('.chat-conversation-item').click()
   const message = page.locator('[data-id="locale-message"]')
   await message.getByText('Olá, Maria!', { exact: true }).waitFor()
+  await page.locator('[data-id="locale-view-once"]').getByText(
+    'Vous avez reçu un message à vue unique. Pour des raisons de confidentialité, vous ne pouvez ouvrir ce message que sur votre téléphone.',
+    { exact: true }
+  ).waitFor()
   sockets.at(-1).ev.emit('messages.update', [{
     key: { remoteJid: phoneJid, id: 'locale-message' },
     update: { message: { conversation: 'Olá, Maria Clara!' } }
@@ -442,7 +488,7 @@ test('Conversas • mostra menções como texto na lista e abre o perfil pela me
   await page.locator('[data-id="mentions-refresh"]').waitFor()
   await page.waitForFunction(() => document.activeElement.matches('[data-id="mentions"] [data-mention-start="4"]'))
   const unrelated = await page.request.get(url + '/api/chat/conversations/' + encodeURIComponent(sender) + '/profile?' +
-    new URLSearchParams({ chat: group, message: 'mentions' }), { headers: { Authorization: 'Bearer ' + token } })
+    new URLSearchParams({ chat: group, message: 'mentions' }), { headers: { 'x-api-key': token } })
   assert.equal(unrelated.status(), 404)
 
   socket.ev.emit('contacts.update', [{ id: phoneJid, name: '' }])
@@ -990,7 +1036,7 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
 
   const endpoint = jid => url + '/api/chat/conversations/' + encodeURIComponent(jid) + '/avatar'
   assert.equal((await fetch(endpoint(phoneJid))).status, 401)
-  assert.equal((await fetch(endpoint(phoneJid), { headers: { Authorization: 'Bearer ' + token } })).status, 404)
+  assert.equal((await fetch(endpoint(phoneJid), { headers: { 'x-api-key': token } })).status, 404)
   const unavailable = page.waitForResponse(response => response.url() === endpoint(groupJid) && response.status() === 404)
   receive('Olá', 'avatar-person')
   receive('Outra mensagem', 'avatar-group-maria', { key: { remoteJid: groupJid, participant: phoneJid } })
@@ -1354,7 +1400,7 @@ test('Conversas • fecha o perfil quando a sessão do WhatsApp é substituída'
   const profile = page.locator('#chat-contact-profile')
   await profile.waitFor()
 
-  const logout = await fetch(url + '/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } })
+  const logout = await fetch(url + '/api/logout', { method: 'POST', headers: { 'x-api-key': token } })
   assert.equal(logout.status, 200)
   await profile.waitFor({ state: 'hidden' })
   assert.equal(await profile.locator('h3').textContent(), '')
@@ -1760,7 +1806,7 @@ test('Conversas • cancelar Nova conversa interrompe a consulta e a abertura', 
 test('Conversas • atualiza o bloqueio em tempo real e preserva o rascunho', async t => {
   const { page, url, token, sent, receive, openChat } = await setup(t)
   const groupJid = '120363012345678901@g.us'
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const block = async (recipients, blocked) => {
     const response = await page.request.put(url + '/api/blocks/batch', { headers, data: { recipients, blocked } })
     assert.equal(response.status(), 200)
@@ -1845,7 +1891,7 @@ test('Conversas • retoma o rascunho após desbloqueio em tempo real e passagem
   const notice = page.getByText('Envio bloqueado para esta conversa', { exact: true })
   const block = async blocked => {
     const response = await page.request.put(url + '/api/blocks', {
-      headers: { Authorization: 'Bearer ' + token }, data: { type: 'person', id: phone, blocked }
+      headers: { 'x-api-key': token }, data: { type: 'person', id: phone, blocked }
     })
     assert.equal(response.status(), 200)
   }

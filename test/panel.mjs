@@ -442,7 +442,7 @@ for (const mobile of [false, true]) {
     const recipients = [phone, group.id, '351911111111', '351922222222']
     for (const total of [3, 4]) {
       const response = await page.request.post(new URL('/api/channels', page.url()).href,
-        { headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa ' + total, recipients: recipients.slice(0, total) } })
+        { headers: { 'x-api-key': token }, data: { name: 'Equipa ' + total, recipients: recipients.slice(0, total) } })
       assert.ok(response.ok())
     }
     await page.click('#channels-tab')
@@ -590,14 +590,12 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   await checkWidth(page)
 
   const apiKey = 'chave-exemplo-painel'
-  const bearer = 'token-exemplo-painel'
-  for (const method of ['apiKey', 'basic', 'bearer']) {
+  for (const method of ['apiKey', 'basic']) {
     await page.check('[data-panel-method="' + method + '"] input[name=enabled]')
   }
   await page.fill('#panel-api-key', apiKey)
   await page.fill('#panel-basic-username', username)
   await page.fill('#panel-basic-secret', password)
-  await page.fill('#panel-bearer-secret', bearer)
   await page.click('#panel-auth-save')
   await page.waitForSelector('#login-method')
   const challenge = await fetch(base + '/settings')
@@ -605,7 +603,7 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   assert.match(challenge.headers.get('www-authenticate'), /^Basic /)
   assert.doesNotMatch(await challenge.text(), /id="access"/)
   assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)),
-    ['apiKey', 'basic', 'bearer'])
+    ['apiKey', 'basic'])
   assert.equal(await page.inputValue('#login-method'), 'basic')
   assert.ok(await page.isHidden('#login-username'))
   assert.ok(await page.isHidden('#token'))
@@ -619,8 +617,8 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#panel-auth-save:enabled')
   assert.deepEqual(await page.locator('[data-panel-status]').allTextContents(),
-    ['Credencial guardada', 'Credencial guardada', 'Credencial guardada'])
-  for (const id of ['panel-api-key', 'panel-basic-username', 'panel-basic-secret', 'panel-bearer-secret']) {
+    ['Credencial guardada', 'Credencial guardada'])
+  for (const id of ['panel-api-key', 'panel-basic-username', 'panel-basic-secret']) {
     assert.equal(await page.inputValue('#' + id), '')
   }
 
@@ -645,7 +643,7 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   assert.ok(await page.isHidden('#token'))
   assert.ok(await page.isDisabled('#access button[type=submit]'))
   assert.deepEqual(await page.locator('#login-method option:enabled').evaluateAll(options => options.map(option => option.value)),
-    ['apiKey', 'basic', 'bearer'])
+    ['apiKey', 'basic'])
   await page.selectOption('#login-method', 'apiKey')
   await page.fill('#token', apiKey)
   await page.click('#access button[type=submit]')
@@ -656,8 +654,8 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   await page.goto(base + '/docs#swagger')
   await page.waitForSelector('#login-method')
   assert.equal(await page.inputValue('#login-method'), '')
-  await page.selectOption('#login-method', 'bearer')
-  await page.fill('#token', bearer)
+  await page.selectOption('#login-method', 'apiKey')
+  await page.fill('#token', apiKey)
   await page.click('#access button[type=submit]')
   const status = page.locator('#swagger .opblock').filter({ has: page.locator('[data-path="/api/status"]') })
   await status.locator('button.opblock-summary-control').click()
@@ -770,9 +768,17 @@ test('acesso ao painel • desativa e reativa Basic Auth com as credenciais guar
   const login = page.waitForRequest(req => req.url() === base + '/auth/session' && req.method() === 'POST')
   await save.click()
   assert.match((await (await login).allHeaders())['x-panel-entry'], /^[\w-]{43}$/)
+  await page.waitForSelector('#panel-auth-save:enabled')
+  const warning = page.locator('#panel-auth-warning')
+  assert.ok(await warning.isHidden())
+  await basicToggle.uncheck()
+  assert.ok(await warning.isVisible())
+  await basicToggle.check()
+  assert.ok(await warning.isHidden())
   await basicToggle.uncheck()
   await save.click()
   await page.waitForSelector('#panel-auth-save:enabled')
+  assert.ok(await warning.isVisible())
   assert.ok(await page.isHidden('#login'))
   assert.ok(await page.isHidden('#exit'))
   const freshPage = await page.context().browser().newPage()
@@ -1064,7 +1070,6 @@ test('configurações • credenciais do webhook num ecrã estreito mantêm o ra
   const alternate = 'http://localhost:9901'
   const { page, wa } = await setup(t, true, { chatWebhookAllowedOrigins: [origin, alternate] })
   await page.setViewportSize({ width: 320, height: 640 })
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.click('#settings')
   await page.click('a[href="#chat-settings-title"]')
   const url = page.locator('#chat-webhook-url')
@@ -1076,17 +1081,22 @@ test('configurações • credenciais do webhook num ecrã estreito mantêm o ra
   const header = page.getByRole('group', { name: 'Cabeçalhos personalizados' })
   const key = apiKey.getByLabel('Chave de API', { exact: true })
   const save = page.locator('#chat-webhook-save')
-  for (const group of [apiKey, basic, bearer]) assert.equal(await group.getByLabel('Ativar tipo').isChecked(), false)
+  assert.equal(await bearer.count(), 0)
+  for (const group of [apiKey, basic]) assert.equal(await group.getByLabel('Ativar tipo').isChecked(), false)
   for (const group of [apiKey, basic, header]) await group.getByRole('button', { name: 'Adicionar' }).click()
-  for (const group of [apiKey, basic, bearer]) assert.equal(await group.getByLabel('Ativar tipo').isChecked(), false)
+  for (const group of [apiKey, basic]) assert.equal(await group.getByLabel('Ativar tipo').isChecked(), false)
   await basic.getByLabel('Ativar tipo').check()
   await apiKey.getByLabel('Nome do cabeçalho').fill('X-Test-Key')
-  await apiKey.getByRole('button', { name: 'Gerar chave' }).click()
-  const generated = await key.inputValue()
-  assert.match(generated, /^[a-f0-9]{64}$/)
-  await apiKey.getByRole('button', { name: 'Copiar', exact: true }).click()
-  await apiKey.getByText('Copiado!', { exact: true }).waitFor()
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), generated)
+  assert.equal(await apiKey.getByRole('button', { name: 'Gerar chave' }).count(), 0)
+  assert.equal(await apiKey.getByRole('button', { name: 'Copiar', exact: true }).count(), 0)
+  const reveal = key.locator('..').getByRole('button', { name: 'Mostrar credencial' })
+  assert.equal(await key.getAttribute('type'), 'password')
+  await key.fill('chave-fornecida-pelo-recetor')
+  await reveal.click()
+  assert.equal(await key.getAttribute('type'), 'text')
+  assert.equal(await key.inputValue(), 'chave-fornecida-pelo-recetor')
+  await apiKey.getByRole('button', { name: 'Ocultar credencial' }).click()
+  assert.equal(await key.getAttribute('type'), 'password')
   await basic.getByLabel('Nome de utilizador').fill('utilizador-de-teste')
   await basic.getByLabel('Palavra-passe').fill('palavra-passe-de-teste')
   await header.getByLabel('Nome do cabeçalho').fill('X-Extra')
@@ -1100,7 +1110,7 @@ test('configurações • credenciais do webhook num ecrã estreito mantêm o ra
     assert.equal(await input.inputValue(), '')
     assert.equal(await input.getAttribute('placeholder'), '••••••••')
   }
-  assert.equal(await apiKey.getByRole('button', { name: 'Copiar', exact: true }).isEnabled(), false)
+  assert.equal(await key.getAttribute('type'), 'password')
   assert.equal(await header.getByLabel('Ativar entrada').isChecked(), false)
   await url.fill(alternate)
   await page.locator('#chat-webhook-origin').waitFor({ state: 'visible' })
@@ -1134,7 +1144,7 @@ test('configurações • credenciais do webhook num ecrã estreito mantêm o ra
   assert.equal(await key.inputValue(), '')
   assert.equal(await basic.getByLabel('Ativar tipo').isChecked(), true)
   assert.equal(await apiKey.getByLabel('Ativar tipo').isChecked(), false)
-  assert.equal(await bearer.getByLabel('Ativar tipo').isChecked(), false)
+  assert.equal(await bearer.count(), 0)
   assert.equal(await header.getByLabel('Valor').count(), 1)
 })
 
@@ -1204,7 +1214,7 @@ for (const mobile of [false, true]) {
     const { page, token } = await setup(t, mobile)
     const post = async (path, data) => {
       const response = await page.request.post(new URL('/api/' + path, page.url()).href,
-        { headers: { Authorization: 'Bearer ' + token }, data })
+        { headers: { 'x-api-key': token }, data })
       assert.ok(response.ok())
       return response.json()
     }
@@ -1273,7 +1283,7 @@ test('Histórico • reenviar preenche pessoa, grupo, canal e imagem sem enviar'
   const { page, token, sent } = await setup(t)
   const post = async (path, data) => {
     const response = await page.request.post(new URL('/api/' + path, page.url()).href,
-      { headers: { Authorization: 'Bearer ' + token }, data })
+      { headers: { 'x-api-key': token }, data })
     assert.ok(response.ok())
     return response.json()
   }
@@ -1322,7 +1332,7 @@ test('Histórico • reenviar sem imagem no cache avisa e preenche só o texto',
   const { page, token } = await setup(t, false, { imageCacheLimit: 1 })
   const post = async (path, data) => {
     const response = await page.request.post(new URL('/api/' + path, page.url()).href,
-      { headers: { Authorization: 'Bearer ' + token }, data })
+      { headers: { 'x-api-key': token }, data })
     assert.ok(response.ok())
     return response.json()
   }
@@ -1354,7 +1364,7 @@ test('configurações • alerta de envio repetido desativado por omissão e mod
   const { page, token, sent } = await setup(t, false, { duplicateWindow: 600000, interval: 1000 })
   const api = async (method, path, data) => {
     const response = await page.request.fetch(new URL('/api/' + path, page.url()).href, {
-      method, headers: { Authorization: 'Bearer ' + token }, data
+      method, headers: { 'x-api-key': token }, data
     })
     assert.ok(response.ok())
     return response.json()
@@ -1437,7 +1447,7 @@ for (const mobile of [false, true]) {
     await trackActionSounds(page)
     for (const name of ['Equipa', 'Projeto']) {
       const response = await page.request.post(new URL('/api/channels', page.url()).href,
-        { headers: { Authorization: 'Bearer ' + token }, data: { name, recipients: [phone, group.id, '351911111111'] } })
+        { headers: { 'x-api-key': token }, data: { name, recipients: [phone, group.id, '351911111111'] } })
       assert.ok(response.ok())
     }
     await page.check('#contacts li:first-child input')
@@ -1517,7 +1527,7 @@ test('Seleção múltipla • selecionar todos respeita filtros e permissões', 
     assert.deepEqual(all, await style(page.locator('#' + list + ' .select-target:enabled').first()))
   }
   const response = await page.request.post(new URL('/api/channels', page.url()).href,
-    { headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] } })
+    { headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone] } })
   assert.ok(response.ok())
   await checkBoxes('contacts')
   await page.check('#contacts-select-all')
@@ -1677,7 +1687,7 @@ test('mudança de sessão observada limpa a seleção e ignora uma resposta de e
 
 test('canal editado durante a composição exige rever destinatários mesmo com total igual', async t => {
   const { page, sent, token } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, { headers, data: { name: 'Lista', recipients: [phone] } })).json()
   await page.click('#channels-tab')
@@ -1843,7 +1853,7 @@ test('armazenamento indisponível durante o envio • não perde o recibo após 
 
 test('canal • mostra até cinco selecionados, permite deslocar a lista e encolhe ao remover', async t => {
   const { page, token } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const recipients = ['351911111111', '351922222222', '351933333333', '351944444444', '351955555555', '351966666666']
   for (const count of [1, 2, 3, 4, 5, 6]) {
     const data = { name: 'Lista ' + count, recipients: recipients.slice(0, count) }
@@ -1885,7 +1895,7 @@ test('canal • mostra até cinco selecionados, permite deslocar a lista e encol
 
 test('canal • adicionar contacto atualiza os destinatários do agendamento no painel', async t => {
   const { page, token, sent } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const post = (path, data) => page.request.post(new URL('/api/channels' + path, page.url()).href, { headers, data })
   const { id } = await (await post('', { name: 'Equipa', recipients: [phone] })).json()
   const scheduledAt = new Date(Date.now() + 3600000).toISOString()
@@ -1909,7 +1919,7 @@ test('canal • adicionar contacto atualiza os destinatários do agendamento no 
 
 test('canal • remover contacto retira-o de imediato do agendamento no painel', async t => {
   const { page, token, sent } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const post = (path, data) => page.request.post(new URL('/api/channels' + path, page.url()).href, { headers, data })
   const { id } = await (await post('', { name: 'Equipa', recipients: [phone, '351900000000'] })).json()
   const scheduledAt = new Date(Date.now() + 3600000).toISOString()
@@ -1930,7 +1940,7 @@ test('canal • remover contacto retira-o de imediato do agendamento no painel',
 
 test('canal • o painel recusa guardar e excluir com revisão desatualizada', async t => {
   const { page, token } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const data = { name: 'Inicial', recipients: [phone] }
   const channel = await (await page.request.post(url, { headers, data })).json()
@@ -2037,7 +2047,7 @@ test('localidade • Portugal acrescenta 351 e respeita indicativo explícito', 
 
 test('compositor • pesquisa e seleciona contacto, grupo ou canal', async t => {
   const { page, sent, token } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const channelsUrl = new URL('/api/channels', page.url()).href
   assert.equal((await page.request.post(channelsUrl, { headers, data: { name: 'Equipa', recipients: [phone] } })).status(), 201)
   await page.waitForSelector('#contacts li')
@@ -2168,7 +2178,7 @@ for (const mobile of [false, true]) {
   test('nova mensagem • vários destinatários no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
     const { page, sent, token } = await setup(t, mobile)
     await page.request.post(new URL('/api/channels', page.url()).href, {
-      headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+      headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone] }
     })
     await page.waitForSelector('#contacts li')
     await page.click('#new-message')
@@ -2421,7 +2431,7 @@ for (const mobile of [false, true]) {
 test('biblioteca • navegar e cancelar a edição em página inteira não grava nem envia o modelo', async t => {
   const { page, token, sent } = await setup(t, false, {}, 'pt-BR')
   const url = new URL('/api/templates', page.url()).href
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const original = await (await page.request.post(url, {
     headers, data: { name: 'Boas-vindas', message: 'Olá!' }
   })).json()
@@ -2821,7 +2831,7 @@ test('disposição • o calendário mantém espaço para a sexta semana e para 
 
 test('Favoritos • estrelas, persistência, pesquisa e envio no telemóvel', async t => {
   const { page, token, sent } = await setup(t, true)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   await page.request.post(new URL('/api/channels', page.url()).href, { headers, data: { name: 'Equipa', recipients: [phone] } })
   await page.waitForSelector('#contacts li')
   const stars = ['#contacts', '#groups', '#channels']
@@ -2913,7 +2923,7 @@ test('Favoritos • mantém as permissões e o Enter no número mesmo quando coi
 
 test('Favoritos • excluir o último canal enquanto o filtro muda limpa os favoritos', async t => {
   const { page, token } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, { headers, data: { name: 'Equipa', recipients: [phone] } })).json()
   await page.click('#channels-tab')
@@ -2935,7 +2945,7 @@ test('Favoritos • ordena no topo das três listas e recupera a posição origi
   const { page, token } = await setup(t)
   for (const name of ['Água', 'Zebra']) {
     const response = await page.request.post(new URL('/api/channels', page.url()).href, {
-      headers: { Authorization: 'Bearer ' + token }, data: { name, recipients: [phone] }
+      headers: { 'x-api-key': token }, data: { name, recipients: [phone] }
     })
     assert.ok(response.ok())
   }
@@ -2972,7 +2982,7 @@ test('configurações • excluir todo o histórico exige duas confirmações', 
   assert.equal(await page.innerText('#clear-history'), 'Nenhum histórico para excluir')
   await page.click('#settings-back')
   const response = await page.request.post(new URL('/api/messages/send', page.url()).href,
-    { headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'Teste' } })
+    { headers: { 'x-api-key': token }, data: { to: phone, message: 'Teste' } })
   assert.ok(response.ok())
   let deletes = 0
   page.on('request', req => {
@@ -3646,7 +3656,7 @@ test('retomar • voltar após confirmação não guarda a mensagem enviada como
 
 test('retomar • canal com novos destinatários exige nova escolha', async t => {
   const { page, token, sent } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, { headers, data: { name: 'Lista', recipients: [phone] } })).json()
   await page.click('#channels-tab')
@@ -3671,7 +3681,7 @@ test('destinatário ativo • resposta tardia dos canais mantém a escolha pelo 
   const { page, token } = await setup(t)
   await page.waitForSelector('#groups li', { state: 'attached' })
   await page.request.post(new URL('/api/channels', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+    headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone] }
   })
   const gate = Promise.withResolvers()
   t.after(() => gate.resolve())
@@ -3996,7 +4006,7 @@ test('agendamentos • rejeita horas inexistentes na mudança para a hora de ver
 test('canais • filtra nomes sem acentos e mantém a pesquisa por ID', async t => {
   const { page, token } = await setup(t)
   const response = await page.request.post(new URL('/api/channels', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'São João', recipients: [phone] }
+    headers: { 'x-api-key': token }, data: { name: 'São João', recipients: [phone] }
   })
   const { id } = await response.json()
   await page.click('#channels-tab')
@@ -4028,7 +4038,7 @@ test('canais • resposta de edição tardia preserva um novo canal em curso', a
   const { page, token } = await setup(t)
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Anterior', recipients: [phone] }
+    headers: { 'x-api-key': token }, data: { name: 'Anterior', recipients: [phone] }
   })).json()
   await page.click('#channels-tab')
   const pending = new Promise(resolve => page.route(url + '/' + channel.id, resolve, { times: 1 }))
@@ -4165,7 +4175,7 @@ test('editar agendamento • abre o compositor nas duas listas e guarda sem cria
   const { page, token, sent } = await setup(t, true)
   const scheduledAt = new Date(Date.now() + 3600000).toISOString()
   const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'Original', scheduledAt }
+    headers: { 'x-api-key': token }, data: { to: phone, message: 'Original', scheduledAt }
   })
   const { sendId } = await response.json()
   await page.click('#schedules-tab')
@@ -4200,7 +4210,7 @@ test('editar agendamento • abre o compositor nas duas listas e guarda sem cria
 
 test('editar agendamento • o canal mantém a lista original e as imagens no compositor', async t => {
   const { page, token, sent } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const post = (path, data) => page.request.post(new URL('/api/channels' + path, page.url()).href, { headers, data })
   const { id } = await (await post('', { name: 'Equipa', recipients: [phone, group.id] })).json()
   const image = 'data:image/png;base64,' + (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64')
@@ -4285,7 +4295,7 @@ test('agendamentos • conflito ao cancelar no relatório volta aos resultados d
 test('biblioteca • mudar a pesquisa durante a exclusão não faz reaparecer um modelo excluído', async t => {
   const { page, token } = await setup(t)
   const url = new URL('/api/templates', page.url()).href
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const item = await (await page.request.post(url, {
     headers, data: { name: 'Antigo', message: 'A apagar' }
   })).json()
@@ -4330,7 +4340,7 @@ test('biblioteca • gravação antiga não fecha o novo formulário de placehol
 test('biblioteca • exclusão confirmada persiste quando a atualização da lista falha', async t => {
   const { page, token } = await setup(t)
   const url = new URL('/api/placeholders', page.url()).href
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   for (const name of ['remover', 'manter']) {
     assert.ok((await page.request.post(url, { headers, data: { name, value: 'Exemplo' } })).ok())
   }
@@ -4348,7 +4358,7 @@ test('biblioteca • exclusão confirmada persiste quando a atualização da lis
 test('biblioteca • uma exclusão recusada continua visível depois de filtrar a lista', async t => {
   const { page, token } = await setup(t)
   const url = new URL('/api/templates', page.url()).href
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const item = await (await page.request.post(url, { headers, data: { name: 'Carta', message: 'Olá' } })).json()
   await page.click('[href="/templates"]')
   const pending = new Promise(resolve => page.route(url + '/' + item.id + '**', resolve, { times: 1 }))
@@ -4479,7 +4489,7 @@ test('seleção múltipla • verifica permissões dos grupos incluídos apenas 
   const { page, token, sent } = await setup(t)
   await page.waitForSelector('#groups li', { state: 'attached' })
   const created = await page.request.post(new URL('/api/channels', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, '12345@g.us'] }
+    headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone, '12345@g.us'] }
   })
   assert.equal(created.status(), 201)
   await page.check('#contacts li:first-child input')
@@ -4501,7 +4511,7 @@ test('seleção múltipla • verifica permissões dos grupos incluídos apenas 
 test('retomar • mantém o canal escolhido após abrir configurações e voltar a Pessoas', async t => {
   const { page, token, sent } = await setup(t, true)
   const created = await page.request.post(new URL('/api/channels', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+    headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone] }
   })
   assert.equal(created.status(), 201)
   await page.click('#new-message')
@@ -4524,7 +4534,7 @@ test('canal • aguarda a lista completa e bloqueia um grupo sem permissão ao a
   const { page, token, sent } = await setup(t)
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, '12345@g.us'] }
+    headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone, '12345@g.us'] }
   })).json()
   await page.click('#channels-tab')
   const pending = new Promise(resolve => page.route(url + '/' + channel.id, resolve, { times: 1 }))
@@ -4545,7 +4555,7 @@ test('canal • recuperar a consulta dos membros mantém o texto e a prévia ind
   const { page, token, sent } = await setup(t, true)
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, group.id] }
+    headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone, group.id] }
   })).json()
   await page.route(url + '/' + channel.id, route => route.abort(), { times: 1 })
   await page.click('#new-message')
@@ -4565,7 +4575,7 @@ test('canal • recuperar a consulta dos membros mantém o texto e a prévia ind
 
 test('nova mensagem • um canal alterado antes da segunda escolha não inclui pessoas sem revisão', async t => {
   const { page, token, sent } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, {
     headers, data: { name: 'Equipa', recipients: [phone] }
@@ -4648,7 +4658,7 @@ test('canais • não guarda nomes invisíveis nem perde a seleção ao corrigir
 test('canais • ignorar uma validação antiga após a reconexão protege o segundo editor', async t => {
   const { page, wa, token } = await setup(t)
   const base = new URL('/api/channels', page.url()).href
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const channels = []
   for (const name of ['Anterior', 'Seguinte']) {
     channels.push(await (await page.request.post(base, { headers, data: { name, recipients: [phone] } })).json())
@@ -4679,7 +4689,7 @@ for (const mode of ['canal', 'seleção']) {
   for (const scheduled of [false, true]) {
     test(`reconexão • confirma envio por ${mode} ${scheduled ? 'agendado' : 'imediato'} sem repetir a submissão`, async t => {
       const { page, wa, sent, token } = await setup(t)
-      const headers = { Authorization: 'Bearer ' + token }
+      const headers = { 'x-api-key': token }
       const channel = mode === 'canal'
       if (channel) {
         await page.request.post(new URL('/api/channels', page.url()).href, {
@@ -4837,7 +4847,7 @@ test('aviso sonoro • preferências explícitas e canal guardado sem duplicar e
 test('retomar • conserva a pessoa ou grupo mostrado na prévia do canal', async t => {
   const { page, token, sent } = await setup(t)
   await page.request.post(new URL('/api/channels', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, group.id] }
+    headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone, group.id] }
   })
   await page.click('#channels-tab')
   await page.click('#channels .primary')
@@ -4855,7 +4865,7 @@ test('retomar • conserva a pessoa ou grupo mostrado na prévia do canal', asyn
 test('canal • rever uma permissão em curso ou com falha sem perder o texto', async t => {
   const { page, token, sent } = await setup(t)
   await page.request.post(new URL('/api/channels', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone, group.id] }
+    headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone, group.id] }
   })
   await page.click('#groups-tab')
   await page.waitForSelector('#groups li')
@@ -4879,7 +4889,7 @@ test('canal • rever uma permissão em curso ou com falha sem perder o texto', 
 
 test('canal • uma versão antiga pede nova escolha e recarrega a lista para a revisão', async t => {
   const { page, token, sent } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, {
     headers, data: { name: 'Lista', recipients: [phone] }
@@ -4903,7 +4913,7 @@ test('atividade • um lote parcial mostra progresso e abre ambos os filtros por
   const { page, wa, token } = await setup(t)
   const post = async (path, data) => {
     const response = await page.request.post(new URL('/api/' + path, page.url()).href,
-      { headers: { Authorization: 'Bearer ' + token }, data })
+      { headers: { 'x-api-key': token }, data })
     assert.ok(response.ok())
     return response.json()
   }
@@ -4967,7 +4977,7 @@ test('atividade • erro de consulta permite repetir e a reconexão não mostra 
   assert.ok(await page.isHidden('#activity-summary'))
   assert.ok(await page.isEnabled('#new-message'))
   await page.request.post(new URL('/api/messages/send', page.url()).href,
-    { headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'A' } })
+    { headers: { 'x-api-key': token }, data: { to: phone, message: 'A' } })
   await page.click('#activity-retry')
   await page.waitForSelector('#activity-sent strong:text-is("1")')
   assert.equal(await page.textContent('#activity-sent span'), 'Sent today')
@@ -4989,7 +4999,7 @@ test('atividade • erro de consulta permite repetir e a reconexão não mostra 
 test('atividade • a mudança de dia no navegador atualiza o filtro que ficou aberto', async t => {
   const { page, token } = await setup(t)
   await page.request.post(new URL('/api/messages/send', page.url()).href,
-    { headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'Dia anterior' } })
+    { headers: { 'x-api-key': token }, data: { to: phone, message: 'Dia anterior' } })
   await page.waitForSelector('#activity-sent strong:text-is("1")')
   await page.click('#activity-sent')
   await page.waitForSelector('#history-items li:has-text("Dia anterior")')
@@ -5005,7 +5015,7 @@ test('atividade • distingue agendamentos futuros e reserva a fila para o diagn
   let queries = 0
   page.on('request', request => { if (request.url().endsWith('/api/queue')) ++queries })
   const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token },
+    headers: { 'x-api-key': token },
     data: { to: phone, message: 'Agendada', scheduledAt: new Date(Date.now() + 86400000).toISOString() }
   })
   assert.equal(response.status(), 202)
@@ -5059,7 +5069,7 @@ test('agendamentos • bloqueia a hora vencida sem precisar de editar o rascunho
 for (const selectAll of [false, true]) {
   test('seleção nas abas • exige rever os membros alterados ' + (selectAll ? 'ao selecionar todos' : 'ao marcar um canal'), async t => {
     const { page, token, sent } = await setup(t, selectAll)
-    const headers = { Authorization: 'Bearer ' + token }
+    const headers = { 'x-api-key': token }
     const url = new URL('/api/channels', page.url()).href
     const channel = await (await page.request.post(url, {
       headers, data: { name: 'Equipa', recipients: [phone] }
@@ -5100,7 +5110,7 @@ for (const selectAll of [false, true]) {
 
 test('seleção nas abas • um canal eliminado noutra janela não reduz a seleção em silêncio', async t => {
   const { page, token, sent } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, {
     headers, data: { name: 'Equipa', recipients: [group.id] }
@@ -5127,7 +5137,7 @@ test('seleção nas abas • um canal eliminado noutra janela não reduz a sele�
 
 test('retomar • verifica os canais de uma seleção nas abas antes de reabrir o rascunho', async t => {
   const { page, token, sent } = await setup(t)
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const channel = await (await page.request.post(url, {
     headers, data: { name: 'Equipa', recipients: [phone] }
@@ -5597,7 +5607,7 @@ for (const mobile of [false, true]) {
   test('Bloqueios • gestão, seleção e número manual no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
     const { page, token, sent } = await setup(t, mobile)
     await page.request.post(new URL('/api/channels', page.url()).href, {
-      headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+      headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone] }
     })
     await page.waitForSelector('#contacts li')
     const row = page.locator('#contacts li').filter({ hasText: 'João' })
@@ -5670,7 +5680,7 @@ for (const mobile of [false, true]) {
 
 for (const mobile of [false, true]) test('Agendamentos • alerta de bloqueio no ' + (mobile ? 'telemóvel' : 'computador'), async t => {
   const { page, token, sent } = await setup(t, mobile, {}, mobile ? 'pt-BR' : 'pt-PT')
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const api = path => new URL('/api/' + path, page.url()).href
   const post = async (path, data) => (await page.request.post(api(path), { headers, data })).json()
   const schedule = { message: 'Até amanhã', scheduledAt: new Date(Date.now() + 86400000).toISOString() }
@@ -5707,7 +5717,7 @@ for (const mobile of [false, true]) test('Agendamentos • alerta de bloqueio no
 
 test('Envio parcial • guarda a opção e mostra apenas os membros disponíveis no editor', async t => {
   const { page, token, sent } = await setup(t, true, { interval: 1000 })
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const api = path => new URL('/api/' + path, page.url()).href
   await page.request.post(api('channels'), { headers, data: { name: 'Equipa', recipients: [phone, group.id] } })
   await page.request.put(api('blocks'), { headers, data: { type: 'group', id: group.id, blocked: true } })
@@ -5739,7 +5749,7 @@ test('Envio parcial • guarda a opção e mostra apenas os membros disponíveis
 
 test('Envio parcial • passa de envio impedido a enviar apenas ao membro disponível', async t => {
   const { page, token, sent } = await setup(t, false, { interval: 1000 })
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const api = path => new URL('/api/' + path, page.url()).href
   await page.request.post(api('channels'), { headers, data: { name: 'Equipa', recipients: [phone, group.id, '351911111111'] } })
   await page.request.put(api('blocks/batch'), { headers, data: {
@@ -5774,7 +5784,7 @@ test('Envio parcial • passa de envio impedido a enviar apenas ao membro dispon
 
 test('Bloqueios • impede o envio parcial do canal e verifica o bloqueio externo', async t => {
   const { page, token, sent } = await setup(t, false, {}, 'en')
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const api = path => new URL('/api/' + path, page.url()).href
   await page.request.post(api('channels'), { headers, data: { name: 'Team', recipients: [phone, group.id] } })
   await page.click('#contacts li:has-text("João") .block-action')
@@ -5805,7 +5815,7 @@ test('Bloqueios • revê apenas os destinos disponíveis após bloqueio externo
   const { page, token, sent } = await setup(t)
   await page.check('#contacts-select-all')
   await page.request.put(new URL('/api/blocks', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { type: 'person', id: phone, blocked: true }
+    headers: { 'x-api-key': token }, data: { type: 'person', id: phone, blocked: true }
   })
   await page.click('#blocks-tab')
   await page.waitForSelector('#block-count:text("1")')
@@ -5882,7 +5892,7 @@ for (const mobile of [false, true]) {
   test('Bloqueios • categorias e ícones sem repetir favoritos ' + (mobile ? 'no telemóvel' : 'no computador'), async t => {
     const { page, token } = await setup(t, mobile)
     await page.request.post(new URL('/api/channels', page.url()).href, {
-      headers: { Authorization: 'Bearer ' + token }, data: { name: 'Equipa', recipients: [phone] }
+      headers: { 'x-api-key': token }, data: { name: 'Equipa', recipients: [phone] }
     })
     await page.click('#contacts li:has-text("Ana") .favorite')
     await page.waitForSelector('#contacts .favorite[aria-pressed=true]:enabled')
@@ -5946,7 +5956,7 @@ test('Canal • janela personalizada e reposição da janela global no telemóve
 test('Canal • aviso de incompatibilidade no editor e na fila de agendamentos', async t => {
   const sendWindow = { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00', allDay: false, timeZone: 'UTC' }
   const { page, token, sent } = await setup(t, true, { sendWindow })
-  const headers = { Authorization: 'Bearer ' + token }
+  const headers = { 'x-api-key': token }
   const url = new URL('/api/channels', page.url()).href
   const body = { name: 'Equipa', recipients: [phone] }
   const { id } = await (await page.request.post(url, { headers, data: body })).json()
@@ -6756,7 +6766,7 @@ test('agendamentos • mensagens distintas e seleção entre páginas com confir
   await page.setViewportSize({ width: 320, height: 640 })
   const post = async data => {
     const response = await page.request.post(new URL('/api/messages/async', page.url()).href,
-      { headers: { Authorization: 'Bearer ' + token }, data: { to: phone, ...data } })
+      { headers: { 'x-api-key': token }, data: { to: phone, ...data } })
     assert.equal(response.status(), 202)
   }
   const times = Array.from({ length: 31 }, (_, i) => new Date(Date.parse('2035-01-01T10:00Z') + i * 60000).toISOString())
@@ -6867,7 +6877,7 @@ test('editar agendamento • mantém texto literal e dispensa a prévia numa mud
   const scheduledAt = new Date(Date.now() + 3600000).toISOString()
   const message = 'Texto literal {identificador}'
   const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message, scheduledAt }
+    headers: { 'x-api-key': token }, data: { to: phone, message, scheduledAt }
   })
   assert.equal(response.status(), 202, await response.text())
   const { sendId } = await response.json()
@@ -6899,7 +6909,7 @@ test('configurações • limpar o URL do webhook remove as credenciais guardada
   const origin = 'http://localhost:9900'
   const { page, token } = await setup(t, false, { chatWebhookAllowedOrigins: [origin] })
   const saved = await page.request.put(new URL('/api/chat/webhook', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    headers: { 'x-api-key': token, 'Content-Type': 'application/json' },
     data: {
       enabled: false, url: origin,
       delivery: {
@@ -6918,7 +6928,7 @@ test('configurações • limpar o URL do webhook remove as credenciais guardada
   await page.locator('#chat-webhook-save').click()
   await page.waitForSelector('#chat-webhook-feedback:text("Alterações guardadas.")')
   const status = await (await page.request.get(new URL('/api/chat/webhook', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }
+    headers: { 'x-api-key': token }
   })).json()
   assert.equal(status.url, '')
   assert.equal(status.enabled, false)
@@ -6995,7 +7005,7 @@ test('agendamentos • editar um instante na hora repetida preserva o instante o
   await page.clock.setFixedTime(new Date('2030-10-20T10:00:00Z'))
   const scheduledAt = '2030-10-27T01:30:00.000Z'
   const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
-    headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'Hora repetida', scheduledAt }
+    headers: { 'x-api-key': token }, data: { to: phone, message: 'Hora repetida', scheduledAt }
   })
   assert.equal(response.status(), 202)
   await page.click('#schedules-tab')

@@ -29,6 +29,9 @@
     return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
   }
   function mediaLabel(type) { return t(type) || t('document') }
+  function isViewOnce(message) {
+    return ['view_once', 'view_once_opened', 'view_once_unavailable'].includes(message.mediaStatus)
+  }
   function conversationName({ jid, name, fallbackName }) {
     return fallbackName ? t('group') + ' ' + jid.split('@')[0] : name || jid
   }
@@ -130,7 +133,7 @@
   let archiveEntry, archiveBack, showingArchived = false
   let conversationEl, headAvatar, profileToggle, profileEl, profileClose, profileAvatar, profileName, profileDetail, profilePresence, sendBlockedNotice
   let profileCopyButton, profileCopyStatus
-  let photoDialog, profileFields, profileShortcuts, profileHistoryDialog
+  let photoDialog, viewOnceDialog, viewOnceTarget, profileFields, profileShortcuts, profileHistoryDialog
   let profileChatButton, profileChatStatus, deleteConversationDialog, blockContactDialog
   let conversationMenu, conversationMenuButton, conversationMenuState
   let messageDataPanel, messageDataTarget
@@ -435,6 +438,10 @@
           <button type="button" class="chat-photo-close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
           <img alt="">
         </dialog>
+        <dialog class="chat-photo-dialog chat-view-once-dialog">
+          <button type="button" class="chat-photo-close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
+          <div class="chat-view-once-content"></div>
+        </dialog>
         <dialog class="chat-message-dialog chat-profile-history" aria-labelledby="chat-profile-history-title">
           <header>
             <h2 id="chat-profile-history-title"></h2>
@@ -559,6 +566,18 @@
         trigger?.focus({ preventScroll: true })
       }
       photoTrigger = null
+    })
+    viewOnceDialog = root.querySelector('.chat-view-once-dialog')
+    viewOnceDialog.querySelector('button').addEventListener('click', () => viewOnceDialog.close())
+    closeDialogOnBackdropClick(viewOnceDialog)
+    viewOnceDialog.addEventListener('close', () => {
+      if (viewOnceDialog.open) return
+      const target = cleanupViewOnce()
+      if (!target || !opened || target.context !== generation) return
+      if (target.jid === currentJid) {
+        renderMessages()
+        historyEl.focus({ preventScroll: true })
+      }
     })
     messageMenu = root.querySelector('#chat-message-menu')
     messageDialog = root.querySelector('#chat-message-dialog')
@@ -724,6 +743,8 @@
     deleteConversationDialog.querySelector('#chat-delete-dialog-text').textContent = t('deleteConversationPrompt')
     photoDialog.setAttribute('aria-label', t(photoDialog.dataset.label || 'image'))
     photoDialog.querySelector('button').setAttribute('aria-label', t('close'))
+    viewOnceDialog.setAttribute('aria-label', t(viewOnceDialog.dataset.label || 'viewOnce'))
+    viewOnceDialog.querySelector('button').setAttribute('aria-label', t('close'))
     for (const button of profileShortcuts.children) button.querySelector('span').textContent = t(button.dataset.filter)
     profileHistoryDialog.querySelector('.chat-profile-history-close').setAttribute('aria-label', t('close'))
     profileHistoryDialog.querySelector('.chat-profile-history-more').textContent = t('older')
@@ -845,6 +866,8 @@
 
   function clearMedia() {
     if (photoDialog.open) photoDialog.close()
+    if (viewOnceDialog?.open) viewOnceDialog.close()
+    cleanupViewOnce()
     mediaObserver.disconnect()
     quoteThumbnailObserver.disconnect()
     mediaRequests.abort()
@@ -1194,6 +1217,8 @@
     if (changed) {
       saveBlockedDraft()
       if (photoDialog.open) photoDialog.close()
+      if (viewOnceDialog?.open) viewOnceDialog.close()
+      cleanupViewOnce()
       resetMessageActions()
       setProfileOpen(false)
       if (currentJid) stopTyping()
@@ -2193,8 +2218,10 @@
     }
     if (message.deleted) {
       bubble.append(el('p', 'chat-message-text', t('deleted')))
-    } else if (message.mediaStatus === 'view_once') {
-      bubble.append(el('p', 'chat-media-note', t('unavailable')))
+    } else if (isViewOnce(message)) {
+      const media = el('div', 'chat-media')
+      bubble.append(media)
+      renderMedia(media, message, false)
     } else if (message.type === 'unsupported') {
       if (!message.text) bubble.append(el('p', 'chat-message-text', t('unsupported')))
     } else if (['image', 'video', 'audio', 'sticker', 'document'].includes(message.type)) {
@@ -2394,7 +2421,7 @@
       [t('messageData'), () => openMessageData(message)]
     ]
     if (!message.deleted) {
-      const viewOnce = message.mediaStatus === 'view_once'
+      const viewOnce = isViewOnce(message)
       if (!viewOnce && !message.id.startsWith('local-')) options.push([t('reply'), () => startQuote(message)])
       if (message.text) options.push([t('copyMessage'), () => void copyMessage(message.displayText ?? message.text)])
       if (message.canModify) options.push([t('react'), () => showMessageDialog('react', message), !online || currentConversation?.canSend === false])
@@ -2764,11 +2791,30 @@
   }
 
   function renderMedia(container, message, allowAutoload = true) {
-    if (message.mediaStatus === 'view_once') {
-      container.replaceChildren(el('p', 'chat-media-note', t('unavailable')))
+    if (message.mediaStatus === 'view_once_unavailable') {
+      container.replaceChildren(el('p', 'chat-media-note', t('viewOncePhoneOnly')))
+      return
+    }
+    if (message.mediaStatus === 'view_once_opened') {
+      container.replaceChildren(el('p', 'chat-media-note', t('viewOnceOpened')))
       return
     }
     const key = message.chatJid + '\n' + message.id
+    if (message.mediaStatus === 'view_once') {
+      const pending = mediaLoading.has(key)
+      const error = mediaErrors.get(key)
+      const button = el('button', 'chat-media-button chat-view-once-button')
+      button.type = 'button'
+      button.innerHTML = '<svg aria-hidden="true"><use href="#eye"/></svg>'
+      const label = message.type === 'video' ? t('viewOnceVideo')
+        : message.type === 'audio' ? t('viewOnceAudio') : t('viewOncePhoto')
+      button.append(el('span', '', error ? t('retry') + ' · ' + label : label))
+      button.disabled = pending
+      button.onclick = () => void loadViewOnce(container, message, button)
+      container.replaceChildren(button)
+      if (error) container.prepend(el('p', 'chat-media-note', error))
+      return
+    }
     const cached = mediaUrls.get(key)
     if (cached) { renderMediaContent(container, message, cached); return }
     const pending = mediaLoading.get(key)
@@ -2826,6 +2872,90 @@
     image.alt = ''
     image.src = url
     tile.append(image)
+  }
+
+  function cleanupViewOnce() {
+    const target = viewOnceTarget
+    viewOnceTarget = null
+    if (!viewOnceDialog) return target
+    const content = viewOnceDialog.querySelector('.chat-view-once-content')
+    for (const media of content.querySelectorAll('video, audio')) {
+      try { media.pause() } catch {}
+      media.removeAttribute('src')
+      try { media.load() } catch {}
+    }
+    content.replaceChildren()
+    if (target?.url) { try { URL.revokeObjectURL(target.url) } catch {} }
+    return target
+  }
+
+  function openViewOnce(message, url) {
+    if (viewOnceDialog.open) viewOnceDialog.close()
+    cleanupViewOnce()
+    const content = viewOnceDialog.querySelector('.chat-view-once-content')
+    const label = message.type === 'video' ? 'viewOnceVideo'
+      : message.type === 'audio' ? 'viewOnceAudio' : 'viewOncePhoto'
+    viewOnceDialog.dataset.label = label
+    viewOnceDialog.setAttribute('aria-label', t(label))
+    let node
+    if (message.type === 'image') {
+      node = el('img')
+      node.alt = t(label)
+      node.src = url
+    } else if (message.type === 'video') {
+      node = el('video')
+      node.src = url
+      node.controls = true
+      node.setAttribute('controlslist', 'nodownload')
+      node.autoplay = true
+      node.playsInline = true
+    } else {
+      node = el('audio')
+      node.src = url
+      node.controls = true
+      node.setAttribute('controlslist', 'nodownload')
+      node.autoplay = true
+    }
+    content.append(node)
+    viewOnceTarget = { id: message.id, jid: message.chatJid, url, context: generation }
+    viewOnceDialog.showModal()
+    if (node.matches('video, audio')) node.play().catch(() => {})
+  }
+
+  async function loadViewOnce(container, message, button) {
+    const key = message.chatJid + '\n' + message.id
+    if (mediaLoading.has(key)) return
+    const activeChat = currentJid
+    const pending = { viewOnce: true }
+    mediaLoading.set(key, pending)
+    mediaErrors.delete(key)
+    button.disabled = true
+    const { signal } = mediaRequests
+    try {
+      const headers = {}
+      if (sessionId) headers['X-WhatsApp-Session'] = sessionId
+      const params = new URLSearchParams({ jid: message.chatJid, id: message.id })
+      const response = await panelFetch('/api/chat/media?' + params, { headers, signal })
+      if (signal.aborted) return
+      if (response.headers.get('X-Session-Changed')) { handleSessionChanged(); return }
+      if (!response.ok) throw new Error(t('unavailable'))
+      const blob = await response.blob()
+      if (signal.aborted || currentJid !== activeChat) return
+      const url = URL.createObjectURL(blob)
+      const opened = { ...message, mediaStatus: 'view_once_opened' }
+      const local = messages.find(item => item.id === message.id && item.chatJid === message.chatJid)
+      if (local) local.mediaStatus = 'view_once_opened'
+      if (messageDataTarget?.message.id === message.id) messageDataTarget.message.mediaStatus = 'view_once_opened'
+      if (container.isConnected) renderMedia(container, opened, false)
+      openViewOnce(message, url)
+    } catch (error) {
+      if (signal.aborted) return
+      mediaErrors.set(key, error.message || t('unavailable'))
+      mediaLoading.delete(key)
+      if (container.isConnected) renderMedia(container, message, false)
+    } finally {
+      if (!signal.aborted) mediaLoading.delete(key)
+    }
   }
 
   async function loadMedia(container, message, button, allowAutoload = true) {
@@ -2906,7 +3036,7 @@
   }
 
   function startQuote(message) {
-    if (sending || !message || message.deleted) return
+    if (sending || !message || message.deleted || isViewOnce(message)) return
     clearQuote()
     quoteTarget = message
     quoteText.textContent = message.displayText || message.text || mediaLabel(message.type)

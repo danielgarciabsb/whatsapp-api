@@ -30,7 +30,7 @@ http://127.0.0.1:8787/webhooks/whatsapp?origem=teste-real
 
 A origem contém o esquema, o anfitrião e a porta. O caminho e os parâmetros fixos pertencem ao URL guardado no painel. Por omissão, a aplicação aceita destinos HTTPS públicos. A lista permite origens exatas para HTTP ou destinos internos. Numa instalação em contentor, use uma origem acessível a partir do contentor. O endereço `127.0.0.1` aponta para o próprio contentor.
 
-A configuração é por conta e começa desativada. `GET /api/chat/webhook` consulta o estado e `PUT /api/chat/webhook` guarda `enabled` e `url`. Os clientes REST autenticam-se com `Authorization: Bearer <API_TOKEN>` e o painel usa a sua própria sessão. As duas operações aceitam `X-WhatsApp-Session` para confirmar a sessão da conta. As credenciais de entrega da conta são enviadas ao recetor nas chamadas do webhook. Para desligar e conservar as credenciais, guarde com o interruptor desativado e o mesmo URL. Para limpar o URL, guarde o webhook desativado e remova as entradas guardadas.
+A configuração é por conta e começa desativada. `GET /api/chat/webhook` consulta o estado e `PUT /api/chat/webhook` guarda `enabled` e `url`. Os clientes REST autenticam-se com `X-API-Key: <API_TOKEN>` e o painel usa a sua própria sessão. As duas operações aceitam `X-WhatsApp-Session` para confirmar a sessão da conta. As credenciais de entrega da conta são enviadas ao recetor nas chamadas do webhook. Para desligar e conservar as credenciais, guarde com o interruptor desativado e o mesmo URL. Para limpar o URL, guarde o webhook desativado e remova as entradas guardadas.
 
 Para configurar pela API, envie o seguinte corpo a `PUT /api/chat/webhook` com `Content-Type: application/json`.
 
@@ -47,12 +47,13 @@ Em **Configurações → Conversas → Webhook de mensagens recebidas**, abra **
 
 | Opção | Configuração |
 | --- | --- |
-| API Key / Header Auth | Indique o nome do cabeçalho e cole a chave fornecida pelo recetor. **Gerar chave** cria um valor aleatório que pode copiar para o recetor antes de guardar. |
+| API Key / Header Auth | Indique o nome do cabeçalho e cole a chave fornecida pelo recetor. Use o botão com o olho no campo para mostrar ou ocultar o valor introduzido. |
 | Basic Auth | Indique o nome de utilizador e a palavra-passe. O pedido inclui `Authorization: Basic …`. |
-| Bearer Token | Cole o token. O pedido inclui `Authorization: Bearer …`. |
 | Cabeçalhos personalizados | Indique um nome e um valor para cada cabeçalho que o recetor espera. |
 
-Use **Ativar entrada** para controlar cada entrada. Os tipos de credencial começam desativados. **Ativar tipo** controla todas as credenciais desse tipo e preserva as entradas. O POST inclui as entradas ativas cujos tipos também estão ativos. Cada cabeçalho ativo precisa de um nome distinto, independentemente de maiúsculas e minúsculas. Basic e Bearer partilham `Authorization`. A aplicação reserva `Content-Type`, `Idempotency-Key` e os cabeçalhos de transporte como `Host`, `Connection` e `Content-Length`.
+Use **Ativar entrada** para controlar cada entrada. Os tipos de credencial começam desativados. **Ativar tipo** controla todas as credenciais desse tipo e preserva as entradas. O POST inclui as entradas ativas cujos tipos também estão ativos. Cada cabeçalho ativo precisa de um nome distinto, independentemente de maiúsculas e minúsculas. Basic Auth usa `Authorization`. A aplicação reserva `Content-Type`, `Idempotency-Key` e os cabeçalhos de transporte como `Host`, `Connection` e `Content-Length`.
+
+Se o webhook tinha uma credencial Bearer ativa, configure API Key ou Basic Auth no recetor e guarde as novas credenciais no painel antes de retomar as entregas.
 
 Depois de guardar, os valores aparecem mascarados. Deixe os campos em branco para conservar os valores ou preencha-os para os substituir. Ao mudar o esquema, o anfitrião ou a porta, substitua todos os valores das entradas existentes, incluindo as desativadas, ou remova essas entradas antes de guardar. Alterar apenas o caminho ou os parâmetros permite reutilizar os valores.
 
@@ -227,7 +228,7 @@ A fila guarda novas mensagens recebidas pelo fluxo normal, incluindo as entregue
 
 ## Descarregar imagem, áudio, vídeo ou documento
 
-O POST transporta os metadados. Para obter os bytes, faça `GET /api/chat/media` no servidor da aplicação com o token Bearer. Use `event.message.chatJid` como `jid` e `event.message.id` como `id`. Para obter uma miniatura JPEG de uma imagem, acrescente `thumbnail=1`.
+O POST transporta os metadados. Para obter os bytes, faça `GET /api/chat/media` no servidor da aplicação com a chave de API. Use `event.message.chatJid` como `jid` e `event.message.id` como `id`. Para obter uma miniatura JPEG de uma imagem, acrescente `thumbnail=1`.
 
 Uma linha de log sobre uma imagem JPEG sem legenda nem nome tem esta estrutura, com valores fictícios.
 
@@ -264,7 +265,7 @@ whatsapp_api='http://127.0.0.1:3000'
 webhook_log="$HOME/.local/state/whatsapp-webhook-test/events.jsonl"
 
 wa_api() {
-  printf 'Authorization: Bearer %s\n' "$API_TOKEN" |
+  printf 'X-API-Key: %s\n' "$API_TOKEN" |
     curl --silent --show-error --fail --header @- "$@"
 }
 

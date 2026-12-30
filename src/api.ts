@@ -159,8 +159,7 @@ const webhookSettings = optional({
     description: 'URL HTTPS público ou origem autorizada no servidor. Pode incluir caminho e parâmetros fixos. Use uma cadeia vazia para limpar o URL com o webhook desativado.' },
   delivery: { ...webhookDelivery({ oneOf: [
     optional({ ...webhookEntry, type: webhookType('apiKey'), name: webhookHeaderName, value: webhookSecret }, ['id', 'value']),
-    optional({ ...webhookEntry, type: webhookType('basic'), username: webhookSecret, value: webhookSecret }, ['id', 'username', 'value']),
-    optional({ ...webhookEntry, type: webhookType('bearer'), value: webhookSecret }, ['id', 'value'])
+    optional({ ...webhookEntry, type: webhookType('basic'), username: webhookSecret, value: webhookSecret }, ['id', 'username', 'value'])
   ] }, optional({ ...webhookEntry, name: webhookHeaderName, value: webhookSecret }, ['id', 'value'])),
   description: 'Omitir preserva a configuração. Quando presente, as listas substituem as anteriores. Retirar uma entrada elimina-a.' }
 }, ['delivery'])
@@ -172,8 +171,7 @@ const webhookStatus = optional({
   enabled: webhookSettings.properties.enabled, url: webhookSettings.properties.url,
   delivery: { ...webhookDelivery({ oneOf: [
     object({ ...webhookEntry, type: webhookType('apiKey'), name: webhookHeaderName }),
-    object({ ...webhookEntry, type: webhookType('basic') }),
-    object({ ...webhookEntry, type: webhookType('bearer') })
+    object({ ...webhookEntry, type: webhookType('basic') })
   ] }, object({ ...webhookEntry, name: webhookHeaderName })), description: 'Metadados das entradas guardadas.' },
   pending: { ...integer, minimum: 0 },
   lastAttempt: { ...object({
@@ -245,7 +243,7 @@ const chatConflict = { ...chatError('A sessão mudou ou a operação entra em co
   headers: { 'X-Session-Changed': { ...string, description: 'Vale 1 quando a sessão indicada mudou.' } } }
 const chatResponses = (success: object, status = 200) => ({
   [status]: success, default: chatError('Falha no pedido. Consulte o campo error.'),
-  401: chatError('Token Bearer ausente ou inválido.'), 409: chatConflict
+  401: chatError('Chave de API ausente ou inválida.'), 409: chatConflict
 })
 const chatSendResponses = (status: number) => ({
   ...chatResponses(chatSchema('ChatMessage'), status),
@@ -469,8 +467,8 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     openapi: {
       info: { title: 'WhatsApp API', version: '1.0.0',
         description: 'Uma conta local. O identificador de envio não confirma a entrega.' },
-      components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } }, schemas: chatSchemas },
-      security: [{ bearerAuth: [] }]
+      components: { securitySchemes: { apiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' } }, schemas: chatSchemas },
+      security: [{ apiKeyAuth: [] }]
     }
   })
   app.setErrorHandler((error: Error & { statusCode?: number, code?: string }, request, reply) => {
@@ -604,7 +602,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
   })
   app.get('/auth/settings', { schema: hidden, onRequest: requirePanel }, async () => panelAuth.status())
   app.put<{ Body: PanelAuthInput }>('/auth/settings', {
-    schema: { ...hidden, body: object({ apiKey: credential, basic: basicCredential, bearer: credential }) },
+    schema: { ...hidden, body: object({ apiKey: credential, basic: basicCredential }) },
     onRequest: requirePanel
   }, async req => ({ changed: await panelAuth.update(req.body, req.headers.authorization) }))
 
@@ -613,13 +611,13 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const { authorization } = request.headers
       if (request.routeOptions.url === '/docs' &&
           (panelAuth.isOpen() || panelAuth.requiresBasicGate() || hasSignedOutCookie(request))) return
-      if (panelAuth.restAuthorized(authorization) || getPanelSession(request)) return
+      if (panelAuth.restAuthorized(request.headers['x-api-key']) || getPanelSession(request)) return
       if (/^Panel /i.test(authorization ?? '')) throw invalidPanelSession()
-      reply.code(401).header('WWW-Authenticate', 'Bearer')
+      reply.code(401)
       if (request.routeOptions.url === '/docs' && request.headers.accept?.includes('text/html')) {
         return reply.type(html).send(login)
       }
-      return reply.send(failureDetails('Token ausente ou inválido.'))
+      return reply.send(failureDetails('Chave de API ausente ou inválida.'))
     })
     protectedApp.addHook('preHandler', (req, reply, done) => {
       if (/^Panel /i.test(req.headers.authorization ?? '') && !getPanelSession(req)) {
@@ -1451,7 +1449,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       const owner = chatOwner()
       const avatar = await readChat(owner, () => chat.avatar(owner, req.params.jid,
         req.query.size === 'full' ? 'image' : 'preview', req.query.group, mentionSource(req.query)))
-      reply.header('Vary', 'Authorization, X-WhatsApp-Session')
+      reply.header('Vary', 'Authorization, X-API-Key, X-WhatsApp-Session')
       if (req.headers['x-whatsapp-session']) reply.header('Cache-Control', 'private, max-age=3600')
       return reply.type(avatar.mime).send(avatar.buffer)
     })
@@ -1523,7 +1521,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
         const thumbnail = await readChat(owner, () => chat.imageThumbnail(owner, jid, id))
         return reply.type('image/jpeg').header('Cache-Control', 'no-store').send(thumbnail)
       }
-      const media = await readChat(owner, () => chat.media(owner, jid, id))
+      const media = await readChat(owner, () => chat.media(owner, jid, id, { allowViewOnce: req.method === 'GET' }))
       const safe = (media.name || 'multimedia').replace(/[^\w.,() -]/g, '_').slice(0, 120) || 'multimedia'
       const mime = /^[\w.+-]+\/[\w.+-]+$/.test(media.mime) ? media.mime : 'application/octet-stream'
       const inline = /^(image|audio|video)\//i.test(mime)
@@ -1534,7 +1532,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
     })
     protectedApp.get('/api/chat/events', { ...chatRoute({
       summary: 'Receber eventos em tempo real (SSE)',
-      description: 'Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf \'Authorization: Bearer %s\\n\' "$API_TOKEN" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```',
+      description: 'Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf \'X-API-Key: %s\\n\' "$API_TOKEN" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```',
       response: {
         ...chatResponses({ description: 'Fluxo SSE de ligação, histórico, mensagens, conversas e presença.',
           content: { 'text/event-stream': { schema: string, example: ': connected\n\ndata: {"type":"connection","online":true}\n\n' } } }),
@@ -1542,7 +1540,7 @@ async function configureApp(wa: WhatsApp, token: string, channels: Channels, cha
       }
     }), exposeHeadRoute: false }, async (req, reply) => {
       const panelSession = getPanelSession(req)
-      if (!panelSession && !panelAuth.restAuthorized(req.headers.authorization)) throw invalidPanelSession()
+      if (!panelSession && !panelAuth.restAuthorized(req.headers['x-api-key'])) throw invalidPanelSession()
       if (streams.size >= 8) throw new ApiError(429, 'Demasiadas ligações em tempo real.')
       const session = req.headers['x-whatsapp-session']
       reply.hijack()

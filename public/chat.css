@@ -282,6 +282,10 @@ body:has(#chat-view:not([hidden])) > main { min-width: 0; min-height: 0; }
 .chat-shell .chat-photo-close { display: grid; place-items: center; width: var(--chat-photo-close-size); height: var(--chat-photo-close-size); margin-inline-start: auto; margin-block-end: var(--chat-photo-gap); padding: 0; border: 0; border-radius: 50%; background: rgb(255 255 255 / 14%); color: #fff; }
 .chat-photo-close:hover { background: rgb(255 255 255 / 26%); }
 .chat-photo-close:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+.chat-view-once-dialog .chat-view-once-content { display: flex; flex-direction: column; align-items: center; gap: .75rem; }
+.chat-photo-dialog.chat-view-once-dialog img { width: auto; height: auto; max-width: min(640px, calc(100vw - 2rem)); max-height: var(--chat-photo-max-height); aspect-ratio: auto; border-radius: 12px; }
+.chat-view-once-dialog video { display: block; width: min(720px, calc(100vw - 2rem)); max-height: var(--chat-photo-max-height); border-radius: 12px; background: #111; }
+.chat-view-once-dialog audio { width: min(420px, calc(100vw - 2rem)); }
 @media (min-width: 1024px) {
   .chat-shell:has(:is(.chat-profile, .chat-message-data):not([hidden])) { grid-template-columns: minmax(270px, 28%) minmax(0, 1fr) minmax(220px, 25%); }
   .chat-profile, .chat-message-data { grid-column: 3; }
@@ -475,6 +479,7 @@ button.chat-message-sender:is(:hover, :focus-visible, :active) { text-decoration
   border: 1px solid var(--chat-border); background: var(--chat-panel); border-radius: 9px;
   color: var(--accent); font-size: .9rem; font-weight: 600; cursor: pointer;
 }
+.chat-media-button svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .chat-media-button:enabled:hover { background: var(--chat-hover); }
 .chat-media-button:disabled { opacity: .6; }
 .chat-media-image, .chat-media-video { display: block; margin-top: .35rem; width: auto; height: auto; max-width: min(100%, 360px); max-height: min(440px, 48dvh); object-fit: contain; background: #111; border-radius: 8px; }

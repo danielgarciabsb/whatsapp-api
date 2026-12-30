@@ -6,9 +6,9 @@ A API gere uma conta WhatsApp por instância. Para enviar a uma pessoa ou grupo,
 
 ## Primeiro pedido
 
-O endereço local por omissão é `http://127.0.0.1:3000`. Use `Authorization: Bearer <API_TOKEN>` nas operações REST autenticadas, incluindo a leitura do histórico, a exclusão e a desconexão. Mantenha o token fora dos URLs.
+O endereço local por omissão é `http://127.0.0.1:3000`. Use `X-API-Key: <API_TOKEN>` nas operações REST autenticadas, incluindo a leitura do histórico, a exclusão e a desconexão. Mantenha o token fora dos URLs.
 
-O painel consulta `GET /auth/methods` e cria a sessão em `POST /auth/session`. Com Basic Auth ativo, as páginas pedem a autenticação nativa do navegador, e o pedido de sessão inclui uma confirmação temporária de uso único dessa autenticação. Se for escolhida Chave de API ou Bearer Token, o pedido inclui `X-API-Key` ou `Authorization: Bearer`, consoante o método. O painel usa `Authorization: Panel` nos pedidos autenticados, incluindo multimédia, SSE e Swagger. As credenciais de entrega do webhook são aplicadas nos pedidos enviados ao recetor. [Guia de acesso ao painel](sistema.md#acesso-ao-painel)
+O painel consulta `GET /auth/methods` e cria a sessão em `POST /auth/session`. Com Basic Auth ativo, as páginas pedem a autenticação nativa do navegador, e o pedido de sessão inclui uma confirmação temporária de uso único dessa autenticação. Se for escolhida Chave de API, o pedido inclui `X-API-Key`. O painel usa `Authorization: Panel` nos pedidos autenticados, incluindo multimédia, SSE e Swagger. As credenciais de entrega do webhook são aplicadas nos pedidos enviados ao recetor. [Guia de acesso ao painel](sistema.md#acesso-ao-painel)
 
 Execute este bloco em Bash na raiz do projeto com o serviço iniciado e o ficheiro local de confiança gerado por `npm run setup`. A função passa o cabeçalho ao curl pela entrada padrão. Os exemplos seguintes usam a mesma sessão de terminal.
 
@@ -16,7 +16,7 @@ Execute este bloco em Bash na raiz do projeto com o serviço iniciado e o fichei
 source .env
 base="http://127.0.0.1:${PORT:-3000}"
 wa_api() {
-  printf 'Authorization: Bearer %s\n' "$API_TOKEN" |
+  printf 'X-API-Key: %s\n' "$API_TOKEN" |
     curl --silent --show-error --fail-with-body --header @- "$@"
 }
 wa_api "$base/api/status"
@@ -28,7 +28,7 @@ wa_api "$base/api/status"
 
 Guarde o `sessionId` ao escolher os destinatários. Envie esse valor no cabeçalho opcional `X-WhatsApp-Session` nas consultas e nos envios da conta. O identificador é opaco, mantém-se numa reconexão transitória e muda ao trocar de conta ou associar novamente o dispositivo. Pode ser `null` quando não há sessão ativa. Se o servidor responder com HTTP 409 e `X-Session-Changed: 1`, descarte os dados da sessão anterior e volte a escolher os destinatários.
 
-Para importar no Postman, selecione [openapi.json](openapi.json), defina o endereço base da instância e configure Bearer Token com o valor de `API_TOKEN`. A cópia no projeto reflete a versão documentada. Para obter a especificação da instância em execução, use `wa_api "$base/docs/json"`. O Swagger em `/docs#swagger` executa pedidos reais.
+Para importar no Postman, selecione [openapi.json](openapi.json), defina o endereço base da instância e configure API Key com o nome `X-API-Key`, o valor de `API_TOKEN` e o envio no cabeçalho. A cópia no projeto reflete a versão documentada. Para obter a especificação da instância em execução, use `wa_api "$base/docs/json"`. O Swagger em `/docs#swagger` executa pedidos reais.
 
 Nos campos de texto Unicode, o `pattern` do OpenAPI permite uma verificação preliminar em ferramentas sem suporte para propriedades Unicode. A extensão `x-pattern-unicode` contém a expressão completa usada pelo servidor com a opção `u` do JavaScript. Por exemplo, uma mensagem composta apenas por caracteres invisíveis será recusada pelo servidor.
 
@@ -88,7 +88,7 @@ Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` p
 
 ## Conversas
 
-As operações de Conversas exigem Bearer e aceitam o cabeçalho `X-WhatsApp-Session`, obrigatório para alterar a fila do webhook. Use o `sessionId` devolvido por `GET /api/chat/status` para confirmar a conta. Se receber HTTP 409 com `X-Session-Changed: 1`, volte a consultar o estado antes de repetir a operação. Use os identificadores `jid` e `id` devolvidos pela API e codifique-os quando os inserir no URL.
+As operações de Conversas exigem a chave de API e aceitam o cabeçalho `X-WhatsApp-Session`, obrigatório para alterar a fila do webhook. Use o `sessionId` devolvido por `GET /api/chat/status` para confirmar a conta. Se receber HTTP 409 com `X-Session-Changed: 1`, volte a consultar o estado antes de repetir a operação. Use os identificadores `jid` e `id` devolvidos pela API e codifique-os quando os inserir no URL.
 
 | Método | Caminho | HTTP | Resultado |
 | --- | --- | --- | --- |
@@ -157,14 +157,14 @@ done
 
 Confirme `canForward` antes de encaminhar e `canModify` antes de apagar. Use `scope: "everyone"` apenas quando `canDeleteForEveryone` for verdadeiro. A ação `{"action":"react","text":"👍"}` define uma reação e o texto vazio remove-a. Use `{"action":"star","starred":true}` para marcar a mensagem como favorita e `starred: false` para retirar a marca.
 
-Fotos, vídeos e mensagens de voz de visualização única aparecem como indisponíveis em Conversas. Abra-os na aplicação oficial no telemóvel. A API e o webhook disponibilizam apenas dados da ocorrência, como o tipo e a data.
+Fotos, vídeos e mensagens de voz de visualização única podem ser abertos uma vez em Conversas quando o WhatsApp entrega o ficheiro a este dispositivo. O histórico e o webhook mostram os dados da ocorrência e omitem a legenda, o tipo MIME e o nome. Se o WhatsApp entregar apenas o aviso, o histórico apresenta `mediaStatus: "view_once_unavailable"` e `GET /api/chat/media` devolve 404. Após a abertura, o estado passa a `view_once_opened` e os pedidos seguintes de multimédia devolvem 404.
 
 ### Eventos em tempo real
 
 `GET /api/chat/events` mantém a ligação aberta com `Content-Type: text/event-stream`. Cada evento chega numa linha `data: <JSON>`, seguida de uma linha em branco, e contém `type`. As linhas iniciadas por `:` são comentários de ligação ou manutenção.
 
 ```bash
-printf 'Authorization: Bearer %s\n' "$API_TOKEN" |
+printf 'X-API-Key: %s\n' "$API_TOKEN" |
   curl -N --silent --show-error --fail-with-body --header @- "$base/api/chat/events"
 ```
 
@@ -185,7 +185,7 @@ O webhook está desativado por omissão e é configurado por conta em **Configur
 
 `GET` e `PUT` devolvem `enabled`, `url`, o número de entregas pendentes em `pending` e `lastAttempt` (`null` até à primeira tentativa). A última tentativa tem `at` em milissegundos Unix, `result` (`delivered` ou `failed`), o código HTTP em `status` quando disponível e `error` (`network`, `timeout`, `destination` ou `credentials`) para falhas sem resposta HTTP. Os campos indisponíveis são `null`. O URL aceita HTTPS público por omissão. O administrador pode autorizar origens específicas para HTTP e destinos internos. Consulte a [configuração do servidor](sistema.md#configuração).
 
-Inclua `delivery` no `PUT` para configurar `enabledTypes`, `credentials` e `headers`. Os tipos disponíveis para `enabledTypes` são `apiKey`, `basic` e `bearer`. Cada credencial tem `type` e `enabled`. API Key usa `name` e `value`, Basic usa `username` e `value` para a palavra-passe e Bearer usa `value` para o token. Cada cabeçalho personalizado tem `name`, `enabled` e `value`.
+Inclua `delivery` no `PUT` para configurar `enabledTypes`, `credentials` e `headers`. Os tipos disponíveis para `enabledTypes` são `apiKey` e `basic`. Cada credencial tem `type` e `enabled`. API Key usa `name` e `value`. Basic usa `username` e `value` para a palavra-passe. Cada cabeçalho personalizado tem `name`, `enabled` e `value`.
 
 As respostas incluem apenas os metadados em `delivery` quando configurado. Use o `id` devolvido para editar uma entrada e omita-o para criar uma. Omitir `delivery` preserva a configuração. Quando presente, as listas substituem as anteriores. Omitir um valor de uma entrada existente preserva esse valor, e retirar a entrada elimina-a. Ao mudar a origem do URL, forneça novos valores para todas as entradas que conservar, incluindo as desativadas.
 
@@ -359,7 +359,7 @@ const base = 'http://127.0.0.1:' + (process.env.PORT || 3000)
 const response = await fetch(base + '/api/messages/async', {
   method: 'POST',
   headers: {
-    'Authorization': 'Bearer ' + process.env.API_TOKEN,
+    'X-API-Key': process.env.API_TOKEN,
     'Content-Type': 'application/json',
     'Idempotency-Key': key
   },
@@ -744,7 +744,7 @@ Os erros HTTP usam um campo `error`. Por exemplo, uma consulta de canais sem lig
 | HTTP | Ação recomendada |
 | --- | --- |
 | 400 | Verifique campos extra, tipos, texto vazio, formato e duplicação de destinatários. |
-| 401 | Verifique o token e o prefixo `Bearer`. |
+| 401 | Verifique o valor de `X-API-Key`. |
 | 403 | Confirme participação no grupo e autorização de envio. |
 | 404 | Verifique a rota, o número, o canal e a associação entre envio, canal e conta. |
 | 409 | Verifique suspensões, bloqueios e repetições. Confirme a sessão, a chave e a versão do canal ou da seleção. Aguarde o fim de envios ativos antes de excluir. |

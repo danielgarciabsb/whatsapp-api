@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { retryBusy, transaction } from './storage.ts'
 import { ApiError } from './whatsapp.ts'
 
-export const panelMethods = ['apiKey', 'basic', 'bearer'] as const
+export const panelMethods = ['apiKey', 'basic'] as const
 type Method = typeof panelMethods[number]
 export const credentialLimit = 256
 const lifetime = 8 * 60 * 60 * 1000
@@ -26,7 +26,6 @@ export const invalidPanelSession = () => new ApiError(401, 'Sessão do painel in
 const validBasic = (value: string) => value.length > 0 && value.length <= credentialLimit &&
   !/[\x00-\x1f\x7f]/.test(value) && Buffer.from(value).toString('utf8') === value
 const validKey = (value: string) => /^[!-~]{1,256}$/.test(value) && !value.includes(',')
-const validBearer = (value: string) => value.length <= credentialLimit && /^[\w.~+/-]+=*$/.test(value)
 const authorizationParts = (authorization: string | undefined) => {
   const [, scheme, value] = /^([a-z]+) ([^ ]+)$/i.exec(authorization ?? '') ?? []
   return { scheme: scheme?.toLowerCase(), value }
@@ -68,9 +67,12 @@ export class PanelCredentials {
     return !!this.db.prepare('SELECT id FROM panel_access_settings WHERE id = 1').get()
   }
 
-  read(): Credentials {
-    return Object.fromEntries(this.db.prepare('SELECT method, credential FROM panel_credentials').all()
-      .map(row => [row.method, JSON.parse(String(row.credential))]))
+  read() {
+    const stored = Object.fromEntries(this.db.prepare('SELECT method, credential FROM panel_credentials').all()
+      .map(row => [row.method, JSON.parse(String(row.credential)) as Credential]))
+    const credentials: Credentials = Object.fromEntries(panelMethods
+      .filter(method => stored[method]).map(method => [method, stored[method]]))
+    return { credentials, legacyEnabled: stored.bearer?.enabled === true }
   }
 
   save(credentials: Credentials) {
@@ -78,6 +80,7 @@ export class PanelCredentials {
       const upsert = this.db.prepare(`INSERT INTO panel_credentials(method, credential) VALUES (?, ?)
         ON CONFLICT(method) DO UPDATE SET credential = excluded.credential`)
       for (const [method, credential] of Object.entries(credentials)) upsert.run(method, JSON.stringify(credential))
+      this.db.exec("DELETE FROM panel_credentials WHERE method = 'bearer'")
       this.db.exec('INSERT OR IGNORE INTO panel_access_settings (id) VALUES (1)')
     })
   }
@@ -92,20 +95,19 @@ export class PanelAuth {
   private entries = new Map<string, number>()
   private hashing = 0
   private closed = false
-  private restAuthorization: Buffer
   private apiToken: Buffer
 
   constructor(private store: PanelCredentials, apiToken: string, private recovery: boolean) {
-    this.credentials = store.read()
-    this.savedSettings = store.hasSavedSettings() || Object.keys(this.credentials).length > 0
-    this.restAuthorization = Buffer.from('Bearer ' + apiToken)
+    const { credentials, legacyEnabled } = store.read()
+    this.credentials = credentials
+    // Keep the first-access API key available if the only active method was removed.
+    this.savedSettings = !legacyEnabled && (store.hasSavedSettings() || Object.keys(credentials).length > 0)
     this.apiToken = Buffer.from(apiToken)
   }
 
-  restAuthorized(authorization: string | undefined) {
-    const { scheme, value } = authorizationParts(authorization)
-    if (scheme !== 'bearer' || !value) return false
-    const provided = Buffer.from(value)
+  restAuthorized(apiKey: string | string[] | undefined) {
+    if (typeof apiKey !== 'string') return false
+    const provided = Buffer.from(apiKey)
     return provided.length === this.apiToken.length && timingSafeEqual(provided, this.apiToken)
   }
 
@@ -161,13 +163,13 @@ export class PanelAuth {
     const credential = current[method]
     if (!credential?.enabled) throw invalidCredentials()
     const { username, secret } = method === 'basic' ? basicCredentials(value) : { username: '', secret: value }
-    if ((method === 'apiKey' && !validKey(secret)) || (method === 'bearer' && !validBearer(secret))) throw invalidCredentials()
+    if (method === 'apiKey' && !validKey(secret)) throw invalidCredentials()
     const valid = await this.withHashing(async () => {
       const secretMatches = await matches(secret, credential.secret)
       const usernameMatches = !credential.username || await matches(username, credential.username)
       return secretMatches && usernameMatches
     })
-    if (!valid || this.restAuthorized('Bearer ' + secret)) throw invalidCredentials()
+    if (!valid || this.restAuthorized(secret)) throw invalidCredentials()
   }
 
   private requireEntry(entry: string | undefined) {
@@ -188,16 +190,14 @@ export class PanelAuth {
       throw invalidCredentials()
     }
 
-    const bootstrap = apiKey === undefined && scheme === 'bearer' &&
-      this.methods().includes('apiToken') && this.restAuthorized('Bearer ' + value)
+    const bootstrap = this.methods().includes('apiToken') && this.restAuthorized(apiKey)
     const anonymous = this.isOpen() && authorization === undefined && apiKey === undefined && entry === undefined
     const basicGate = this.requiresBasicGate() && !signedOut
     let verifiedEntry: string | undefined
     if (entry !== undefined && authorization === undefined && apiKey === undefined && basicGate) {
       verifiedEntry = this.requireEntry(entry)
     } else if (!bootstrap && !anonymous) {
-      const method = typeof apiKey === 'string' ? 'apiKey'
-        : scheme === 'basic' || scheme === 'bearer' ? scheme : undefined
+      const method = typeof apiKey === 'string' ? 'apiKey' : scheme === 'basic' ? 'basic' : undefined
       if (!method || !current[method]?.enabled) throw invalidCredentials()
       if (basicGate && (method !== 'basic' || entry !== undefined)) verifiedEntry = this.requireEntry(entry)
       await this.verifyCredential(method, typeof apiKey === 'string' ? apiKey : value, current)
@@ -227,7 +227,9 @@ export class PanelAuth {
   }
 
   private signSignedOut(id: string) {
-    return createHmac('sha256', this.restAuthorization).update('panel-sign-out:' + id).digest()
+    // Preserve signed-out cookies issued before the REST authentication change.
+    const key = Buffer.concat([Buffer.from('Bearer '), this.apiToken])
+    return createHmac('sha256', key).update('panel-sign-out:' + id).digest()
   }
 
   hasSignedOutMarker(marker: string | undefined) {
@@ -248,11 +250,11 @@ export class PanelAuth {
     for (const method of panelMethods) {
       const { enabled, secret, username } = input[method]
       const previous = current[method]
-      const validSecret = method === 'basic' ? validBasic : method === 'apiKey' ? validKey : validBearer
+      const validSecret = method === 'basic' ? validBasic : validKey
       if ((secret && !validSecret(secret)) || (username && (!validBasic(username) || username.includes(':')))) {
         throw new ApiError(400, 'Verifique o formato das credenciais do painel.')
       }
-      if (secret && this.restAuthorized('Bearer ' + secret)) {
+      if (secret && this.restAuthorized(secret)) {
         throw new ApiError(400, 'Escolha uma credencial diferente do API_TOKEN.')
       }
       const needsCredential = enabled || secret || username

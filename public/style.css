@@ -91,7 +91,9 @@ nav a { color: inherit; text-decoration: none }
 .welcome { display: grid; width: min(800px,100%); grid-template-columns: 1.1fr 1fr }
 .art { display: grid; place-items: center; background: linear-gradient(135deg,#ebfbf2,#d6f7e9) }
 .art img { width: 100%; max-height: 340px }
-#startup, #access, #signed-out { padding: var(--inset); min-width: 0; align-self: center }
+.login-content { padding: var(--inset); min-width: 0; align-self: center }
+.login-content:has(#access:not([hidden])) #signed-out { margin: 0 0 var(--space-3); font-size: 14px }
+.login-content:has(#access:not([hidden])) #signed-out a { display: none }
 .badge {
   width: fit-content; color: var(--accent); font-size: 13px; font-weight: 600; padding: 6px var(--space-3);
   background: var(--tint); border-radius: 24px; gap: 6px;
@@ -119,8 +121,8 @@ button:disabled { opacity: .55; cursor: default }
 }
 .plain { min-height: var(--control); padding: var(--space-1) }
 #docs-link:hover, .plain:enabled:hover { color: var(--green) }
-#reveal { width: 44px; height: 44px; flex: none; margin-inline-end: -var(--space-2); color: var(--action); position: relative }
-#reveal[aria-pressed=true]::after { content: ''; position: absolute; width: 22px; height: 2px; background: currentColor; transform: rotate(45deg) }
+:is(#reveal, .credential-reveal) { width: 44px; height: 44px; flex: none; margin-inline-end: calc(-1 * var(--space-2)); color: var(--action); position: relative }
+:is(#reveal, .credential-reveal)[aria-pressed=true]::after { content: ''; position: absolute; width: 22px; height: 2px; background: currentColor; transform: rotate(45deg) }
 #access .primary { margin: var(--space-4) 0 var(--space-3); width: 100%; min-height: 44px }
 .primary {
   border-radius: 10px; background: var(--green);
@@ -445,7 +447,8 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 .webhook-group legend { padding-inline: var(--space-1); font-weight: 650; overflow-wrap: anywhere }
 .webhook-entry { min-width: 0; border-block-start: 1px solid var(--line); padding-block-start: var(--space-2) }
 .webhook-entry-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--space-2) }
-.webhook-entry-fields label { display: grid; gap: var(--space-1); color: var(--text); font-size: 14px }
+.webhook-field { display: grid; min-width: 0; gap: var(--space-1) }
+.webhook-field label { color: var(--text); font-size: 14px }
 #chat-webhook-delivery button { color: var(--action); white-space: normal; text-align: start }
 #chat-webhook-delivery .check { display: inline-flex; gap: var(--space-1); align-items: center }
 #chat-webhook-queue-link {
@@ -491,7 +494,7 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
   .welcome { grid-template-columns: 1fr; max-width: 440px }
   .art { grid-row: 1; height: clamp(104px,18vh,148px) }
   .art img { height: inherit }
-  #access { padding: var(--space-4) }
+  .login-content { padding: var(--space-4) }
   #intro { font-size: 15px }
   .pairing { flex-direction: column; gap: var(--space-3) }
   #code { max-width: 100%; height: auto; aspect-ratio: 1 }
@@ -1304,7 +1307,7 @@ nav { flex-wrap: wrap }
 #panel .tabs button { white-space: normal }
 [dir=rtl] :is(#picker-list button, .target-option, .directory) { text-align: start }
 [dir=rtl] :is(.sp-nav, #back svg) { transform: scaleX(-1) }
-[dir=rtl] :is(code, input[type=tel], #token, #panel-api-key, #panel-bearer-secret, .placeholder) { direction: ltr; unicode-bidi: isolate }
+[dir=rtl] :is(code, input[type=tel], #token, #panel-api-key, .placeholder) { direction: ltr; unicode-bidi: isolate }
 #exit svg { display: none }
 @media (max-width: 720px) {
   #exit { padding: 0; margin: 0; width: 44px; border: 0 }
@@ -1601,7 +1604,7 @@ nav { flex-wrap: wrap }
   :is(#toggle-interval, #chat-webhook-enabled) .switch-track { transition: background-color .16s }
   :is(#toggle-interval, #chat-webhook-enabled) .switch-track::before { transition: transform .16s }
 }
-#settings-interval-warning {
+.settings-warning {
   margin-bottom: var(--section-gap); padding: var(--space-3) var(--inset);
   border: 1px solid color-mix(in srgb, var(--danger) 24%, var(--surface));
   border-radius: 12px; background: color-mix(in srgb, #f04438 9%, var(--surface));

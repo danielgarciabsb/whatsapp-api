@@ -76,8 +76,8 @@ if (loginUrl.searchParams.has('reauth')) {
 }
 let needsSignIn = loginUrl.searchParams.has('signed-out')
 try { needsSignIn ||= sessionStorage.getItem(signedOutKey) === '1' } catch {}
-const panelMethodLabels = { apiToken: 'apiToken', apiKey: 'chatWebhookKey', basic: 'chatWebhookBasic', bearer: 'chatWebhookBearer' }
-const panelSecretLabels = { ...panelMethodLabels, basic: 'chatWebhookPassword', bearer: 'chatWebhookToken' }
+const panelMethodLabels = { apiToken: 'chatWebhookKey', apiKey: 'chatWebhookKey', basic: 'chatWebhookBasic' }
+const panelSecretLabels = { ...panelMethodLabels, basic: 'chatWebhookPassword' }
 let loginMethods = []
 
 function leavePanel(path, { signedOut = false } = {}) {
@@ -391,7 +391,9 @@ function loginView() {
   $('#access .primary span').textContent = docs ? tr('openDocumentation') : settings ? tr('openSettings') : tr('signIn')
   const select = $('#login-method')
   const previous = select.value
-  const options = loginMethods.map(method => new Option(tr(panelMethodLabels[method]), method))
+  const options = loginMethods.map(method => new Option(
+    tr(panelMethodLabels[method]) + (method === 'apiToken' && loginMethods.length > 1 ? ' (API_TOKEN)' : ''), method
+  ))
   const chooseMethod = needsSignIn && options.length > 1
   if (chooseMethod) {
     const placeholder = new Option(tr('panelChooseMethod'), '')
@@ -413,7 +415,7 @@ function showLoginFields() {
   $('#login-username-field').hidden = $('#login-username').disabled = !needsUsername
   $('#login-secret-field').hidden = $('#token').disabled = !method || verifiedBasic
   $('#access .primary').disabled = !method || $('#login-method').disabled
-  $('#login-secret-label').textContent = tr(panelSecretLabels[method] ?? 'apiToken')
+  $('#login-secret-label').textContent = tr(panelSecretLabels[method] ?? 'chatWebhookKey')
   $('#token').placeholder = method === 'apiKey' || method === 'basic' ? '' : tr('pasteYourToken')
   $('#token-help').hidden = method !== 'apiToken'
   if (method === 'apiToken') $('#token').setAttribute('aria-describedby', 'token-help')
@@ -423,9 +425,18 @@ function showLoginFields() {
 }
 
 function showLoginSecret(show) {
-  $('#token').type = show ? 'text' : 'password'
-  $('#reveal').setAttribute('aria-pressed', String(show))
-  $('#reveal').setAttribute('aria-label', tr(show ? 'panelHideCredential' : 'panelShowCredential'))
+  showCredential($('#token'), $('#reveal'), show)
+}
+
+function showCredential(input, button, show) {
+  input.type = show ? 'text' : 'password'
+  button.setAttribute('aria-pressed', String(show))
+  labelCredentialReveal(button)
+}
+
+function labelCredentialReveal(button) {
+  button.setAttribute('aria-label', tr(button.getAttribute('aria-pressed') === 'true'
+    ? 'panelHideCredential' : 'panelShowCredential'))
 }
 
 $('#reveal').onclick = () => showLoginSecret($('#token').type === 'password')
@@ -489,11 +500,11 @@ async function signIn({ anonymous = false } = {}) {
     // O cabeçalho explícito impede que o navegador envie credenciais Basic guardadas.
     const headers = { Authorization: '' }
     if (!anonymous && panelEntry && (method !== 'basic' || verifiedBasic)) headers['X-Panel-Entry'] = panelEntry
-    if (method === 'apiKey') headers['X-API-Key'] = secret
+    if (method === 'apiKey' || method === 'apiToken') headers['X-API-Key'] = secret
     else if (method === 'basic' && !verifiedBasic) {
       headers.Authorization = 'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(username + ':' + secret)))
       headers['X-Panel-Login'] = 'password'
-    } else if (method && method !== 'basic') headers.Authorization = 'Bearer ' + secret
+    }
     const response = await fetch('/auth/session', {
       method: 'POST', headers, credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(15000)
     })
@@ -836,6 +847,13 @@ function initSearchFields(root = $('#panel')) {
 
 let panelAuthStatus, loadingPanelAuth = false
 
+function renderPanelAuthWarning() {
+  const form = $('#panel-auth-form')
+  const show = !form.querySelector('[data-panel-method] [name=enabled]:checked')
+  $('#panel-auth-warning').hidden = !show
+  form.setAttribute('aria-describedby', show ? 'panel-auth-warning panel-auth-hint' : 'panel-auth-hint')
+}
+
 function renderPanelAuthStatus() {
   for (const group of document.querySelectorAll('[data-panel-method]')) {
     const state = panelAuthStatus?.[group.dataset.panelMethod]
@@ -857,6 +875,7 @@ async function loadPanelAuth() {
       group.disabled = false
     }
     renderPanelAuthStatus()
+    renderPanelAuthWarning()
     $('#panel-auth-save').disabled = false
   } catch (problem) {
     showError(error, problem)
@@ -872,7 +891,10 @@ function initPanelAuth() {
   const error = $('#panel-auth-error')
   const feedback = $('#panel-auth-feedback')
   $('#panel-auth-retry').onclick = loadPanelAuth
-  form.oninput = () => { error.hidden = feedback.hidden = true }
+  form.oninput = event => {
+    error.hidden = feedback.hidden = true
+    if (event.target.matches('[name=enabled]')) renderPanelAuthWarning()
+  }
   form.onsubmit = async event => {
     event.preventDefault()
     if (save.disabled) return
@@ -4226,12 +4248,13 @@ const webhookPath = '/api/chat/webhook'
 const webhookQueuePath = webhookPath + '/queue'
 const webhookQueuePage = '/settings/webhook-queue'
 const webhookTypes = {
-  apiKey: 'chatWebhookApiKey', basic: 'chatWebhookBasic', bearer: 'chatWebhookBearer', header: 'chatWebhookHeaders'
+  apiKey: 'chatWebhookApiKey', basic: 'chatWebhookBasic', header: 'chatWebhookHeaders'
 }
 let webhookSettings, webhookFeedback
 let webhookReading = false, webhookSaving = false, webhookReadFailed = false
 let webhookDirty = false, webhookDeliveryDirty = false
 let webhookReadAt = 0
+let webhookFieldId = 0
 
 function webhookResultDetail({ status, error }) {
   const labels = {
@@ -4297,11 +4320,14 @@ function appendWebhookEntry(group, entry = {}) {
   const row = element('div', '', 'webhook-entry')
   if (entry.id) row.dataset.id = entry.id
   const fields = element('div', '', 'webhook-entry-fields')
-  const field = (name, key, initial = '') => {
+  const field = (name, key, initial = '', reveal = false) => {
     const secret = name !== 'name'
+    const wrapper = element('div', '', 'webhook-field')
     const label = document.createElement('label')
     const control = element('span', '', 'field')
     const input = document.createElement('input')
+    input.id = 'webhook-field-' + ++webhookFieldId
+    label.htmlFor = input.id
     input.name = name
     input.type = secret ? 'password' : 'text'
     input.dir = 'ltr'
@@ -4312,15 +4338,23 @@ function appendWebhookEntry(group, entry = {}) {
     input.value = initial
     if (secret && entry.id) input.placeholder = '••••••••'
     control.append(input)
-    label.append(webhookLabel(key), control)
-    fields.append(label)
-    return input
+    if (reveal) {
+      const button = element('button', '', 'plain credential-reveal')
+      button.type = 'button'
+      button.append(iconFor('eye'))
+      button.onclick = () => showCredential(input, button, input.type === 'password')
+      showCredential(input, button, false)
+      control.append(button)
+    }
+    label.append(webhookLabel(key))
+    wrapper.append(label, control)
+    fields.append(wrapper)
   }
   if (type === 'apiKey' || type === 'header') {
     field('name', 'chatWebhookHeaderName', entry.name ?? (type === 'apiKey' ? 'X-API-Key' : ''))
   }
   if (type === 'basic') field('username', 'chatWebhookUsername')
-  const value = field('value', { apiKey: 'chatWebhookKey', basic: 'chatWebhookPassword', bearer: 'chatWebhookToken', header: 'value' }[type])
+  field('value', { apiKey: 'chatWebhookKey', basic: 'chatWebhookPassword', header: 'value' }[type], '', type === 'apiKey')
   const actions = element('div', '', 'row')
   const remove = webhookButton('remove')
   remove.onclick = () => {
@@ -4328,33 +4362,6 @@ function appendWebhookEntry(group, entry = {}) {
     row.remove()
     group.querySelector('[data-add]').focus()
     editChatWebhook(true)
-  }
-  if (type === 'apiKey') {
-    const generate = webhookButton('chatWebhookGenerate')
-    const copy = webhookButton('copy')
-    const feedback = element('span', '', 'settings-hint')
-    feedback.setAttribute('role', 'status')
-    copy.disabled = true
-    value.oninput = () => {
-      copy.disabled = !value.value
-      feedback.textContent = ''
-    }
-    generate.onclick = () => {
-      value.value = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')
-      value.type = 'password'
-      value.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-    copy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(value.value)
-        feedback.textContent = tr('copied')
-      } catch {
-        value.type = 'text'
-        value.select()
-        feedback.textContent = tr('copyManually')
-      }
-    }
-    actions.append(generate, copy, feedback)
   }
   actions.append(remove)
   row.append(webhookCheckbox('chatWebhookEnableEntry', 'enabled', entry.enabled ?? true), fields, actions)
@@ -6750,6 +6757,7 @@ document.addEventListener('localechange', () => {
   for (const label of document.querySelectorAll('[data-webhook-label]')) {
     label.textContent = tr(label.dataset.webhookLabel)
   }
+  for (const button of document.querySelectorAll('#chat-webhook-delivery .credential-reveal')) labelCredentialReveal(button)
   renderPanelAuthStatus()
   renderChatWebhook()
   renderWebhookQueueItems()

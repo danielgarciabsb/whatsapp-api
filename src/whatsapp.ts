@@ -7,7 +7,8 @@ import { rmSync, existsSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { retryBusy, isBusy } from './storage.ts'
 import {
-  DisconnectReason, getBinaryNodeChildren, getStatusFromReceiptType, isJidGroup, jidNormalizedUser, makeWASocket, useSqliteAuthState,
+  decodeMessageNode, DisconnectReason, getBinaryNodeChild, getBinaryNodeChildren, getStatusFromReceiptType,
+  isJidGroup, jidNormalizedUser, makeWASocket, useSqliteAuthState,
   type AnyMessageContent, type BaileysEventMap, type BinaryNode, type ChatModification, type Contact, type GroupMetadata, type ReconnectPolicy, type WASocket, type WAMessage, type WAMessageKey, BufferJSON, proto
 } from '@whiskeysockets/baileys'
 import { pino } from 'pino'
@@ -201,6 +202,21 @@ export class WhatsApp {
         this.chatEvents.emit('event', { owner: account, event, data })
       })
     }
+    // O Baileys 7.3 confirma este aviso do WhatsApp sem emitir messages.upsert.
+    socket.ws?.on('CB:message', (node: BinaryNode) => {
+      const account = owner()
+      const user = socket.user
+      if (!account || !user || getBinaryNodeChild(node, 'unavailable')?.attrs.type !== 'view_once_unavailable_fanout' ||
+          getBinaryNodeChild(node, 'enc') || getBinaryNodeChild(node, 'plaintext')) return
+      let message: WAMessage
+      try { message = decodeMessageNode(node, user.id, user.lid ?? '').fullMessage }
+      catch { return }
+      message.key.isViewOnce = true
+      this.chatEvents.emit('event', {
+        owner: account, event: 'messages.upsert',
+        data: { messages: [message], type: node.attrs.offline ? 'append' : 'notify' }
+      })
+    })
     // Baileys 7.3 emits played group receipts as readTimestamp. Preserve the receipt type from the group stanza.
     socket.ws?.on('CB:receipt', (node: BinaryNode) => {
       const account = owner()
@@ -704,7 +720,7 @@ export class WhatsApp {
     }
   }
 
-  async chatMedia(key: WAMessageKey, raw: string) {
+  async chatMedia(key: WAMessageKey, raw: string, viewOnce = false) {
     const { socket, account } = this.chatAccount()
     const deadline = AbortSignal.timeout(this.timeout)
     const signal = AbortSignal.any([account.signal, deadline])
@@ -712,8 +728,8 @@ export class WhatsApp {
       const message = JSON.parse(raw, BufferJSON.reviver) as proto.IMessage
       const waMessage: WAMessage = { key, message }
       const buffer = await bounded(async () => {
-        const stream = await socket.downloadMediaMessage(waMessage, 'stream', { options: { signal } },
-          { logger: pino({ level: 'silent' }), reuploadRequest: socket.updateMediaMessage })
+        const context = viewOnce ? undefined : { logger: pino({ level: 'silent' }), reuploadRequest: socket.updateMediaMessage }
+        const stream = await socket.downloadMediaMessage(waMessage, 'stream', { options: { signal } }, context)
         const chunks: Buffer[] = []
         let size = 0
         for await (const chunk of addAbortSignal(signal, stream)) {

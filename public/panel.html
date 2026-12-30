@@ -53,6 +53,11 @@
     </div>
   </section>
 
+  <div class="settings-warning" id="panel-auth-warning" hidden>
+    <span aria-hidden="true">⚠️</span>
+    <span>Se desativar todos os métodos de autenticação, a API ficará desprotegida. Qualquer pessoa com acesso ao endereço da API poderá usar os endpoints de envio para enviar mensagens pelo seu WhatsApp e aceder a outras funções da API.</span>
+    <span aria-hidden="true">⚠️</span>
+  </div>
   <section class="card" aria-labelledby="panel-auth-title">
     <h2 id="panel-auth-title" tabindex="-1">Acesso ao painel</h2>
     <p class="settings-hint" id="panel-auth-hint">Com todos os métodos desativados, o painel abre sem autenticação. Deixe os campos em branco para conservar os valores guardados.</p>
@@ -75,13 +80,6 @@
           <label for="panel-basic-secret">Palavra-passe</label>
           <input id="panel-basic-secret" name="secret" type="password" maxlength="256" autocomplete="new-password" spellcheck="false">
         </fieldset>
-        <fieldset data-panel-method="bearer" disabled>
-          <legend>Bearer Token</legend>
-          <label class="check"><input type="checkbox" name="enabled"> Ativar método</label>
-          <small class="settings-hint" data-panel-status></small>
-          <label for="panel-bearer-secret">Token Bearer</label>
-          <input id="panel-bearer-secret" name="secret" type="password" maxlength="256" autocomplete="off" spellcheck="false">
-        </fieldset>
       </div>
       <p class="field-error" id="panel-auth-error" role="alert" hidden></p>
       <p id="panel-auth-feedback" class="settings-hint" role="status" hidden></p>
@@ -92,7 +90,7 @@
     </form>
   </section>
 
-  <div id="settings-interval-warning" hidden></div>
+  <div class="settings-warning" id="settings-interval-warning" hidden></div>
   <section class="card" id="send-settings" aria-labelledby="send-settings-title">
     <h2 id="send-settings-title" tabindex="-1">Envios</h2>
     <div class="row settings-action">

@@ -7,9 +7,10 @@
   },
   "components": {
     "securitySchemes": {
-      "bearerAuth": {
-        "type": "http",
-        "scheme": "bearer"
+      "apiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
       }
     },
     "schemas": {
@@ -770,15 +771,12 @@
       "put": {
         "summary": "Alterar limites da conta",
         "requestBody": {
-          "description": "Os campos omitidos mantêm o valor atual.",
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "minProperties": 1,
-                "description": "Os campos omitidos mantêm o valor atual.",
                 "properties": {
                   "sendWindow": {
                     "oneOf": [
@@ -925,10 +923,13 @@
                     "type": "boolean",
                     "description": "Pedir confirmação antes de reenviar a mesma mensagem ao mesmo destinatário. Por omissão false."
                   }
-                }
+                },
+                "minProperties": 1,
+                "description": "Os campos omitidos mantêm o valor atual."
               }
             }
-          }
+          },
+          "description": "Os campos omitidos mantêm o valor atual."
         },
         "parameters": [
           {
@@ -12696,8 +12697,7 @@
                             "type": "string",
                             "enum": [
                               "apiKey",
-                              "basic",
-                              "bearer"
+                              "basic"
                             ]
                           },
                           "uniqueItems": true,
@@ -12759,31 +12759,6 @@
                                     "type": "string",
                                     "enum": [
                                       "basic"
-                                    ]
-                                  }
-                                }
-                              },
-                              {
-                                "type": "object",
-                                "additionalProperties": false,
-                                "required": [
-                                  "id",
-                                  "enabled",
-                                  "type"
-                                ],
-                                "properties": {
-                                  "id": {
-                                    "type": "string",
-                                    "format": "uuid",
-                                    "description": "ID devolvido pela API. Omita-o para criar uma entrada."
-                                  },
-                                  "enabled": {
-                                    "type": "boolean"
-                                  },
-                                  "type": {
-                                    "type": "string",
-                                    "enum": [
-                                      "bearer"
                                     ]
                                   }
                                 }
@@ -12873,7 +12848,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12964,8 +12939,7 @@
                           "type": "string",
                           "enum": [
                             "apiKey",
-                            "basic",
-                            "bearer"
+                            "basic"
                           ]
                         },
                         "uniqueItems": true,
@@ -13040,37 +13014,6 @@
                                   "maxLength": 4096,
                                   "writeOnly": true,
                                   "description": "Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado."
-                                },
-                                "value": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 4096,
-                                  "writeOnly": true,
-                                  "description": "Obrigatório ao criar a entrada ou mudar de origem. Numa entrada existente, omita para manter o valor guardado."
-                                }
-                              }
-                            },
-                            {
-                              "type": "object",
-                              "additionalProperties": false,
-                              "required": [
-                                "enabled",
-                                "type"
-                              ],
-                              "properties": {
-                                "id": {
-                                  "type": "string",
-                                  "format": "uuid",
-                                  "description": "ID devolvido pela API. Omita-o para criar uma entrada."
-                                },
-                                "enabled": {
-                                  "type": "boolean"
-                                },
-                                "type": {
-                                  "type": "string",
-                                  "enum": [
-                                    "bearer"
-                                  ]
                                 },
                                 "value": {
                                   "type": "string",
@@ -13177,8 +13120,7 @@
                             "type": "string",
                             "enum": [
                               "apiKey",
-                              "basic",
-                              "bearer"
+                              "basic"
                             ]
                           },
                           "uniqueItems": true,
@@ -13240,31 +13182,6 @@
                                     "type": "string",
                                     "enum": [
                                       "basic"
-                                    ]
-                                  }
-                                }
-                              },
-                              {
-                                "type": "object",
-                                "additionalProperties": false,
-                                "required": [
-                                  "id",
-                                  "enabled",
-                                  "type"
-                                ],
-                                "properties": {
-                                  "id": {
-                                    "type": "string",
-                                    "format": "uuid",
-                                    "description": "ID devolvido pela API. Omita-o para criar uma entrada."
-                                  },
-                                  "enabled": {
-                                    "type": "boolean"
-                                  },
-                                  "type": {
-                                    "type": "string",
-                                    "enum": [
-                                      "bearer"
                                     ]
                                   }
                                 }
@@ -13364,7 +13281,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13703,7 +13620,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13801,7 +13718,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13911,7 +13828,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14032,7 +13949,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14167,7 +14084,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14254,7 +14171,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14345,7 +14262,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14435,7 +14352,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14654,7 +14571,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14800,7 +14717,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14897,7 +14814,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15001,7 +14918,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15113,7 +15030,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15306,7 +15223,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15414,7 +15331,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15513,7 +15430,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15696,7 +15613,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15778,7 +15695,7 @@
             "description": "Subscrição aceite."
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15919,7 +15836,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16071,7 +15988,7 @@
                           "me",
                           "everyone"
                         ],
-                      "description": "Omitir equivale a me."
+                        "description": "Omitir equivale a me."
                       }
                     }
                   }
@@ -16122,7 +16039,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16234,7 +16151,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16338,7 +16255,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16470,7 +16387,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16546,7 +16463,7 @@
         "tags": [
           "Conversas"
         ],
-        "description": "Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf 'Authorization: Bearer %s\\n' \"$API_TOKEN\" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```",
+        "description": "Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf 'X-API-Key: %s\\n' \"$API_TOKEN\" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```",
         "parameters": [
           {
             "schema": {
@@ -16571,7 +16488,7 @@
             }
           },
           "401": {
-            "description": "Token Bearer ausente ou inválido.",
+            "description": "Chave de API ausente ou inválida.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16698,7 +16615,7 @@
   },
   "security": [
     {
-      "bearerAuth": []
+      "apiKeyAuth": []
     }
   ]
 }

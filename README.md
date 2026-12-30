@@ -37,11 +37,11 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 
 ### Acesso ao painel
 
-Com **Basic Auth** ativo, o navegador pede as credenciais na janela nativa, incluindo nos acessos diretos a Configurações, Conversas e Documentação. Se Basic Auth for o único método ativo, o painel abre logo a seguir. Se também ativar **Chave de API** ou **Bearer Token**, o painel mostra a escolha do método. Selecionar Basic Auth aproveita a validação do navegador. Para abrir o painel sem autenticação, desative todos os métodos e guarde. As credenciais guardadas ficam disponíveis para reativação.
+Com **Basic Auth** ativo, o navegador pede as credenciais na janela nativa, incluindo nos acessos diretos a Configurações, Conversas e Documentação. Se Basic Auth for o único método ativo, o painel abre logo a seguir. Se também ativar **Chave de API**, o painel mostra a escolha do método. Selecionar Basic Auth aproveita a validação do navegador. Para abrir o painel sem autenticação, desative todos os métodos e guarde. As credenciais guardadas ficam disponíveis para reativação.
 
 A configuração pode ser feita antes do emparelhamento e aplica-se a toda a instalação. Quando a autenticação está ativa, **Sair** revoga a sessão e abre a seleção dos métodos ativos. Escolha um método e introduza a respetiva credencial. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe no formulário. A validação da janela nativa é usada no acesso normal.
 
-Se perder o acesso, defina temporariamente `UI_AUTH_RECOVERY=true` e volte a iniciar o serviço para suspender o pedido de Basic Auth. Escolha **Token da API** no formulário, entre com `API_TOKEN` e atualize as credenciais em **Configurações → Acesso ao painel**. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração. [Recuperação por tipo de implantação](docs/sistema.md#recuperar-o-acesso-ao-painel)
+Se perder o acesso, defina temporariamente `UI_AUTH_RECOVERY=true` e volte a iniciar o serviço para suspender o pedido de Basic Auth. Escolha **Chave de API (API_TOKEN)** no formulário, entre com `API_TOKEN` e atualize as credenciais em **Configurações → Acesso ao painel**. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração. [Recuperação por tipo de implantação](docs/sistema.md#recuperar-o-acesso-ao-painel)
 
 ### Modalidade Conversas
 
@@ -53,7 +53,7 @@ Em **Configurações → Conversas**, guarde o URL e ative o webhook para enviar
 
 Na primeira abertura de **Conversas**, a aplicação ativa a importação do histórico e reconecta uma vez a conta WhatsApp. As conversas antigas, grupos, contactos e mensagens recebidas ficam guardados em `data/chat.sqlite`; os ficheiros multimédia são descarregados apenas quando pedidos e ficam em `data/chat-media`. A modalidade Envio mantém o compositor, agendamentos, canais, limites e histórico próprios. As respostas escritas nas conversas são enviadas diretamente, não entram na fila nem nos limites de campanhas.
 
-As mensagens recebidas em tempo real aparecem sem recarregar a página. As não lidas só são marcadas como lidas quando a conversa está aberta e o separador está visível. O botão **＋** abre **Nova conversa**: permite procurar nos contactos sincronizados, escolher um grupo ou introduzir um número internacional para iniciar uma conversa e enviar a primeira mensagem. O botão de atualizar volta a consultar a lista local. Os envios feitos pela modalidade Envio são também registados na conversa correspondente. É possível responder com texto, citação, emojis pelo seletor do compositor e uma imagem JPEG, PNG ou WebP até 5 MiB com legenda opcional, consultar estados de envio/leitura e abrir imagens, vídeos, áudios, documentos e stickers recebidos. O tema claro/escuro aplica-se também a Conversas. Se o resultado de uma resposta for incerto, confirme na conversa antes de repetir. **Desconectar** preserva as conversas locais, mas outra conta não vê os dados da anterior.
+As mensagens recebidas em tempo real aparecem sem recarregar a página. As não lidas só são marcadas como lidas quando a conversa está aberta e o separador está visível. O botão **＋** abre **Nova conversa**: permite procurar nos contactos sincronizados, escolher um grupo ou introduzir um número internacional para iniciar uma conversa e enviar a primeira mensagem. O botão de atualizar volta a consultar a lista local. Os envios feitos pela modalidade Envio são também registados na conversa correspondente. É possível responder com texto, citação, emojis pelo seletor do compositor e uma imagem JPEG, PNG ou WebP até 5 MiB com legenda opcional, consultar estados de envio/leitura e abrir imagens, vídeos, áudios, documentos e stickers recebidos. Quando o WhatsApp entrega uma foto, vídeo ou áudio de visualização única a este dispositivo, pode abri-lo uma vez em Conversas. Quando entrega apenas o aviso, Conversas indica que a multimédia está indisponível. O tema claro/escuro aplica-se também a Conversas. Se o resultado de uma resposta for incerto, confirme na conversa antes de repetir. **Desconectar** preserva as conversas locais, mas outra conta não vê os dados da anterior.
 
 Escolha **Enviadas hoje**, **Agendadas** ou **Falhas hoje** para abrir o [histórico filtrado](docs/sistema.md#histórico-de-envios). Durante um envio, **Acompanhar** mostra os envios em curso. A capacidade e o estado da fila estão em **Configurações → Diagnóstico**.
 
@@ -147,7 +147,7 @@ Consulte o [guia do sistema](docs/sistema.md) para [variáveis de ambiente](docs
 
 ## API REST
 
-As sondas públicas `GET /health/live` e `GET /health/ready` verificam o processo e a disponibilidade do servidor com SQLite, mesmo sem ligação ao WhatsApp. Os clientes REST usam `Authorization: Bearer <API_TOKEN>`. Com o acesso livre ativo, qualquer pessoa com acesso ao endereço do painel pode consultar o QR Code e usar as funções do painel. Com Basic Auth ativo, `/docs` pede a mesma autenticação nativa que as outras páginas do painel. Os clientes REST podem obter a especificação em `/docs/json`.
+As sondas públicas `GET /health/live` e `GET /health/ready` verificam o processo e a disponibilidade do servidor com SQLite, mesmo sem ligação ao WhatsApp. Os clientes REST usam `X-API-Key: <API_TOKEN>`. Com o acesso livre ativo, qualquer pessoa com acesso ao endereço do painel pode consultar o QR Code e usar as funções do painel. Com Basic Auth ativo, `/docs` pede a mesma autenticação nativa que as outras páginas do painel. Os clientes REST podem obter a especificação em `/docs/json`.
 
 | Método | Caminho | Resposta |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ Na pasta do projeto, carregue o ficheiro gerado localmente. A função fornece o
 source .env
 base="http://127.0.0.1:${PORT:-3000}"
 whatsapp_api() {
-  printf 'Authorization: Bearer %s\n' "$API_TOKEN" | curl -sS -H @- "$@"
+  printf 'X-API-Key: %s\n' "$API_TOKEN" | curl -sS -H @- "$@"
 }
 whatsapp_api "$base/api/status"
 whatsapp_api "$base/api/groups"
@@ -230,7 +230,7 @@ O nome exige texto Unicode visível sem NUL. A criação e a edição admitem at
 
 Em **Canais**, escolha **Criar canal**. Indique um nome, selecione contactos e grupos ou adicione números internacionais. Os grupos têm uma etiqueta verde **Grupo** à direita. Pesquise por nome ou número e desmarque itens em **Selecionados** para os remover. Guarde a lista e use **Enviar mensagem**. O painel atualiza o progresso a cada dois segundos. **Histórico** mostra os resultados de cada envio. Para canais com mais de três destinatários, selecione **Destinatários** para ver a lista completa.
 
-Com a conta ligada e o mesmo Bearer token dos exemplos anteriores, crie um canal com pelo menos um destinatário único. Substitua os exemplos por destinatários autorizados.
+Com a conta ligada e a mesma chave de API dos exemplos anteriores, crie um canal com pelo menos um destinatário único. Substitua os exemplos por destinatários autorizados.
 
 ```bash
 whatsapp_api "$base/api/channels" -H 'Content-Type: application/json' \

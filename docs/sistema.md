@@ -29,7 +29,7 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 
 Em **Configurações → Acesso ao painel**, escolha os métodos de acesso. Com **Basic Auth** ativo, o navegador pede essas credenciais na janela nativa, mesmo ao abrir diretamente Configurações, Conversas ou Documentação.
 
-Com apenas **Basic Auth** ativo, o painel abre após a janela nativa. Se também ativar **Chave de API** ou **Bearer Token**, escolha o método no formulário. A opção **Basic Auth** usa a autenticação já validada pelo navegador. Os métodos alternativos pedem as respetivas credenciais.
+Com apenas **Basic Auth** ativo, o painel abre após a janela nativa. Se também ativar **Chave de API**, escolha o método no formulário. A opção **Basic Auth** usa a autenticação já validada pelo navegador. Os métodos alternativos pedem as respetivas credenciais.
 
 Para desligar a janela nativa, desmarque **Ativar método** em **Basic Auth** e guarde. Se guardar todos os métodos desativados, qualquer pessoa com acesso ao endereço pode abrir e usar o painel. Pode trocar de método numa única gravação. Desativar qualquer método conserva as credenciais guardadas. Para reativar um método com os mesmos dados, deixe os campos das credenciais em branco. Escolha credenciais diferentes de `API_TOKEN`. O servidor aplica limites separados de dez tentativas por minuto por endereço IP à janela nativa e à criação de sessões.
 
@@ -37,11 +37,13 @@ A configuração aplica-se a toda a instalação, incluindo antes de associar um
 
 A sessão do painel dura até oito horas. O token da sessão fica em memória no servidor e no separador. Num acesso normal, o navegador pode reutilizar as credenciais Basic da janela nativa. Quando a autenticação está ativa, **Sair** revoga a sessão e mostra a seleção dos métodos ativos, mesmo se houver só um. A marca de saída continua válida ao recarregar ou abrir outro endereço do painel. Para voltar a entrar, envie a credencial do método escolhido pelo formulário. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe na página. Guardar alterações nos métodos ou nas credenciais revoga as sessões do painel e encerra os fluxos de eventos. Para acesso remoto, sirva o painel por HTTPS. **Desconectar**, em **Configurações → Conta WhatsApp**, desassocia a conta WhatsApp. [Basic Auth no navegador](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#basic_authentication_scheme) · [Gestão de sessões da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 
+Se Bearer Token era o único método ativo, entre com o valor de `API_TOKEN` e guarde uma nova configuração de acesso ao painel.
+
 ### Recuperar o acesso ao painel
 
 1. Defina temporariamente `UI_AUTH_RECOVERY=true` para suspender a janela de Basic Auth. No serviço local, edite `.env` ou o ambiente do processo e reinicie. No Compose, edite `.env` e execute `docker compose up -d` para recriar o contentor. No Kubernetes, execute `kubectl set env statefulset/whatsapp UI_AUTH_RECOVERY=true` e aguarde `kubectl rollout status statefulset/whatsapp`.
-2. No formulário de acesso, escolha **Token da API** e entre com o valor atual de `API_TOKEN`. Em **Configurações → Acesso ao painel**, guarde uma credencial nova e confirme que consegue entrar com ela.
-3. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração da mesma forma. Os clientes REST continuam a usar `Authorization: Bearer <API_TOKEN>` durante todo o processo.
+2. No formulário de acesso, escolha a chave associada a **API_TOKEN** e entre com o valor atual de `API_TOKEN`. Em **Configurações → Acesso ao painel**, guarde uma credencial nova e confirme que consegue entrar com ela.
+3. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração da mesma forma. Os clientes REST continuam a usar `X-API-Key: <API_TOKEN>` durante todo o processo.
 
 ## Usar o painel
 
@@ -178,8 +180,8 @@ O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos n
 
 ```mermaid
 flowchart TD
-  Painel["Painel e Swagger"] -->|HTTP com Bearer| API["Fastify"]
-  Cliente["Integração externa"] -->|HTTP com Bearer| API
+  Painel["Painel e Swagger"] -->|Sessão do painel| API["Fastify"]
+  Cliente["Integração externa"] -->|X-API-Key| API
   API -->|Envios| Fila["Idempotência e capacidade"]
   Fila --> BD[("channels.sqlite")]
   BD --> Worker["Alternância e intervalo mínimo"]
@@ -284,7 +286,7 @@ O servidor escuta em `127.0.0.1`. A sessão em `data/session.sqlite` inclui cred
 
 `GET /health/live` verifica o processo. `GET /health/ready` verifica a escrita nas bases SQLite da fila, da sessão e das conversas, mesmo sem associação ao WhatsApp. As operações locais sujeitas a bloqueios transitórios usam esperas SQLite de até 5 ms e até cinco novas tentativas com pausas assíncronas. Se o logout ficar bloqueado, o marcador `data/session.sqlite.logout` impede reutilizar as credenciais anteriores. Liberte o armazenamento e reinicie para concluir a limpeza.
 
-Configure o Prometheus para consultar `GET /metrics` com o token Bearer. Observe o histograma `whatsapp_http_duration_seconds`, ocupação, idade e capacidade em `whatsapp_queue_*`, contadores `whatsapp_sends_*_total`, `whatsapp_retries_total` e `whatsapp_http_rejected_total` (429). Em `whatsapp_circuit_state`, 0 indica funcionamento normal, 1 pausa e 2 teste de recuperação. Os contadores reiniciam com o processo.
+Configure o Prometheus para consultar `GET /metrics` com a chave de API. Observe o histograma `whatsapp_http_duration_seconds`, ocupação, idade e capacidade em `whatsapp_queue_*`, contadores `whatsapp_sends_*_total`, `whatsapp_retries_total` e `whatsapp_http_rejected_total` (429). Em `whatsapp_circuit_state`, 0 indica funcionamento normal, 1 pausa e 2 teste de recuperação. Os contadores reiniciam com o processo.
 
 | Métrica | O que mede |
 | --- | --- |

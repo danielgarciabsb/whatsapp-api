@@ -100,30 +100,32 @@
   <main>
     <section id="login">
       <div class="card welcome">
-        <p id="startup" role="status">A carregar o painel… <a href="">Atualizar</a></p>
-        <p id="signed-out" role="status" hidden>Sessão encerrada. <a href="/?signed-out=1">Aceder ao painel</a></p>
-        <form id="access" novalidate hidden>
-          <div class="badge"><svg><use href="#lock"/></svg>Acesso protegido</div>
-          <h1>Aceder ao painel</h1>
-          <div id="login-method-field" hidden>
-            <label for="login-method">Método de acesso</label>
-            <select id="login-method"></select>
-          </div>
-          <div id="login-username-field" hidden>
-            <label for="login-username">Nome de utilizador</label>
-            <input id="login-username" type="text" dir="auto" maxlength="256" autocapitalize="none" autocomplete="username" spellcheck="false">
-          </div>
-          <div id="login-secret-field">
-            <label for="token" id="login-secret-label">Token da API</label>
-            <div class="field">
-              <svg><use href="#key"/></svg>
-              <input id="token" autocapitalize="none" type="password" placeholder="Cole o seu token" required maxlength="256" autocomplete="off" spellcheck="false">
-              <button type="button" class="plain" id="reveal" aria-label="Mostrar credencial" aria-pressed="false"><svg><use href="#eye"/></svg></button>
+        <div class="login-content">
+          <p id="startup" role="status">A carregar o painel… <a href="">Atualizar</a></p>
+          <p id="signed-out" role="status" hidden>Sessão encerrada. <a href="/?signed-out=1">Aceder ao painel</a></p>
+          <form id="access" novalidate hidden>
+            <div class="badge"><svg><use href="#lock"/></svg>Acesso protegido</div>
+            <h1>Aceder ao painel</h1>
+            <div id="login-method-field" hidden>
+              <label for="login-method">Método de acesso</label>
+              <select id="login-method"></select>
             </div>
-          </div>
-          <button class="primary" type="submit"><span>Entrar no painel</span><svg><use href="#arrow"/></svg></button>
-          <small id="token-help" hidden>Use o valor de API_TOKEN definido na instalação.</small>
-        </form>
+            <div id="login-username-field" hidden>
+              <label for="login-username">Nome de utilizador</label>
+              <input id="login-username" type="text" dir="auto" maxlength="256" autocapitalize="none" autocomplete="username" spellcheck="false">
+            </div>
+            <div id="login-secret-field">
+              <label for="token" id="login-secret-label">Chave de API</label>
+              <div class="field">
+                <svg><use href="#key"/></svg>
+                <input id="token" autocapitalize="none" type="password" placeholder="Cole o seu token" required maxlength="256" autocomplete="off" spellcheck="false">
+                <button type="button" class="plain" id="reveal" aria-label="Mostrar credencial" aria-pressed="false"><svg><use href="#eye"/></svg></button>
+              </div>
+            </div>
+            <button class="primary" type="submit"><span>Entrar no painel</span><svg><use href="#arrow"/></svg></button>
+            <small id="token-help" hidden>Use o valor de API_TOKEN definido na instalação.</small>
+          </form>
+        </div>
         <div class="art"><img src="/phone.svg" alt=""></div>
       </div>
     </section>

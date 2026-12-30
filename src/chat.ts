@@ -57,6 +57,7 @@ const keyPattern = /^[!-~]{1,128}$/
 const maxText = 4096
 const deletedForMe = 2
 const viewOnceMedia = 'view_once'
+const viewOnceOpenedMedia = 'view_once_opened'
 const revokeWindowMs = 2 * 24 * 60 * 60 * 1000
 const emojiGraphemes = new Intl.Segmenter()
 const forwardTypes = new Set(['conversation', 'extendedTextMessage', 'imageMessage', 'videoMessage',
@@ -75,6 +76,10 @@ function isForwardable(message: proto.IMessage | null | undefined) {
   const type = content && getContentType(content)
   if (!type || !forwardTypes.has(type)) return false
   return !content?.imageMessage?.viewOnce && !content?.videoMessage?.viewOnce && !content?.audioMessage?.viewOnce
+}
+
+function isViewOnceMedia(status: unknown) {
+  return status === viewOnceMedia || status === viewOnceOpenedMedia
 }
 
 function isViewOnce(message: proto.IMessage | null | undefined) {
@@ -170,13 +175,23 @@ function mediaOf(type: MessageType, content: any) {
   return null
 }
 
+function storedMediaOf(raw: string, type: MessageType) {
+  try {
+    const message = JSON.parse(raw, BufferJSON.reviver) as proto.IMessage
+    const normalized = normalizeMessageContent(message) ?? message
+    const contentType = normalized ? getContentType(normalized as proto.IMessage) : undefined
+    const content: any = normalized && contentType ? (normalized as any)[contentType] : undefined
+    return mediaOf(type, content)
+  } catch { return null }
+}
+
 function displayFallbackName(jid: string) {
   if (jid.endsWith('@g.us')) return 'Grupo'
   const number = jid.replace(/@.*$/, '').replace(/^\+/, '')
   return number ? '+' + number : jid
 }
 
-function parseMessageContent(message: Pick<WAMessage, 'message'>, includeQuote = true): {
+function parseMessageContent(message: Pick<WAMessage, 'message'> & Partial<Pick<WAMessage, 'key'>>, includeQuote = true): {
   type: MessageType, text: string, media: { mime: string | null, name: string | null } | null,
   quotedId: string | null, quotedText: string, forwarded: boolean, mentions: string[], viewOnce: boolean
 } {
@@ -214,7 +229,7 @@ function parseMessageContent(message: Pick<WAMessage, 'message'>, includeQuote =
     }
     default: break
   }
-  if (isViewOnce(message.message)) {
+  if (message.key?.isViewOnce || isViewOnce(message.message)) {
     return { type, text: '', media: null, quotedId: null, quotedText: '', forwarded: false, mentions: [], viewOnce: true }
   }
   const context = content?.contextInfo ?? content?.message?.documentMessage?.contextInfo ?? content?.message?.contextInfo
@@ -285,6 +300,7 @@ export class ChatService {
   private queue = Promise.resolve()
   private unsub?: () => void
   private downloading = new Map<string, Promise<{ buffer: Buffer, mime: string, name: string }>>()
+  private viewOnceClaims = new Set<string>()
   private activeSends = new Map<string, number>()
   private readBatches = new Map<string, Promise<{ read: number, unread: number }>>()
   private archiving = new Set<string>()
@@ -462,6 +478,12 @@ export class ChatService {
       }
       this.db.exec('PRAGMA user_version=4')
     }
+    if (version.user_version < 5) {
+      // Cópias antigas já redigidas não podem ser abertas novamente.
+      this.db.exec(`UPDATE chat_messages SET media_status='view_once_opened'
+        WHERE media_status='view_once' AND raw IS NULL;
+        PRAGMA user_version=5`)
+    }
   }
 
   private migrateUnread() {
@@ -630,13 +652,28 @@ export class ChatService {
       WHERE old.owner=? AND old.chat_jid=? AND old.deleted<>0 AND (
         (old.deleted=1 AND current.deleted<>1) OR (old.deleted=2 AND current.deleted=0))`).all(newJid, owner, oldJid)
     for (const copy of deletedCopies) this.removeMessage(owner, newJid, String(copy.id), copy.deleted === deletedForMe)
+    const findPrivate = this.db.prepare(`SELECT type, raw, media_status, wa_key FROM chat_messages
+      WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status IN (?,?)`)
+    const mergePrivate = this.db.prepare(`UPDATE chat_messages SET text='', type=?, raw=?, media_status=?,
+      media_mime=NULL, media_name=NULL, forwardable=0, starred=0, forwarded=0, edited_mentions=NULL,
+      quoted_id=NULL, quoted_text=NULL, wa_key=COALESCE(?,wa_key)
+      WHERE owner=? AND chat_jid=? AND id=? AND deleted=0`)
     for (const row of oldMedia) {
-      if (row.media_status !== viewOnceMedia) continue
+      if (!isViewOnceMedia(row.media_status)) continue
       const id = String(row.id)
-      this.redactViewOnce(owner, oldJid, id)
-      this.redactViewOnce(owner, newJid, id)
-      this.db.prepare('UPDATE chat_messages SET quoted_text=NULL WHERE owner=? AND chat_jid=? AND quoted_id=?').run(owner, newJid, id)
+      const previous = findPrivate.get(owner, oldJid, id, viewOnceMedia, viewOnceOpenedMedia)
+      if (!previous) continue
+      const current = findPrivate.get(owner, newJid, id, viewOnceMedia, viewOnceOpenedMedia)
+      const opened = previous.media_status === viewOnceOpenedMedia || current?.media_status === viewOnceOpenedMedia
+      const media = current?.raw ? current : previous
+      const type = media.type === 'unsupported' ? current?.type ?? media.type : media.type
+      for (const jid of [oldJid, newJid]) {
+        mergePrivate.run(type, opened ? null : media.raw, opened ? viewOnceOpenedMedia : viewOnceMedia,
+          media.wa_key, owner, jid, id)
+        this.stripViewOnceReferences(owner, jid, id)
+      }
       this.webhook.redactMessage(owner, newJid, id)
+      this.afterCommit!.push(() => this.removeMediaFile(owner, newJid, id))
     }
     this.db.prepare('UPDATE OR IGNORE chat_messages SET chat_jid=? WHERE owner=? AND chat_jid=?').run(newJid, owner, oldJid)
     this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=? AND id IN (SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?)')
@@ -791,8 +828,8 @@ export class ChatService {
         }
         if (text) {
           this.db.prepare(`UPDATE chat_messages SET text=?, edited=1, edited_mentions=?
-            WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status IS NOT ?`)
-            .run(text, JSON.stringify(mentions), owner, chatJid, target, viewOnceMedia)
+            WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND COALESCE(media_status,'') NOT IN (?,?)`)
+            .run(text, JSON.stringify(mentions), owner, chatJid, target, viewOnceMedia, viewOnceOpenedMedia)
           this.refreshConversationPreview(owner, chatJid)
           return { jid: chatJid, id: target, target: true }
         }
@@ -821,31 +858,56 @@ export class ChatService {
         .get(owner, chatJid, String(key.id))
       status = Math.max(status, Number(saved?.status ?? 0))
     }
-    const viewOnce = parsed.viewOnce || existing?.media_status === viewOnceMedia
+    const existingViewOnce = isViewOnceMedia(existing?.media_status)
+    const viewOnce = parsed.viewOnce || existingViewOnce
+    const viewOnceOpened = existing?.media_status === viewOnceOpenedMedia
+    const viewOnceRaw = parsed.viewOnce && (parsed.type === 'image' || parsed.type === 'video' || parsed.type === 'audio')
+      ? storedContent(message.message) : null
     const forwarded = !viewOnce && (locallyForwarded || parsed.forwarded)
     const forwardable = !viewOnce && isForwardable(message.message)
-    const raw = !viewOnce && (parsed.media || forwardable || parsed.mentions.length)
+    const raw = viewOnce ? viewOnceRaw : (parsed.media || forwardable || parsed.mentions.length)
       ? storedContent(message.message) : null
     const starred = viewOnce ? 0 : Object.hasOwn(message, 'starred') && typeof message.starred === 'boolean' ? Number(message.starred) : null
-    const hdParent = parsed.type === 'image' ? hdImageParent(message.message, String(key.id)) : null
+    const hdParent = !viewOnce && parsed.type === 'image' ? hdImageParent(message.message, id) : null
     if (hdParent && (this.wasMessageHistoryDeleted(owner, chatJid, hdParent) ||
-        this.db.prepare('SELECT 1 FROM chat_messages WHERE owner=? AND chat_jid=? AND id=? AND (deleted<>0 OR media_status=?)')
-          .get(owner, chatJid, hdParent, viewOnceMedia))) return null
+        this.db.prepare(`SELECT 1 FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?
+          AND (deleted<>0 OR COALESCE(media_status,'') IN (?,?))`)
+          .get(owner, chatJid, hdParent, viewOnceMedia, viewOnceOpenedMedia))) return null
     if (existing) {
       if (existing.deleted) return null
-      const becameViewOnce = viewOnce && existing.media_status !== viewOnceMedia
-      if (becameViewOnce) this.redactViewOnce(owner, chatJid, id)
       const nextStatus = Math.max(Number(existing.status), status)
-      const text = viewOnce ? '' : !existing.edited && parsed.text ? parsed.text : existing.text
+      if (viewOnce) {
+        const becameViewOnce = !existingViewOnce
+        if (becameViewOnce) {
+          this.stripViewOnceReferences(owner, chatJid, id)
+          this.webhook.redactMessage(owner, chatJid, id)
+          this.afterCommit!.push(() => this.removeMediaFile(owner, chatJid, id))
+        }
+        const nextRaw = viewOnceOpened ? null : (existingViewOnce && existing.raw) || viewOnceRaw
+        const nextType = viewOnceRaw ? parsed.type : existing.type
+        this.db.prepare(`UPDATE chat_messages SET status=?, type=?, text='', sender_name=COALESCE(?,sender_name),
+          media_status=?, raw=?, media_mime=NULL, media_name=NULL, forwardable=0, starred=0, forwarded=0,
+          edited_mentions=NULL, wa_key=COALESCE(wa_key,?), quoted_id=NULL, quoted_text=NULL
+          WHERE owner=? AND chat_jid=? AND id=?`)
+          .run(nextStatus, nextType, senderName, viewOnceOpened ? viewOnceOpenedMedia : viewOnceMedia, nextRaw,
+            JSON.stringify(key), owner, chatJid, id)
+        if (becameViewOnce || nextType !== existing.type) this.refreshConversationPreview(owner, chatJid)
+        if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
+        if (becameViewOnce || nextStatus !== Number(existing.status) ||
+            nextType !== existing.type || (existing.raw == null && nextRaw)) {
+          this.emit({ type: 'message', jid: chatJid, id: String(key.id), update: true })
+        }
+        return { jid: chatJid, id: String(key.id) }
+      }
       this.db.prepare(`UPDATE chat_messages SET status=?, text=?, sender_name=COALESCE(?,sender_name),
         starred=COALESCE(?,starred), wa_key=COALESCE(wa_key,?), forwardable=COALESCE(forwardable,?), raw=COALESCE(raw,?),
         quoted_id=COALESCE(quoted_id,?), quoted_text=COALESCE(NULLIF(quoted_text,''),?), forwarded=COALESCE(?,forwarded)
         WHERE owner=? AND chat_jid=? AND id=?`)
-        .run(nextStatus, text, senderName, starred, JSON.stringify(key), Number(forwardable), raw, quotedId, quotedText,
-          forwarded ? 1 : null, owner, chatJid, String(key.id))
+        .run(nextStatus, !existing.edited && parsed.text ? parsed.text : existing.text, senderName, starred,
+          JSON.stringify(key), Number(forwardable), raw, quotedId, quotedText, forwarded ? 1 : null, owner, chatJid, String(key.id))
       if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
-      if (!becameViewOnce && text !== existing.text) this.refreshConversationPreview(owner, chatJid)
-      if (becameViewOnce || nextStatus !== Number(existing.status) || (forwarded && existing.forwarded !== 1)) {
+      if ((!existing.edited && parsed.text ? parsed.text : existing.text) !== existing.text) this.refreshConversationPreview(owner, chatJid)
+      if (nextStatus !== Number(existing.status) || (forwarded && existing.forwarded !== 1)) {
         this.emit({ type: 'message', jid: chatJid, id: String(key.id), update: true })
       }
       return { jid: chatJid, id: String(key.id) }
@@ -856,10 +918,10 @@ export class ChatService {
       (owner,chat_jid,id,from_me,sender,sender_name,timestamp,type,text,status,quoted_id,quoted_text,media_mime,media_name,media_status,raw,is_read,wa_key,forwardable,starred,hd_image_parent,forwarded)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(owner, chatJid, String(key.id), fromMe ? 1 : 0, sender || null, senderName,
-        timestamp, parsed.type, parsed.text, status, quotedId, quotedText,
+        timestamp, parsed.type, parsed.text, status, viewOnce ? null : quotedId, viewOnce ? null : quotedText,
         parsed.media?.mime ?? null, parsed.media?.name ?? null, mediaStatus, raw, (source === 'live' || source === 'append') && !fromMe && !hdParent ? 0 : 1,
         JSON.stringify(key), Number(forwardable), starred ?? 0, hdParent, Number(forwarded))
-    if (viewOnce) this.redactViewOnce(owner, chatJid, String(key.id))
+    if (viewOnce) this.stripViewOnceReferences(owner, chatJid, String(key.id))
     if (hdParent) return { jid: chatJid, id: hdParent }
     if (message.reactions?.length) this.saveReactions(owner, chatJid, key.id, message.reactions)
     const existingConv = this.db.prepare('SELECT * FROM chat_conversations WHERE owner=? AND jid=?').get(owner, chatJid) as Row | undefined
@@ -897,24 +959,28 @@ export class ChatService {
       .run(...this.latestPreview(owner, jid), owner, jid)
   }
 
+  private stripViewOnceReferences(owner: string, jid: string, id: string) {
+    const clearQuote = this.db.prepare('UPDATE chat_messages SET quoted_text=NULL WHERE owner=? AND chat_jid=? AND quoted_id=?')
+    const clearRaw = this.db.prepare('UPDATE chat_messages SET raw=? WHERE owner=? AND chat_jid=? AND id=?')
+    clearQuote.run(owner, jid, id)
+    for (const quoting of this.db.prepare(`SELECT id,raw FROM chat_messages
+      WHERE owner=? AND chat_jid=? AND quoted_id=? AND raw IS NOT NULL`).all(owner, jid, id)) {
+      try {
+        const parsed = JSON.parse(String(quoting.raw), BufferJSON.reviver) as proto.IMessage
+        if (stripQuotedMessage(parsed, id)) clearRaw.run(storedContent(parsed), owner, jid, String(quoting.id))
+      } catch {}
+    }
+  }
+
   private redactViewOnce(owner: string, jid: string, id: string) {
     const rows = this.db.prepare(`UPDATE chat_messages SET text='',raw=NULL,forwardable=0,starred=0,forwarded=0,
       edited_mentions=NULL,media_status=?,media_mime=NULL,media_name=NULL
       WHERE owner=? AND chat_jid=? AND (id=? OR hd_image_parent=?) AND deleted=0 RETURNING id`)
-      .all(viewOnceMedia, owner, jid, id, id)
+      .all(viewOnceOpenedMedia, owner, jid, id, id)
     if (!rows.length) return
-    const clearQuote = this.db.prepare('UPDATE chat_messages SET quoted_text=NULL WHERE owner=? AND chat_jid=? AND quoted_id=?')
-    const clearRaw = this.db.prepare('UPDATE chat_messages SET raw=? WHERE owner=? AND chat_jid=? AND id=?')
     for (const row of rows) {
       const messageId = String(row.id)
-      clearQuote.run(owner, jid, messageId)
-      for (const quoting of this.db.prepare(`SELECT id,raw FROM chat_messages
-        WHERE owner=? AND chat_jid=? AND quoted_id=? AND raw IS NOT NULL`).all(owner, jid, messageId)) {
-        try {
-          const parsed = JSON.parse(String(quoting.raw), BufferJSON.reviver) as proto.IMessage
-          if (stripQuotedMessage(parsed, messageId)) clearRaw.run(storedContent(parsed), owner, jid, String(quoting.id))
-        } catch {}
-      }
+      this.stripViewOnceReferences(owner, jid, messageId)
       this.webhook.redactMessage(owner, jid, messageId)
       this.afterCommit!.push(() => this.removeMediaFile(owner, jid, messageId))
     }
@@ -1121,8 +1187,9 @@ export class ChatService {
           touch(jid, String(key.id))
         }
         if (typeof item.update?.starred === 'boolean') {
-          this.db.prepare('UPDATE chat_messages SET starred=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status IS NOT ?')
-            .run(Number(item.update.starred), owner, jid, String(key.id), viewOnceMedia)
+          this.db.prepare(`UPDATE chat_messages SET starred=? WHERE owner=? AND chat_jid=? AND id=?
+            AND deleted=0 AND COALESCE(media_status,'') NOT IN (?,?)`)
+            .run(Number(item.update.starred), owner, jid, String(key.id), viewOnceMedia, viewOnceOpenedMedia)
           touch(jid, String(key.id))
         }
         if (item.update?.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
@@ -1135,8 +1202,8 @@ export class ChatService {
             touch(jid, String(key.id))
           } else if (parsed.text) {
             this.db.prepare(`UPDATE chat_messages SET text=?, edited=1, edited_mentions=?
-              WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status IS NOT ?`)
-              .run(parsed.text, JSON.stringify(parsed.mentions), owner, jid, String(key.id), viewOnceMedia)
+              WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND COALESCE(media_status,'') NOT IN (?,?)`)
+              .run(parsed.text, JSON.stringify(parsed.mentions), owner, jid, String(key.id), viewOnceMedia, viewOnceOpenedMedia)
             this.refreshConversationPreview(owner, jid)
             touch(jid, String(key.id))
           }
@@ -1459,10 +1526,11 @@ export class ChatService {
       id: String(row.id), chatJid: String(row.chat_jid), fromMe: !!row.from_me, sender: row.sender ?? null,
       senderName: row.sender_name ?? null, timestamp: Number(row.timestamp), type: row.type as MessageType,
       text, ...this.resolveMentions(row, ids, phones), status: Number(row.status), quotedId: row.quoted_id ?? null,
-      quotedText: original?.media_status === viewOnceMedia ? null : row.quoted_text || original?.text || null,
-      quotedType: original?.media_status === viewOnceMedia ? null : original?.type ?? null,
+      quotedText: isViewOnceMedia(original?.media_status) ? null : row.quoted_text || original?.text || null,
+      quotedType: isViewOnceMedia(original?.media_status) ? null : original?.type ?? null,
       mediaMime: row.media_mime ?? null, mediaName: row.media_name ?? null,
-      mediaStatus: row.media_status ?? null, deleted: !!row.deleted, hidden: row.deleted === deletedForMe, edited: !!row.edited, forwarded,
+      mediaStatus: row.media_status === viewOnceMedia && !row.raw ? 'view_once_unavailable' : row.media_status ?? null,
+      deleted: !!row.deleted, hidden: row.deleted === deletedForMe, edited: !!row.edited, forwarded,
       starred: !!row.starred, reactions: Object.values(reactions).map(({ text }) => text).filter(Boolean),
       myReaction: reactions.self?.text || '', canForward: this.canForward(row),
       canModify: !row.deleted && this.hasActionKey(row), canDeleteForEveryone: this.canDeleteForEveryone(row),
@@ -1929,7 +1997,7 @@ export class ChatService {
   private quoteMessage(owner: string, jid: string, id: string): WAMessage {
     const target = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?
       AND deleted=0 AND hd_image_parent IS NULL`).get(owner, this.resolveJid(owner, jid), id) as Row | undefined
-    if (!target || target.media_status === viewOnceMedia || !this.hasActionKey(target)) throw new ApiError(404, 'Mensagem indisponível.')
+    if (!target || isViewOnceMedia(target.media_status) || !this.hasActionKey(target)) throw new ApiError(404, 'Mensagem indisponível.')
     const original = target.type !== 'text' && target.raw && this.canForward(target)
       ? normalizeMessageContent(JSON.parse(target.raw, BufferJSON.reviver) as proto.IMessage) : undefined
     return { key: this.messageActionKey(target), message: original || { conversation: String(target.text || '') } } as WAMessage
@@ -2095,14 +2163,15 @@ export class ChatService {
       await this.persist(owner, sessionId, () => this.saveReactions(owner, this.resolveJid(owner, jid), id,
         [{ key: { fromMe: true }, text, senderTimestampMs }]))
     } else if (body.action === 'star' && typeof body.starred === 'boolean') {
-      if (row.media_status === viewOnceMedia) throw new ApiError(409, 'Mensagem indisponível.')
+      if (isViewOnceMedia(row.media_status)) throw new ApiError(409, 'Mensagem indisponível.')
       const starred = body.starred
       const target = { id, fromMe: !!key.fromMe, participant: key.participant }
       await this.confirmedSession(owner, sessionId, () =>
         this.wa.modifyChat(address, { star: { messages: [target], star: starred } }))
       await this.persist(owner, sessionId, () =>
-        this.db.prepare('UPDATE chat_messages SET starred=? WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status IS NOT ?')
-          .run(Number(starred), owner, this.resolveJid(owner, jid), id, viewOnceMedia))
+        this.db.prepare(`UPDATE chat_messages SET starred=? WHERE owner=? AND chat_jid=? AND id=?
+          AND deleted=0 AND COALESCE(media_status,'') NOT IN (?,?)`)
+          .run(Number(starred), owner, this.resolveJid(owner, jid), id, viewOnceMedia, viewOnceOpenedMedia))
     } else if (body.action === 'delete' && body.scope === 'everyone') {
       if (!this.canDeleteForEveryone(row)) throw new ApiError(409, 'Esta mensagem não pode ser apagada para todos.')
       await this.confirmedSession(owner, sessionId, () => this.wa.sendChat(address, { delete: key }))
@@ -2171,8 +2240,9 @@ export class ChatService {
     const { sessionId } = this.wa.getStatus()
     const jid = this.resolveJid(owner, jidValue)
     const row = this.db.prepare(`SELECT raw, forwardable FROM chat_messages
-      WHERE owner=? AND chat_jid=? AND id=? AND type='image' AND deleted=0 AND media_status IS NOT ?`)
-      .get(owner, jid, id, viewOnceMedia)
+      WHERE owner=? AND chat_jid=? AND id=? AND type='image' AND deleted=0
+        AND COALESCE(media_status,'') NOT IN (?,?)`)
+      .get(owner, jid, id, viewOnceMedia, viewOnceOpenedMedia)
     if (!row || row.forwardable === 0) throw new ApiError(404, 'Miniatura indisponível.')
     const original = row.raw ? JSON.parse(String(row.raw), BufferJSON.reviver) as proto.IMessage : undefined
     if (original && !isForwardable(original)) throw new ApiError(404, 'Miniatura indisponível.')
@@ -2187,16 +2257,17 @@ export class ChatService {
     try { return await resize(buffer) } catch { throw new ApiError(404, 'Miniatura indisponível.') }
   }
 
-  async media(owner: string, jidValue: string, id: string) {
+  async media(owner: string, jidValue: string, id: string, { allowViewOnce = true } = {}) {
     const { sessionId } = this.wa.getStatus()
     this.assertSession(owner, sessionId)
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     const find = this.db.prepare('SELECT * FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
     const row = find.get(owner, jid, id) as Row | undefined
-    if (!row || row.deleted || !row.media_status || row.media_status === viewOnceMedia || row.hd_image_parent) {
+    if (!row || row.deleted || !row.media_status || row.media_status === viewOnceOpenedMedia || row.hd_image_parent ||
+        (!allowViewOnce && row.media_status === viewOnceMedia)) {
       throw new ApiError(404, 'Multimédia indisponível.')
     }
-    if (row.type === 'image') {
+    if (row.type === 'image' && row.media_status !== viewOnceMedia) {
       const variant = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?
         AND hd_image_parent=? AND deleted=0 AND from_me=? ORDER BY timestamp DESC,id DESC LIMIT 1`)
         .get(owner, jid, id, row.from_me) as Row | undefined
@@ -2209,12 +2280,53 @@ export class ChatService {
         this.assertSession(owner, sessionId)
         const canonical = this.resolveJid(owner, jid)
         const current = find.get(owner, canonical, id)
-        if (!current || current.deleted || current.media_status === viewOnceMedia) throw new ApiError(404, 'Multimédia indisponível.')
+        if (!current || current.deleted || isViewOnceMedia(current.media_status)) throw new ApiError(404, 'Multimédia indisponível.')
         if (preferred) return preferred
         return this.readMedia(owner, canonical, current)
       }
     }
     return this.readMedia(owner, jid, row)
+  }
+
+  private async consumeViewOnceMedia(owner: string, jid: string, row: Row) {
+    if (!row.raw) throw new ApiError(404, 'Multimédia indisponível.')
+    const id = String(row.id)
+    const file = join(this.mediaDir, this.mediaKey(owner, jid, id))
+    if (this.viewOnceClaims.has(file)) throw new ApiError(404, 'Multimédia indisponível.')
+    this.viewOnceClaims.add(file)
+    try {
+      const raw = String(row.raw)
+      const info = storedMediaOf(raw, row.type as MessageType)
+      if (!info) throw new ApiError(404, 'Multimédia indisponível.')
+      let buffer: Buffer
+      try {
+        buffer = await this.wa.chatMedia(this.messageActionKey(row), raw, true)
+      } catch (error) {
+        if (error instanceof ApiError && error.statusCode === 404) {
+          const canonical = this.resolveJid(owner, jid)
+          const expired = this.transaction(() => this.db.prepare(`UPDATE chat_messages SET raw=NULL, text='',
+            media_status=?, media_mime=NULL, media_name=NULL
+            WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status=? AND raw IS NOT NULL RETURNING id`)
+            .get(viewOnceOpenedMedia, owner, canonical, id, viewOnceMedia))
+          if (expired) this.emit({ type: 'message', jid: canonical, update: true, ids: [id] })
+        }
+        throw error
+      }
+      const canonical = this.resolveJid(owner, jid)
+      const consumed = this.transaction(() => {
+        const changed = this.db.prepare(`UPDATE chat_messages SET raw=NULL, media_status=?, text='',
+          forwardable=0, starred=0, forwarded=0, edited_mentions=NULL, media_mime=NULL, media_name=NULL
+          WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status=? AND raw IS NOT NULL RETURNING id`)
+          .get(viewOnceOpenedMedia, owner, canonical, id, viewOnceMedia)
+        if (!changed) return false
+        this.stripViewOnceReferences(owner, canonical, id)
+        this.afterCommit!.push(() => this.removeMediaFile(owner, canonical, id))
+        return true
+      })
+      if (!consumed) throw new ApiError(404, 'Multimédia indisponível.')
+      this.emit({ type: 'message', jid: canonical, update: true, ids: [id] })
+      return { buffer, mime: info.mime ?? 'application/octet-stream', name: info.name ?? 'multimedia' }
+    } finally { this.viewOnceClaims.delete(file) }
   }
 
   private readMediaFile(file: string) {
@@ -2226,7 +2338,8 @@ export class ChatService {
   }
 
   private async readMedia(owner: string, jid: string, row: Row) {
-    if (row.media_status === viewOnceMedia) throw new ApiError(404, 'Multimédia indisponível.')
+    if (row.media_status === viewOnceOpenedMedia) throw new ApiError(404, 'Multimédia indisponível.')
+    if (row.media_status === viewOnceMedia) return this.consumeViewOnceMedia(owner, jid, row)
     const id = String(row.id)
     const file = join(this.mediaDir, this.mediaKey(owner, jid, id))
     const mime = typeof row.media_mime === 'string' ? row.media_mime : 'application/octet-stream'
@@ -2243,14 +2356,14 @@ export class ChatService {
     let pending = this.downloading.get(cacheKey)
     if (!pending) {
       const active = this.db.prepare(`SELECT media_status FROM chat_messages
-        WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND media_status IS NOT ?`)
+        WHERE owner=? AND chat_jid=? AND id=? AND deleted=0 AND COALESCE(media_status,'') NOT IN (?,?)`)
       const cachedMedia = (canonical: string, current?: Row) => current?.media_status === 'ready' &&
         this.readMediaFile(join(this.mediaDir, this.mediaKey(owner, canonical, id)))
       pending = (async () => {
         try {
           const buffer = await this.wa.chatMedia(this.messageActionKey(row), String(row.raw))
           const canonical = this.resolveJid(owner, jid)
-          const current = active.get(owner, canonical, id, viewOnceMedia)
+          const current = active.get(owner, canonical, id, viewOnceMedia, viewOnceOpenedMedia)
           if (!current) throw new ApiError(404, 'Multimédia indisponível.')
           const cached = cachedMedia(canonical, current)
           if (cached) return { buffer: cached, mime, name }
@@ -2259,7 +2372,7 @@ export class ChatService {
         } catch (error) {
           if (error instanceof ApiError && error.statusCode === 404) {
             const canonical = this.resolveJid(owner, jid)
-            const current = active.get(owner, canonical, id, viewOnceMedia)
+            const current = active.get(owner, canonical, id, viewOnceMedia, viewOnceOpenedMedia)
             const cached = cachedMedia(canonical, current)
             if (cached) return { buffer: cached, mime, name }
             if (current) this.db.prepare("UPDATE chat_messages SET media_status='gone' WHERE owner=? AND chat_jid=? AND id=?")

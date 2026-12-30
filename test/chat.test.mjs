@@ -18,7 +18,7 @@ import { WhatsApp } from '../dist/whatsapp.js'
 import { Contacts } from '../dist/contacts.js'
 
 const token = randomBytes(32).toString('hex')
-const auth = { authorization: 'Bearer ' + token }
+const auth = { 'x-api-key': token }
 const phone = '351912345678'
 const phoneJid = phone + '@s.whatsapp.net'
 const groupId = '120363012345678901@g.us'
@@ -324,7 +324,7 @@ test('mensagens de grupo só ficam azuis quando todos os outros participantes le
   assert.equal('allRead' in directRead, false)
 })
 
-test('OpenAPI publica as 26 operações de Conversas com autenticação Bearer', async t => {
+test('OpenAPI publica as 26 operações de Conversas com autenticação por chave de API', async t => {
   const { app, request, wa, url } = await setup(t)
   const spec = (await request('/docs/json')).json()
   const conversations = '/api/chat/conversations'
@@ -360,14 +360,14 @@ test('OpenAPI publica as 26 operações de Conversas com autenticação Bearer',
     const url = path.replace('{jid}', encodeURIComponent(phoneJid)).replace('{id}', 'test-message')
     for (const method of methods) {
       const operation = spec.paths[path][method]
-      assert.deepEqual(operation.security ?? spec.security, [{ bearerAuth: [] }])
+      assert.deepEqual(operation.security ?? spec.security, [{ apiKeyAuth: [] }])
       assert.deepEqual(operation.tags, ['Conversas'])
       assert.ok(operation.responses[401])
       const header = operation.parameters.find(parameter => parameter.in === 'header' && parameter.name === 'X-WhatsApp-Session')
       assert.equal(header?.required, path.startsWith('/api/chat/webhook/queue') && method !== 'get')
       const response = await app.inject({ url, method: method.toUpperCase() })
       assert.equal(response.statusCode, 401, method + ' ' + path)
-      assert.equal(response.headers['www-authenticate'], 'Bearer')
+      assert.equal(response.headers['www-authenticate'], undefined)
     }
   }
 
@@ -526,18 +526,21 @@ test('encaminhamento usa o conteúdo original, verifica o destino e impede envio
   assert.deepEqual(sent[0].content.forward.message, image)
 })
 
-test('Conversas • protege multimédia de visualização única no histórico, no webhook e no download', async t => {
+test('Conversas • abre multimédia de visualização única uma vez, sem expor legenda no histórico ou webhook', async t => {
   const receiver = await webhookReceiver(t)
   const { dir, sockets, request, tick, wa } = await setup(t, { webhookOrigins: [receiver.origin] })
   assert.equal((await setWebhook(request, receiver.origin)).statusCode, 200)
   const mediaRequests = []
-  sockets[0].downloadMediaMessage = async ({ key }) => {
-    mediaRequests.push(key.id)
+  sockets[0].updateMediaMessage = async message => message
+  sockets[0].downloadMediaMessage = async ({ key }, _type, _options, context) => {
+    mediaRequests.push([key.id, Boolean(context?.reuploadRequest)])
     return Readable.from([Buffer.from('ficheiro fictício')])
   }
-  const image = { imageMessage: { caption: 'Legenda de teste', mimetype: 'image/png' } }
+  const image = { imageMessage: { caption: 'Legenda de teste', mimetype: 'image/png', fileName: 'privado.png' } }
+  const video = { videoMessage: { caption: 'Vídeo de teste', mimetype: 'video/mp4' } }
   const fixtures = [
     ['private-photo', { ephemeralMessage: { message: { viewOnceMessageV2: { message: image } } } }],
+    ['private-video', { viewOnceMessageV2Extension: { message: video } }],
     ['private-audio', { audioMessage: { viewOnce: true, mimetype: 'audio/ogg' } }],
     ['private-quote', { extendedTextMessage: { text: 'Resposta', contextInfo: { stanzaId: 'private-photo',
       quotedMessage: { viewOnceMessage: { message: image } } } } }],
@@ -552,28 +555,106 @@ test('Conversas • protege multimédia de visualização única no histórico, 
   const download = (id, thumbnail = false) => request('/api/chat/media?' + new URLSearchParams({
     jid: phoneJid, id, ...(thumbnail ? { thumbnail: '1' } : {})
   }))
-  for (const id of ['private-photo', 'private-audio']) {
-    const stored = messages.find(item => item.id === id)
-    assert.equal(stored.mediaStatus, 'view_once')
-    assert.equal(stored.text, '')
-    assert.equal(stored.canForward, false)
-    assert.equal((await download(id)).statusCode, 404)
-    assert.equal((await download(id, true)).statusCode, 404)
-    const event = receiver.deliveries.map(item => item.body.message).find(item => item.id === id)
-    assert.deepEqual([event.text, event.mediaMime, event.mediaName], ['', null, null])
-  }
-  assert.equal((await request(conversation + '/messages/private-photo/actions', {
-    method: 'POST', payload: { action: 'star', starred: true }
-  })).statusCode, 409)
-  assert.equal((await download('regular-photo')).statusCode, 200)
-  assert.deepEqual(mediaRequests, ['regular-photo'])
   const db = new DatabaseSync(join(dir, 'chat.sqlite'))
   try {
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM chat_messages WHERE owner=? AND media_status=? AND raw IS NOT NULL')
-      .get(wa.account().owner, 'view_once').count, 0)
+    for (const id of ['private-photo', 'private-video', 'private-audio']) {
+      const stored = messages.find(item => item.id === id)
+      assert.equal(stored.mediaStatus, 'view_once')
+      assert.equal(stored.text, '')
+      assert.equal(stored.canForward, false)
+      assert.equal(stored.mediaMime, null)
+      assert.equal(stored.mediaName, null)
+      assert.equal((await download(id, true)).statusCode, 404)
+      const event = receiver.deliveries.map(item => item.body.message).find(item => item.id === id)
+      assert.deepEqual([event.text, event.mediaMime, event.mediaName], ['', null, null])
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM chat_messages WHERE owner=? AND id=? AND media_status=? AND raw IS NOT NULL')
+        .get(wa.account().owner, id, 'view_once').count, 1)
+    }
+    assert.equal((await request(conversation + '/messages/private-photo/actions', {
+      method: 'POST', payload: { action: 'star', starred: true }
+    })).statusCode, 409)
+    const first = await download('private-photo')
+    assert.equal(first.statusCode, 200)
+    assert.equal(first.headers['content-type'], 'image/png')
+    assert.equal((await download('private-photo')).statusCode, 404)
+    assert.equal((await download('private-video')).headers['content-type'], 'video/mp4')
+    assert.equal((await download('private-video')).statusCode, 404)
+    assert.equal((await download('private-audio')).headers['content-type'], 'audio/ogg')
+    assert.equal((await download('private-audio')).statusCode, 404)
+    const opened = (await request(conversation + '/messages')).json().messages
+    for (const id of ['private-photo', 'private-video', 'private-audio']) {
+      assert.equal(opened.find(item => item.id === id).mediaStatus, 'view_once_opened')
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM chat_messages WHERE owner=? AND id=? AND raw IS NOT NULL')
+        .get(wa.account().owner, id).count, 0)
+    }
     const quote = db.prepare('SELECT raw FROM chat_messages WHERE owner=? AND id=?').get(wa.account().owner, 'private-quote')
     assert.equal(JSON.parse(quote.raw).extendedTextMessage.contextInfo.quotedMessage, undefined)
   } finally { db.close() }
+  assert.equal((await download('regular-photo')).statusCode, 200)
+  const normalHead = '/api/chat/media?' + new URLSearchParams({ jid: phoneJid, id: 'regular-photo' })
+  assert.equal((await request(normalHead, { method: 'HEAD' })).statusCode, 200)
+  assert.deepEqual(mediaRequests, [
+    ['private-photo', false], ['private-video', false], ['private-audio', false], ['regular-photo', true]
+  ])
+})
+
+test('Conversas • regista avisos de visualização única entregues sem multimédia', async t => {
+  const receiver = await webhookReceiver(t)
+  const { sockets, request, tick } = await setup(t, { wireReceipts: true, webhookOrigins: [receiver.origin] })
+  assert.equal((await setWebhook(request, receiver.origin)).statusCode, 200)
+  const socket = sockets[0]
+  const direct = (id, type) => socket.ws.emit('CB:message', {
+    tag: 'message',
+    attrs: { id, from: phoneJid, t: String(Math.floor(Date.now() / 1000)), notify: 'Maria' },
+    content: [{ tag: 'unavailable', attrs: { type } }]
+  })
+  const unavailable = [
+    message({ key: { id: 'key-notice', isViewOnce: true }, message: undefined }),
+    message({ key: { id: 'empty-wrapper' }, message: { viewOnceMessageV2: {} } })
+  ]
+  incoming(socket, ...unavailable)
+  direct('fanout-notice', 'view_once_unavailable_fanout')
+  direct('fanout-notice', 'view_once_unavailable_fanout')
+  direct('restricted', 'sender_drop')
+  await tick()
+
+  const conversation = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const history = async () => (await request(conversation + '/messages')).json().messages
+  const media = id => '/api/chat/media?' + new URLSearchParams({ jid: phoneJid, id })
+  const ids = ['empty-wrapper', 'fanout-notice', 'key-notice']
+  const messages = await history()
+  assert.deepEqual(messages?.map(item => item.id).sort(), ids)
+  for (const id of ids) {
+    const stored = messages.find(item => item.id === id)
+    assert.equal(stored.mediaStatus, 'view_once_unavailable')
+    assert.deepEqual([stored.text, stored.mediaMime, stored.mediaName, stored.canForward], ['', null, null, false])
+    assert.equal((await request(media(id))).statusCode, 404)
+  }
+  await waitForWebhook(() => receiver.deliveries.length === 3)
+  assert.deepEqual(receiver.deliveries.map(item => item.body.message.id).sort(), ids)
+  for (const { body: { message } } of receiver.deliveries) {
+    assert.deepEqual([message.text, message.mediaMime, message.mediaName], ['', null, null])
+  }
+  assert.equal((await request(conversation + '/messages/key-notice/actions', {
+    method: 'POST', payload: { action: 'star', starred: true }
+  })).statusCode, 409)
+  assert.equal((await request(conversation + '/messages', {
+    method: 'POST', payload: { text: 'Resposta', key: 'reply-view-once', replyTo: 'key-notice' }
+  })).statusCode, 404)
+
+  const photo = message({ key: { id: 'key-notice' }, message: { viewOnceMessageV2: { message: {
+    imageMessage: { caption: 'Legenda de teste', mimetype: 'image/png' }
+  } } } })
+  incoming(socket, photo, unavailable[0])
+  await tick()
+  const available = (await history()).find(item => item.id === 'key-notice')
+  assert.deepEqual([available.type, available.mediaStatus], ['image', 'view_once'])
+  assert.equal((await request(media('key-notice'), { method: 'HEAD' })).statusCode, 404)
+  assert.equal((await request(media('key-notice'))).statusCode, 200)
+  incoming(socket, unavailable[0], photo)
+  await tick()
+  assert.equal((await history()).find(item => item.id === 'key-notice').mediaStatus, 'view_once_opened')
+  assert.equal((await request(media('key-notice'))).statusCode, 404)
 })
 
 test('Conversas • a migração limpa a cópia e entrega pendente de uma mensagem antiga de visualização única', async t => {
@@ -601,7 +682,7 @@ test('Conversas • a migração limpa a cópia e entrega pendente de uma mensag
     assert.deepEqual(readdirSync(mediaDir), [])
     const row = db.prepare('SELECT text,raw,media_status FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
       .get(owner, phoneJid, id)
-    assert.deepEqual({ ...row }, { text: '', raw: null, media_status: 'view_once' })
+    assert.deepEqual({ ...row }, { text: '', raw: null, media_status: 'view_once_opened' })
     assert.equal(JSON.parse(db.prepare('SELECT body FROM chat_webhook_queue WHERE id=?').get('fixture-pending').body).message.text, '')
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
   } finally { db.close() }
@@ -1922,7 +2003,7 @@ test('Conversas • associar um LID redige o conteúdo de visualização única 
   sockets[0].ev.emit('lid-mapping.update', { lid, pn: phoneJid })
   await tick()
   const row = db.prepare('SELECT chat_jid,text,raw,media_status FROM chat_messages WHERE owner=? AND id=?').get(owner, 'vo-merge')
-  assert.deepEqual({ ...row }, { chat_jid: phoneJid, text: '', raw: null, media_status: 'view_once' })
+  assert.deepEqual({ ...row }, { chat_jid: phoneJid, text: '', raw: secret, media_status: 'view_once' })
   assert.equal(db.prepare('SELECT last_text FROM chat_conversations WHERE owner=? AND jid=?').get(owner, phoneJid).last_text, 'resposta')
   assert.equal(db.prepare('SELECT 1 FROM chat_conversations WHERE owner=? AND jid=?').get(owner, lid), undefined)
   for (const id of ['vo-quote', 'vo-quote-new']) {
@@ -1930,6 +2011,26 @@ test('Conversas • associar um LID redige o conteúdo de visualização única 
   }
   assert.deepEqual(JSON.parse(db.prepare('SELECT body FROM chat_webhook_queue WHERE id=?').get('vo-event').body).message,
     { id: 'vo-merge', chatJid: lid, text: '', mediaMime: null, mediaName: null })
+})
+
+test('Conversas • a fusão de uma conversa não reabre multimédia de visualização única já aberta', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const lid = '70000000000077@lid'
+  const id = 'view-once-duplicate'
+  const photo = { viewOnceMessageV2: { message: { imageMessage: { mimetype: 'image/png' } } } }
+  const media = jid => '/api/chat/media?' + new URLSearchParams({ jid, id })
+  incoming(socket,
+    message({ key: { id, remoteJid: lid }, message: photo }),
+    message({ key: { id }, message: photo }))
+  await tick()
+  assert.equal((await request(media(lid))).statusCode, 200)
+
+  socket.ev.emit('lid-mapping.update', { lid, pn: phoneJid })
+  await tick()
+  const history = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')
+  assert.equal(history.json().messages.find(item => item.id === id).mediaStatus, 'view_once_opened')
+  assert.equal((await request(media(phoneJid))).statusCode, 404)
 })
 
 test('Conversas • migração limpa citações antigas de visualização única sem a mensagem original', async t => {
@@ -2474,12 +2575,11 @@ test('webhook envia credenciais e cabeçalhos ativos e guarda apenas valores cif
   const { app, dir, request, restart, sockets, wa } = await setup(t, { webhookOrigins: [origin] })
   const url = origin + '/auth'
   const configuration = {
-    enabledTypes: ['apiKey', 'basic', 'bearer'],
+    enabledTypes: ['apiKey', 'basic'],
     credentials: [
       { type: 'apiKey', enabled: true, name: 'X-API-Key', value: 'chave-de-teste-webhook' },
       { type: 'apiKey', enabled: true, name: 'X-Secondary-Key', value: 'segunda-chave-de-teste' },
-      { type: 'basic', enabled: true, username: 'utilizador-de-teste', value: 'senha-de-teste-webhook' },
-      { type: 'bearer', enabled: false, value: 'token-de-teste-webhook' }
+      { type: 'basic', enabled: true, username: 'utilizador-de-teste', value: 'senha-de-teste-webhook' }
     ],
     headers: [{ enabled: true, name: 'X-Integration', value: 'cabecalho-de-teste-webhook' }]
   }
@@ -2496,7 +2596,7 @@ test('webhook envia credenciais e cabeçalhos ativos e guarda apenas valores cif
   const panelBasic = { enabled: true, username: 'utilizador-de-teste-painel', secret: 'senha-de-teste-painel' }
   const panelSettings = await app.inject({
     method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + panelSession.json().token },
-    payload: { apiKey: { enabled: true, secret: panelKey['x-api-key'] }, basic: panelBasic, bearer: { enabled: false } }
+    payload: { apiKey: { enabled: true, secret: panelKey['x-api-key'] }, basic: panelBasic }
   })
   assert.equal(panelSettings.statusCode, 200)
   const basicPage = await app.inject({ url: '/', headers: {
@@ -2537,14 +2637,27 @@ test('webhook envia credenciais e cabeçalhos ativos e guarda apenas valores cif
   const { username, value } = configuration.credentials[2]
   assert.equal(first.authorization, 'Basic ' + Buffer.from(username + ':' + value).toString('base64'))
 
-  const [apiKey, secondary, basic, bearer] = metadata.credentials
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    const stored = JSON.parse(db.prepare('SELECT config FROM chat_webhook_delivery').get().config)
+    stored.enabledTypes.push('bearer')
+    stored.entries.push({ id: 'legacy', type: 'bearer', enabled: true, value: 'valor-cifrado-de-teste' })
+    db.prepare('UPDATE chat_webhook_delivery SET config=?').run(JSON.stringify(stored))
+  } finally { db.close() }
+  assert.deepEqual((await request(webhookPath)).json().delivery, metadata)
+  incoming(sockets.at(-1), message({ key: { id: 'legacy' } }))
+  await waitForWebhook(async () => (await request(webhookPath)).json().lastAttempt?.error === 'credentials')
+  assert.equal(deliveries.length, 1)
+
+  const [apiKey, secondary, basic] = metadata.credentials
   const changed = {
-    ...metadata, enabledTypes: ['apiKey', 'bearer'],
-    credentials: [apiKey, { ...secondary, enabled: false }, basic, { ...bearer, enabled: true }]
+    ...metadata, enabledTypes: ['apiKey'],
+    credentials: [apiKey, { ...secondary, enabled: false }, basic]
   }
   assert.equal((await setWebhookDelivery(request, url, changed)).statusCode, 200)
-  const second = await send('bearer')
-  assert.equal(second.authorization, 'Bearer ' + configuration.credentials[3].value)
+  const second = await send('api-key-only')
+  assert.equal(second.authorization, undefined)
+  assert.equal(second['x-api-key'], first['x-api-key'])
   assert.equal(second['x-secondary-key'], undefined)
   assert.equal(second['x-integration'], configuration.headers[0].value)
 
@@ -2576,7 +2689,7 @@ test('webhook envia credenciais e cabeçalhos ativos e guarda apenas valores cif
   assert.equal(deliveries.length, 4)
   assert.equal((await setWebhookDelivery(request, url, { ...metadata, enabledTypes: [], headers: [] })).statusCode, 200)
   assert.equal((await send('no-active-credentials')).authorization, undefined)
-  assert.equal((await request(webhookPath)).json().delivery.credentials.length, 4)
+  assert.equal((await request(webhookPath)).json().delivery.credentials.length, 3)
   for (const secret of secrets) assert.equal(JSON.stringify(errors).includes(secret), false)
 })
 
@@ -2585,21 +2698,21 @@ test('webhook rejeita conflitos, valores inválidos e a reutilização de creden
   const second = await webhookReceiver(t)
   const { request, sockets } = await setup(t, { webhookOrigins: [first.origin, second.origin] })
   const entry = { enabled: true, name: 'X-API-Key', value: 'chave-de-teste' }
-  const config = { enabledTypes: ['apiKey', 'basic', 'bearer'], credentials: [{ ...entry, type: 'apiKey' }], headers: [] }
+  const config = { enabledTypes: ['apiKey', 'basic'], credentials: [{ ...entry, type: 'apiKey' }], headers: [] }
   const replaceHeaders = (...headers) => ({ ...config, headers })
   const basic = { enabled: true, type: 'basic', username: 'utilizador', value: 'palavra-passe-de-teste' }
   const bearer = { enabled: true, type: 'bearer', value: 'token-de-teste' }
   for (const [delivery, key] of [
     [replaceHeaders({ ...entry, name: 'x-api-key' }), 'chatWebhookHeaderConflict'],
-    [{ ...config, credentials: [basic, bearer] }, 'chatWebhookHeaderConflict'],
+    [{ ...replaceHeaders({ ...entry, name: 'authorization' }), credentials: [basic] }, 'chatWebhookHeaderConflict'],
     ...['Host', 'Connection', 'cOnTeNt-TyPe', 'Content-Length', 'Transfer-Encoding', 'IDEMPOTENCY-KEY', 'Proxy-Authorization']
       .map(name => [replaceHeaders({ ...entry, name, enabled: false }), 'chatWebhookProtectedHeader']),
     [replaceHeaders({ ...entry, name: 'bad header' }), 'chatWebhookInvalidDelivery'],
     [replaceHeaders({ ...entry, value: 'invalido\r\nX-Test: injectado' }), 'chatWebhookInvalidDelivery'],
     [replaceHeaders({ ...entry, value: 'fora do intervalo 😃' }), 'chatWebhookInvalidDelivery'],
     [{ ...config, credentials: [{ ...basic, username: 'utilizador:outro' }] }, 'chatWebhookInvalidDelivery'],
-    [{ ...config, credentials: [{ ...bearer, value: 'Bearer ' + bearer.value }] }, 'chatWebhookInvalidDelivery'],
-    [{ ...config, credentials: [{ ...bearer, value: bearer.value + '\n' }] }, 'chatWebhookInvalidDelivery']
+    [{ ...config, credentials: [bearer] }, 'invalidRequestCheckTheFormatAndLimits'],
+    [{ ...config, enabledTypes: ['apiKey', 'bearer'] }, 'invalidRequestCheckTheFormatAndLimits']
   ]) {
     const response = await setWebhookDelivery(request, first.origin, delivery)
     assert.equal(response.statusCode, 400)
@@ -3207,7 +3320,9 @@ test('Conversas • visualização única recebida depois redige citações já 
   assert.equal(quote.quoted_text, null)
   assert.equal(JSON.parse(quote.raw).extendedTextMessage.contextInfo.quotedMessage, undefined)
   const original = db.prepare('SELECT text,raw,media_status FROM chat_messages WHERE owner=? AND id=?').get(owner, 'late-once')
-  assert.deepEqual({ ...original }, { text: '', raw: null, media_status: 'view_once' })
+  assert.equal(original.text, '')
+  assert.equal(original.media_status, 'view_once')
+  assert.match(original.raw, /"viewOnceMessage"/)
   const page = await request('/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages')
   assert.equal(page.json().messages.find(row => row.id === 'late-quote').quotedText, null)
 })

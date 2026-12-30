@@ -60,7 +60,7 @@ async function setup(t, overrides = {}) {
   })
   const request = (url, method = 'GET', payload, key, ip = 0) => app.inject({
     method, url, payload, remoteAddress: '10.0.0.' + (ip % 250 + 1),
-    headers: { authorization: 'Bearer ' + token, ...(key != null && { 'Idempotency-Key': key }) }
+    headers: { 'x-api-key': token, ...(key != null && { 'Idempotency-Key': key }) }
   })
   const post = (url, payload, key, ip) => request(url, 'POST', payload, key, ip)
   const queue = async () => (await request('/api/queue')).json()
@@ -769,7 +769,7 @@ test('bloqueio entre processos • arranque concorrente e recuperação após SI
     }
     const app = await buildApp(wa, 'simulation'.repeat(4), process.argv[1], { ...base, sendWindow: { ...base.sendWindow, enabled: false } })
     await app.inject({ method: 'POST', url: '/api/messages/async',
-      headers: { authorization: 'Bearer ' + 'simulation'.repeat(4), 'idempotency-key': 'crash' },
+      headers: { 'x-api-key': 'simulation'.repeat(4), 'idempotency-key': 'crash' },
       payload: { to: '351911111111', message: 'teste' } })
   `
   const child = spawn(process.execPath, ['--input-type=module', '-e', program, path], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
@@ -786,7 +786,7 @@ test('bloqueio entre processos • arranque concorrente e recuperação após SI
   await exit
   const recovered = await buildApp(wa, token, path)
   try {
-    const history = await recovered.inject({ url: '/api/history', headers: { authorization: 'Bearer ' + token } })
+    const history = await recovered.inject({ url: '/api/history', headers: { 'x-api-key': token } })
     assert.deepEqual(history.json().items.map(row => row.status), ['interrupted'])
   } finally { await recovered.close() }
 })
@@ -842,7 +842,7 @@ test('submissão bloqueada • reconecta, preserva o resultado incerto e ignora 
   await until(async () => (await queue()).state === 'idle')
   assert.equal((await request(receiptPath, 'GET', undefined, 'expired')).statusCode, 404)
   const replay = await app.inject({ method: 'POST', url: syncPath, payload, headers: {
-    authorization: 'Bearer ' + token, 'Idempotency-Key': 'expired', 'Idempotency-Replay-Only': '1'
+    'x-api-key': token, 'Idempotency-Key': 'expired', 'Idempotency-Replay-Only': '1'
   } })
   assert.equal(replay.statusCode, 409)
   gate.resolve({ id: 'late' })

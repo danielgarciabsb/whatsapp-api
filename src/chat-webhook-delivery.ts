@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, linkSync, openSync, readFileSync, unli
 import { validateHeaderName, validateHeaderValue } from 'node:http'
 import { ApiError } from './resilience.ts'
 
-export const webhookAuthTypes = ['apiKey', 'basic', 'bearer'] as const
+export const webhookAuthTypes = ['apiKey', 'basic'] as const
 export const webhookMaxEntries = 32
 export const webhookMaxHeaderName = 128
 export const webhookMaxSecret = 4096
@@ -13,6 +13,10 @@ type CredentialInput = EntryInput & { type: AuthType }
 export type WebhookDeliveryInput = { enabledTypes: AuthType[], credentials: CredentialInput[], headers: EntryInput[] }
 type Entry = Omit<EntryInput, 'id' | 'value'> & { id: string, type: AuthType | 'header', value: string }
 type Config = { enabledTypes: AuthType[], entries: Entry[] }
+type StoredConfig = {
+  enabledTypes: (AuthType | 'bearer')[]
+  entries: (Entry | (Omit<Entry, 'type'> & { type: 'bearer' }))[]
+}
 type SecretField = 'username' | 'value'
 
 const protectedHeaders = new Set([
@@ -35,7 +39,7 @@ function newValuesRequired() {
 }
 
 function headerName(entry: Pick<Entry, 'type' | 'name'>) {
-  return entry.type === 'basic' || entry.type === 'bearer' ? 'Authorization' : entry.name!
+  return entry.type === 'basic' ? 'Authorization' : entry.name!
 }
 
 function activeEntries(config: Config) {
@@ -53,8 +57,6 @@ function checkName(name: string) {
 function checkSecret(type: Entry['type'], field: SecretField, value: string) {
   if (type === 'basic') {
     if (/[\u0000-\u001f\u007f]/u.test(value) || (field === 'username' && value.includes(':'))) throw invalidDelivery()
-  } else if (type === 'bearer') {
-    if (!/^[A-Za-z0-9._~+\/-]+=*$/u.test(value)) throw invalidDelivery()
   } else {
     try { validateHeaderValue('webhook', value) } catch { throw invalidDelivery() }
   }
@@ -64,17 +66,18 @@ function checkConflicts(config: Config) {
   const names = new Set<string>()
   for (const entry of activeEntries(config)) {
     const name = headerName(entry).toLowerCase()
-    if (names.has(name)) throw invalid('chatWebhookHeaderConflict', 'As entradas ativas precisam de nomes de cabeçalho diferentes. Basic e Bearer usam Authorization.')
+    if (names.has(name)) throw invalid('chatWebhookHeaderConflict', 'As entradas ativas precisam de nomes de cabeçalho diferentes.')
     names.add(name)
   }
 }
 
 export function webhookDeliveryMetadata(stored: string | null) {
   if (!stored) return undefined
-  const { enabledTypes, entries } = JSON.parse(stored) as Config
+  const { enabledTypes, entries } = JSON.parse(stored) as StoredConfig
   return {
-    enabledTypes,
-    credentials: entries.filter(({ type }) => type !== 'header').map(({ id, type, enabled, name }) => ({ id, type, enabled, name })),
+    enabledTypes: enabledTypes.filter(type => type !== 'bearer'),
+    credentials: entries.filter(({ type }) => type === 'apiKey' || type === 'basic')
+      .map(({ id, type, enabled, name }) => ({ id, type, enabled, name })),
     headers: entries.filter(({ type }) => type === 'header').map(({ id, enabled, name }) => ({ id, enabled, name }))
   }
 }
@@ -130,7 +133,7 @@ export class WebhookCredentials {
     const previousOrigin = URL.parse(previousUrl)?.origin
     const origin = URL.parse(url)?.origin
     const originChanged = previousOrigin !== origin
-    const previous = stored ? JSON.parse(stored) as Config : undefined
+    const previous = stored ? JSON.parse(stored) as StoredConfig : undefined
     if (!input) {
       if (originChanged && previous?.entries.length) throw newValuesRequired()
       return stored
@@ -184,7 +187,15 @@ export class WebhookCredentials {
   headers(owner: string, url: string, stored: string | null) {
     if (!stored) return {}
     try {
-      const config = JSON.parse(stored) as Config
+      const { enabledTypes, entries: saved } = JSON.parse(stored) as StoredConfig
+      // Do not deliver without an authentication header the owner enabled.
+      if (enabledTypes.includes('bearer') && saved.some(entry => entry.type === 'bearer' && entry.enabled)) {
+        throw new WebhookCredentialsUnavailable()
+      }
+      const config = {
+        enabledTypes: enabledTypes.filter(type => type !== 'bearer'),
+        entries: saved.filter(entry => entry.type !== 'bearer')
+      }
       const entries = activeEntries(config)
       if (!entries.length) return {}
       checkConflicts(config)
@@ -202,7 +213,7 @@ export class WebhookCredentials {
         checkName(name)
         const value = read('value')
         const header = entry.type === 'basic' ? 'Basic ' + Buffer.from(read('username') + ':' + value).toString('base64')
-          : entry.type === 'bearer' ? 'Bearer ' + value : value
+          : value
         validateHeaderValue(name, header)
         return [name, header]
       }))
