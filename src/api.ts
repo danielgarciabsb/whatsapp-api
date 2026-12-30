@@ -10,6 +10,7 @@ import { webhookAuthTypes, webhookMaxEntries, webhookMaxHeaderName, webhookMaxSe
 import { Channels, normalize, type ChannelInput, type Favorite, type Selection, type SelectionPreview, type HistoryPeriod, type HistoryQuery, type ScheduleSelection } from './channels.ts'
 import { decodeImage, maxImages, maxImageUrlLength } from './images.ts'
 import { isUtf8 } from 'node:buffer'
+import { apiTokenPattern, type SaveApiToken } from './api-token-file.ts'
 import { PanelAuth, credentialLimit, invalidPanelSession, type PanelAuthInput } from './panel-auth.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -366,15 +367,15 @@ function normalizeOpenApi30(node: unknown) {
   for (const child of Object.values(schema)) normalizeOpenApi30(child)
 }
 
-export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':memory:', config = settings(), logging = false, chatPath = ':memory:') {
-  if (!/^[\w.~-]{32,256}$/.test(token)) {
+export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':memory:', config = settings(), logging = false, chatPath = ':memory:', saveApiToken?: SaveApiToken) {
+  if (!new RegExp(apiTokenPattern).test(token)) {
     throw new Error('API_TOKEN inválido. Configure .env conforme .env.example.')
   }
   const installation = await retryBusy(() => new Installation(channelsPath, chatPath, wa.dbPath, config.imageCacheDirectory))
   try {
     const services = await openServices(wa, token, installation, config)
     try {
-      return await configureApp(wa, token, installation, services, config, logging)
+      return await configureApp(wa, token, installation, services, config, logging, saveApiToken)
     } catch (error) {
       services.close()
       throw error
@@ -403,7 +404,7 @@ async function openServices(wa: WhatsApp, token: string, storage: Installation, 
 }
 
 async function configureApp(wa: WhatsApp, token: string, storage: Installation,
-    services: Awaited<ReturnType<typeof openServices>>, config: ReturnType<typeof settings>, logging: boolean) {
+    services: Awaited<ReturnType<typeof openServices>>, config: ReturnType<typeof settings>, logging: boolean, saveApiToken?: SaveApiToken) {
   let { channels, chat, queue, panelAuth } = services
   const app = Fastify({
     logger: logging, logController: new Fastify.LogController({ disableRequestLogging: true }),
@@ -618,8 +619,8 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
   const guide = asset('guide.html')
   const phoneLib = readFileSync(require.resolve('libphonenumber-js').replace(/index\.cjs$/, 'bundle/libphonenumber-js.min.js'))
   const languages = Object.fromEntries(locales.map(code => {
-    const { guide, ...ui } = catalogs[code]
-    return [code, ui]
+    const { guide, ...language } = catalogs[code]
+    return [code, { ...language, automatic: automaticFor(code) }]
   }))
   const assets = [
     ['/favicon.svg', 'image/svg+xml', asset('favicon.svg')],
@@ -695,9 +696,32 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     reply.header('Set-Cookie', panelCookie(req, marker))
     return reply.code(204).send()
   })
-  app.get('/auth/settings', { schema: hidden, onRequest: requirePanel }, async () => panelAuth.status())
+  app.get('/auth/settings', { schema: hidden, onRequest: requirePanel }, async (req, reply) => {
+    if (panelAuth.canManageApiToken(req.headers.authorization)) {
+      reply.header('X-API-Token-Access', saveApiToken ? 'write' : 'read')
+    }
+    return panelAuth.status()
+  })
+  app.get('/auth/api-token', { schema: hidden, onRequest: requirePanel }, async req => ({
+    apiToken: panelAuth.revealApiToken(req.headers.authorization)
+  }))
+  app.put<{ Body: { apiToken: string } }>('/auth/api-token', {
+    schema: { ...hidden, body: object({ apiToken: { ...credentialField, pattern: apiTokenPattern } }) },
+    onRequest: requirePanel
+  }, async (req, reply) => {
+    const save = saveApiToken
+    const changed = await panelAuth.rotateApiToken(req.headers.authorization, req.body.apiToken, (previous, next) => {
+      if (!generation.has(req)) throw unavailable()
+      if (!save) throw new ApiError(409, 'Altere o API_TOKEN na configuração do servidor.')
+      try { save(previous, next) }
+      catch { throw new ApiError(503, 'Não foi possível guardar o API_TOKEN.') }
+      token = next
+    })
+    if (changed) reply.header('Set-Cookie', panelCookie(req))
+    return { changed }
+  })
   app.put<{ Body: PanelAuthInput }>('/auth/settings', {
-    schema: { ...hidden, body: object({ apiKey: credential, basic: basicCredential }) },
+    schema: { ...hidden, body: optional({ apiKey: object({ enabled: boolean }), basic: basicCredential, currentApiToken: credentialField }, ['currentApiToken']) },
     onRequest: requirePanel
   }, async req => ({ changed: await panelAuth.update(req.body, req.headers.authorization) }))
 

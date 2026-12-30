@@ -135,7 +135,7 @@ button:disabled { opacity: .55; cursor: default }
 [role=alert] { color: var(--danger); font-size: 14px; margin: var(--space-3) 0 }
 #panel, #docs { max-width: 1040px; margin: var(--inset) auto; padding: 0 var(--gutter) }
 body:has(#dashboard:not([hidden])) :is(nav, #panel) { max-width: 1120px }
-body[data-whatsapp-offline] :is(#chat-link, #library-links, #new-message, #draft-recovery),
+body[data-whatsapp-offline] :is(#chat-link, #library-links a[href="/templates"], #new-message, #draft-recovery),
 body[data-whatsapp-offline] #dashboard > :not(#pairing, #activity:has(#activity-error:not([hidden])), dialog) {
   display: none;
 }
@@ -411,6 +411,13 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 #settings-page .primary { background: var(--accent); color: var(--surface) }
 #settings-page .primary:enabled:hover { box-shadow: 0 0 0 3px var(--tint) }
 .settings-hint { color: var(--muted); font-size: 14px; line-height: 1.5 }
+#api-token-controls {
+  display: grid; gap: var(--space-2); min-width: 0; margin-block-start: var(--space-2);
+  padding-block-start: var(--space-3); border-block-start: 1px solid var(--line);
+}
+#api-token-edit { display: grid; gap: var(--space-2) }
+#api-token-edit button { justify-self: start }
+#panel-token-confirmation { display: grid; gap: var(--space-2); margin-block: var(--space-3) }
 .panel-auth-methods {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: var(--space-3); margin-block: var(--space-3);
@@ -1313,7 +1320,7 @@ nav { flex-wrap: wrap }
 #panel .tabs button { white-space: normal }
 [dir=rtl] :is(#picker-list button, .target-option, .directory) { text-align: start }
 [dir=rtl] :is(.sp-nav, #back svg) { transform: scaleX(-1) }
-[dir=rtl] :is(code, input[type=tel], #token, #panel-api-key, .placeholder) { direction: ltr; unicode-bidi: isolate }
+[dir=rtl] :is(code, input[type=tel], #token, .placeholder) { direction: ltr; unicode-bidi: isolate }
 #exit svg { display: none }
 @media (max-width: 720px) {
   #exit { padding: 0; margin: 0; width: 44px; border: 0 }

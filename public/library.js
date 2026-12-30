@@ -37,12 +37,13 @@ function resetLibrary() {
   libraryData = null
   $('#library-create').disabled = $('#library-refresh').disabled = true
   $('#library-list').replaceChildren()
-  $('#automatic-list').replaceChildren()
+  renderLibrary()
   $('#library-info').hidden = false
   $('#library-info').textContent = tr('linkWhatsappToSeeTheLibrary')
 }
 
 function resetLibrarySession() {
+  $('#picker-search').value = $('#library-search').value = ''
   resetLibrary()
   ++previewVersion
   ++pickerVersion
@@ -53,7 +54,6 @@ function resetLibrarySession() {
   $('#library-form').reset()
   $('#library-form').onsubmit = null
   $('#picker-search').oninput = null
-  $('#picker-search').value = $('#library-search').value = ''
   for (const id of ['#picker-list', '#preview-to', '#preview-content', '#preview-error', '#library-error']) $(id).replaceChildren()
 }
 
@@ -66,6 +66,7 @@ function showLibraryPage(keepSearch = false) {
     if (location.pathname === link.pathname) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
+  if (!keepSearch) $('#library-search').value = ''
   resetLibrary()
   if (!title) return
   const templates = location.pathname === '/templates'
@@ -75,7 +76,6 @@ function showLibraryPage(keepSearch = false) {
   $('#library-description').textContent = tr(templates ? 'templatesDescription' : 'placeholdersDescription')
   $('#library-create').textContent = templates ? tr('createMessage') : tr('createPlaceholder')
   $('#automatic').hidden = templates
-  if (!keepSearch) $('#library-search').value = ''
   if (online) void loadLibrary()
 }
 
@@ -129,18 +129,20 @@ function updateValueCounter() {
 }
 
 function renderLibrary() {
+  const query = normalizeTargetSearch($('#library-search').value)
+  const automatic = location.pathname === '/placeholders'
+    ? (libraryData?.automatic ?? window.catalogs[i18n.locale].automatic).filter(item => matchesEntry(item, query))
+    : []
+  $('#automatic-list').replaceChildren(...automatic.map(item => libraryRow(item, false, query)))
   if (!libraryData) return
   const templates = Array.isArray(libraryData)
-  const query = normalizeTargetSearch($('#library-search').value)
   const entries = (templates ? libraryData : libraryData.custom).filter(item => matchesEntry(item, query))
   const info = $('#library-info')
-  const automatic = (libraryData.automatic ?? []).filter(item => matchesEntry(item, query))
   info.hidden = !!entries.length || !!query && !!automatic.length
   info.textContent = query ? tr('noResults') : templates
     ? tr('createAMessageToUseItAgain')
     : tr('createAPlaceholderToInsertTheSame')
   $('#library-list').replaceChildren(...entries.map(item => libraryRow(item, templates, query)))
-  $('#automatic-list').replaceChildren(...automatic.map(item => libraryRow(item, false, query)))
 }
 
 function libraryRow(item, template, query = '') {

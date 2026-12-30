@@ -76,11 +76,12 @@ if (loginUrl.searchParams.has('reauth')) {
 }
 let needsSignIn = loginUrl.searchParams.has('signed-out')
 try { needsSignIn ||= sessionStorage.getItem(signedOutKey) === '1' } catch {}
-const panelMethodLabels = { apiToken: 'chatWebhookKey', apiKey: 'chatWebhookKey', basic: 'chatWebhookBasic' }
+const panelMethodLabels = { apiToken: 'chatWebhookKey', basic: 'chatWebhookBasic' }
 const panelSecretLabels = { ...panelMethodLabels, basic: 'chatWebhookPassword' }
 let loginMethods = []
 
 function leavePanel(path, { signedOut = false } = {}) {
+  clearApiTokenFields()
   token = ''
   window.WhatsAppChat?.close()
   const url = new URL(path, location.href)
@@ -416,7 +417,7 @@ function showLoginFields() {
   $('#login-secret-field').hidden = $('#token').disabled = !method || verifiedBasic
   $('#access .primary').disabled = !method || $('#login-method').disabled
   $('#login-secret-label').textContent = tr(panelSecretLabels[method] ?? 'chatWebhookKey')
-  $('#token').placeholder = method === 'apiKey' || method === 'basic' ? '' : tr('pasteYourToken')
+  $('#token').placeholder = method === 'basic' ? '' : tr('pasteYourToken')
   $('#token-help').hidden = method !== 'apiToken'
   if (method === 'apiToken') $('#token').setAttribute('aria-describedby', 'token-help')
   else $('#token').removeAttribute('aria-describedby')
@@ -500,7 +501,7 @@ async function signIn({ anonymous = false } = {}) {
     // O cabeçalho explícito impede que o navegador envie credenciais Basic guardadas.
     const headers = { Authorization: '' }
     if (!anonymous && panelEntry && (method !== 'basic' || verifiedBasic)) headers['X-Panel-Entry'] = panelEntry
-    if (method === 'apiKey' || method === 'apiToken') headers['X-API-Key'] = secret
+    if (method === 'apiToken') headers['X-API-Key'] = secret
     else if (method === 'basic' && !verifiedBasic) {
       headers.Authorization = 'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(username + ':' + secret)))
       headers['X-Panel-Login'] = 'password'
@@ -631,7 +632,10 @@ async function render() {
   $('#settings-page').hidden = !settings
   $('#webhook-queue-page').hidden = !queue
   if (returningFromQueue) resetWebhookQueue()
-  if (!settings) $('#diagnostics').open = false
+  if (!settings) {
+    clearApiTokenFields()
+    $('#diagnostics').open = false
+  }
   $('#settings').hidden = docs || settings || queue
   $('#chat-link').hidden = docs || chat
   $('#send-link').hidden = !chat
@@ -845,7 +849,99 @@ function initSearchFields(root = $('#panel')) {
   }
 }
 
-let panelAuthStatus, loadingPanelAuth = false
+let panelAuthStatus, loadingPanelAuth = false, apiTokenAccess
+let apiTokenRevealVersion = 0
+let apiTokenEdited = false
+
+function hideApiToken() {
+  apiTokenRevealVersion++
+  const current = $('#api-token-value')
+  if (!current) return
+  if (!apiTokenEdited) current.value = ''
+  showCredential(current, $('#api-token-reveal'), false)
+}
+
+function clearApiTokenFields() {
+  apiTokenEdited = false
+  hideApiToken()
+  const save = $('#api-token-edit [type=submit]')
+  if (save) save.disabled = true
+  const proof = $('#panel-current-api-token')
+  if (proof) proof.value = ''
+}
+
+window.addEventListener('pagehide', clearApiTokenFields)
+document.addEventListener('visibilitychange', () => { if (document.hidden) hideApiToken() })
+
+function renderPanelTokenConfirmation() {
+  const confirm = $('#panel-token-confirmation')
+  confirm.hidden = !!apiTokenAccess || !['#panel-basic-username', '#panel-basic-secret'].some(id => $(id).value)
+  $('#panel-current-api-token').required = !confirm.hidden
+  if (confirm.hidden) $('#panel-current-api-token').value = ''
+}
+
+function initApiTokenForm() {
+  const current = $('#api-token-value')
+  const eye = $('#api-token-reveal')
+  const form = $('#api-token-form')
+  const save = $('#api-token-edit [type=submit]')
+  const error = $('#api-token-error')
+  const feedback = $('#api-token-feedback')
+  labelCredentialReveal(eye)
+  current.oninput = () => {
+    apiTokenRevealVersion++
+    apiTokenEdited = !!current.value
+    if (!apiTokenEdited) hideApiToken()
+    save.disabled = !apiTokenEdited
+    error.hidden = feedback.hidden = true
+  }
+  eye.onclick = async () => {
+    error.hidden = true
+    if (current.type === 'text') return hideApiToken()
+    if (apiTokenEdited) return showCredential(current, eye, true)
+    const version = ++apiTokenRevealVersion
+    eye.disabled = true
+    try {
+      const { apiToken } = await (await request('/auth/api-token')).json()
+      if (version !== apiTokenRevealVersion || document.hidden || $('#settings-page').hidden) return
+      current.value = apiToken
+      showCredential(current, eye, true)
+    } catch (problem) {
+      if (version === apiTokenRevealVersion) showError(error, problem)
+    } finally { eye.disabled = false }
+  }
+  form.onsubmit = async event => {
+    event.preventDefault()
+    if (apiTokenAccess !== 'write' || save.disabled || !apiTokenEdited) return
+    const apiToken = current.value
+    save.disabled = true
+    const confirmed = await askConfirmation(tr('confirmChangeApiToken'),
+      tr('confirmChangeApiTokenDescription'), tr('changeInstallApiToken'))
+    if (!confirmed || apiTokenAccess !== 'write' || !apiTokenEdited || current.value !== apiToken ||
+        $('#settings-page').hidden) {
+      save.disabled = !apiTokenEdited
+      return
+    }
+    current.readOnly = true
+    error.hidden = feedback.hidden = true
+    hideApiToken()
+    save.disabled = true
+    try {
+      const { changed } = await (await request('/auth/api-token', 'PUT', { apiToken })).json()
+      if (changed) leavePanel('/settings#panel-auth-title')
+      else {
+        clearApiTokenFields()
+        feedback.textContent = tr('settingsSaved')
+        feedback.hidden = false
+      }
+    } catch (problem) {
+      showError(error, problem)
+    } finally {
+      current.readOnly = false
+      save.disabled = !apiTokenEdited
+    }
+  }
+}
 
 function renderPanelAuthWarning() {
   const form = $('#panel-auth-form')
@@ -857,7 +953,9 @@ function renderPanelAuthWarning() {
 function renderPanelAuthStatus() {
   for (const group of document.querySelectorAll('[data-panel-method]')) {
     const state = panelAuthStatus?.[group.dataset.panelMethod]
-    group.querySelector('[data-panel-status]').textContent = state
+    const status = group.querySelector('[data-panel-status]')
+    if (!status) continue
+    status.textContent = state
       ? tr(state.configured ? 'panelCredentialSaved' : 'panelCredentialMissing') : ''
   }
 }
@@ -869,7 +967,14 @@ async function loadPanelAuth() {
   loadingPanelAuth = true
   error.hidden = retry.hidden = true
   try {
-    panelAuthStatus = await (await request('/auth/settings')).json()
+    const response = await request('/auth/settings')
+    apiTokenAccess = response.headers.get('X-API-Token-Access')
+    panelAuthStatus = await response.json()
+    $('#api-token-controls').hidden = !apiTokenAccess
+    $('#api-token-edit').hidden = apiTokenAccess !== 'write'
+    $('#api-token-value').readOnly = apiTokenAccess !== 'write'
+    $('#api-token-external').hidden = apiTokenAccess !== 'read'
+    renderPanelTokenConfirmation()
     for (const group of document.querySelectorAll('[data-panel-method]')) {
       group.querySelector('[name=enabled]').checked = panelAuthStatus[group.dataset.panelMethod].enabled
       group.disabled = false
@@ -891,9 +996,11 @@ function initPanelAuth() {
   const error = $('#panel-auth-error')
   const feedback = $('#panel-auth-feedback')
   $('#panel-auth-retry').onclick = loadPanelAuth
+  initApiTokenForm()
   form.oninput = event => {
     error.hidden = feedback.hidden = true
     if (event.target.matches('[name=enabled]')) renderPanelAuthWarning()
+    renderPanelTokenConfirmation()
   }
   form.onsubmit = async event => {
     event.preventDefault()
@@ -901,9 +1008,12 @@ function initPanelAuth() {
     const groups = [...form.querySelectorAll('[data-panel-method]')]
     const body = Object.fromEntries(groups.map(group => [group.dataset.panelMethod, {
       enabled: group.querySelector('[name=enabled]').checked,
-      secret: group.querySelector('[name=secret]').value,
+      secret: group.querySelector('[name=secret]')?.value,
       username: group.querySelector('[name=username]')?.value
     }]))
+    const proof = $('#panel-current-api-token')
+    if (!$('#panel-token-confirmation').hidden) body.currentApiToken = proof.value
+    proof.value = ''
     error.hidden = feedback.hidden = true
     save.disabled = true
     for (const group of groups) group.disabled = true
@@ -6829,7 +6939,7 @@ document.addEventListener('localechange', () => {
   for (const label of document.querySelectorAll('[data-webhook-label]')) {
     label.textContent = tr(label.dataset.webhookLabel)
   }
-  for (const button of document.querySelectorAll('#chat-webhook-delivery .credential-reveal')) labelCredentialReveal(button)
+  for (const button of document.querySelectorAll('#chat-webhook-delivery .credential-reveal, #api-token-reveal')) labelCredentialReveal(button)
   renderPanelAuthStatus()
   renderChatWebhook()
   renderWebhookQueueItems()

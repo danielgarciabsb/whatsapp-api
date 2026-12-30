@@ -56,20 +56,36 @@
 
   <div class="settings-warning" id="panel-auth-warning" hidden>
     <span aria-hidden="true">⚠️</span>
-    <span>Se desativar todos os métodos de autenticação, a API ficará desprotegida. Qualquer pessoa com acesso ao endereço da API poderá usar os endpoints de envio para enviar mensagens pelo seu WhatsApp e aceder a outras funções da API.</span>
+    <span>Se guardar sem métodos de autenticação ativos, qualquer pessoa com acesso ao painel poderá utilizá-lo.</span>
     <span aria-hidden="true">⚠️</span>
   </div>
   <section class="card" aria-labelledby="panel-auth-title">
     <h2 id="panel-auth-title" tabindex="-1">Acesso ao painel</h2>
     <p class="settings-hint" id="panel-auth-hint">Com todos os métodos desativados, o painel abre sem autenticação. Deixe os campos em branco para conservar os valores guardados.</p>
+    <form id="api-token-form" autocomplete="off"></form>
     <form id="panel-auth-form" aria-describedby="panel-auth-hint" autocomplete="off">
       <div class="panel-auth-methods">
         <fieldset data-panel-method="apiKey" disabled>
-          <legend>Chave de API</legend>
-          <label class="check"><input type="checkbox" name="enabled"> Ativar método</label>
-          <small class="settings-hint" data-panel-status></small>
-          <label for="panel-api-key">Chave de API</label>
-          <input id="panel-api-key" name="secret" type="password" maxlength="256" autocomplete="off" spellcheck="false">
+          <legend>Chave de API (API_TOKEN)</legend>
+          <label class="check"><input type="checkbox" name="enabled" aria-describedby="panel-api-token-help"> Ativar método</label>
+          <p class="settings-hint" id="panel-api-token-help">O painel usa o API_TOKEN da instalação quando este método está ativo.</p>
+          <div id="api-token-controls" hidden>
+            <label for="api-token-value">API Key</label>
+            <div class="field">
+              <input id="api-token-value" form="api-token-form" type="password" placeholder="••••••••" readonly
+                minlength="32" maxlength="256" pattern="[A-Za-z0-9._~\-]{32,256}" autocomplete="off" spellcheck="false" dir="ltr">
+              <button type="button" class="plain credential-reveal" id="api-token-reveal" aria-label="Mostrar credencial" aria-pressed="false" aria-controls="api-token-value">
+                <svg aria-hidden="true"><use href="#eye"/></svg>
+              </button>
+            </div>
+            <div id="api-token-edit" hidden>
+              <p class="settings-hint">Use 32 a 256 letras ASCII, números ou os caracteres . _ ~ -.</p>
+              <button class="outline" type="submit" form="api-token-form" disabled>Trocar chave de API</button>
+            </div>
+            <p class="settings-hint" id="api-token-external" hidden>Altere o API_TOKEN na configuração do servidor.</p>
+            <p class="field-error" id="api-token-error" role="alert" hidden></p>
+            <p class="settings-hint" id="api-token-feedback" role="status" hidden></p>
+          </div>
         </fieldset>
         <fieldset data-panel-method="basic" disabled>
           <legend>Basic Auth</legend>
@@ -82,6 +98,10 @@
           <input id="panel-basic-secret" name="secret" type="password" maxlength="256" autocomplete="new-password" spellcheck="false">
         </fieldset>
       </div>
+      <label id="panel-token-confirmation" hidden>
+        Confirme com o API_TOKEN atual para alterar as credenciais de Basic Auth.
+        <input id="panel-current-api-token" type="password" maxlength="256" autocomplete="off" spellcheck="false">
+      </label>
       <p class="field-error" id="panel-auth-error" role="alert" hidden></p>
       <p id="panel-auth-feedback" class="settings-hint" role="status" hidden></p>
       <div class="actions">

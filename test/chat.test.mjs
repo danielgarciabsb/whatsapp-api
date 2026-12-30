@@ -2592,11 +2592,10 @@ test('webhook envia credenciais e cabeçalhos ativos e guarda apenas valores cif
   const login = headers => app.inject({ method: 'POST', url: '/auth/session', headers })
   const panelSession = await login(auth)
   assert.equal(panelSession.statusCode, 200)
-  const panelKey = { 'x-api-key': 'chave-de-teste-painel' }
   const panelBasic = { enabled: true, username: 'utilizador-de-teste-painel', secret: 'senha-de-teste-painel' }
   const panelSettings = await app.inject({
     method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + panelSession.json().token },
-    payload: { apiKey: { enabled: true, secret: panelKey['x-api-key'] }, basic: panelBasic }
+    payload: { apiKey: { enabled: true }, basic: panelBasic }
   })
   assert.equal(panelSettings.statusCode, 200)
   const basicPage = await app.inject({ url: '/', headers: {
@@ -2605,8 +2604,8 @@ test('webhook envia credenciais e cabeçalhos ativos e guarda apenas valores cif
   const entry = basicPage.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
   assert.ok(entry)
   assert.equal((await login({ 'x-panel-entry': entry, 'x-api-key': configuration.credentials[0].value })).statusCode, 401)
-  assert.equal((await login({ 'x-panel-entry': entry, ...panelKey })).statusCode, 200)
-  assert.equal((await app.inject({ url: webhookPath, headers: panelKey })).statusCode, 401)
+  assert.equal((await login({ 'x-panel-entry': entry, ...auth })).statusCode, 200)
+  assert.equal((await app.inject({ url: webhookPath, headers: { 'x-api-key': configuration.credentials[0].value } })).statusCode, 401)
   const metadata = saved.json().delivery
   for (const [index, credential] of metadata.credentials.entries()) {
     const { username, value, ...expected } = configuration.credentials[index]

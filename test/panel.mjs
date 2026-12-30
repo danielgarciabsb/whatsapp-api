@@ -16,7 +16,7 @@ const testWindow = () => {
   return { ...base, sendWindow: { ...base.sendWindow, enabled: false } }
 }
 
-async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab = 'people', httpCredentials) {
+async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab = 'people', httpCredentials, saveApiToken) {
   const token = randomBytes(32).toString('hex')
   const sent = []
   const wa = {
@@ -35,7 +35,7 @@ async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab 
       return { id: 'msg-' + sent.length }
     }
   }
-  const app = await buildApp(wa, token, ':memory:', { ...testWindow(), duplicateWindow: 0, interval: 0, ...config })
+  const app = await buildApp(wa, token, ':memory:', { ...testWindow(), duplicateWindow: 0, interval: 0, ...config }, false, ':memory:', saveApiToken)
   const url = await app.listen({ port: 0, host: '127.0.0.1' })
   let browser
   t.after(async () => {
@@ -309,9 +309,17 @@ test('mostra o QR e os links de configuração e documentação enquanto aguarda
   }))
   await page.waitForSelector('#qr:visible')
   assert.ok(await page.isHidden('#activity-error'))
-  for (const selector of ['#chat-link', '#library-links', '#new-message', '#queues-tab', '#queues']) {
+  for (const selector of ['#chat-link', '#library-links a[href="/templates"]', '#new-message', '#queues-tab', '#queues']) {
     assert.ok(await page.isHidden(selector), selector)
   }
+  await page.click('#library-links a[href="/placeholders"]')
+  assert.equal(await page.locator('#automatic-list li').count(), 13)
+  assert.ok(await page.isDisabled('#library-create'))
+  await page.fill('#library-search', '{firstname}')
+  assert.deepEqual(await page.locator('#automatic-list strong').allTextContents(), ['{primeironome}'])
+  assert.match(await page.locator('#automatic-list li').innerText(), /João/)
+  await page.click('#settings-back')
+  await page.waitForSelector('#qr:visible')
   await page.click('#settings')
   await page.waitForSelector('#settings-page:visible')
   await page.click('#docs-link')
@@ -589,11 +597,9 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   assert.ok(await page.isHidden('#logout'))
   await checkWidth(page)
 
-  const apiKey = 'chave-exemplo-painel'
   for (const method of ['apiKey', 'basic']) {
     await page.check('[data-panel-method="' + method + '"] input[name=enabled]')
   }
-  await page.fill('#panel-api-key', apiKey)
   await page.fill('#panel-basic-username', username)
   await page.fill('#panel-basic-secret', password)
   await page.click('#panel-auth-save')
@@ -603,22 +609,22 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   assert.match(challenge.headers.get('www-authenticate'), /^Basic /)
   assert.doesNotMatch(await challenge.text(), /id="access"/)
   assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)),
-    ['apiKey', 'basic'])
+    ['apiToken', 'basic'])
   assert.equal(await page.inputValue('#login-method'), 'basic')
   assert.ok(await page.isHidden('#login-username'))
   assert.ok(await page.isHidden('#token'))
-  await page.selectOption('#login-method', 'apiKey')
+  await page.selectOption('#login-method', 'apiToken')
   await page.fill('#token', 'invalida-de-teste')
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#notice[open]')
   assert.equal(await page.textContent('#error'), 'Credenciais inválidas.')
   await page.keyboard.press('Escape')
-  await page.fill('#token', apiKey)
+  await page.fill('#token', token)
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#panel-auth-save:enabled')
   assert.deepEqual(await page.locator('[data-panel-status]').allTextContents(),
-    ['Credencial guardada', 'Credencial guardada'])
-  for (const id of ['panel-api-key', 'panel-basic-username', 'panel-basic-secret']) {
+    ['Credencial guardada'])
+  for (const id of ['panel-basic-username', 'panel-basic-secret']) {
     assert.equal(await page.inputValue('#' + id), '')
   }
 
@@ -643,9 +649,9 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   assert.ok(await page.isHidden('#token'))
   assert.ok(await page.isDisabled('#access button[type=submit]'))
   assert.deepEqual(await page.locator('#login-method option:enabled').evaluateAll(options => options.map(option => option.value)),
-    ['apiKey', 'basic'])
-  await page.selectOption('#login-method', 'apiKey')
-  await page.fill('#token', apiKey)
+    ['apiToken', 'basic'])
+  await page.selectOption('#login-method', 'apiToken')
+  await page.fill('#token', token)
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#new-message:enabled')
 
@@ -654,8 +660,8 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   await page.goto(base + '/docs#swagger')
   await page.waitForSelector('#login-method')
   assert.equal(await page.inputValue('#login-method'), '')
-  await page.selectOption('#login-method', 'apiKey')
-  await page.fill('#token', apiKey)
+  await page.selectOption('#login-method', 'apiToken')
+  await page.fill('#token', token)
   await page.click('#access button[type=submit]')
   const status = page.locator('#swagger .opblock').filter({ has: page.locator('[data-path="/api/status"]') })
   await status.locator('button.opblock-summary-control').click()
@@ -694,6 +700,7 @@ test('acesso ao painel • pede credenciais no formulário após sair, mesmo com
   })
   await page.click('#settings')
   await page.waitForSelector('#panel-auth-save:enabled')
+  await page.uncheck('[data-panel-method="apiKey"] input[name=enabled]')
   await page.check('[data-panel-method="basic"] input[name=enabled]')
   await page.fill('#panel-basic-username', username)
   await page.fill('#panel-basic-secret', password)
@@ -755,13 +762,15 @@ test('acesso ao painel • pede credenciais no formulário após sair, mesmo com
 test('acesso ao painel • desativa e reativa Basic Auth com as credenciais guardadas', async t => {
   const username = 'utilizador-exemplo'
   const password = 'senha-exemplo-painel'
-  const apiKey = 'chave-exemplo-painel'
-  const { page } = await setup(t, false, { uiAuthRecovery: false }, 'pt-PT', 'people', { username, password })
+  const { page, token } = await setup(t, false, { uiAuthRecovery: false }, 'pt-PT', 'people', { username, password })
   const base = new URL(page.url()).origin
   await page.click('#settings')
   const basic = page.locator('[data-panel-method="basic"]')
   const basicToggle = basic.getByLabel('Ativar método')
   const save = page.locator('#panel-auth-save')
+  const apiToggle = page.locator('[data-panel-method="apiKey"]').getByLabel('Ativar método')
+  assert.ok(await apiToggle.isChecked())
+  await apiToggle.uncheck()
   await basicToggle.check()
   await page.fill('#panel-basic-username', username)
   await page.fill('#panel-basic-secret', password)
@@ -791,15 +800,14 @@ test('acesso ao painel • desativa e reativa Basic Auth com as credenciais guar
   }
 
   await page.locator('[data-panel-method="apiKey"]').getByLabel('Ativar método').check()
-  await page.fill('#panel-api-key', apiKey)
   await save.click()
   await page.waitForSelector('#token')
   const form = await fetch(base + '/settings')
   assert.equal(form.status, 200)
   assert.equal(form.headers.get('www-authenticate'), null)
   assert.doesNotMatch(await form.text(), /name="panel-entry"/)
-  assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)), ['apiKey'])
-  await page.fill('#token', apiKey)
+  assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)), ['apiToken'])
+  await page.fill('#token', token)
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#panel-auth-save:enabled')
   assert.equal(await basicToggle.isChecked(), false)
@@ -809,8 +817,8 @@ test('acesso ao painel • desativa e reativa Basic Auth com as credenciais guar
 
   await page.click('#exit')
   await page.waitForSelector('#login-method')
-  assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)), ['apiKey'])
-  await page.fill('#token', apiKey)
+  assert.deepEqual(await page.locator('#login-method option').evaluateAll(options => options.map(option => option.value)), ['apiToken'])
+  await page.fill('#token', token)
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#new-message:enabled')
   await page.click('#settings')
@@ -4337,6 +4345,19 @@ test('biblioteca • gravação antiga não fecha o novo formulário de placehol
   assert.equal(await page.inputValue('#entry-value'), 'Dois')
 })
 
+test('biblioteca • mostra campos automáticos quando o primeiro carregamento falha', async t => {
+  const { page } = await setup(t, false, {}, 'pt-BR')
+  await page.route('**/api/placeholders?locale=pt-BR', route =>
+    route.fulfill({ status: 503, json: { error: 'Lista indisponível' } }), { times: 1 })
+  await page.click('#library-links a[href="/placeholders"]')
+  await page.waitForSelector('#library-info:text("Lista indisponível")')
+  assert.equal(await page.innerText('#automatic-title'), 'Campos de substituição automáticos')
+  assert.equal(await page.locator('#automatic-list li').count(), 13)
+  await page.click('#library-refresh')
+  await page.waitForSelector('#library-info:text("Crie um campo de substituição")')
+  assert.equal(await page.locator('#automatic-list li').count(), 13)
+})
+
 test('biblioteca • exclusão confirmada persiste quando a atualização da lista falha', async t => {
   const { page, token } = await setup(t)
   const url = new URL('/api/placeholders', page.url()).href
@@ -6913,7 +6934,7 @@ test('configurações • limpar o URL do webhook remove as credenciais guardada
     data: {
       enabled: false, url: origin,
       delivery: {
-        enabledTypes: ['apiKey'],
+        enabledTypes: ['apiToken'],
         credentials: [{ type: 'apiKey', enabled: true, name: 'X-API-Key', value: 'chave-de-teste-webhook' }],
         headers: []
       }
@@ -7070,7 +7091,13 @@ for (const mobile of [false, true]) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem('whatsapp.pending.example')), null)
     await page.fill('#token', token)
     await page.click('#access button[type=submit]')
-    await page.waitForSelector('#settings:visible')
+    await page.click('#settings')
+    await page.waitForSelector('#panel-auth-save:enabled')
+    const installedKey = page.getByRole('group', { name: 'Chave de API (API_TOKEN)', exact: true })
+      .getByRole('checkbox', { name: 'Ativar método' })
+    assert.ok(await installedKey.isChecked())
+    assert.ok(await installedKey.isEnabled())
+    assert.ok(await page.locator('#panel-auth-warning').isHidden())
   })
 }
 
@@ -7091,4 +7118,49 @@ test('reposição de fábrica • outro navegador limpa as preferências sem per
   await page.reload()
   await page.waitForSelector('#token:enabled')
   assert.equal(await page.getAttribute('html', 'lang'), 'es')
+})
+
+
+test('chave da API • revela ao clicar e permite voltar a entrar com a nova chave', async t => {
+  let saved
+  const { page, token } = await setup(t, false, {}, 'pt-PT', 'people', undefined, (_, next) => { saved = next })
+  await page.click('#settings')
+  const eye = page.locator('#api-token-reveal')
+  const current = page.getByLabel('API Key', { exact: true })
+  await eye.waitFor()
+  const apiKeyGroup = page.getByRole('group', { name: 'Chave de API (API_TOKEN)', exact: true })
+  assert.ok(await apiKeyGroup.locator('#api-token-reveal').isVisible())
+  assert.equal(await apiKeyGroup.locator('input').count(), 2)
+  const save = apiKeyGroup.getByRole('button', { name: 'Trocar chave de API' })
+  assert.ok(await save.isDisabled())
+  await checkWidth(page)
+  assert.equal(await current.inputValue(), '')
+  await eye.click()
+  await page.waitForSelector('#api-token-value[type=text]')
+  assert.equal(await current.inputValue(), token)
+  await eye.click()
+  assert.equal(await current.inputValue(), '')
+  assert.equal(await current.getAttribute('type'), 'password')
+  const next = 'novo-token-de-teste-para-rotacao-2026'
+  await current.fill(next)
+  await eye.click()
+  assert.equal(await current.inputValue(), next)
+  await eye.click()
+  assert.equal(await current.getAttribute('type'), 'password')
+  await save.click()
+  await page.waitForSelector('#confirmation[open]')
+  assert.equal(await page.textContent('#confirmation-title'), 'Alterar a chave de API?')
+  assert.match(await page.textContent('#confirmation-description'), /A chave atual deixará de funcionar/)
+  await checkWidth(page)
+  await page.click('#confirmation .plain[value=cancel]')
+  assert.equal(saved, undefined)
+  assert.ok(await save.isEnabled())
+  await save.click()
+  await page.waitForSelector('#confirmation[open]')
+  await page.click('#confirmation [value=confirm]')
+  await page.waitForSelector('#token:enabled')
+  assert.equal(saved, next)
+  await page.fill('#token', next)
+  await page.click('#access button[type=submit]')
+  await page.waitForSelector('#api-token-reveal')
 })

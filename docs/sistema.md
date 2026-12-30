@@ -31,18 +31,22 @@ Em **Configurações → Acesso ao painel**, escolha os métodos de acesso. Com 
 
 Com apenas **Basic Auth** ativo, o painel abre após a janela nativa. Se também ativar **Chave de API**, escolha o método no formulário. A opção **Basic Auth** usa a autenticação já validada pelo navegador. Os métodos alternativos pedem as respetivas credenciais.
 
-Para desligar a janela nativa, desmarque **Ativar método** em **Basic Auth** e guarde. Se guardar todos os métodos desativados, qualquer pessoa com acesso ao endereço pode abrir e usar o painel. Pode trocar de método numa única gravação. Desativar qualquer método conserva as credenciais guardadas. Para reativar um método com os mesmos dados, deixe os campos das credenciais em branco. Escolha credenciais diferentes de `API_TOKEN`. O servidor aplica limites separados de dez tentativas por minuto por endereço IP à janela nativa e à criação de sessões.
+A **Chave de API (API_TOKEN)** usa o valor definido na instalação. O método fica ativo por omissão, incluindo após a reposição de fábrica. Para deixar de aceitar o token no acesso ao painel, desmarque **Ativar método** em **Chave de API (API_TOKEN)** e guarde. Os pedidos REST diretos continuam a usar `X-API-Key: <API_TOKEN>`.
 
-A configuração aplica-se a toda a instalação, incluindo antes de associar uma conta e depois de mudar de conta WhatsApp. Os verificadores scrypt com salt ficam na base `data/channels.sqlite`. As credenciais do webhook pertencem à conta associada e são usadas para entregar eventos ao recetor. [Armazenamento de credenciais da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+Com uma sessão autenticada, use o botão de olho junto de **API Key** para revelar o token. Se o servidor obtiver o token de um `.env` local, introduza a nova chave no mesmo campo, escolha **Trocar chave de API** e confirme. A troca atualiza o ficheiro, invalida a chave antiga e encerra as sessões do painel. Se o token vier do ambiente do processo, altere-o na configuração do serviço.
+
+Para desligar a janela nativa, desmarque **Ativar método** em **Basic Auth** e guarde. Se guardar todos os métodos desativados, qualquer pessoa com acesso ao endereço pode abrir e usar o painel. Desativar Basic Auth conserva as credenciais guardadas. Para reativá-lo com os mesmos dados, deixe os campos em branco. Defina uma palavra-passe diferente de `API_TOKEN`. O servidor aplica limites separados de dez tentativas por minuto por endereço IP à janela nativa e à criação de sessões.
+
+A configuração aplica-se a toda a instalação, incluindo antes de associar uma conta e depois de mudar de conta WhatsApp. Os verificadores scrypt de Basic Auth ficam na base `data/channels.sqlite`. As credenciais do webhook pertencem à conta associada e são usadas para entregar eventos ao recetor. [Armazenamento de credenciais da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
 A sessão do painel dura até oito horas. O token da sessão fica em memória no servidor e no separador. Num acesso normal, o navegador pode reutilizar as credenciais Basic da janela nativa. Quando a autenticação está ativa, **Sair** revoga a sessão e mostra a seleção dos métodos ativos, mesmo se houver só um. A marca de saída continua válida ao recarregar ou abrir outro endereço do painel. Para voltar a entrar, envie a credencial do método escolhido pelo formulário. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe na página. Guardar alterações nos métodos ou nas credenciais revoga as sessões do painel e encerra os fluxos de eventos. Para acesso remoto, sirva o painel por HTTPS. **Desconectar**, em **Configurações → Conta WhatsApp**, desassocia a conta WhatsApp. [Basic Auth no navegador](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#basic_authentication_scheme) · [Gestão de sessões da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 
-Se Bearer Token era o único método ativo, entre com o valor de `API_TOKEN` e guarde uma nova configuração de acesso ao painel.
+Se usava uma chave personalizada do painel ou Bearer Token, use agora o valor de `API_TOKEN` da instalação.
 
 ### Recuperar o acesso ao painel
 
 1. Defina temporariamente `UI_AUTH_RECOVERY=true` para suspender a janela de Basic Auth. No serviço local, edite `.env` ou o ambiente do processo e reinicie. No Compose, edite `.env` e execute `docker compose up -d` para recriar o contentor. No Kubernetes, execute `kubectl set env statefulset/whatsapp UI_AUTH_RECOVERY=true` e aguarde `kubectl rollout status statefulset/whatsapp`.
-2. No formulário de acesso, escolha a chave associada a **API_TOKEN** e entre com o valor atual de `API_TOKEN`. Em **Configurações → Acesso ao painel**, guarde uma credencial nova e confirme que consegue entrar com ela.
+2. No formulário de acesso, escolha a chave associada a **API_TOKEN** e entre com o valor atual de `API_TOKEN`. Em **Configurações → Acesso ao painel**, reveja os métodos de acesso e confirme que consegue iniciar sessão.
 3. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração da mesma forma. Os clientes REST continuam a usar `X-API-Key: <API_TOKEN>` durante todo o processo.
 
 ## Usar o painel

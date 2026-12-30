@@ -37,11 +37,15 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 
 ### Acesso ao painel
 
-Com **Basic Auth** ativo, o navegador pede as credenciais na janela nativa, incluindo nos acessos diretos a Configurações, Conversas e Documentação. Se Basic Auth for o único método ativo, o painel abre logo a seguir. Se também ativar **Chave de API**, o painel mostra a escolha do método. Selecionar Basic Auth aproveita a validação do navegador. Para abrir o painel sem autenticação, desative todos os métodos e guarde. As credenciais guardadas ficam disponíveis para reativação.
+O painel usa o mesmo `API_TOKEN` do ficheiro `.env` que os clientes REST usam em `X-API-Key`. Em **Configurações → Acesso ao painel**, **Chave de API (API_TOKEN)** está ativa por omissão e volta a ficar ativa após uma reposição de fábrica. Ao desativar esse método e guardar, o painel deixa de aceitar o token para iniciar sessão. Se **Basic Auth** também estiver desativado, o painel abre sem pedir credenciais. A autenticação dos pedidos REST diretos continua a usar o `API_TOKEN`.
+
+Com **Basic Auth** ativo, o navegador pede as credenciais na janela nativa, incluindo nos acessos diretos a Configurações, Conversas e Documentação. Se Basic Auth for o único método ativo, o painel abre logo a seguir. Se também ativar **Chave de API**, o painel mostra a escolha do método. Selecionar Basic Auth aproveita a validação do navegador. Para abrir o painel sem autenticação, desative todos os métodos e guarde. As credenciais de Basic Auth ficam disponíveis para reativação.
+
+Com uma sessão autenticada, use o botão de olho junto de **API Key** para revelar o token. Se o servidor obtiver o token de um `.env` local, introduza a nova chave no mesmo campo, escolha **Trocar chave de API** e confirme. A troca atualiza o ficheiro, invalida a chave antiga e encerra as sessões do painel. Se o token vier do ambiente do processo, altere-o na configuração do serviço.
 
 A configuração pode ser feita antes do emparelhamento e aplica-se a toda a instalação. Quando a autenticação está ativa, **Sair** revoga a sessão e abre a seleção dos métodos ativos. Escolha um método e introduza a respetiva credencial. Se escolher **Basic Auth**, introduza o utilizador e a palavra-passe no formulário. A validação da janela nativa é usada no acesso normal.
 
-Se perder o acesso, defina temporariamente `UI_AUTH_RECOVERY=true` e volte a iniciar o serviço para suspender o pedido de Basic Auth. Escolha **Chave de API (API_TOKEN)** no formulário, entre com `API_TOKEN` e atualize as credenciais em **Configurações → Acesso ao painel**. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração. [Recuperação por tipo de implantação](docs/sistema.md#recuperar-o-acesso-ao-painel)
+Se perder o acesso, defina temporariamente `UI_AUTH_RECOVERY=true` e volte a iniciar o serviço para suspender o pedido de Basic Auth. Escolha **Chave de API (API_TOKEN)** no formulário, entre com `API_TOKEN` e reveja os métodos em **Configurações → Acesso ao painel**. Volte a definir `UI_AUTH_RECOVERY=false` e aplique a configuração. [Recuperação por tipo de implantação](docs/sistema.md#recuperar-o-acesso-ao-painel)
 
 ### Modalidade Conversas
 

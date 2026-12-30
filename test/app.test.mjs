@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
 import sharp from 'sharp'
+import { saveApiTokenFile } from '../dist/api-token-file.js'
 import { settings } from '../dist/config.js'
 import { buildApp } from '../dist/api.js'
 import { resolveMessage } from '../dist/placeholders.js'
@@ -34,7 +35,7 @@ const metadata = {
   id: groupId, subject: 'Projeto', participants: [{ id: '778899@lid' }]
 }
 
-async function setup(t, config = {}, persistentChat = false) {
+async function setup(t, config = {}, persistentChat = false, saveApiToken) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-test-'))
   const sockets = []
   const sent = []
@@ -68,7 +69,7 @@ async function setup(t, config = {}, persistentChat = false) {
   })
   const path = join(dir, 'channels.sqlite')
   const app = await buildApp(wa, token, path, { ...testSettings(), duplicateWindow: 0, interval: 0, ...config },
-    false, persistentChat ? join(dir, 'chat.sqlite') : ':memory:')
+    false, persistentChat ? join(dir, 'chat.sqlite') : ':memory:', saveApiToken)
   t.after(async () => {
     await app.close()
     await wa.stop()
@@ -122,11 +123,10 @@ test('acesso ao painel • primeiro acesso, métodos, revogação, persistência
   const read = (url, auth, server = app) => server.inject({ url, headers: auth })
   const save = (auth, payload, server = app) => server.inject({ url: settingsPath, method: 'PUT', headers: auth, payload })
   const configuration = {
-    apiKey: { enabled: true, secret: 'chave-exemplo-painel' },
+    apiKey: { enabled: true },
     basic: { enabled: true, username: 'utilizador-exemplo-ç', secret: 'senha-exemplo-painel:ñ' }
   }
   const blank = { apiKey: { enabled: true }, basic: { enabled: true } }
-  const key = { 'x-api-key': configuration.apiKey.secret }
   const basic = { authorization: 'Basic ' + Buffer.from(configuration.basic.username + ':' + configuration.basic.secret).toString('base64') }
   const withBasicGate = async credential => {
     const response = await read('/', basic)
@@ -140,6 +140,7 @@ test('acesso ao painel • primeiro acesso, métodos, revogação, persistência
   assert.equal((await read(settingsPath, headers)).statusCode, 401)
   assert.equal((await save(headers, configuration)).statusCode, 401)
   const first = await panelSession(headers)
+  assert.deepEqual((await read(settingsPath, first)).json().apiKey, { enabled: true, configured: true })
   assert.equal((await save(first, blank)).statusCode, 400)
   for (const method of Object.keys(configuration)) {
     const reused = { ...configuration, [method]: { ...configuration[method], secret: token } }
@@ -147,33 +148,33 @@ test('acesso ao painel • primeiro acesso, métodos, revogação, persistência
   }
   assert.deepEqual((await save(first, configuration)).json(), { changed: true })
   assert.equal((await read('/panel', first)).statusCode, 401)
-  assert.deepEqual((await read(methodsPath)).json(), { methods: ['apiKey', 'basic'] })
+  assert.deepEqual((await read(methodsPath)).json(), { methods: ['apiToken', 'basic'] })
   const invalid = await login(await withBasicGate({ 'x-api-key': 'outro-valor-de-teste' }))
   assert.equal(invalid.statusCode, 401)
-  for (const credential of [await withBasicGate(headers), { authorization: 'Basic inválido' }, { ...key, ...basic }]) {
+  for (const credential of [{ authorization: 'Basic inválido' }, { ...headers, ...basic }]) {
     const response = await login(credential)
     assert.equal(response.statusCode, 401)
     assert.deepEqual(response.json(), invalid.json())
   }
-  const keySession = await panelSession(await withBasicGate(key))
+  const keySession = await panelSession(await withBasicGate(headers))
   const basicSession = await panelSession(basic)
   assert.equal((await read('/api/status', headers)).statusCode, 200)
-  for (const credential of [key, basic]) assert.equal((await read('/api/status', credential)).statusCode, 401)
+  for (const credential of [basic]) assert.equal((await read('/api/status', credential)).statusCode, 401)
   for (const auth of [keySession, basicSession]) assert.equal((await read('/panel', auth)).statusCode, 200)
   const status = (await read(settingsPath, keySession)).json()
   assert.deepEqual(status, Object.fromEntries(Object.keys(blank).map(method => [method, { enabled: true, configured: true }])))
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     const values = JSON.stringify(db.prepare('SELECT credential FROM panel_credentials').all())
-    for (const value of [...Object.values(configuration).map(method => method.secret), configuration.basic.username]) {
+    for (const value of [token, configuration.basic.secret, configuration.basic.username]) {
       assert.equal(values.includes(value), false)
     }
-    const verifiers = db.prepare('SELECT credential FROM panel_credentials').all()
+    const verifiers = db.prepare("SELECT credential FROM panel_credentials WHERE method = 'basic'").all()
       .flatMap(row => {
         const { secret, username } = JSON.parse(row.credential)
         return username ? [secret, username] : [secret]
       })
-    assert.equal(new Set(verifiers.map(verifier => verifier.salt)).size, 3)
+    assert.equal(new Set(verifiers.map(verifier => verifier.salt)).size, 2)
     assert.ok(verifiers.every(({ salt, hash }) => /^[a-f0-9]{32}$/.test(salt) && /^[a-f0-9]{64}$/.test(hash)))
   } finally { db.close() }
 
@@ -201,7 +202,7 @@ test('acesso ao painel • primeiro acesso, métodos, revogação, persistência
   assert.match(Buffer.from((await restEvents.read()).value).toString(), /"online":false/)
   await restEvents.cancel()
   assert.equal((await read('/panel', basicSession)).statusCode, 401)
-  assert.deepEqual((await login(await withBasicGate(key))).json(), invalid.json())
+  assert.deepEqual((await login(await withBasicGate(headers))).json(), invalid.json())
 
   sockets[0].open()
   await wa.logout()
@@ -219,7 +220,7 @@ test('acesso ao painel • primeiro acesso, métodos, revogação, persistência
     const rotated = await panelSession(basic, restored)
     assert.equal((await read(settingsPath, rotated, restored)).json().apiKey.configured, true)
     assert.deepEqual((await save(recovered, blank, restored)).json(), { changed: true })
-    const enabledAgain = await panelSession(key, restored)
+    const enabledAgain = await panelSession(headers, restored)
     const now = Date.now()
     const clock = t.mock.method(Date, 'now', () => now + 8 * 60 * 60 * 1000)
     assert.equal((await read('/panel', enabledAgain, restored)).statusCode, 401)
@@ -244,11 +245,30 @@ test('acesso ao painel • migra instalações com Bearer como único método at
       assert.equal(session.statusCode, 200)
       const update = await restored.inject({
         method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + session.json().token },
-        payload: { basic: { enabled: false }, apiKey: { enabled: true, secret: 'chave-nova-de-teste' } }
+        payload: { basic: { enabled: false }, apiKey: { enabled: true } }
       })
       assert.equal(update.statusCode, 200)
-      assert.deepEqual((await restored.inject('/auth/methods')).json(), { methods: ['apiKey'] })
-      assert.deepEqual(db.prepare('SELECT method FROM panel_credentials').all().map(row => row.method), ['apiKey'])
+      assert.deepEqual((await restored.inject('/auth/methods')).json(), { methods: ['apiToken'] })
+      assert.deepEqual(db.prepare('SELECT method FROM panel_credentials').all().map(row => row.method), ['apiToken'])
+    } finally { await restored.close() }
+  } finally { db.close() }
+})
+
+test('acesso ao painel • substitui a chave personalizada antiga pelo API_TOKEN', async t => {
+  const { app, wa, path } = await setup(t, { uiAuthRecovery: false })
+  await app.close()
+  const db = new DatabaseSync(path)
+  try {
+    db.prepare('INSERT INTO panel_credentials VALUES (?, ?)').run('apiKey', JSON.stringify({ enabled: true }))
+    db.exec('INSERT INTO panel_access_settings (id) VALUES (1)')
+    const restored = await buildApp(wa, token, path, { ...testSettings(), uiAuthRecovery: false })
+    try {
+      const login = headers => restored.inject({ method: 'POST', url: '/auth/session', headers })
+      assert.equal((await login({ 'x-api-key': 'chave-antiga-de-exemplo' })).statusCode, 401)
+      assert.equal((await login(headers)).statusCode, 200)
+      assert.deepEqual(db.prepare('SELECT method, credential FROM panel_credentials').all().map(row => ({ ...row })), [
+        { method: 'apiToken', credential: '{"enabled":true}' }
+      ])
     } finally { await restored.close() }
   } finally { db.close() }
 })
@@ -271,6 +291,7 @@ test('acesso ao painel • guarda o acesso livre mesmo sem credenciais configura
   const restored = await buildApp(wa, token, path, { ...testSettings(), uiAuthRecovery: false })
   try {
     assert.deepEqual((await restored.inject({ url: '/auth/methods' })).json(), { methods: [] })
+    assert.equal((await openSession(restored, headers)).statusCode, 401)
     const anonymous = await openSession(restored)
     assert.equal(anonymous.statusCode, 200)
     const panelHeaders = { authorization: 'Panel ' + anonymous.json().token }
@@ -285,12 +306,11 @@ test('acesso ao painel • permite escolher métodos ativos e exige credenciais 
   const login = headers => app.inject({ method: 'POST', url: '/auth/session', headers })
   const basic = { enabled: true, username: 'nome-exemplo', secret: 'senha-ficticia-de-teste' }
   const basicHeader = { authorization: 'Basic ' + Buffer.from(basic.username + ':' + basic.secret).toString('base64') }
-  const apiKey = 'chave-ficticia-de-teste'
   const bootstrap = await login(headers)
   assert.equal(bootstrap.statusCode, 200)
   const saved = await app.inject({
     method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + bootstrap.json().token },
-    payload: { basic, apiKey: { enabled: true, secret: apiKey } }
+    payload: { basic, apiKey: { enabled: true } }
   })
   assert.equal(saved.statusCode, 200)
 
@@ -312,13 +332,13 @@ test('acesso ao painel • permite escolher métodos ativos e exige credenciais 
     assert.doesNotMatch(form.body, /name="panel-entry"/)
   }
   assert.deepEqual((await app.inject({ url: '/auth/methods', headers: { cookie } })).json(),
-    { methods: ['apiKey', 'basic'], signedOut: true })
+    { methods: ['apiToken', 'basic'], signedOut: true })
   assert.equal((await login({ cookie, 'x-panel-entry': oldEntry })).statusCode, 401)
   assert.equal((await login({ cookie, ...basicHeader })).statusCode, 401)
   assert.equal((await login({ cookie, 'x-api-key': 'valor-incorreto' })).statusCode, 401)
   const forged = cookie.slice(0, -2) + (cookie.at(-2) === 'A' ? 'B' : 'A') + cookie.at(-1)
-  assert.equal((await login({ cookie: forged, 'x-api-key': apiKey })).json().errorKey, 'panelEntryExpired')
-  assert.equal((await login({ cookie, 'x-api-key': apiKey })).statusCode, 200)
+  assert.equal((await login({ cookie: forged, 'x-api-key': token })).json().errorKey, 'panelEntryExpired')
+  assert.equal((await login({ cookie, 'x-api-key': token })).statusCode, 200)
   assert.equal((await login({ cookie, authorization: 'Bearer ' + token })).statusCode, 401)
   const resumed = await login({ cookie, ...basicHeader, 'x-panel-login': 'password' })
   assert.equal(resumed.statusCode, 200)
@@ -333,11 +353,10 @@ test('acesso ao painel • o desafio Basic precede o formulário e protege a tro
   assert.match((await app.inject('/')).body, /id="access"/)
   const bootstrap = await login(headers)
   assert.equal(bootstrap.statusCode, 200)
-  const key = 'chave-exemplo-painel'
   const basic = { enabled: true, username: 'utilizador-exemplo', secret: 'senha-exemplo-painel' }
   const setupResult = await app.inject({
     method: 'PUT', url: '/auth/settings', headers: { authorization: 'Panel ' + bootstrap.json().token },
-    payload: { apiKey: { enabled: true, secret: key }, basic }
+    payload: { apiKey: { enabled: true }, basic }
   })
   assert.equal(setupResult.statusCode, 200)
   for (const url of ['/', '/settings', '/settings/webhook-queue', '/compose', '/templates', '/placeholders', '/chat', '/docs']) {
@@ -362,13 +381,13 @@ test('acesso ao painel • o desafio Basic precede o formulário e protege a tro
   assert.match(page.body, /id="access"/)
   const entry = page.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
   assert.ok(entry)
-  assert.equal((await login({ 'x-api-key': key })).json().errorKey, 'panelEntryExpired')
+  assert.equal((await login({ 'x-api-key': token })).json().errorKey, 'panelEntryExpired')
   assert.equal((await login({ authorization: 'Bearer ' + token })).statusCode, 401)
-  assert.equal((await login({ 'x-api-key': key, 'x-panel-entry': 'prova-invalida' })).statusCode, 401)
+  assert.equal((await login({ 'x-api-key': token, 'x-panel-entry': 'prova-invalida' })).statusCode, 401)
   assert.equal((await login({ 'x-api-key': 'chave-incorreta', 'x-panel-entry': entry })).json().errorKey, 'panelInvalidCredentials')
-  const entered = await login({ 'x-api-key': key, 'x-panel-entry': entry })
+  const entered = await login({ 'x-api-key': token, 'x-panel-entry': entry })
   assert.equal(entered.statusCode, 200)
-  assert.equal((await login({ 'x-api-key': key, 'x-panel-entry': entry })).json().errorKey, 'panelEntryExpired')
+  assert.equal((await login({ 'x-api-key': token, 'x-panel-entry': entry })).json().errorKey, 'panelEntryExpired')
   const nativePage = await app.inject({ url: '/settings', headers: correctBasic })
   const nativeEntry = nativePage.body.match(/name="panel-entry" content="([\w-]{43})"/)?.[1]
   assert.ok(nativeEntry)
@@ -3703,23 +3722,27 @@ test('reposição de fábrica • exige sessão e chave da instalação mesmo se
   const { app, sockets, socket, get } = await setup(t)
   socket.update({ qr: 'offline' })
   const panel = await panelHeaders(app)
-  const secret = 'panel-example'
+  const wrongToken = 'panel-example'
   const saved = await app.inject({ method: 'PUT', url: '/auth/settings', headers: panel,
-    payload: { apiKey: { enabled: true, secret }, basic: { enabled: false } } })
+    payload: { apiKey: { enabled: false }, basic: { enabled: false } } })
   assert.equal(saved.statusCode, 200)
-  const current = await panelHeaders(app, secret)
+  const login = await app.inject({ method: 'POST', url: '/auth/session' })
+  assert.equal(login.statusCode, 200)
+  const current = { authorization: 'Panel ' + login.json().token }
   const reset = (headers, apiToken = token) => app.inject({ method: 'POST', url: factoryReset, headers, payload: { apiToken } })
   assert.equal((await reset(headers)).statusCode, 401)
   assert.equal((await reset(panel)).statusCode, 401)
-  assert.equal((await reset(current, secret)).statusCode, 403)
-  assert.deepEqual((await get('/auth/methods')).json().methods, ['apiKey'])
+  assert.equal((await reset(current, wrongToken)).statusCode, 403)
+  assert.deepEqual((await get('/auth/methods')).json().methods, [])
   assert.equal(sockets.length, 1)
   assert.equal((await reset(current)).statusCode, 204)
   assert.equal(socket.loggedOut, undefined)
   assert.equal(socket.destroyed, true)
   assert.equal((await reset(current)).statusCode, 401)
   assert.deepEqual((await get('/auth/methods')).json().methods, ['apiToken'])
-  await panelHeaders(app)
+  const fresh = await panelHeaders(app)
+  assert.deepEqual((await app.inject({ url: '/auth/settings', headers: fresh })).json().apiKey,
+    { enabled: true, configured: true })
   sockets[1].update({ qr: 'new-test-qr' })
   assert.match((await get('/api/qrcode')).json().qrcode, /^data:image\/png/)
 })
@@ -3868,4 +3891,56 @@ test('reposição de fábrica • uma reconexão em curso que falhe não impede 
   assert.equal(await reset, 204)
   assert.equal(sockets.at(-1).user, undefined)
   assert.ok(!existsSync(path + '.factory-reset'))
+})
+
+
+test('chave da API • exige sessão autenticada e persiste a troca para painel, REST e reposição', async t => {
+  let env
+  const save = (previous, next) => saveApiTokenFile(env, previous, next)
+  const { app, path, wa } = await setup(t, {}, false, save)
+  env = join(dirname(path), '.env')
+  writeFileSync(env, 'PORT=3000\r\nexport API_TOKEN="' + token + '" # configuração\r\n')
+  const request = (method, url, headers, payload) => app.inject({ method, url, headers, payload })
+  const panel = await panelHeaders(app)
+  const next = 'nova-chave-ficticia-de-teste-1234567890'
+  assert.equal((await request('GET', '/auth/api-token', headers)).statusCode, 401)
+  const current = await request('GET', '/auth/api-token', panel)
+  assert.equal(current.headers['cache-control'], 'no-store')
+  assert.equal(current.json().apiToken, token)
+  assert.equal((await request('PUT', '/auth/api-token', panel, { apiToken: 'curta' })).statusCode, 400)
+  const editedElsewhere = 'PORT=3001\nAPI_TOKEN=' + next + '\n'
+  const original = readFileSync(env, 'utf8')
+  writeFileSync(env, editedElsewhere)
+  assert.equal((await request('PUT', '/auth/api-token', panel, { apiToken: next })).statusCode, 503)
+  assert.equal(readFileSync(env, 'utf8'), editedElsewhere)
+  assert.equal((await request('GET', '/auth/api-token', panel)).json().apiToken, token)
+  writeFileSync(env, original)
+  assert.equal((await request('PUT', '/auth/api-token', panel, { apiToken: next })).json().changed, true)
+  assert.equal(readFileSync(env, 'utf8'), 'PORT=3000\r\nexport API_TOKEN=' + next + ' # configuração\r\n')
+  assert.equal((await request('GET', '/auth/api-token', panel)).statusCode, 401)
+  assert.equal((await request('GET', '/api/status', headers)).statusCode, 401)
+  assert.equal((await request('GET', '/api/status', { 'x-api-key': next })).statusCode, 200)
+  const rotated = await panelHeaders(app, next)
+  assert.equal((await request('POST', '/auth/factory-reset', rotated, { apiToken: next })).statusCode, 204)
+  await panelHeaders(app, next)
+  await app.close()
+  const restored = await buildApp(wa, next, path, testSettings(), false, ':memory:', save)
+  try {
+    assert.equal((await restored.inject({ url: '/api/status', headers: { 'x-api-key': next } })).statusCode, 200)
+  } finally { await restored.close() }
+})
+
+test('chave da API • painel aberto não dá acesso à chave nem permite criar credenciais sem prova', async t => {
+  const { app } = await setup(t, {}, false, () => assert.fail('não deve gravar'))
+  const panel = await panelHeaders(app)
+  const request = (method, url, headers, payload) => app.inject({ method, url, headers, payload })
+  const apiKey = { enabled: false }
+  assert.equal((await request('PUT', '/auth/settings', panel, { apiKey, basic: { enabled: false } })).statusCode, 200)
+  const login = await request('POST', '/auth/session')
+  const anonymous = { authorization: 'Panel ' + login.json().token }
+  assert.equal((await request('GET', '/auth/api-token', anonymous)).statusCode, 403)
+  assert.equal((await request('PUT', '/auth/api-token', anonymous, { apiToken: 'nova-chave-ficticia-de-teste-1234567890' })).statusCode, 403)
+  const basic = { enabled: true, username: 'exemplo', secret: 'senha-ficticia' }
+  assert.equal((await request('PUT', '/auth/settings', anonymous, { apiKey, basic })).statusCode, 403)
+  assert.equal((await request('PUT', '/auth/settings', anonymous, { apiKey, basic, currentApiToken: token })).statusCode, 200)
 })
