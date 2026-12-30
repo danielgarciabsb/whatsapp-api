@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "Netzwerkfehler",
     "chatWebhookTimeout": "Zeitüberschreitung",
     "chatWebhookDestinationBlocked": "Ziel nicht zulässig",
+    "chatWebhookUrlFormat": "Geben Sie eine gültige HTTP- oder HTTPS-URL ein.",
     "chatWebhookInvalidUrl": "Geben Sie eine öffentliche HTTPS-URL oder einen vom Server zugelassenen Ursprung ein.",
     "chatWebhookStatusUnavailable": "Der Webhook-Status konnte nicht geladen werden.",
     "chatWebhookLinkAccount": "Verknüpfen Sie WhatsApp, um den Webhook zu konfigurieren.",

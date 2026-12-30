@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "Ошибка сети",
     "chatWebhookTimeout": "Время ожидания истекло",
     "chatWebhookDestinationBlocked": "Адрес назначения запрещён",
+    "chatWebhookUrlFormat": "Введите действительный URL с протоколом HTTP или HTTPS.",
     "chatWebhookInvalidUrl": "Укажите публичный URL HTTPS или источник, разрешённый сервером.",
     "chatWebhookStatusUnavailable": "Не удалось загрузить статус вебхука.",
     "chatWebhookLinkAccount": "Подключите WhatsApp, чтобы настроить вебхук.",

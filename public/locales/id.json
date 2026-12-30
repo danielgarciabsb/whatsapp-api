@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "Gangguan jaringan",
     "chatWebhookTimeout": "Waktu habis",
     "chatWebhookDestinationBlocked": "Tujuan tidak diizinkan",
+    "chatWebhookUrlFormat": "Masukkan URL HTTP atau HTTPS yang valid.",
     "chatWebhookInvalidUrl": "Masukkan URL HTTPS publik atau origin yang diizinkan server.",
     "chatWebhookStatusUnavailable": "Gagal memuat status webhook.",
     "chatWebhookLinkAccount": "Tautkan WhatsApp untuk mengatur webhook.",

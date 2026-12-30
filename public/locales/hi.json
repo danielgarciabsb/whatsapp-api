@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "नेटवर्क त्रुटि",
     "chatWebhookTimeout": "समय सीमा समाप्त",
     "chatWebhookDestinationBlocked": "गंतव्य की अनुमति नहीं है",
+    "chatWebhookUrlFormat": "कोई मान्य HTTP या HTTPS URL दर्ज करें।",
     "chatWebhookInvalidUrl": "कोई सार्वजनिक HTTPS URL या सर्वर द्वारा अनुमत ओरिजिन दर्ज करें।",
     "chatWebhookStatusUnavailable": "वेबहुक की स्थिति लोड नहीं हो सकी।",
     "chatWebhookLinkAccount": "वेबहुक कॉन्फ़िगर करने के लिए WhatsApp लिंक करें।",

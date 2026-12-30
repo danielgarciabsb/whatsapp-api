@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "নেটওয়ার্ক ত্রুটি",
     "chatWebhookTimeout": "সময়সীমা শেষ",
     "chatWebhookDestinationBlocked": "গন্তব্যের অনুমতি নেই",
+    "chatWebhookUrlFormat": "একটি বৈধ HTTP বা HTTPS URL লিখুন।",
     "chatWebhookInvalidUrl": "একটি সর্বজনীন HTTPS URL বা সার্ভার অনুমোদিত উৎস লিখুন।",
     "chatWebhookStatusUnavailable": "ওয়েবহুকের স্থিতি লোড করা যায়নি।",
     "chatWebhookLinkAccount": "ওয়েবহুক কনফিগার করতে WhatsApp সংযুক্ত করুন।",

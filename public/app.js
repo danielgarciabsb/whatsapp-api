@@ -4507,9 +4507,21 @@ function webhookOrigin(url) {
   try { return new URL(url).origin } catch { return '' }
 }
 
+function validWebhookUrl(value) {
+  if (!/^https?:\/\/[^/]/i.test(value) || /[\s\u0000-\u001f\u007f\\#]/u.test(value)) return false
+  try {
+    const url = new URL(value)
+    return !url.username && !url.password && url.href.length <= 4096
+  } catch {
+    return false
+  }
+}
+
 function renderChatWebhook() {
   const disabled = !webhookSettings || webhookSaving
-  for (const id of ['url', 'enabled', 'save', 'delivery']) $('#chat-webhook-' + id).disabled = disabled
+  for (const id of ['url', 'save', 'delivery']) $('#chat-webhook-' + id).disabled = disabled
+  const url = $('#chat-webhook-url')
+  $('#chat-webhook-enabled').disabled = disabled || url.hasAttribute('aria-invalid') || !validWebhookUrl(url.value.trim())
   $('#chat-webhook-origin').hidden = !$('#chat-webhook-delivery .webhook-entry[data-id]') ||
     webhookOrigin($('#chat-webhook-url').value) === webhookOrigin(webhookSettings?.url)
   const pending = webhookReadFailed ? tr('chatWebhookStatusUnavailable')
@@ -4671,11 +4683,20 @@ function clearChatWebhookError() {
   $('#chat-webhook-error').textContent = ''
 }
 
+function rejectWebhookUrl(error) {
+  $('#chat-webhook-enabled').setAttribute('aria-checked', 'false')
+  $('#chat-webhook-url').setAttribute('aria-invalid', 'true')
+  showError($('#chat-webhook-error'), error)
+}
+
 function editChatWebhook(delivery = false) {
   webhookDirty = true
   webhookDeliveryDirty ||= delivery
   webhookFeedback = undefined
-  clearChatWebhookError()
+  if (!delivery || !$('#chat-webhook-url').hasAttribute('aria-invalid')) clearChatWebhookError()
+  if (!delivery && !validWebhookUrl($('#chat-webhook-url').value.trim())) {
+    rejectWebhookUrl({ message: tr('chatWebhookUrlFormat') })
+  }
   renderChatWebhook()
 }
 
@@ -4718,6 +4739,11 @@ function initChatWebhook() {
   const submit = $('#chat-webhook-save')
   initChatWebhookDelivery()
   url.oninput = () => editChatWebhook()
+  url.oninvalid = event => {
+    event.preventDefault()
+    editChatWebhook()
+    url.focus()
+  }
   toggle.onclick = () => {
     toggle.setAttribute('aria-checked', String(toggle.getAttribute('aria-checked') !== 'true'))
     editChatWebhook()
@@ -4727,6 +4753,11 @@ function initChatWebhook() {
     if (!webhookSettings || webhookSaving || !sessionId) return
     const current = session
     const targetUrl = url.value.trim()
+    if (!validWebhookUrl(targetUrl) && (targetUrl || toggle.getAttribute('aria-checked') === 'true')) {
+      editChatWebhook()
+      url.focus()
+      return
+    }
     const body = { url: targetUrl, enabled: toggle.getAttribute('aria-checked') === 'true' }
     if (webhookDeliveryDirty) body.delivery = chatWebhookDeliveryPayload()
     else if (!targetUrl && (webhookSettings.delivery?.credentials.length || webhookSettings.delivery?.headers.length)) {
@@ -4747,9 +4778,9 @@ function initChatWebhook() {
     } catch (error) {
       if (session !== current) return
       webhookFeedback = undefined
-      showError($('#chat-webhook-error'), error)
       invalidUrl = error.errorKey === 'chatWebhookInvalidUrl'
-      if (invalidUrl) url.setAttribute('aria-invalid', 'true')
+      if (invalidUrl) rejectWebhookUrl(error)
+      else showError($('#chat-webhook-error'), error)
     } finally {
       if (session === current) {
         webhookSaving = false

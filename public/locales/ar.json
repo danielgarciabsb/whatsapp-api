@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "خطأ في الشبكة",
     "chatWebhookTimeout": "انتهت مهلة الانتظار",
     "chatWebhookDestinationBlocked": "الوجهة غير مسموح بها",
+    "chatWebhookUrlFormat": "أدخل عنوان URL صالحًا يبدأ بـ HTTP أو HTTPS.",
     "chatWebhookInvalidUrl": "أدخل عنوان HTTPS عامًا أو مصدرًا يسمح به الخادم.",
     "chatWebhookStatusUnavailable": "تعذّر تحميل حالة الويب هوك.",
     "chatWebhookLinkAccount": "اربط واتساب لإعداد الويب هوك.",

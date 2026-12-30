@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "نیٹ ورک کی خرابی",
     "chatWebhookTimeout": "وقت ختم ہو گیا",
     "chatWebhookDestinationBlocked": "منزل کی اجازت نہیں",
+    "chatWebhookUrlFormat": "درست HTTP یا HTTPS یو آر ایل درج کریں۔",
     "chatWebhookInvalidUrl": "ایک عوامی HTTPS URL یا سرور کی اجازت یافتہ اوریجن درج کریں۔",
     "chatWebhookStatusUnavailable": "ویب ہک کی حالت لوڈ نہیں ہو سکی۔",
     "chatWebhookLinkAccount": "ویب ہک کی ترتیب کے لیے WhatsApp لنک کریں۔",

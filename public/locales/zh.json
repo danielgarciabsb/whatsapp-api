@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "网络错误",
     "chatWebhookTimeout": "请求超时",
     "chatWebhookDestinationBlocked": "目标地址未经授权",
+    "chatWebhookUrlFormat": "请输入有效的 HTTP 或 HTTPS 网址。",
     "chatWebhookInvalidUrl": "请输入公开的 HTTPS 网址或服务器允许的来源。",
     "chatWebhookStatusUnavailable": "无法加载 Webhook 状态。",
     "chatWebhookLinkAccount": "请关联 WhatsApp 以配置 Webhook。",

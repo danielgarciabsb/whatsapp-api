@@ -94,6 +94,7 @@
     "chatWebhookNetworkError": "Netwerkfout",
     "chatWebhookTimeout": "Time-out",
     "chatWebhookDestinationBlocked": "Bestemming niet toegestaan",
+    "chatWebhookUrlFormat": "Voer een geldige HTTP- of HTTPS-URL in.",
     "chatWebhookInvalidUrl": "Voer een openbare HTTPS-URL of een door de server toegestane oorsprong in.",
     "chatWebhookStatusUnavailable": "De webhookstatus kon niet worden geladen.",
     "chatWebhookLinkAccount": "Koppel WhatsApp om de webhook in te stellen.",
