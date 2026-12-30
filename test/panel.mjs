@@ -7141,14 +7141,18 @@ for (const mobile of [false, true]) {
 
 test('reposição de fábrica • outro navegador limpa as preferências sem perder a página pedida', async t => {
   const { page, token } = await setup(t)
-  const login = await page.request.post(new URL('/auth/session', page.url()).href, { headers: { 'X-API-Key': token } })
+  const origin = new URL(page.url()).origin
+  await page.evaluate(() => localStorage.setItem('locale', 'de'))
+  // Simular um painel fechado durante a reposição, sem consultas em segundo
+  // plano que possam navegar para o login quando a sessão for revogada.
+  await page.goto('about:blank')
+  const login = await page.request.post(origin + '/auth/session', { headers: { 'X-API-Key': token } })
   const { token: session } = await login.json()
-  const reset = await page.request.post(new URL('/auth/factory-reset', page.url()).href, {
+  const reset = await page.request.post(origin + '/auth/factory-reset', {
     headers: { authorization: 'Panel ' + session }, data: { apiToken: token }
   })
   assert.equal(reset.status(), 204)
-  await page.evaluate(() => localStorage.setItem('locale', 'de'))
-  await page.goto(new URL('/settings', page.url()).href)
+  await page.goto(origin + '/settings')
   await page.waitForSelector('#token:enabled')
   assert.equal(new URL(page.url()).pathname, '/settings')
   assert.equal(await page.evaluate(() => localStorage.getItem('locale')), null)
