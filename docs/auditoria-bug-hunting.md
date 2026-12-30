@@ -44,3 +44,36 @@ Os 627 cenários tiveram resultado positivo, incluindo os retestes focalizados d
 - Um recetor de webhook pode já ter processado o corpo de um pedido quando o servidor cancela a entrega. Isso limita o efeito da redação às entregas que ainda podem ser interrompidas ou repetidas.
 - O modo de painel aberto continua disponível por configuração e permite operações do painel a quem consegue aceder à instância.
 - O teste de seleção tátil e por teclado em RTL falhou numa execução concorrente e passou isoladamente. A verificação aguarda agora a atualização esperada da caixa de seleção.
+
+## Reauditoria de 30 de dezembro de 2026
+
+A reauditoria foi executada na branch `bug_hunting` sobre `1df1525`, sem merges nem force push. O único estado inicial preservado foi a exclusão de `tarefas.md` no `.gitignore`. Os ensaios usaram dados sintéticos, SQLite temporário ou em memória, sockets WhatsApp simulados e recetores HTTP locais; não foram lidos `.env`, `data/` nem ligadas contas reais. A checklist local de 270 tarefas (245 originais e 25 de seguimento de cinco achados) permaneceu fora do índice e dos commits.
+
+### Referência de ambiente e execução
+
+- Linux x86_64, Node.js 22.22.2 (`engines: >=22.18`), npm 12.0.0, SQLite 3.51.2, Playwright 1.60.0/Chromium 1223.
+- Compilação TypeScript: `npm run build` e `npx --no-install tsc -p tsconfig.json --noEmit` com código 0.
+- Bateria final: `npm test` 306 aprovados/0 falhas; `npm run test:panel` 261/0; `npm run test:chat` 54/0; `npm run test:load` 52/0.
+- Cadeia de fornecimento: `npm audit` e `npm audit --omit=dev` com 0 avisos; `npm audit signatures` com 141 assinaturas e 52 atestações verificadas.
+- Contentor: imagem construída a partir de cópia isolada sem `.env`/`data/`, executada com utilizador 1000, raiz só de leitura, capacidades retiradas e volume temporário; `/health/live` e `/health/ready` responderam 200, `/api/status` 401 sem chave e 200 com chave, encerramento com código 0. `sharp` confirmou descodificação PNG dentro da imagem.
+- Compose: `docker compose config --quiet` validado numa cópia isolada com token fictício. Kubernetes: `kubectl kustomize k8s` produziu cinco recursos válidos; validação estática, sem aplicar ao cluster. Semgrep não está instalado; a análise estática usou `tsc --noEmit`, revisão de código, rotas registadas pelo Fastify e testes automatizados.
+
+### Achados corrigidos nesta reauditoria
+
+| Código | Gravidade | Causa raiz e consequência | Correção e prova | Commit |
+| --- | --- | --- | --- | --- |
+| F01 | Crítica | Eventos externos `protocolMessage` e `messages.update` de edição/revogação aplicavam a alteração a qualquer mensagem existente sem verificar se o autor coincidia com o remetente armazenado. Um participante podia alterar o texto ou apagar/redigir mensagens de outra pessoa na cópia local. | `src/chat.ts` compara `fromMe` e identidades (participante, alternativas e JID canónico) antes de editar ou remover; mensagens legítimas do autor continuam a funcionar. Teste sintético em `test/chat.test.mjs` cobriu grupo, edição, revogação, autor forjado e autor legítimo, com falha antes e sucesso depois; fixtures de `messages.update` receberam o participante real. | `4b46b1d`, `5858b8f` |
+| F02 | Alta | `config.ts` convertia com `Number()` variáveis vazias/espaços em 0 e aceitava hexadecimal ou notação científica; `SEND_INTERVAL_MS=` desativava silenciosamente o intervalo de proteção. `PORT` também aceitava valores não decimais. | `src/config.ts` exige dígitos decimais para inteiros definidos e `src/server.ts` aplica a mesma regra a `PORT`, preservando valores por omissão apenas quando a variável está ausente. Teste de regressão em `test/app.test.mjs` cobre vazio, espaços, hexadecimal, científico, negativo, limites válidos e arranque com `PORT` inválido. | `cb7a5c3` |
+| F03 | Alta | Ao receber uma nova associação PN para um LID já associado, o alias mudava mas o histórico já fundido ficava no PN anterior, duplicando conversas e perdendo mensagens, recibos e multimédia da vista ativa. | `src/chat.ts` conserva o PN anterior como identidade própria, funde o histórico anterior no novo PN e evita remapear o alias do PN antigo. Teste em `test/chat.test.mjs` confirma conversa, mensagens, nova mensagem e download de multimédia após a realocação. | `4b46b1d` |
+| F04 | Média | O calendário do painel limitava a seleção a dez anos após o ano atual; um agendamento válido em 2045 abria com o ano em branco e navegação desativada. | `public/datepicker.js` expande o intervalo de anos para incluir o valor selecionado, mantendo o intervalo padrão para novos agendamentos. Teste Playwright em `test/panel.mjs` abre um picker com 2045, verifica seleção, ano seguinte e navegação até 2055. | `36035be` |
+| F05 | Média | O OpenAPI marcava o corpo de `POST /api/chat/conversations/{jid}/typing` como obrigatório embora o servidor aceite pedido sem corpo, e a referência HTTP descrevia `delivery.headers[].name` com a regra de nomes de placeholders, contradizendo o exemplo e o servidor. | `src/api.ts` publica `requestBody.required: false` para `typing`, `docs/openapi.json` e `docs/referencia-http.md` foram alinhados e o teste de OpenAPI verifica ambos os pontos. | `02851c6` |
+
+Os cincos achados geraram 25 tarefas de seguimento (`AUD-246`–`AUD-270`) nas fases de origem, com investigação, correção, teste, validação e documentação concluídas. O total final da checklist é 270 tarefas (199 críticas, 58 altas e 13 médias).
+
+### Riscos residuais e decisões
+
+- Semgrep não está disponível no ambiente; a revisão estática recorreu a TypeScript estrito e à bateria automatizada. A imagem `node:22-bookworm-slim` não está fixada por digest, embora o lockfile e as assinaturas npm tenham sido verificados.
+- A integração WhatsApp continua validada apenas com sockets simulados; não foi associada qualquer conta real. O cluster Kubernetes atendido pelo `kubectl` não foi modificado: a validação ficou estática e o Compose/Docker foram exercitados em ambiente descartável.
+- O `HEAD` automático das rotas `GET` executa o handler sem devolver corpo; em `/api/chat/media` um `HEAD` de multimédia normal pode preencher a cache, enquanto `HEAD` de visualização única devolve 404 sem consumir. O comportamento foi registado como limitação de método automático, não como alteração de contrato.
+- `StorageUsage` assume que as três bases SQLite partilham a diretoria de dados usada pelo servidor (`data/`); configurações programáticas com diretórios separados não são suportadas pelo comando de instalação. A limpeza de ficheiros de cache com `channels` em memória e o caso de `.env` preexistente vazio em `npm run setup` ficaram registados como limitações de configuração fora do fluxo suportado.
+- O relatório anterior e os códigos R01–R09 foram mantidos como referência histórica; os resultados desta execução constam nesta secção e na checklist local.
