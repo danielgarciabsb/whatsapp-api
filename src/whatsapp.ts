@@ -61,6 +61,8 @@ export class WhatsApp {
   private connection = new AbortController()
   private chatEvents = new EventEmitter()
   private syncChatHistory = false
+  private socketSyncHistory = false
+  private chatHistoryResolver?: (owner: string) => boolean
 
   private restrictionCheck?: Promise<void>
   private identity?: { owner: string, sessionId: string }
@@ -163,18 +165,25 @@ export class WhatsApp {
       return result
     }
     this.store = store
+    const savedId = store.state.creds.me?.id
+    let savedOwner: string | undefined
+    try { savedOwner = savedId ? jidNormalizedUser(savedId) : undefined } catch {}
+    const syncHistory = this.chatHistoryResolver
+      ? (savedOwner ? this.chatHistoryResolver(savedOwner) : false)
+      : this.syncChatHistory
     const socket = this.makeSocket({
       auth: store.state,
       autoConnect: false,
       reconnect,
       logger: pino({ level: 'silent' }),
       markOnlineOnConnect: false,
-      syncFullHistory: this.syncChatHistory,
-      shouldSyncHistoryMessage: () => this.syncChatHistory,
+      syncFullHistory: syncHistory,
+      shouldSyncHistoryMessage: () => syncHistory,
       defaultQueryTimeoutMs: this.timeout,
       connectTimeoutMs: this.timeout
     })
     this.socket = socket
+    this.socketSyncHistory = syncHistory
     const people = this.people = await retryBusy(() => new Contacts(this.dbPath))
     const owner = () => this.socket === socket && socket.user?.id && jidNormalizedUser(socket.user.id)
     for (const event of ['messages.upsert', 'messaging-history.set', 'messaging-history.status',
@@ -233,10 +242,11 @@ export class WhatsApp {
       }
     }
     this.status = 'connecting'
+    let credsSaved = Promise.resolve()
     socket.ev.on('creds.update', changes => {
       if (this.socket !== socket) return
       if (changes.myAppStateKeyId) syncContacts()
-      void retryBusy(() => this.socket === socket ? store.saveCreds() : undefined).catch(() => {
+      credsSaved = retryBusy(() => this.socket === socket ? store.saveCreds() : undefined).catch(() => {
         if (this.socket !== socket) return
         this.sessionFailure()
       })
@@ -280,6 +290,18 @@ export class WhatsApp {
           }).catch(() => this.sessionFailure())
           return
         }
+        if (this.chatHistoryResolver && !syncHistory) {
+          const currentOwner = owner()
+          if (currentOwner && this.chatHistoryResolver(currentOwner)) {
+            void credsSaved.finally(() => {
+              if (this.socket !== socket || this.status !== 'connected' || this.resetting) return
+              const latestOwner = owner()
+              if (latestOwner && this.chatHistoryResolver?.(latestOwner) && !syncHistory) {
+                void this.reconnect().catch(() => console.error('Falha ao ativar o histórico das conversas.'))
+              }
+            })
+          }
+        }
         this.session.emit('online')
         syncContacts()
       }
@@ -297,7 +319,10 @@ export class WhatsApp {
       }
     })
     void socket.connect().catch(() => {
-      if (this.socket === socket && this.status === 'connecting') this.status = 'disconnected'
+      if (this.socket !== socket) return
+      if (this.status === 'connecting') this.status = 'disconnected'
+      this.invalidate(true)
+      this.retiring = this.release()
     })
   }
 
@@ -400,9 +425,18 @@ export class WhatsApp {
     this.syncChatHistory = enabled
   }
 
-  async enableChatHistory() {
-    if (this.syncChatHistory) return false
-    this.syncChatHistory = true
+  setChatHistoryResolver(resolver: (owner: string) => boolean) {
+    this.chatHistoryResolver = resolver
+  }
+
+  async enableChatHistory(owner?: string) {
+    if (this.chatHistoryResolver) {
+      if (!owner || !this.chatHistoryResolver(owner)) return false
+      if (this.socketSyncHistory) return false
+    } else {
+      if (this.syncChatHistory) return false
+      this.syncChatHistory = true
+    }
     if (this.status === 'connected') {
       void this.reconnect().catch(() => console.error('Falha ao ativar o histórico das conversas.'))
       return true
@@ -617,7 +651,9 @@ export class WhatsApp {
     const socket = this.socket
     if (!socket?.signalRepository || this.chatOwner() !== owner) return []
     const signal = this.connection.signal
-    const mappings = await socket.signalRepository.lidMapping.getPNsForLIDs(lids).catch(() => null)
+    const repository = socket.signalRepository
+    const mappings = await bounded(() => repository.lidMapping.getPNsForLIDs(lids), this.timeout, signal)
+      .catch(() => null)
     if (signal.aborted || this.socket !== socket || this.chatOwner() !== owner) return []
     return mappings ?? []
   }
@@ -815,6 +851,7 @@ export class WhatsApp {
   private async release(socket = this.socket) {
     const { people, store } = this
     this.socket = this.people = this.store = this.saving = undefined
+    this.socketSyncHistory = false
     try {
       if (socket) await bounded(() => socket.destroy(), this.timeout, new AbortController().signal)
     } catch {

@@ -301,6 +301,10 @@
       const response = await panelFetch(query.size ? endpoint + '?' + query : endpoint, {
         headers: { 'X-WhatsApp-Session': session }, signal
       })
+      if (response.headers.get('X-Session-Changed')) {
+        handleSessionChanged()
+        return { maxAge: 30000 }
+      }
       if (response.ok) {
         const age = Number(response.headers.get('Age')) || 0
         const servedAt = Date.parse(response.headers.get('Date'))
@@ -776,6 +780,7 @@
     if (sendBlockedNotice.textContent !== notice) sendBlockedNotice.textContent = notice
     textarea.readOnly = attachBtn.disabled = emojiBtn.disabled = quoteEl.querySelector('button').disabled = !!sending
     sendBtn.disabled = !online || !currentJid || !!sending || blocked || !!blockedKey || (!textarea.value.trim() && !attachment)
+    if (newBtn) newBtn.disabled = !online || !!sending
     updateMessageSelection()
   }
 
@@ -857,8 +862,11 @@
 
   function conversationVisible() {
     if (!currentJid || !shell) return false
-    return document.visibilityState === 'visible' &&
-      (!matchMedia('(max-width: 760px)').matches || shell.dataset.mobileView === 'chat')
+    if (document.visibilityState !== 'visible') return false
+    if (matchMedia('(max-width: 760px)').matches && shell.dataset.mobileView !== 'chat') return false
+    if (!matchMedia('(min-width: 1024px)').matches &&
+        ((profileEl && !profileEl.hidden) || (messageDataPanel && !messageDataPanel.hidden))) return false
+    return true
   }
 
   function handleSessionChanged() {
@@ -931,7 +939,12 @@
       if (status.syncing) pollTimer = setTimeout(() => { if (opened) void pollStatus() }, 2000)
       else if (force) void refreshAll()
       if (wasSyncing && !status.syncing) void refreshAll()
-    } catch {}
+    } catch {
+      if (opened && generation === context) {
+        clearTimeout(pollTimer)
+        pollTimer = setTimeout(() => { if (opened) void pollStatus() }, 3000)
+      }
+    }
     finally {
       if (generation === context) {
         pollBusy = false
@@ -1070,7 +1083,7 @@
   }
 
   async function openNewConversation() {
-    if (!newBackdrop || !newBackdrop.hidden) return
+    if (!newBackdrop || !newBackdrop.hidden || sending) return
     newConversationRequest = new AbortController()
     const { signal } = newConversationRequest
     resetMessageActions()
@@ -1154,7 +1167,7 @@
 
   async function startNewConversation(to) {
     const signal = newConversationRequest?.signal
-    if (!signal || signal.aborted || newStarting) return
+    if (!signal || signal.aborted || newStarting || sending) return
     newStarting = true
     newError = ''
     newSearch.focus()
@@ -1224,11 +1237,14 @@
 
   function resetHistory() {
     clearTimeout(switchTimer)
+    clearTimeout(typingTimer)
+    typing = false
     pendingHeadPhoto = null
     historyState = 'idle'
     messages = []; nextCursor = null; latestPageStart = null; messageSeq++
     sending = null
     oldestPage = undefined; historyImported = false; historyUpdates = false
+    historyEl?.replaceChildren()
   }
 
   function currentHistory(jid, seq) {
@@ -1276,6 +1292,13 @@
     for (const message of incoming) byId.set(message.id, { ...byId.get(message.id), ...message })
     messages = [...byId.values()].sort(compareMessageOrder)
     if (quoteTarget && messages.find(message => message.id === quoteTarget.id)?.deleted) clearQuote()
+    if (messageDataTarget) {
+      const updated = messages.find(message => message.id === messageDataTarget.message.id)
+      if (updated) {
+        messageDataTarget.message = updated
+        if (messageDataPanel && !messageDataPanel.hidden) renderMessageData(messageDataTarget)
+      }
+    }
     renderConversation()
     if (!keepPosition) {
       scrollToBottom()
@@ -1666,6 +1689,30 @@
     } finally { button.removeAttribute('aria-disabled') }
   }
 
+  function purgeConversationMedia(jid) {
+    for (const map of [mediaUrls, mediaLoading, mediaErrors, quoteThumbnails]) {
+      for (const key of [...map.keys()]) {
+        if (key === jid || key.startsWith(jid + '\n') || key.startsWith('thumbnail\n' + jid + '\n')) {
+          if (map === mediaUrls) {
+            const url = map.get(key)
+            if (url) { try { URL.revokeObjectURL(url) } catch {} }
+          }
+          map.delete(key)
+        }
+      }
+    }
+    for (const [key, entry] of [...avatars]) {
+      try {
+        const [target, , group, mention] = JSON.parse(key)
+        if (target === jid || group === jid ||
+            (typeof mention === 'string' && mention.includes('chat=' + encodeURIComponent(jid)))) {
+          if (entry.url) { try { URL.revokeObjectURL(entry.url) } catch {} }
+          avatars.delete(key)
+        }
+      } catch {}
+    }
+  }
+
   function forgetConversation(jid, previousJid = jid) {
     listSeq++
     conversations = conversations.filter(item => item.jid !== jid && item.jid !== previousJid)
@@ -1682,6 +1729,9 @@
       resetHistory()
       renderConversation()
       searchEl.focus({ preventScroll: true })
+    } else {
+      purgeConversationMedia(jid)
+      if (previousJid !== jid) purgeConversationMedia(previousJid)
     }
     renderList()
     void loadConversations()
@@ -2593,6 +2643,11 @@
   function updateMessageAfterAction(changed) {
     messages = messages.map(item => item.id === changed.id ? { ...item, ...changed } : item)
     if (changed.deleted && quoteTarget?.id === changed.id) clearQuote()
+    if (messageDataTarget?.message.id === changed.id) {
+      const updated = messages.find(item => item.id === changed.id)
+      if (updated) messageDataTarget.message = updated
+      if (messageDataPanel && !messageDataPanel.hidden) renderMessageData(messageDataTarget)
+    }
   }
 
   async function applySelectedMessageAction(body, target) {
@@ -2866,6 +2921,12 @@
     if (thumbnail) {
       quoteThumbnailObserver.unobserve(thumbnail)
       thumbnail.remove()
+    }
+    if (blockedKey) {
+      blockedKey = null
+      attemptKey = null
+      hintEl.textContent = ''
+      hintEl.classList.remove('is-error')
     }
   }
 
@@ -3216,7 +3277,7 @@
       return
     }
     if (event?.type === 'clear') {
-      stopTyping(); closeNewConversation(false); blockedDrafts.clear(); resetHistory(); listSeq++; conversations = []; currentJid = null; showingArchived = false; listError = null
+      stopTyping(); closeNewConversation(false); blockedDrafts.clear(); clearMedia(); resetHistory(); listSeq++; conversations = []; currentJid = null; showingArchived = false; listError = null
       renderList(); renderConversation()
       return
     }
@@ -3255,7 +3316,8 @@
     if (event?.type === 'message' && (event.jid === currentJid || event.jid === currentConversation?.jid)) {
       if (event.update) {
         const ids = event.receiptIds ?? event.ids ?? (event.id ? [event.id] : null)
-        historyUpdates ||= !ids || messages.some(message => message.timestamp < latestPageStart && ids.includes(message.id))
+        historyUpdates ||= !ids || (latestPageStart !== null &&
+          messages.some(message => message.timestamp <= latestPageStart && ids.includes(message.id)))
       }
       if (messageDataTarget) {
         const id = messageDataTarget.message.id
@@ -3277,12 +3339,22 @@
 
   async function readStream(streamGeneration) {
     let attempt = 0
+    let waitOverride = 0
     while (opened && continueStream && streamGeneration === generation) {
       const controller = new AbortController()
       streamAbort = controller
       try {
-        const response = await panelFetch('/api/chat/events', { signal: controller.signal })
-        if (!response.ok || !response.body) throw new Error('stream')
+        const headers = {}
+        if (sessionId) headers['X-WhatsApp-Session'] = sessionId
+        const response = await panelFetch('/api/chat/events', { headers, signal: controller.signal })
+        if (!response.ok || !response.body) {
+          if (response.headers.get('X-Session-Changed')) handleSessionChanged()
+          if ([400, 401, 403, 404, 405, 415].includes(response.status)) return
+          const seconds = Number(response.headers.get('Retry-After'))
+          if (Number.isFinite(seconds) && seconds > 0) waitOverride = Math.min(seconds * 1000, 60000)
+          throw new Error('stream')
+        }
+        waitOverride = 0
         const reconnected = attempt > 0 || !root._chatStatus
         subscribePresence()
         if (oldestPage) historyUpdates = true
@@ -3315,7 +3387,9 @@
       clearRemotePresence()
       if (currentJid) renderConversationHeader()
       attempt++
-      await new Promise(resolve => setTimeout(resolve, Math.min(10000, 1000 * 2 ** Math.min(attempt, 3))))
+      const delay = waitOverride || Math.min(10000, 1000 * 2 ** Math.min(attempt, 3))
+      waitOverride = 0
+      await new Promise(resolve => setTimeout(resolve, delay))
       if (!opened || !continueStream || streamGeneration !== generation) return
     }
   }
@@ -3328,6 +3402,7 @@
     const currentGeneration = ++generation
     root = document.querySelector('#chat-view')
     if (!root) return
+    root._chatStatus = null
     build()
     updateTexts()
     renderConversation()
@@ -3367,7 +3442,7 @@
     document.removeEventListener('keydown', dismissConversationMenu, true)
     conversations = []; showingArchived = false; resetHistory(); currentJid = null; currentConversation = null; sessionId = null; online = false
     blockedKey = null; attemptKey = null; quoteTarget = null; typing = false; pollBusy = false; pollAgain = false; activationAsked = false
-    if (root) root.replaceChildren()
+    if (root) { root._chatStatus = null; root.replaceChildren() }
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }
   }
 

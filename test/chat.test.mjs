@@ -3309,3 +3309,80 @@ test('Conversas • a fusão de LID ignora nomes provisórios ao escolher o nome
   assert.equal(list[0].jid, phoneJid)
   assert.equal(list[0].name, '+' + phone)
 })
+
+
+test('Conversas • avatar de menção verifica a pertença ao grupo indicado', async t => {
+  const { sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  incoming(socket, message({
+    key: { remoteJid: groupId, participant: phoneJid, id: 'mention-group' },
+    message: { extendedTextMessage: { text: 'Olá @' + phone, contextInfo: { mentionedJid: [phoneJid] } } }
+  }))
+  await tick()
+  let calls = 0
+  socket.profilePictureUrl = async () => { calls++; return 'https://example.whatsapp.net/avatar.jpg' }
+  const originalFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = originalFetch })
+  globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]), {
+    status: 200, headers: { 'content-type': 'image/jpeg' }
+  })
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/avatar?chat=' +
+    encodeURIComponent(groupId) + '&message=mention-group&group=' + encodeURIComponent(groupId)
+  const denied = await request(path)
+  assert.equal(denied.statusCode, 404, denied.body)
+  assert.equal(calls, 0)
+  socket.groupMetadata = async jid => ({
+    id: jid, subject: 'Equipa', participants: [{ id: phoneJid }], announce: false, isCommunity: false
+  })
+  const allowed = await request(path)
+  assert.equal(allowed.statusCode, 200, allowed.body)
+  assert.deepEqual(allowed.rawPayload, Buffer.from([1, 2, 3]))
+  assert.equal(calls, 1)
+})
+
+test('Conversas • apagar mensagem, conversa ou histórico remove entregas pendentes do webhook e preserva tombstones', async t => {
+  const { dir, wa, sockets, request, tick } = await setup(t)
+  const socket = sockets[0]
+  const owner = wa.account().owner
+  const otherJid = '351922222222@s.whatsapp.net'
+  const db = new DatabaseSync(join(dir, 'chat.sqlite'))
+  t.after(() => db.close())
+  incoming(socket,
+    message({ key: { remoteJid: phoneJid, id: 'delete-pending' }, message: { conversation: 'Apagar' } }),
+    message({ key: { remoteJid: phoneJid, id: 'clear-pending' }, message: { conversation: 'Limpar' } }),
+    message({ key: { remoteJid: otherJid, id: 'conversation-pending' }, message: { conversation: 'Conversa' } }))
+  await tick()
+  const enqueue = (id, jid, messageId) => db.prepare(`INSERT INTO chat_webhook_queue
+    (id,owner,body,attempts,next_at,expires_at) VALUES (?,?,?,0,?,?)`).run(id, owner, JSON.stringify({
+      type: 'chat.message.received', id: 'event-' + id,
+      message: { id: messageId, chatJid: jid, sender: null, timestamp: 1, type: 'text',
+        text: 'conteúdo', mediaMime: null, mediaName: null }
+    }), Date.now() + 60000, Date.now() + 86400000)
+  enqueue('queue-delete', phoneJid, 'delete-pending')
+  enqueue('queue-clear', phoneJid, 'clear-pending')
+  enqueue('queue-conversation', otherJid, 'conversation-pending')
+  const waitGone = async id => {
+    for (let i = 0; i < 50; i++) {
+      if (!db.prepare('SELECT 1 FROM chat_webhook_queue WHERE id=?').get(id)) return
+      await sleep(10)
+    }
+    assert.fail('Entrega pendente não removida: ' + id)
+  }
+  socket.ev.emit('messages.delete', { keys: [{ remoteJid: phoneJid, id: 'delete-pending' }] })
+  await tick()
+  await waitGone('queue-delete')
+  assert.ok(db.prepare('SELECT 1 FROM chat_webhook_queue WHERE id=?').get('queue-clear'))
+  const removed = await request('/api/chat/conversations/' + encodeURIComponent(otherJid), { method: 'DELETE' })
+  assert.equal(removed.statusCode, 200, removed.body)
+  await waitGone('queue-conversation')
+  socket.ev.emit('messages.delete', { keys: [{ remoteJid: phoneJid, id: 'clear-pending' }] })
+  await tick()
+  for (let i = 0; i < 50 && db.prepare('SELECT 1 FROM chat_messages WHERE owner=? AND id=?').get(owner, 'clear-pending')?.deleted === 0; i++)
+    await sleep(10)
+  const cleared = await request('/api/chat', { method: 'DELETE' })
+  assert.equal(cleared.statusCode, 200, cleared.body)
+  await waitGone('queue-clear')
+  assert.equal(db.prepare('SELECT count(*) AS n FROM chat_webhook_queue').get().n, 0)
+  assert.ok(db.prepare('SELECT 1 FROM chat_local_deleted_messages WHERE owner=? AND jid=? AND id=?')
+    .get(owner, phoneJid, 'clear-pending'))
+})

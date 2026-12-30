@@ -217,6 +217,7 @@ async function recoverAttempt() {
     }
   } catch {
     if (current !== session || !samePendingKey(key)) return
+    checkingReceipt = false
   }
   $('#recovery').textContent = text
   $('#recovery').hidden = false
@@ -246,7 +247,7 @@ async function request(path, method = 'GET', payload, lookupKey) {
     if (retry && submission.unknown) {
       // A releitura do mesmo erro síncrono nunca pode criar outra tarefa, mesmo se o recibo expirou.
       headers['Idempotency-Replay-Only'] = '1'
-    } else if (previous && !(retry && payload.scheduledAts)) {
+    } else if (previous && !(retry && (payload.scheduledAt || payload.scheduledAts))) {
       const result = await recoverAttempt()
       signal.throwIfAborted()
       if (readPendingKey()) {
@@ -380,6 +381,7 @@ async function askConfirmation(title, description, action, requiresConnection = 
 }
 
 function loginView() {
+  $('#signed-out').hidden = !needsSignIn
   const docs = location.pathname === '/docs'
   const queue = location.pathname === webhookQueuePage
   const settings = location.pathname === '/settings' || queue
@@ -599,6 +601,10 @@ async function render() {
   // Ao recarregar ou avançar sem o modelo, nunca abrir o formulário de envio.
   if (templatePage) history.replaceState(null, '', '/templates')
   const entering = location.pathname
+  if (entering !== '/') {
+    stopHistory()
+    stopScheduleCountdown()
+  }
   const returningFromQueue = lastRenderPath === webhookQueuePage && entering !== webhookQueuePage
   if (lastRenderPath === '/compose' && entering !== '/compose' && $('#composer').open && !sending) captureDraft()
   lastRenderPath = entering
@@ -1053,6 +1059,7 @@ function initPanel() {
   }
   $('#message-form').oninput = event => {
     if (event.target === $('#preview-to') || event.target === $('#emoji-search') || event.target === $('#image-input')) return
+    clearCompletedState()
     $('#send-error').hidden = true
     if (event.target === $('#target-search') && $('#recovery').hidden) $('#receipt').textContent = ''
     if (event.target === $('#message')) {
@@ -3264,7 +3271,8 @@ async function loadQueues(manual = false) {
     const data = await (await request('/api/queues')).json()
     if (version !== queuesVersion) return
     status.hidden = true
-    if (manual || JSON.stringify(data) !== JSON.stringify(queuesData)) renderQueues(data)
+    if (manual || JSON.stringify(data) !== JSON.stringify(queuesData) ||
+        data.items.some(job => job.estimatedAt)) renderQueues(data)
     queuesData = data
   } catch (error) {
     if (version === queuesVersion) showError(status, error)
@@ -3694,7 +3702,15 @@ function renderImages() {
   }))
 }
 
+function clearCompletedState() {
+  if (!$('#composer').hasAttribute('data-completed')) return
+  $('#composer').removeAttribute('data-completed')
+  $('#receipt-actions').hidden = true
+  $('#receipt').textContent = ''
+}
+
 function setImages(urls) {
+  clearCompletedState()
   imageReader?.abort()
   imageReader = null
   attachedImages = urls
@@ -5866,7 +5882,7 @@ async function loadSchedules(offset = 0) {
   const version = ++scheduleVersion
   const info = $('#schedule-info')
   const list = $('#schedule-items')
-  if (!online || $('#schedules').hidden) return
+  if (!online || $('#schedules').hidden || $('#dashboard').hidden) return
   try {
     const q = $('#schedule-search').value.trim()
     const mode = $('#schedule-mode').value
@@ -6333,7 +6349,8 @@ async function resendHistory(send, button) {
         if (!current()) return
         found = groups.find(item => item.id === send.target)
       }
-      if (found?.canSend) group = found
+      if (!found?.canSend) throw new Error(tr('groupUnavailableOrPermissionToSendDenied'))
+      group = found
     } else if (send.mode === 'channel') {
       let found = channels.find(item => item.id === send.target)
       if (!channelsLoaded || !found) {
@@ -6341,7 +6358,8 @@ async function resendHistory(send, button) {
         if (!current()) return
         found = channels.find(item => item.id === send.target) ?? found
       }
-      if (found?.version) channel = found
+      if (!found?.version) throw new Error(tr('channelNotFound'))
+      channel = found
     }
     const message = send.message ?? send.submittedMessage ?? ''
     openComposer(group, person, channel, null, null, { message, images })
@@ -6349,6 +6367,8 @@ async function resendHistory(send, button) {
       $('#resend-warning').textContent = tr('resendImagesUnavailable')
       $('#resend-warning').hidden = false
     }
+  } catch (error) {
+    if (current()) showNotice(error)
   } finally {
     if (label) label.textContent = tr('resend')
     button.disabled = false
@@ -6478,7 +6498,7 @@ function restoreHistoryFocus(focus, rows) {
 
 async function loadHistory(offset = 0) {
   stopHistory()
-  if (!online || $('#history').hidden) return
+  if (!online || $('#history').hidden || $('#dashboard').hidden) return
   const version = historyVersion
   const query = new URLSearchParams({ offset })
   const info = $('#history-info')

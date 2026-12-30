@@ -6973,3 +6973,39 @@ test('painel • envio direto assíncrono mostra a confirmação de sucesso no r
   await page.click('#send')
   await page.locator('#reports .send-success').waitFor({ state: 'visible' })
 })
+
+
+test('agendamentos • minuto final do dia escolhe o dia seguinte com hora válida', async t => {
+  const { page } = await setup(t)
+  const client = await page.context().newCDPSession(page)
+  await client.send('Emulation.setTimezoneOverride', { timezoneId: 'UTC' })
+  await page.clock.setFixedTime(new Date('2030-08-01T23:59:30Z'))
+  await compose(page)
+  await page.click('.sp-trigger')
+  assert.ok(await page.isHidden('.sp-error'))
+  assert.ok(!(await page.isDisabled('.sp-confirm')))
+  await page.click('.sp-confirm')
+  assert.equal(await page.locator('#schedule').evaluate(el => el.value), '2030-08-02T09:00')
+})
+
+test('agendamentos • editar um instante na hora repetida preserva o instante original', async t => {
+  const { page, token } = await setup(t)
+  const client = await page.context().newCDPSession(page)
+  await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Lisbon' })
+  await page.clock.setFixedTime(new Date('2030-10-20T10:00:00Z'))
+  const scheduledAt = '2030-10-27T01:30:00.000Z'
+  const response = await page.request.post(new URL('/api/messages/async', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + token }, data: { to: phone, message: 'Hora repetida', scheduledAt }
+  })
+  assert.equal(response.status(), 202)
+  await page.click('#schedules-tab')
+  await page.waitForSelector('#schedule-items [data-history-action="edit"]')
+  await page.click('#schedule-items [data-history-action="edit"]')
+  await page.waitForSelector('#composer[open]')
+  assert.equal(await page.locator('#schedule').evaluate(el => el.value), scheduledAt)
+  await page.click('.sp-trigger')
+  assert.ok(await page.isHidden('.sp-error'))
+  assert.ok(!(await page.isDisabled('.sp-confirm')))
+  await page.click('.sp-confirm')
+  assert.equal(await page.locator('#schedule').evaluate(el => el.draft.values[0]), scheduledAt)
+})

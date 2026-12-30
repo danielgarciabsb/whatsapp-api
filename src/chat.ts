@@ -387,8 +387,8 @@ export class ChatService {
       if (!sendColumns.some(column => column.name === 'text_hash')) {
         this.db.exec('ALTER TABLE chat_sends ADD COLUMN text_hash TEXT')
       }
-      const requested = this.hasHistoryRequested()
-      if (requested) this.wa.setChatHistoryRequested?.(true)
+      this.wa.setChatHistoryResolver?.(owner => !!this.db.prepare(
+        'SELECT 1 FROM chat_settings WHERE owner=? AND history_requested=1').get(owner))
       this.unsub = this.wa.onChatEvent?.(event => {
         this.queue = this.queue.then(() => retryBusy(() => {
           if (this.closed) return
@@ -482,6 +482,7 @@ export class ChatService {
 
   close() {
     this.closed = true
+    this.wa.setChatHistoryResolver?.(() => false)
     this.webhook?.close()
     this.unsub?.()
     this.wa.session?.off('online', this.sessionHandler)
@@ -529,10 +530,6 @@ export class ChatService {
       syncing: !!history?.syncing, progress: Number(history?.progress ?? 0) }
   }
 
-  private hasHistoryRequested() {
-    return !!this.db.prepare('SELECT 1 FROM chat_settings WHERE history_requested=1 LIMIT 1').get()
-  }
-
   async activate(owner: string, sessionId?: string) {
     const write = () => {
       const row = this.db.prepare('SELECT history_requested FROM chat_settings WHERE owner=?').get(owner) as Row | undefined
@@ -544,9 +541,8 @@ export class ChatService {
     }
     const already = sessionId ? await this.persist(owner, sessionId, write) : await retryBusy(write)
     let reconnecting = false
-    if (!already) reconnecting = await this.wa.enableChatHistory?.() ?? false
+    if (!already) reconnecting = await this.wa.enableChatHistory?.(owner) ?? false
     if (sessionId) this.assertSession(owner, sessionId)
-    this.wa.setChatHistoryRequested?.(true)
     if (!already) setTimeout(() => {
       try { this.db.prepare('UPDATE chat_settings SET syncing=0 WHERE owner=? AND syncing=1').run(owner) } catch {}
     }, 30000).unref()
@@ -927,6 +923,7 @@ export class ChatService {
 
   private removeMessage(owner: string, jid: string, id: string, forMe = false): void {
     if (!this.afterCommit) return this.transaction(() => this.removeMessage(owner, jid, id, forMe))
+    this.webhook.removeMessages(owner, jid, id)
     const row = this.db.prepare('SELECT 1 FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
       .get(owner, jid, id)
     if (!row) {
@@ -1640,11 +1637,12 @@ export class ChatService {
   }
 
   async avatar(owner: string, jidValue: string, type: 'preview' | 'image' = 'preview', group?: string, source?: MentionSource) {
-    if (source) return this.wa.chatAvatar(owner, await this.mentionedProfileJid(owner, jidValue, source), type)
-    if (group === undefined) return this.wa.chatAvatar(owner, this.profileJid(owner, jidValue), type)
+    const jid = source
+      ? await this.mentionedProfileJid(owner, jidValue, source)
+      : group === undefined ? this.profileJid(owner, jidValue) : this.resolveJid(owner, jidValue)
+    if (group === undefined) return this.wa.chatAvatar(owner, jid, type)
 
     const groupJid = this.profileJid(owner, group)
-    const jid = this.resolveJid(owner, jidValue)
     const unavailable = () => new ApiError(404, 'Foto de perfil indisponível.')
     if (!groupJid.endsWith('@g.us') || !isOneToOne(jid) || !jidPattern.test(jid)) throw unavailable()
     const participants = await this.wa.chatGroupParticipants(owner, groupJid)
@@ -2286,6 +2284,7 @@ export class ChatService {
         SELECT owner,chat_jid,id FROM chat_messages WHERE owner=? AND chat_jid=?`).run(owner, jid)
       this.db.prepare('DELETE FROM chat_messages WHERE owner=? AND chat_jid=?').run(owner, jid)
       this.db.prepare('DELETE FROM chat_receipts WHERE owner=? AND chat_jid=?').run(owner, jid)
+      this.webhook.removeMessages(owner, jid)
       this.db.prepare(`INSERT INTO chat_local_deletions VALUES (?,?,?)
         ON CONFLICT(owner,jid) DO UPDATE SET deleted_at=MAX(deleted_at,excluded.deleted_at)`).run(owner, jid, Date.now())
       return rows
@@ -2305,7 +2304,10 @@ export class ChatService {
     const media = this.db.prepare('SELECT chat_jid,id FROM chat_messages WHERE owner=?').all(owner) as Row[]
     const deleted = this.transaction(() => {
       const count = Number((this.db.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE owner=?').get(owner) as Row).n)
+      this.db.prepare(`INSERT OR IGNORE INTO chat_local_deleted_messages
+        SELECT owner,chat_jid,id FROM chat_messages WHERE owner=? AND deleted<>0`).run(owner)
       this.db.prepare('DELETE FROM chat_messages WHERE owner=?').run(owner)
+      this.webhook.removeMessages(owner)
       this.db.prepare('DELETE FROM chat_receipts WHERE owner=?').run(owner)
       this.db.prepare('DELETE FROM chat_conversations WHERE owner=?').run(owner)
       this.db.prepare('DELETE FROM chat_names WHERE owner=?').run(owner)

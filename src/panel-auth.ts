@@ -93,16 +93,20 @@ export class PanelAuth {
   private hashing = 0
   private closed = false
   private restAuthorization: Buffer
+  private apiToken: Buffer
 
   constructor(private store: PanelCredentials, apiToken: string, private recovery: boolean) {
     this.credentials = store.read()
     this.savedSettings = store.hasSavedSettings() || Object.keys(this.credentials).length > 0
     this.restAuthorization = Buffer.from('Bearer ' + apiToken)
+    this.apiToken = Buffer.from(apiToken)
   }
 
   restAuthorized(authorization: string | undefined) {
-    const provided = Buffer.from(authorization ?? '')
-    return provided.length === this.restAuthorization.length && timingSafeEqual(provided, this.restAuthorization)
+    const { scheme, value } = authorizationParts(authorization)
+    if (scheme !== 'bearer' || !value) return false
+    const provided = Buffer.from(value)
+    return provided.length === this.apiToken.length && timingSafeEqual(provided, this.apiToken)
   }
 
   methods() {

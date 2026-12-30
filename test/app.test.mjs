@@ -2043,7 +2043,8 @@ test('agendamento • exige data e hora reais em todos os envios agendáveis', a
     ['/api/messages/batch', { ...selection, version }]
   ]
   for (const [url, destination] of routes) {
-    for (const scheduledAt of ['', ' ', '2099', '2099-12-25', '2099-02-29T08:30:00Z', '2099-04-31T23:59+01:00']) {
+    for (const scheduledAt of ['', ' ', '2099', '2099-12-25', '2099-02-29T08:30:00Z', '2099-04-31T23:59+01:00',
+      '2099-12-25T24:00:00Z', '2099-12-25T23:60:00Z', '2099-12-25T24:00+00:00']) {
       const result = await post(url, { ...destination, message, scheduledAt })
       assert.equal(result.statusCode, 400, url + ' ' + JSON.stringify(scheduledAt))
     }
@@ -3658,4 +3659,13 @@ test('placeholders • a pesquisa filtra também os registos personalizados', as
   assert.deepEqual(found.custom.map(row => row.name), ['empresa'])
   const braces = (await get('/api/placeholders?q=%7Bempresa%7D')).json()
   assert.deepEqual(braces.custom.map(row => row.name), ['empresa'])
+})
+
+
+test('REST • aceita o esquema Bearer independentemente de maiúsculas', async t => {
+  const { app } = await setup(t)
+  const read = authorization => app.inject({ url: '/api/status', headers: { authorization } })
+  assert.equal((await read('bearer ' + token)).statusCode, 200)
+  assert.equal((await read('BEARER ' + token)).statusCode, 200)
+  assert.equal((await read('Bearer  ' + token)).statusCode, 401)
 })

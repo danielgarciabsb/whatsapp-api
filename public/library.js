@@ -254,6 +254,7 @@ function editEntry(item, message) {
   form.onsubmit = async function saveEntry(event) {
     event.preventDefault()
     if (submit.disabled) return
+    field.value = field.value.trim()
     const invalid = form.querySelector(':invalid')
     if (invalid) {
       invalid.setAttribute('aria-invalid', 'true')

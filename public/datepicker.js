@@ -87,12 +87,14 @@
     get values() { return [...this._values] }
     set values(values) {
       this._saved = null
+      this._resolved = new Map()
       this._values = [...values]
       if (this._trigger) this._refreshField()
     }
 
     get draft() {
-      return { values: this.values.map(value => new Date(panelTime.timestamp(value)).toISOString()),
+      return { values: this.values.map(value =>
+        new Date(this._resolved?.get(value) ?? panelTime.timestamp(value)).toISOString()),
         zone: panelTime.zone(), days: structuredClone(this._saved) }
     }
     set draft({ values, zone, days }) {
@@ -364,10 +366,29 @@
       this._destinations = null
       this._expanded = new Set()
       this._instants = new Map()
+      for (const value of this.values) {
+        const instant = this._resolved?.get(value) ?? panelTime.timestamp(value)
+        if (!Number.isFinite(instant)) continue
+        const local = panelTime.localInput(instant)
+        const key = local.slice(0, 10) + 'T' + local.slice(11, 16)
+        if (!this._instants.has(key)) this._instants.set(key, instant)
+      }
       this._open = true
       this._collapse(false)
       this._buildYears()
-      this._active = this.value ? dayKey(wallDate(panelTime.timestamp(this.value))) : dayKey(todayDate())
+      if (this.value) this._active = dayKey(wallDate(this._resolved?.get(this.value) ?? panelTime.timestamp(this.value)))
+      else {
+        const today = todayDate()
+        const day = dayKey(today)
+        const def = defaultTime(civil(day))
+        const initialInstant = panelTime.timestamp(day + 'T' + pad(def.hh) + ':' + pad(def.mm))
+        if (Number.isFinite(initialInstant) && initialInstant > Date.now()) this._active = day
+        else {
+          const next = new Date(today)
+          next.setUTCDate(next.getUTCDate() + 1)
+          this._active = dayKey(next)
+        }
+      }
       this._view = civil(this._active)
       if (this._initial) this._addDay(this._active)
       this._render()
@@ -395,6 +416,7 @@
 
     _commit(values) {
       this.values = values
+      this._resolved = new Map(values.map(value => [value, this._instants.get(value)]))
       if (values.length) {
         this._saved = structuredClone([...this._agenda].filter(([, day]) => day.times.length || day.intervals.length))
         for (const [, day] of this._saved) day.times = unique(day.times)

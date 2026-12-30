@@ -332,11 +332,14 @@ function parseScheduledAt(value?: string) {
   const parts = scheduleFormat.exec(value)
   const ms = Date.parse(value)
   if (!parts || !Number.isFinite(ms)) throw new ApiError(400, 'Data de agendamento inválida.')
-  // Date.parse aceita dias inexistentes e avança horas locais na mudança de horário.
+  // Date.parse aceita dias inexistentes, 24:00 e avança horas locais na mudança de horário.
   const [, date, hour, minute, zone] = parts
+  const hours = Number(hour)
+  const minutes = Number(minute)
+  if (hours > 23 || minutes > 59) throw new ApiError(400, 'Data de agendamento inválida.')
   const local = new Date(ms)
   if (new Date(date).getUTCDate() !== Number(date.slice(-2)) ||
-      (!zone && (local.getHours() !== Number(hour) % 24 || local.getMinutes() !== Number(minute)))) {
+      (!zone && (local.getHours() !== hours || local.getMinutes() !== minutes))) {
     throw new ApiError(400, 'Data de agendamento inválida.')
   }
   return ms

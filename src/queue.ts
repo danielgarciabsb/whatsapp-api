@@ -25,7 +25,7 @@ type Task = {
   origins: string,
   id: string, owner: string, recipient: string, direct: number, sync: number,
   expires: number, scheduled: number | null, phase: string, message: string, fingerprint: string | null, imageCount: number, personalization: string | null,
-  allow_duplicate: number
+  allow_duplicate: number, selected_direct?: number, paused_at?: number | null
 }
 type Result = { id: string, name?: string }
 type Receipt = { sendId: string, status: 'pending', total: number, scheduledAt?: string }
@@ -612,6 +612,7 @@ export class SendQueue {
 
   setBlocks(recipients: (Recipient & { name?: string })[], blocked: boolean) {
     const { owner } = this.wa.account()
+    const abort: string[] = []
     const failed = transaction(this.db, () => {
       const failed: { task: Task, outcome: Outcome }[] = []
       const partial = this.controls.limits(owner).partialChannelSend
@@ -619,18 +620,35 @@ export class SendQueue {
       const now = Date.now()
       const pending = `SELECT * FROM tasks WHERE owner=:owner AND phase<>'submitting'
         AND (scheduled IS NULL OR scheduled<=:now) AND `
-      const byChannel = this.db.prepare(pending + 'EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=:id)')
       const byMember = this.db.prepare(pending + 'recipient=:id')
+      const byChannel = this.db.prepare(`SELECT * FROM tasks WHERE owner=? AND phase<>'submitting'
+        AND EXISTS (SELECT 1 FROM json_each(tasks.origins) WHERE value=?)`)
+      const updateOrigins = this.db.prepare('UPDATE tasks SET origins=? WHERE owner=? AND id=? AND recipient=?')
       for (const recipient of recipients) {
         if (!blocked) {
           this.blocks.remove(owner, recipient)
           continue
         }
         const entry = this.blocks.add(owner, recipient, recipient.name)
-        const affected = recipient.type === 'channel' ? byChannel : byMember
-        const tasks = affected.all({ ':owner': owner, ':id': recipient.id, ':now': now }) as Task[]
+        if (recipient.type === 'channel') {
+          // Bloquear o canal remove apenas essa origem. Destinos escolhidos
+          // individualmente ou ainda presentes noutro canal continuam.
+          for (const task of byChannel.all(owner, recipient.id) as Task[]) {
+            const remaining = (JSON.parse(String(task.origins)) as string[]).filter(id => id !== recipient.id)
+            const keep = !!task.selected_direct || remaining.length > 0
+            if (keep) {
+              updateOrigins.run(JSON.stringify(remaining), owner, task.id, task.recipient)
+              if (task.phase === 'checking') abort.push(taskKey(task.id, task.recipient))
+            } else if (!task.scheduled || task.scheduled <= now) {
+              const outcome: Outcome = { status: 'failed', error: blockedError(entry) }
+              if (this.finish(task, outcome)) failed.push({ task, outcome })
+            }
+          }
+          continue
+        }
+        const tasks = byMember.all({ ':owner': owner, ':id': recipient.id, ':now': now }) as Task[]
         for (const task of tasks) {
-          const affectedTasks = partial || recipient.type === 'channel' ? [task] : this.channelPeers(task)
+          const affectedTasks = partial ? [task] : this.channelPeers(task)
           for (const affectedTask of affectedTasks) {
             const outcome: Outcome = { status: 'failed', error: blockedError(entry) }
             if (this.finish(affectedTask, outcome)) failed.push({ task: affectedTask, outcome })
@@ -644,6 +662,7 @@ export class SendQueue {
       this.counts.failed++
       if (task.sync) this.notify(task.id, outcome)
     }
+    for (const key of abort) this.active.get(key)?.abort()
     this.wake()
   }
 

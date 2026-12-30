@@ -297,6 +297,31 @@ export class ChatWebhook {
       )`).run(owner, id, jid, owner, jid)
   }
 
+  removeMessages(owner: string, jid?: string, id?: string) {
+    const conditions = ['owner=?']
+    const args: string[] = [owner]
+    if (jid !== undefined) {
+      conditions.push(`(json_extract(body,'$.message.chatJid')=? OR json_extract(body,'$.message.chatJid') IN (
+        SELECT jid FROM chat_aliases WHERE owner=? AND canonical=?
+      ))`)
+      args.push(jid, owner, jid)
+    }
+    if (id !== undefined) {
+      conditions.push("json_extract(body,'$.message.id')=?")
+      args.push(id)
+    }
+    const where = conditions.join(' AND ')
+    const ids = new Set((this.db.prepare(`SELECT id FROM chat_webhook_queue WHERE ${where}`).all(...args) as { id: string }[])
+      .map(row => String(row.id)))
+    if (!ids.size) return 0
+    const { changes } = this.db.prepare(`DELETE FROM chat_webhook_queue WHERE ${where}`).run(...args)
+    for (const [activeId, active] of this.active) {
+      if (active.owner === owner && ids.has(activeId)) active.controller.abort()
+    }
+    this.wake()
+    return Number(changes)
+  }
+
   wake(delay = 0) {
     if (this.closed) return
     clearTimeout(this.timer)
