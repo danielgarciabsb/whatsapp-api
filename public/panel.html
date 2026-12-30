@@ -30,6 +30,7 @@
     <a href="#account-title">Conta WhatsApp</a>
     <a href="#factory-reset-title">Reposição de fábrica</a>
     <a href="#history-settings-title">Histórico</a>
+    <a href="#storage-title">Armazenamento</a>
     <a href="#diagnostics-title">Diagnóstico</a>
   </nav>
 
@@ -288,6 +289,22 @@
         </button>
         <small id="clear-history-help" role="status">Associe o WhatsApp para consultar o histórico.</small>
       </div>
+    </div>
+  </section>
+
+  <section class="card" id="storage-settings" aria-labelledby="storage-title">
+    <h2 id="storage-title" tabindex="-1">Armazenamento</h2>
+    <button class="plain" id="storage-refresh" type="button" aria-controls="storage-report">
+      <svg aria-hidden="true"><use href="#refresh"/></svg>Atualizar
+    </button>
+    <p class="settings-hint" id="storage-status" role="status"></p>
+    <div id="storage-report" hidden></div>
+    <div id="storage-cleanup" class="settings-action">
+      <div>
+        <p class="settings-hint" id="storage-clear-hint">Apaga os dados locais de todas as contas e mantém a autenticação do WhatsApp e do painel.</p>
+        <p id="storage-clear-feedback" role="status"></p>
+      </div>
+      <button type="button" class="outline" id="storage-clear" aria-describedby="storage-clear-hint">Limpar dados</button>
     </div>
   </section>
 

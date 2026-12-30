@@ -102,7 +102,7 @@ As operações de Conversas exigem a chave de API e aceitam o cabeçalho `X-What
 | PUT | `/api/chat/webhook/queue/{id}/retry` | 200 | Antecipa a próxima tentativa de uma entrega |
 | GET | `/api/chat/conversations` | 200 | Lista de conversas ativas e arquivadas, com pesquisa opcional por `q` e idioma do nome genérico de grupo em `locale` |
 | POST | `/api/chat/conversations` | 201 | Cria ou abre a conversa de `to`, um número internacional sem `+` ou um ID de grupo |
-| POST | `/api/chat/conversations/{jid}/open` | 200 | Abre uma conversa individual a partir de um perfil ou de uma menção |
+| POST | `/api/chat/conversations/{jid}/open` | 200 | Abre uma conversa individual a partir de um perfil, da lista de membros ou de uma menção |
 | GET | `/api/chat/conversations/{jid}/messages` | 200 | Histórico com paginação por cursor e filtros opcionais |
 | POST | `/api/chat/conversations/{jid}/messages` | 201 | Envia texto ou imagem com citação opcional |
 | GET | `/api/chat/conversations/{jid}/messages/{id}/receipts` | 200 | Estado e recibos disponíveis de entrega, leitura e reprodução |
@@ -119,9 +119,11 @@ As operações de Conversas exigem a chave de API e aceitam o cabeçalho `X-What
 | GET | `/api/chat/media` | 200 | Bytes do ficheiro identificado por `jid` e `id`. Use `thumbnail=1` para uma miniatura JPEG de uma imagem |
 | GET | `/api/chat/events` | 200 | Fluxo SSE de eventos em tempo real |
 
+Se a conta ligada ainda não tiver mensagens locais após a limpeza do armazenamento, a aplicação pede ao telemóvel até 100 conversas recentes com até 10 mensagens por conversa. Pode repetir o pedido com `POST /api/chat/activate` após 30 segundos. O campo `already` refere-se à ativação do histórico. A disponibilidade das conversas depende da resposta do telemóvel. A exclusão manual de conversas impede a recuperação automática.
+
 O histórico devolve as 50 mensagens mais recentes por omissão, da mais antiga para a mais recente dentro de cada página. Pode indicar `limit` entre 1 e 100 e `filter=photos`, `files` ou `favorites`. Passe o valor de `next` em `before` para pedir uma página mais antiga, com o mesmo filtro. Quando `next` for nulo, chegou ao fim.
 
-Para consultar ou abrir o perfil de uma menção, envie `chat` com o JID da conversa de origem e `message` com o ID da mensagem que contém a menção. Na consulta do avatar de um membro, também pode indicar `group` com o JID do grupo para verificar a pertença.
+Para consultar ou abrir o perfil de uma menção, envie `chat` com o JID da conversa de origem e `message` com o ID da mensagem que contém a menção. Para consultar o avatar ou abrir a conversa de um membro pela lista do grupo, envie `group` com o JID do grupo. O servidor verifica se o contacto ainda pertence ao grupo.
 
 ### Enviar ou reenviar a partir de uma conversa
 
@@ -404,7 +406,7 @@ Para definir vários horários na conta ou num canal, envie `intervals` em `send
 
 Use apenas uma representação por janela. Para um único período, pode manter `start` e `end` diretamente em `sendWindow`. A API conserva o formato e ordena `intervals` pela hora de início. Uma lista vazia, formatos misturados, períodos de duração zero na lista, duplicados ou sobreposições devolvem HTTP 400. Os períodos podem tocar-se. A validação considera os dias de abertura, incluindo a passagem de domingo para segunda-feira. Por exemplo, 22:00–02:00 e 01:00–04:00 entram em conflito se selecionar domingo e segunda-feira. Sem abertura comum entre janelas válidas, a admissão e a estimativa devolvem HTTP 409.
 
-A primeira utilização assume os valores de ambiente ou, sem eles, 120000 ms de intervalo, 20 tentativas por hora e 50 em 24 horas, com janela ativa de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Os valores guardados pela API ou pelo painel persistem. Em `sendWindow`, `days` usa 1 para segunda-feira e 7 para domingo, `start` é incluído e `end` é excluído; se `end` for anterior a `start`, o período termina no dia seguinte. `allDay` ignora as horas e `enabled: false` desativa a janela. Dias vazios ou repetidos, horas inválidas, `start` igual a `end` fora de `allDay` e fusos desconhecidos são recusados com 400. Cada destinatário ou grupo consome uma tentativa quando a aplicação inicia a submissão, mesmo que a resposta se perca. As janelas móveis cobrem a última hora e as últimas 24 horas. A admissão reserva capacidade para os pendentes, incluindo agendamentos nas janelas relevantes. Um lote que não cabe inteiro é recusado com 429. O serviço volta a verificar as quotas e os bloqueios antes de cada submissão.
+A primeira utilização assume os valores de ambiente ou, sem eles, 120000 ms de intervalo, 20 tentativas por hora e 50 em 24 horas. A janela de envio está desativada por omissão. Se a ativar sem alterar o horário, os envios decorrem de segunda a sexta das 09:00 às 18:00 em `Europe/Lisbon`. Os valores guardados pela API ou pelo painel persistem. Em `sendWindow`, `days` usa 1 para segunda-feira e 7 para domingo, `start` é incluído e `end` é excluído; se `end` for anterior a `start`, o período termina no dia seguinte. `allDay` ignora as horas e `enabled: false` desativa a janela. Dias vazios ou repetidos, horas inválidas, `start` igual a `end` fora de `allDay` e fusos desconhecidos são recusados com 400. Cada destinatário ou grupo consome uma tentativa quando a aplicação inicia a submissão, mesmo que a resposta se perca. As janelas móveis cobrem a última hora e as últimas 24 horas. A admissão reserva capacidade para os pendentes, incluindo agendamentos nas janelas relevantes. Um lote que não cabe inteiro é recusado com 429. O serviço volta a verificar as quotas e os bloqueios antes de cada submissão.
 
 As rotas `/api/consents` e o campo `requireConsent` foram removidos. Use `/api/blocks` para gerir os bloqueios da conta. Os registos antigos de autorização e revogação deixaram de ter efeito.
 

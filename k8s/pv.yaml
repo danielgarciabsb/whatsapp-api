@@ -1,0 +1,20 @@
+# Exemplo estático. Prepare o diretório e substitua o nome do nó antes de aplicar.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: whatsapp-local
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  local:
+    path: /srv/whatsapp/data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [worker-exemplo]

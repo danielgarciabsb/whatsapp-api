@@ -1,5 +1,10 @@
+import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
+
+export function mediaKey(owner: string, jid: string, id: string) {
+  return createHash('sha256').update(owner + '\n' + jid + '\n' + id).digest('hex')
+}
 
 export function isBusy(error: unknown) {
   const code = (error as { errcode?: number })?.errcode

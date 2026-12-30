@@ -102,6 +102,13 @@ export class PanelAuth {
     this.apiToken = Buffer.from(apiToken)
   }
 
+  // Após limpar os dados, manter a autenticação e os prazos das sessões existentes.
+  rebind(store: PanelCredentials) {
+    store.save(this.access)
+    this.store = store
+    this.entries.clear()
+  }
+
   restAuthorized(apiKey: string | string[] | undefined) {
     if (typeof apiKey !== 'string') return false
     const provided = Buffer.from(apiKey)

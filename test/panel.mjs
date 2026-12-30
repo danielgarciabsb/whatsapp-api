@@ -30,6 +30,13 @@ async function setup(t, mobile = false, config = {}, locale = 'pt-PT', firstTab 
     getStatus() { return { status: this.status, sessionId: this.sessionId, paired: true, qrAvailable: false } },
     contacts() { return [{ name: 'João <Teste>', phone }, { name: 'Ana', phone: '351900000000' }] },
     groups() { return [group, { id: '12345@g.us', name: 'Avisos', canSend: false }] },
+    isDirectoryTarget(owner, jid) {
+      return owner === this.owner && (jid === phone + '@s.whatsapp.net' || jid === group.id)
+    },
+    async chatAvatar() {
+      const buffer = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#008457' } }).png().toBuffer()
+      return { buffer, mime: 'image/png' }
+    },
     async send(to, message, images = []) {
       sent.push({ to, message, ...(images.length > 1 ? { images } : images.length ? { image: images[0] } : {}) })
       return { id: 'msg-' + sent.length }
@@ -402,6 +409,18 @@ test('preserva o texto após erros e bloqueia o envio se a ligação cair', asyn
   await page.waitForSelector('#send:enabled')
   assert.equal(await page.inputValue('#message'), 'Rascunho')
   assert.deepEqual(sent, [])
+})
+
+test('diretório • mostra fotos sem histórico e iniciais quando a foto está indisponível', async t => {
+  const { page } = await setup(t, true)
+  for (const [list, initials] of [['contacts', 'AN'], ['groups', 'AV']]) {
+    if (list === 'groups') await page.tap('#groups-tab')
+    const photo = page.locator('#' + list + ' li:first-child .chat-avatar img')
+    await photo.waitFor()
+    assert.equal(await photo.evaluate(img => img.naturalWidth), 8)
+    assert.equal(await page.textContent('#' + list + ' li:last-child .chat-avatar'), initials)
+    await checkWidth(page)
+  }
 })
 
 test('pesquisa contactos por nome e número e envia para a pessoa selecionada', async t => {
@@ -856,7 +875,7 @@ test('configurações • atalhos, descrições acessíveis e largura em ambos o
   const { page } = await setup(t, false, { interval: 30000 })
   await page.click('#settings')
   const shortcuts = page.locator('.settings-shortcuts a')
-  const sections = ['preferences-title', 'panel-auth-title', 'send-settings-title', 'chat-settings-title', 'account-title', 'factory-reset-title', 'history-settings-title', 'diagnostics-title']
+  const sections = ['preferences-title', 'panel-auth-title', 'send-settings-title', 'chat-settings-title', 'account-title', 'factory-reset-title', 'history-settings-title', 'storage-title', 'diagnostics-title']
   assert.deepEqual(await shortcuts.evaluateAll(links => links.map(link => link.hash.slice(1))), sections)
   assert.deepEqual(await page.locator('#settings-page section > h2').evaluateAll(headings => headings.map(h => h.id)), sections)
   assert.ok(await page.isHidden('#queue'))
@@ -5673,8 +5692,12 @@ for (const mobile of [false, true]) {
     await page.waitForSelector('#block-count:text("3")')
     await page.selectOption('#block-type', 'group')
     assert.equal(await page.locator('#blocks li').count(), 1)
+    await page.waitForSelector('#blocks li:has-text("Projeto") .chat-avatar img')
     await page.fill('#block-search', group.id)
     assert.match(await page.innerText('#blocks'), /Projeto/)
+    await page.fill('#block-search', '')
+    await page.selectOption('#block-type', 'channel')
+    assert.equal(await page.getAttribute('#blocks li:has-text("Equipa") .block-type-icon use', 'href'), '#broadcast')
     await page.selectOption('#block-type', '')
     await page.fill('#block-search', 'Joao')
     await page.click('#blocks .block-action')
@@ -5883,6 +5906,7 @@ for (const mobile of [false, true]) {
     await page.click('#new-block')
     await page.waitForSelector('#block-options li:has-text("Ana")')
     await page.fill('#block-target', 'João')
+    await page.waitForSelector('#block-options .chat-avatar img')
     await page.check('#block-options-all')
     await page.fill('#block-target', '+351911111111')
     await page.check('#block-options li input')
@@ -5895,6 +5919,7 @@ for (const mobile of [false, true]) {
     await page.click('#block-options-apply')
     await page.click('#confirmation [value=confirm]')
     await page.waitForSelector('#block-count:text("2")')
+    await page.waitForSelector('#blocks li:has-text("João") .chat-avatar img')
     await page.check('#blocks-all')
     await page.uncheck('#blocks li:first-child input')
     assert.ok(await page.locator('#blocks-all').evaluate(box => box.indeterminate))
@@ -5927,7 +5952,11 @@ for (const mobile of [false, true]) {
     assert.equal(await page.locator('#block-options li:has-text("Ana")').count(), 1)
     assert.equal(await page.locator('#block-options section:first-child li strong').innerText(), 'Ana')
     assert.deepEqual(await page.locator('#block-options .block-type-icon use').evaluateAll(nodes =>
-      nodes.map(node => node.getAttribute('href'))), ['#person', '#broadcast', '#team', '#team', '#person'])
+      nodes.map(node => node.getAttribute('href'))), ['#broadcast'])
+    assert.equal(await page.textContent('#block-options section:first-child .chat-avatar'), 'AN')
+    await page.locator('#block-options li:has-text("Projeto") .chat-avatar').scrollIntoViewIfNeeded()
+    await page.waitForSelector('#block-options li:has-text("Projeto") .chat-avatar img')
+    await checkWidth(page)
     await page.check('#block-options-all')
     assert.match(await page.innerText('#block-options-apply'), /5/)
     await page.fill('#block-target', 'Equipa')
@@ -6934,7 +6963,7 @@ test('configurações • limpar o URL do webhook remove as credenciais guardada
     data: {
       enabled: false, url: origin,
       delivery: {
-        enabledTypes: ['apiToken'],
+        enabledTypes: ['apiKey'],
         credentials: [{ type: 'apiKey', enabled: true, name: 'X-API-Key', value: 'chave-de-teste-webhook' }],
         headers: []
       }
@@ -7153,6 +7182,7 @@ test('chave da API • revela ao clicar e permite voltar a entrar com a nova cha
   assert.match(await page.textContent('#confirmation-description'), /A chave atual deixará de funcionar/)
   await checkWidth(page)
   await page.click('#confirmation .plain[value=cancel]')
+  await page.waitForSelector('#api-token-edit [type=submit]:enabled')
   assert.equal(saved, undefined)
   assert.ok(await save.isEnabled())
   await save.click()
@@ -7163,4 +7193,154 @@ test('chave da API • revela ao clicar e permite voltar a entrar com a nova cha
   await page.fill('#token', next)
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#api-token-reveal')
+})
+
+test('armazenamento • medição, alertas, cache externo, tradução e recuperação', async t => {
+  const { page, wa } = await setup(t)
+  wa.getStatus = () => ({ status: 'disconnected', paired: false, qrAvailable: true, sessionId: null })
+  wa.qrcode = async () => ({ qrcode: null })
+  const { promise: waiting, resolve: resume } = Promise.withResolvers()
+  let calls = 0
+  let used = 79
+  await page.route('**/auth/storage', async route => {
+    if (++calls === 1) await waiting
+    if (used === null) return route.fulfill({ status: 503, json: { error: 'private error' } })
+    const response = await route.fetch()
+    const result = await response.json()
+    const volume = (percent, bytes) => ({
+      capacityBytes: 10e9, usedBytes: percent * 1e8, availableBytes: (100 - percent) * 1e8,
+      usedPercent: percent, applicationBytes: bytes
+    })
+    const shares = [40, 20, 12, 8, 2, 5, 6, 4, 2, 1]
+    result.applicationBytes = 4e9
+    result.categories.forEach((item, index) => {
+      item.percent = shares[index]
+      item.bytes = 4e7 * item.percent
+    })
+    result.data = volume(used, 3.84e9)
+    result.externalCache = volume(80, 1.6e8)
+    await route.fulfill({ json: result })
+  })
+  await page.click('#settings')
+  await page.waitForSelector('#storage-refresh:disabled')
+  assert.match(await page.innerText('#storage-status'), /consultar/)
+  resume()
+  await page.waitForSelector('#storage-report time')
+  await page.waitForSelector('#account-status:text("Sem conta associada")')
+  assert.equal(await page.locator('.storage-legend li').count(), 10)
+  assert.equal(await page.locator('.storage-bar [data-category=image]').evaluate(el => el.style.width), '40%')
+  assert.equal(await page.locator('.storage-volume').count(), 2)
+  const main = page.locator('.storage-volume').first()
+  assert.equal(await main.getAttribute('data-level'), null)
+  assert.equal(await page.locator('.storage-volume').last().getAttribute('data-level'), 'warning')
+  assert.match(await page.innerText('.storage-total'), /4\s*GB/)
+  await page.selectOption('#language', 'en')
+  assert.equal(await page.innerText('#storage-title'), 'Storage')
+  assert.match(await page.innerText('.storage-legend'), /Chat images/)
+  for (const [percent, level] of [[80, 'warning'], [90, 'critical']]) {
+    used = percent
+    await page.click('#storage-refresh')
+    await page.waitForSelector('#storage-refresh:enabled')
+    assert.equal(await main.getAttribute('data-level'), level)
+    assert.ok(await main.locator('[role=alert]').isVisible())
+  }
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.click('#theme-toggle')
+  const locales = await page.locator('#language option').evaluateAll(options => options.map(option => option.value))
+  for (const locale of locales) {
+    await page.selectOption('#language', locale)
+    await checkWidth(page)
+    assert.ok(await page.locator('#storage-settings').evaluate(el => el.scrollWidth <= el.clientWidth), locale)
+    assert.doesNotMatch(await page.innerText('#storage-report'), /storage_|\{(percent|size|time)\}/, locale)
+  }
+  assert.equal(calls, 3)
+  used = null
+  await page.click('#storage-refresh')
+  await page.waitForSelector('#storage-status.error')
+  assert.doesNotMatch(await page.innerText('#storage-status'), /private/)
+  assert.ok(await page.isVisible('#storage-report time'))
+  used = 20
+  await page.click('#storage-refresh')
+  await page.waitForSelector('#storage-refresh:enabled')
+  assert.equal(await page.innerText('#storage-status'), '')
+  assert.equal(await main.getAttribute('data-level'), null)
+  await page.click('#settings-back')
+  await page.click('#settings')
+  await page.waitForSelector('#storage-refresh:enabled')
+  assert.equal(calls, 6)
+})
+
+for (const mobile of [false, true]) {
+  test('limpeza de armazenamento • dupla confirmação e sessão mantida ' + (mobile ? 'móvel' : 'desktop'), async t => {
+    const { page, wa, token } = await setup(t, mobile)
+    if (mobile) {
+      wa.getStatus = () => ({ status: 'disconnected', paired: false, qrAvailable: true, sessionId: null })
+      wa.qrcode = async () => ({ qrcode: null })
+    }
+    await page.click('#settings')
+    await page.waitForSelector('#storage-report time')
+    const clear = page.locator('#storage-clear')
+    const confirm = page.locator('#confirmation [value=confirm]')
+    const cancel = page.locator('#confirmation .plain')
+    const input = page.locator('#storage-token')
+    let requests = 0
+    page.on('request', req => {
+      if (req.url().endsWith('/auth/storage/clear') || req.url().endsWith('/auth/factory-reset')) requests++
+    })
+    await clear.click()
+    assert.match(await page.innerText('#confirmation-description'), /envios pendentes/)
+    await checkWidth(page)
+    await cancel.click()
+    await clear.click()
+    await confirm.click()
+    await input.waitFor()
+    assert.equal(await input.getAttribute('type'), 'password')
+    assert.ok(await confirm.isDisabled())
+    await input.fill('cancelar')
+    await checkWidth(page)
+    await cancel.click()
+    assert.equal(requests, 0)
+    await clear.click()
+    await confirm.click()
+    assert.equal(await input.inputValue(), '')
+    await input.fill('wrong')
+    await confirm.click()
+    await page.waitForSelector('#notice[open]')
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => sessionStorage.setItem('whatsapp.pending.example', 'pending'))
+    await clear.click()
+    await confirm.click()
+    await input.fill(token)
+    const refreshed = page.waitForResponse('**/auth/storage')
+    await confirm.click()
+    assert.equal((await refreshed).status(), 200)
+    await page.waitForSelector('#storage-clear-feedback:text("Dados locais apagados")')
+    assert.equal(requests, 2)
+    assert.ok(await page.isHidden('#login'))
+    assert.ok(await page.isVisible('#storage-settings'))
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('whatsapp.pending.example')), null)
+    assert.ok(await clear.isEnabled())
+    await checkWidth(page)
+  })
+}
+
+test('limpeza de armazenamento • mantém o acesso e elimina os rascunhos nos outros separadores', async t => {
+  const { page, token } = await setup(t)
+  const popup = page.waitForEvent('popup')
+  await page.evaluate(() => { window.open('/', '_blank') })
+  const other = await popup
+  other.setDefaultTimeout(8000)
+  await other.fill('#token', token)
+  await other.click('#access button[type=submit]')
+  await other.waitForSelector('#new-message:enabled')
+  await other.evaluate(() => sessionStorage.setItem('whatsapp.pending.example', 'pending'))
+  await page.click('#settings')
+  await page.click('#storage-clear')
+  await page.click('#confirmation [value=confirm]')
+  await page.fill('#storage-token', token)
+  await page.click('#confirmation [value=confirm]')
+  await other.waitForSelector('#storage-report time')
+  assert.ok(await other.isHidden('#login'))
+  assert.equal(await other.evaluate(() => sessionStorage.getItem('whatsapp.pending.example')), null)
+  await other.close()
 })

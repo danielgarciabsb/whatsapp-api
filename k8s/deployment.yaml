@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whatsapp
+spec:
+  strategy:
+    type: Recreate
+  # Uma única instância para a conta e a base de dados SQLite.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: whatsapp-teste
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: whatsapp-teste
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: whatsapp-teste
+              topologyKey: kubernetes.io/hostname
+      volumes:
+        - name: session
+          persistentVolumeClaim:
+            claimName: session-whatsapp-0
+        - name: temporary-media
+          emptyDir: {}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: whatsapp
+          image: whatsapp-teste:1.1.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: whatsapp-api
+                  key: API_TOKEN
+          envFrom:
+            - configMapRef:
+                name: whatsapp-config
+          volumeMounts:
+            - name: session
+              mountPath: /app/data
+            - name: temporary-media
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 3

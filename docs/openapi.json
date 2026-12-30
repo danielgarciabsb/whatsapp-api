@@ -14130,7 +14130,7 @@
         "tags": [
           "Conversas"
         ],
-        "description": "Na primeira ativação, pode reconectar a conta para importar o histórico. Consulte GET /api/chat/status para acompanhar a sincronização.",
+        "description": "Na primeira ativação, pode reconectar a conta para importar o histórico. Sem mensagens locais, pode voltar a pedir conversas recentes ao telemóvel a cada 30 segundos. Consulte GET /api/chat/status para acompanhar a sincronização.",
         "parameters": [
           {
             "schema": {
@@ -15279,7 +15279,7 @@
         "tags": [
           "Conversas"
         ],
-        "description": "Use o JID de um contacto conhecido ou indique a conversa e a mensagem para abrir o perfil de uma menção.",
+        "description": "Use o JID de um contacto conhecido. Para um membro de um grupo, indique group. Para uma menção, indique chat e message.",
         "parameters": [
           {
             "schema": {
@@ -15299,6 +15299,15 @@
             "name": "message",
             "required": false,
             "description": "ID da mensagem que contém a menção. Forneça em conjunto com chat."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "description": "JID do grupo para verificar a pertença do contacto. Para uma menção, use chat e message."
           },
           {
             "schema": {

@@ -123,6 +123,7 @@ let directory = newDirectory()
 let selectedPhone = null
 let online = false
 let sessionId = null
+const directoryPhotos = window.WhatsAppChat.createAvatarLoader(() => sessionId, () => online, () => changeSession(null))
 let session = new AbortController()
 let draftSession
 let generation = 0
@@ -151,7 +152,7 @@ let attachedImages = []
 let imageReader = null
 function scopeOf(path, method) {
   if (method === 'POST' && /\/(send|batch|async)$/.test(path)) return 'send'
-  if (path === '/api/groups' || path === '/api/logout' || path === '/auth/factory-reset') return path
+  if (path === '/api/groups' || path === '/api/logout' || path === '/auth/factory-reset' || path === '/auth/storage/clear') return path
   if (method === 'DELETE' || method === 'PUT' || (method === 'POST' &&
       (['/api/channels', '/api/templates', '/api/placeholders'].includes(path) || /^\/api\/templates\/[^/]+\/duplicate$/.test(path)))) return 'admin'
   return 'query'
@@ -688,7 +689,10 @@ async function render() {
   $('#qr').hidden = true
   $('#waiting').hidden = false
   if (settings || queue) {
-    if (settings) void loadPanelAuth()
+    if (settings) {
+      void loadPanelAuth()
+      void loadStorage()
+    }
     if (settings && returningFromQueue) $('#chat-webhook-queue-link').focus()
     else if (settings) focusSettingsSection()
     void poll(current)
@@ -1083,6 +1087,7 @@ function initPanel() {
   initBlocks()
   initHistory()
   initSendControls()
+  $('#storage-refresh').onclick = loadStorage
   $('#diagnostics').ontoggle = loadDiagnostics
   $('#activity-retry').onclick = () => {
     if (online) return loadActivity()
@@ -1229,7 +1234,8 @@ function initPanel() {
   }
   $('#settings-back').onclick = () => navigate(location.pathname === webhookQueuePage ? '/settings#chat-settings-title' : '/')
   $('#clear-history').onclick = clearHistory
-  $('#factory-reset').onclick = factoryReset
+  $('#factory-reset').onclick = () => resetInstallation('factory')
+  $('#storage-clear').onclick = () => resetInstallation('storage')
   $('#logout').onclick = async () => {
     const current = session
     const details = element('div', '', 'confirmation-details')
@@ -1583,11 +1589,15 @@ function blockRow(type, id, name, date) {
   area.append(box)
   info.append(area)
   const address = type === 'person' ? '+' + id : id
-  if (!date) {
+  if (type !== 'channel' && (name || date)) {
+    info.append(directoryAvatar(type, id, name || address))
+  } else {
     const icon = iconFor(symbols[type])
     icon.classList.add('block-type-icon')
     icon.setAttribute('aria-hidden', 'true')
     info.append(icon)
+  }
+  if (!date) {
     box.setAttribute('aria-label', tr('select') + historyModes()[type] + ' · ' + blockLabel(box.recipient))
   }
   info.append(element('strong', name || address))
@@ -1599,6 +1609,7 @@ function blockRow(type, id, name, date) {
 
 function renderBlockOptions() {
   const list = $('#block-options')
+  unobserveDirectoryPhotos(list)
   list.replaceChildren()
   if ($('#block-picker').hidden) return
   const query = $('#block-target').value
@@ -1637,6 +1648,7 @@ function renderBlocks() {
   const filter = $('#block-type').value
   const matches = targetMatcher($('#block-search').value)
   const list = $('#blocks')
+  unobserveDirectoryPhotos(list)
   list.replaceChildren()
   if (blocks.size) {
     const names = historyNames()
@@ -1693,6 +1705,16 @@ async function loadBlocks() {
   }
 }
 
+function directoryAvatar(mode, id, name) {
+  const avatar = element('span', '', 'chat-avatar')
+  directoryPhotos.setAvatar(avatar, name, mode === 'person' ? id + '@s.whatsapp.net' : id, mode)
+  return avatar
+}
+
+function unobserveDirectoryPhotos(list) {
+  for (const avatar of list.querySelectorAll('.chat-avatar')) directoryPhotos.avatarObserver.unobserve(avatar)
+}
+
 function addSelection(info, mode, target) {
   const { name } = target
   const id = mode === 'person' ? target.phone : target.id
@@ -1724,6 +1746,7 @@ function addSelection(info, mode, target) {
   star.onclick = () => toggleFavorite(mode, id)
   syncFavorite(star)
   info.prepend(selectArea, star)
+  if (mode !== 'channel') star.after(directoryAvatar(mode, id, name))
   return item
 }
 
@@ -3188,6 +3211,7 @@ function initSendControls() {
     if (sendControls) renderSendControls()
     renderWebhookQueueItems()
     if (queuesData) renderQueues(queuesData)
+    renderStorage()
     if (lastQueue !== undefined) renderQueue(lastQueue)
     if (!$('#history').hidden) void loadHistory(historyOffset)
     if (!$('#schedules').hidden) void loadSchedules(scheduleOffset)
@@ -4297,6 +4321,100 @@ async function loadActivity() {
   }
 }
 
+let storageReport, storageState
+let storageVersion = 0
+
+async function loadStorage() {
+  const version = ++storageVersion
+  storageState = 'loading'
+  renderStorage()
+  try {
+    const data = await (await request('/auth/storage')).json()
+    if (version !== storageVersion) return
+    storageReport = data
+    storageState = undefined
+  } catch {
+    if (version !== storageVersion) return
+    storageState = 'storageUnavailable'
+  }
+  renderStorage()
+}
+
+function storageSize(bytes) {
+  const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte']
+  let index = 0
+  while (bytes >= 1000 && index < units.length - 1) {
+    bytes /= 1000
+    index++
+  }
+  return new Intl.NumberFormat(i18n.locale, {
+    style: 'unit', unit: units[index], maximumFractionDigits: 2
+  }).format(bytes)
+}
+
+function renderStorage() {
+  const report = $('#storage-report')
+  const status = $('#storage-status')
+  $('#storage-refresh').disabled = storageState === 'loading'
+  status.classList.toggle('error', storageState === 'storageUnavailable')
+  status.textContent = storageState ? tr(storageState) : ''
+  report.hidden = !storageReport
+  if (!storageReport) return
+
+  const percent = new Intl.NumberFormat(i18n.locale, { style: 'percent', maximumFractionDigits: 1 })
+  const { data, externalCache, applicationBytes, categories, measuredAt } = storageReport
+  const content = document.createDocumentFragment()
+  function addVolume(volume, external) {
+    const section = element('div', '', 'storage-volume')
+    if (external) section.append(element('h3', tr('storageExternal')))
+    const heading = element('div', '', 'storage-line')
+    heading.append(element('strong', tr('storageCapacity', { size: storageSize(volume.capacityBytes) })),
+      element('span', tr('storagePercent', { percent: percent.format(volume.usedPercent / 100) })))
+    const bar = element('div', '', 'storage-bar')
+    const fill = element('span', '')
+    fill.style.width = volume.usedPercent + '%'
+    bar.append(fill)
+    section.append(heading, bar)
+    if (volume.usedPercent >= 80) {
+      const critical = volume.usedPercent >= 90
+      section.dataset.level = critical ? 'critical' : 'warning'
+      const alert = element('p', tr(critical ? 'storageCritical' : 'storageWarning'))
+      alert.setAttribute('role', 'alert')
+      section.append(alert)
+    }
+    const stats = element('dl', '')
+    for (const [label, size] of [['storageUsed', volume.usedBytes], ['available', volume.availableBytes],
+      ['storageApp', volume.applicationBytes]]) {
+      const item = element('div', '')
+      item.append(element('dt', tr(label)), element('dd', storageSize(size)))
+      stats.append(item)
+    }
+    section.append(stats)
+    content.append(section)
+  }
+  addVolume(data, false)
+  if (externalCache) addVolume(externalCache, true)
+  const distribution = element('div', '', 'storage-bar')
+  const legend = element('ul', '', 'storage-legend')
+  for (const { key, bytes, percent: share } of categories) {
+    const segment = element('span', '')
+    segment.dataset.category = key
+    segment.style.width = share + '%'
+    distribution.append(segment)
+    const row = element('li', '')
+    row.dataset.category = key
+    row.append(element('span', tr('storage_' + key)), element('span', percent.format(share / 100)),
+      element('bdi', storageSize(bytes)))
+    legend.append(row)
+  }
+  const total = element('div', '', 'storage-line storage-total')
+  total.append(element('strong', tr('storageTotal')), element('strong', storageSize(applicationBytes)))
+  const time = element('time', tr('storageMeasured', { time: queueTime(measuredAt, 'medium') }), 'settings-hint')
+  time.dateTime = measuredAt
+  content.append(element('h3', tr('storageBreakdown')), distribution, legend, total, time)
+  report.replaceChildren(content)
+}
+
 let lastQueue
 let queueVersion = 0
 async function loadDiagnostics() {
@@ -4927,14 +5045,15 @@ async function poll(current) {
   }
 }
 
-function changeSession(id) {
-  if (sessionId === id) return
+function changeSession(id, force = false) {
+  if (!force && sessionId === id) return
   if ($('#composer').open || $('#editor').open || selection.size) $('#session-notice').hidden = false
   cooldown.clear()
   session.abort()
   resetLibrarySession()
   if (sessionId) clearPendingKey()
   session = new AbortController()
+  directoryPhotos.clearAvatars()
   sessionId = id
   resetSendControls()
   resetChatWebhook()
@@ -5083,6 +5202,7 @@ function renderContacts() {
     send.onclick = () => openComposer(null, person)
     list.append(row)
   }
+  unobserveDirectoryPhotos($('#contacts'))
   $('#contacts').replaceChildren(list)
   setVisibleSelectionItems('person', items)
   if (!$('#block-list').hidden) renderBlocks()
@@ -5098,6 +5218,7 @@ function renderGroups() {
   $('#count').textContent = online ? '(' + i18n.number(matches.length) + ')' : ''
   $('#empty').hidden = matches.length > 0
   $('#empty').textContent = online ? tr('noGroupsFound') : tr('linkWhatsappToSeeGroups')
+  unobserveDirectoryPhotos($('#groups'))
   $('#groups').replaceChildren()
   const items = []
   for (const group of matches) {
@@ -6135,17 +6256,18 @@ function setHistoryAvailability(state, message = '') {
 }
 
 const resetKey = 'whatsapp.factoryReset'
+const resetId = response => response.headers.get('X-Storage-Clear') || response.headers.get('X-Factory-Reset')
 
-function clearPanelSession() {
+function clearPanelSession(preserveAuth = false) {
   try {
     for (const key of Object.keys(sessionStorage)) {
-      if (key === signedOutKey || key.startsWith('whatsapp.pending.')) sessionStorage.removeItem(key)
+      if ((!preserveAuth && key === signedOutKey) || key.startsWith('whatsapp.pending.')) sessionStorage.removeItem(key)
     }
   } catch {}
 }
 
 function clearPanelPreferences(id) {
-  clearPanelSession()
+  clearPanelSession(id?.startsWith('storage:'))
   let changed = false
   try {
     for (const key of ['theme', 'locale', 'whatsapp.timeZone', 'whatsapp.chat.autoLoadMedia', 'whatsapp.emojis.recent']) {
@@ -6161,23 +6283,45 @@ function clearPanelPreferences(id) {
 
 window.addEventListener('storage', event => {
   if (event.key !== resetKey || !event.newValue) return
-  clearPanelSession()
-  leavePanel('/')
+  const clean = event.newValue.startsWith('storage:')
+  clearPanelSession(clean)
+  if (clean) {
+    if (token && $('#login').hidden) void refreshAfterClear()
+  } else leavePanel('/')
 })
 
-async function factoryReset() {
-  const button = $('#factory-reset')
+function refreshAfterClear() {
+  window.WhatsAppChat?.close()
+  window.WhatsAppChat?.clearDrafts()
+  clearApiTokenFields()
+  changeSession(null, true)
+  emojiRecent = []
+  $('#chat-auto-load-media').checked = false
+  storageReport = undefined
+  $('#storage-report').replaceChildren()
+  $('#diagnostics').open = false
+  lastQueue = undefined
+  $('#storage-clear-feedback').textContent = tr('storageCleared')
+  history.replaceState(null, '', '/settings#storage-title')
+  return render()
+}
+
+async function resetInstallation(mode) {
+  const clean = mode === 'storage'
+  const button = $(clean ? '#storage-clear' : '#factory-reset')
   const active = () => !$('#settings-page').hidden && !button.disabled
-  if (!await askConfirmation(tr('factoryResetQuestion'), tr('factoryResetScope'), tr('continue'),
-    false, element('p', tr('factoryResetDisconnect'))) || !active()) return
+  if (!await askConfirmation(tr(clean ? 'storageQuestion' : 'factoryResetQuestion'),
+    tr(clean ? 'storageScope' : 'factoryResetScope'), tr('continue'), false,
+    element('p', tr(clean ? 'storageKeep' : 'factoryResetDisconnect'))) || !active()) return
   const label = element('label', tr('factoryResetPrompt'))
   const field = element('span', '', 'field')
   const input = Object.assign(document.createElement('input'), {
-    id: 'factory-token', type: 'password', autocomplete: 'off', maxLength: 256, dir: 'ltr'
+    id: clean ? 'storage-token' : 'factory-token', type: 'password', autocomplete: 'off', maxLength: 256, dir: 'ltr'
   })
   field.append(input)
   label.append(field)
-  const confirmation = askConfirmation(tr('factoryResetFinal'), tr('factoryResetLoss'), tr('factoryResetErase'), false, label)
+  const confirmation = askConfirmation(tr('factoryResetFinal'), tr(clean ? 'storageKeep' : 'factoryResetLoss'),
+    tr(clean ? 'deletePermanently' : 'factoryResetErase'), false, label)
   const confirm = $('#confirmation [value=confirm]')
   confirm.disabled = true
   input.oninput = () => { confirm.disabled = !input.value.trim() }
@@ -6187,14 +6331,19 @@ async function factoryReset() {
   const apiToken = input.value.trim()
   input.value = ''
   if (!accepted || !apiToken || !active()) return
-  button.disabled = true
+  const feedback = $('#storage-clear-feedback')
+  $('#storage-clear').disabled = $('#factory-reset').disabled = true
+  if (clean) feedback.textContent = tr('processing')
   try {
-    const response = await request('/auth/factory-reset', 'POST', { apiToken })
-    clearPanelPreferences(response.headers.get('X-Factory-Reset'))
-    leavePanel('/')
+    const response = await request(clean ? '/auth/storage/clear' : '/auth/factory-reset', 'POST', { apiToken })
+    clearPanelPreferences(resetId(response))
+    if (!clean) return leavePanel('/')
+    await refreshAfterClear()
   } catch (error) {
-    button.disabled = false
+    feedback.textContent = ''
     showNotice(error)
+  } finally {
+    $('#storage-clear').disabled = $('#factory-reset').disabled = false
   }
 }
 
@@ -6895,7 +7044,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     const response = await fetch('/auth/methods', { signal: AbortSignal.timeout(10000) })
     if (!response.ok) throw new Error(tr('couldNotReachTheServer'))
-    const id = response.headers.get('X-Factory-Reset')
+    const id = resetId(response)
     // Os navegadores que estavam fechados fazem a limpeza no próximo acesso.
     if (id) {
       try {
@@ -6946,6 +7095,7 @@ document.addEventListener('localechange', () => {
   renderWebhookQueue()
   if (lastActivity) renderActivity(lastActivity)
   if (queuesData) renderQueues(queuesData)
+  renderStorage()
   if (lastQueue !== undefined) renderQueue(lastQueue)
   for (const option of $('#history-status').options) {
     if (option.value) option.textContent = historyFilters()[option.value]

@@ -111,6 +111,36 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
   return { page, url, token, sockets, sent, modified, reads, receive, openChat, errors }
 }
 
+test('Conversas • lista vazia mostra contactos, permite repetir a sincronização e abrir sem enviar', async t => {
+  const { page, openChat, sockets, sent, errors } = await setup(t, { mobile: true })
+  await openChat()
+  sockets.at(-1).ev.emit('contacts.upsert', [{ id: phoneJid, name: 'João da Agenda' }])
+  const contact = page.locator('.chat-directory button').filter({ hasText: 'João da Agenda' })
+  await contact.waitFor()
+  assert.equal(await page.locator('.chat-conversation-item').count(), 0)
+  const retry = page.waitForRequest(request => request.url().endsWith('/api/chat/activate'))
+  await page.click('.chat-refresh')
+  await retry
+  await page.locator('.chat-search input').fill('joao')
+  await contact.click()
+  await page.waitForSelector('.chat-history-empty')
+  assert.equal(await page.locator('#chat-contact-name').textContent(), 'João da Agenda')
+  assert.deepEqual(sent, [])
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • Nova conversa continua a mostrar contactos quando a consulta de grupos falha', async t => {
+  const { page, openChat, errors } = await setup(t)
+  await openChat()
+  await page.route('**/api/contacts', route => route.fulfill({ json: [{ phone, name: 'Contacto de teste' }] }))
+  await page.route('**/api/groups', route => route.fulfill({ status: 503, json: {} }))
+  await page.getByRole('button', { name: 'Nova conversa', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Nova conversa' })
+  await dialog.getByRole('option', { name: /Contacto de teste/ }).waitFor()
+  await dialog.locator('.chat-new-hint.is-error').waitFor()
+  assert.deepEqual(errors, [])
+})
+
 test('Conversas • recupera o estado quando a primeira consulta falha antes do SSE', async t => {
   const { page, openChat, receive, errors } = await setup(t)
   let calls = 0
@@ -140,6 +170,41 @@ test('Conversas • abre uma conversa privada pelo perfil do remetente de um gru
   assert.equal(await page.locator('#chat-contact-profile').isHidden(), true)
   assert.equal(await page.locator('[data-id="group-sender"]').count(), 0)
   assert.equal(sent.length, 0)
+})
+
+test('Conversas • abre o chat de um membro sem mensagens no grupo e reutiliza conversas existentes', async t => {
+  const { page, receive, openChat, sockets, sent, errors } = await setup(t, { mobile: true })
+  await openChat()
+  const group = '12345@g.us'
+  const lid = '971234567@lid'
+  const participants = [{ id: phoneJid }, { id: lid, name: 'Rita' }]
+  sockets.at(-1).groupMetadata = async id => ({ id, subject: 'Equipa', participants })
+  receive('Olá em privado', 'private')
+  receive('Olá, grupo', 'group', { key: { remoteJid: group, participant: phoneJid } })
+  const openMembers = async () => {
+    await page.locator('.chat-conversation-item').filter({ hasText: 'Olá, grupo' }).tap()
+    await page.locator('.chat-profile-toggle').tap()
+  }
+  const members = page.locator('.chat-group-members')
+  await openMembers()
+  const rita = members.getByRole('button', { name: /Rita/ })
+  await rita.waitFor()
+  const removed = participants.pop()
+  await rita.tap()
+  await members.getByRole('status').waitFor()
+  assert.equal(await page.locator('.chat-conversation-item').count(), 2)
+  participants.push(removed)
+  await rita.locator('.chat-avatar').tap()
+  await page.locator(`.chat-conversation-item[data-jid="${lid}"][aria-current="true"]`).waitFor({ state: 'attached' })
+  await page.locator('#chat-contact-name').filter({ hasText: 'Rita' }).waitFor()
+  await page.locator('#chat-contact-profile').waitFor({ state: 'hidden' })
+  await page.locator('.chat-back').tap()
+  await openMembers()
+  await members.getByRole('button', { name: /Maria/ }).press('Enter')
+  await page.locator('[data-id="private"]').waitFor()
+  assert.equal(await page.locator('.chat-conversation-item').count(), 3)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(errors, [])
 })
 
 test('Conversas • confirma a exclusão local e ignora a reimportação das mensagens antigas', async t => {
@@ -506,6 +571,119 @@ test('Conversas • mostra menções como texto na lista e abre o perfil pela me
     ?.textContent === 'Editado: @351922345678 e @70000000000001.')
 })
 
+test('Conversas • agrupa mensagens consecutivas até mudar o participante ou o dia', async t => {
+  const { page, openChat, sockets } = await setup(t, { locale: 'en-US' })
+  await openChat()
+  await page.setViewportSize({ width: 1500, height: 900 })
+  const group = '120363012345678901@g.us'
+  const other = '351913456789@s.whatsapp.net'
+  const start = await page.evaluate(() => new Date(2025, 0, 15, 15, 13).getTime() / 1000)
+  const messages = [
+    ['Bom dia!', phoneJid], ['Tudo bem?', phoneJid], ['😊', phoneJid],
+    ['Tudo ótimo!', other], ['Até amanhã', phoneJid], ['Olá novamente', phoneJid],
+    ['Vamos combinar uma hora? '.repeat(8) + '\nÀs três?', phoneJid]
+  ]
+  sockets.at(-1).ev.emit('messages.upsert', { type: 'notify', messages: messages.map(([conversation, participant], i) => ({
+    key: { remoteJid: group, id: 'group-' + i, participant, fromMe: false },
+    message: { conversation }, messageTimestamp: start + i + (i >= 5 ? 86400 : 0), pushName: participant === other ? 'Rui' : 'Maria'
+  })) })
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('[data-id="group-6"]').waitFor()
+  assert.equal(await page.locator('.chat-day').count(), 2)
+  for (const selector of ['.chat-message-avatar', '.chat-message-sender']) {
+    assert.deepEqual(await page.locator(selector).evaluateAll(nodes => nodes.map(n => n.closest('article').dataset.id)),
+      ['group-0', 'group-3', 'group-4', 'group-5'])
+  }
+  const bubbles = page.locator('.chat-message-bubble')
+  const [first, second, third, fourth, , , long] = await bubbles.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()))
+  assert.equal(first.left, second.left)
+  assert.equal(first.left, third.left)
+  assert.ok(second.height >= 32 && second.height <= 34)
+  assert.equal(second.top - first.bottom, 2)
+  assert.equal(third.top - second.bottom, 2)
+  assert.equal(fourth.top - third.bottom, 10)
+  assert.ok(long.width > 620 && long.width <= 800)
+  assert.equal(await bubbles.first().locator('time').innerText(), '15:13')
+  await checkMessageLayout(bubbles)
+
+  // Deixar espaço para o texto, mas sem largura suficiente para o horário.
+  const wrapped = await bubbles.nth(1).evaluate(bubble => {
+    const text = bubble.querySelector('.chat-message-text')
+    const meta = bubble.querySelector('.chat-message-meta')
+    bubble.style.width = Math.ceil(text.getBoundingClientRect().width) + 20 + 'px'
+    const below = meta.getBoundingClientRect().top >= text.getBoundingClientRect().bottom
+    bubble.style.removeProperty('width')
+    return below
+  })
+  assert.ok(wrapped)
+
+  const toggle = bubbles.nth(1).locator('.chat-message-toggle')
+  const opacity = () => toggle.evaluate(button => getComputedStyle(button).opacity)
+  assert.equal(await opacity(), '0')
+  await bubbles.nth(1).hover()
+  assert.equal(await opacity(), '1')
+  await page.mouse.move(0, 0)
+  await toggle.focus()
+  assert.equal(await opacity(), '1')
+  await toggle.press('Enter')
+  await page.locator('#chat-message-menu').waitFor()
+})
+
+test('Conversas • mantém separados os remetentes sem identificador de participante', async t => {
+  const { page, openChat, receive } = await setup(t)
+  await openChat()
+  const key = { remoteJid: '120363012345678901@g.us' }
+  receive('Bom dia!', 'unknown-1', { key, pushName: 'Maria' })
+  receive('Olá!', 'unknown-2', { key, pushName: 'Rui' })
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('[data-id="unknown-2"]').waitFor()
+  assert.equal(await page.locator('.chat-message-avatar').count(), 2)
+  assert.equal(await page.locator('.chat-message-sender').count(), 2)
+})
+
+async function checkMessageLayout(bubbles) {
+  const issues = await bubbles.evaluateAll(nodes => nodes.flatMap(bubble => {
+    const bounds = bubble.getBoundingClientRect()
+    const text = bubble.querySelector('.chat-message-text')
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const lines = [...range.getClientRects()]
+    const last = lines.at(-1)
+    const meta = bubble.querySelector('.chat-message-meta').getBoundingClientRect()
+    const toggle = bubble.querySelector('.chat-message-toggle').getBoundingClientRect()
+    const overlaps = (a, b) => a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom
+    const problems = []
+    if (lines.some(line => overlaps(line, meta) || overlaps(line, toggle)) || overlaps(meta, toggle)) problems.push('sobreposição')
+    if (last.bottom <= meta.top || last.top >= meta.bottom) problems.push('hora fora da última linha')
+    if (Math.abs(bounds.right - meta.right - 9) > 1) problems.push('hora desalinhada')
+    const history = bubble.closest('.chat-history').getBoundingClientRect()
+    if (toggle.left < history.left || toggle.right > history.right || lines.some(line => line.left < bounds.left || line.right > bounds.right)) problems.push('excesso de largura')
+    return problems.map(problem => bubble.closest('article').dataset.id + ' ' + problem)
+  }))
+  assert.deepEqual(issues, [])
+}
+
+test('Conversas • mantém horários, recibos e menu tátil nas mensagens compactas privadas', async t => {
+  const { page, receive, openChat } = await setup(t, { mobile: true })
+  await openChat()
+  receive('Olá!', 'compact-1')
+  receive('👋', 'compact-2')
+  receive('Sim', 'compact-3', { key: { fromMe: true } })
+  receive('Vamos ver '.repeat(10) + '\nAté já!', 'compact-4', { key: { fromMe: true } })
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('[data-id="compact-4"]').waitFor()
+  const bubbles = page.locator('.chat-message-bubble')
+  const gaps = await bubbles.evaluateAll(nodes => nodes.slice(1).map((node, i) =>
+    node.getBoundingClientRect().top - nodes[i].getBoundingClientRect().bottom))
+  assert.deepEqual(gaps, [2, 10, 2])
+  assert.equal(await bubbles.locator('.chat-status-mark.is-read').count(), 2)
+  await checkMessageLayout(bubbles)
+  const toggle = bubbles.last().locator('.chat-message-toggle')
+  assert.equal(await toggle.evaluate(button => getComputedStyle(button).opacity), '1')
+  await toggle.tap()
+  await page.locator('#chat-message-menu').getByRole('button', { name: 'Responder' }).waitFor()
+})
+
 test('Conversas • expande mensagens longas com Ler mais', async t => {
   const { page, receive, openChat } = await setup(t)
   await openChat()
@@ -662,7 +840,7 @@ test('Conversas • menu da mensagem permite consultar, copiar, reagir, favorita
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '*Olá*, mensagem para copiar.')
 
   const bubble = message.locator('.chat-message-bubble')
-  const beforeReaction = await bubble.boundingBox()
+  const beforeReaction = await bubble.evaluate(node => node.getBoundingClientRect().height)
   await choose('Reagir')
   const reactions = page.getByRole('dialog', { name: 'Reagir' })
   await reactions.getByRole('searchbox', { name: 'Pesquisar emojis' }).fill('astronauta')
@@ -673,11 +851,13 @@ test('Conversas • menu da mensagem permite consultar, copiar, reagir, favorita
   assert.equal(sent.at(-1).content.react.text, '👩‍🚀')
   assert.equal(await ownReaction.innerText(), '👩‍🚀')
   await reactions.waitFor({ state: 'hidden' })
-  const afterReaction = await bubble.boundingBox()
-  const pill = await ownReaction.boundingBox()
-  const bubbleBottom = afterReaction.y + afterReaction.height
-  assert.equal(afterReaction.height, beforeReaction.height)
-  assert.ok(pill.y < bubbleBottom && pill.y + pill.height > bubbleBottom)
+  const afterReaction = await ownReaction.evaluate(node => {
+    const bubble = node.closest('article').querySelector('.chat-message-bubble').getBoundingClientRect()
+    const pill = node.getBoundingClientRect()
+    return { height: bubble.height, overlaps: pill.top < bubble.bottom && pill.bottom > bubble.bottom }
+  })
+  assert.equal(afterReaction.height, beforeReaction)
+  assert.ok(afterReaction.overlaps)
   await choose('Reagir')
   await reactions.getByRole('button', { name: 'Remover reação' }).click()
   await message.locator('.chat-reaction').waitFor({ state: 'hidden' })
@@ -1178,7 +1358,7 @@ test('Conversas • mostra o perfil do contacto, do grupo e do remetente de uma 
   assert.equal(await page.locator('.chat-conversation-item').count(), 2)
   await page.keyboard.press('Escape')
   await profile.waitFor({ state: 'hidden' })
-  assert.equal(await sender.evaluate(button => button === document.activeElement), true)
+  await sender.and(page.locator(':focus')).waitFor()
   await sender.press('Enter')
   await profile.getByRole('heading', { name: 'Joana' }).waitFor()
   await trigger.click()

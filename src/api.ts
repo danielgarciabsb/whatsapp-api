@@ -17,7 +17,8 @@ import { createRequire } from 'node:module'
 import { clockPattern, settings } from './config.ts'
 import { isStorageError } from './resilience.ts'
 import { retryBusy } from './storage.ts'
-import { Installation } from './factory-reset.ts'
+import { StorageUsage } from './storage-usage.ts'
+import { Installation, type ResetMode } from './factory-reset.ts'
 import { Metrics } from './metrics.ts'
 import Fastify, { type FastifyRequest, type FastifyReply, type FastifySchema } from 'fastify'
 import rateLimit from '@fastify/rate-limit'
@@ -85,12 +86,14 @@ const accepted = (schema: object) => ({
 })
 const sendRoutes = new Set(['/api/messages/send', '/api/messages/async', '/api/messages/batch', '/api/channels/:id/send'])
 const factoryResetPath = '/auth/factory-reset'
+const clearStoragePath = '/auth/storage/clear'
+const isReset = (path?: string) => path === factoryResetPath || path === clearStoragePath
 const chatAvatarRoute = '/api/chat/conversations/:jid/avatar'
 function quota(req: FastifyRequest) {
   const path = req.routeOptions.url ?? ''
   if (req.method === 'POST' && path === '/auth/session') return 'panelLogin'
   if (req.method === 'POST' && sendRoutes.has(path)) return 'ipSends'
-  if (path === '/api/logout' || path === factoryResetPath) return 'logout'
+  if (path === '/api/logout' || isReset(path)) return 'logout'
   if (path === '/api/groups') return 'groups'
   if (['PUT', 'DELETE'].includes(req.method) || (req.method === 'POST' && ['/api/channels', '/api/templates', '/api/templates/:id/duplicate', '/api/placeholders'].includes(path))) return 'admin'
   return 'queries'
@@ -226,6 +229,7 @@ const chatMentionQuery = {
   message: { ...chatId, description: 'ID da mensagem que contém a menção. Forneça em conjunto com chat.' }
 }
 const chatMention = optional(chatMentionQuery, ['chat', 'message'])
+const chatMemberGroup = { ...chatJid, description: 'JID do grupo para verificar a pertença do contacto. Para uma menção, use chat e message.' }
 const chatReceipt = arrayOf(object({ jid: chatJid, name: string, timestamp: { ...timestamp, nullable: true } }))
 const chatBusiness = optional({
   description: string, category: string, website: arrayOf(string), email: string, address: string,
@@ -386,7 +390,7 @@ export async function buildApp(wa: WhatsApp, token: string, channelsPath = ':mem
   }
 }
 
-async function openServices(wa: WhatsApp, token: string, storage: Installation, config: ReturnType<typeof settings>) {
+async function openServices(wa: WhatsApp, token: string, storage: Installation, config: ReturnType<typeof settings>, retainedAuth?: PanelAuth) {
   const channels = await retryBusy(() => new Channels(wa, storage.channels, config, storage.channelsLock))
   let chat: ChatService | undefined
   const close = () => {
@@ -395,7 +399,8 @@ async function openServices(wa: WhatsApp, token: string, storage: Installation, 
   try {
     chat = await retryBusy(() => new ChatService(wa, storage.chat, channels.queue.blocks, undefined,
       config.chatWebhookAllowedOrigins, storage.chatLock))
-    const panelAuth = new PanelAuth(channels.panelCredentials, token, config.uiAuthRecovery)
+    retainedAuth?.rebind(channels.panelCredentials)
+    const panelAuth = retainedAuth ?? new PanelAuth(channels.panelCredentials, token, config.uiAuthRecovery)
     return { channels, chat, queue: channels.queue, panelAuth, close }
   } catch (error) {
     close()
@@ -444,7 +449,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     const handler = route.handler
     route.handler = async function (request, reply) {
       if (!generation.has(request)) throw unavailable()
-      if (request.routeOptions.url === factoryResetPath) return handler.call(this, request, reply)
+      if (isReset(request.routeOptions.url)) return handler.call(this, request, reply)
       active++
       try { return await handler.call(this, request, reply) }
       finally { if (--active === 0) drained?.() }
@@ -452,7 +457,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
   })
   app.addHook('onRequest', async (request, reply) => {
     if (failed || resetting) {
-      if (resetting && request.routeOptions.url === factoryResetPath) throw new ApiError(409, 'Desconexão em curso.')
+      if (resetting && isReset(request.routeOptions.url)) throw new ApiError(409, 'Desconexão em curso.')
       throw unavailable()
     }
     generation.add(request)
@@ -481,7 +486,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     keyGenerator: req => {
       const bucket = isBasicAttempt(req) ? 'panelBasic'
         : req.routeOptions.url === chatAvatarRoute ? 'avatars'
-        : req.routeOptions.url === factoryResetPath ? 'factoryReset' : quota(req)
+        : isReset(req.routeOptions.url) ? 'factoryReset' : quota(req)
       return bucket + ':' + rateLimit.normalizeIP(req.ip)
     },
     allowList: req => req.routeOptions.config.rateLimit === false
@@ -570,8 +575,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     return { ok: true }
   })
   const streams = new Set<import('node:http').ServerResponse>()
-  function revokeAccess() {
-    panelAuth.close()
+  function closeStreams() {
     for (const stream of streams) { try { stream.end() } catch {} }
     streams.clear()
   }
@@ -585,25 +589,27 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     ready = false
     await resetting?.catch(() => {})
     if (!servicesClosed) await queue.drain()
-    revokeAccess()
+    panelAuth.close()
+    closeStreams()
   })
   app.addHook('onClose', async () => {
     try { closeServices() } finally { storage.close() }
   })
 
-  async function resetInstallation() {
-    storage.beginReset()
+  async function resetInstallation(mode: ResetMode) {
+    storage.beginReset(mode)
     generation = new WeakSet()
     try {
-      revokeAccess()
+      if (mode === 'factory') panelAuth.close()
+      closeStreams()
       queue.stop()
       chat.suspend()
       const idle = active ? new Promise<void>(resolve => { drained = resolve }) : Promise.resolve()
-      await Promise.all([idle, wa.stop?.(true)])
+      await Promise.all([idle, wa.stop?.(mode === 'factory')])
       drained = undefined
       closeServices()
-      storage.erase()
-      services = await openServices(wa, token, storage, config)
+      storage.erase(mode)
+      services = await openServices(wa, token, storage, config, mode === 'storage' ? panelAuth : undefined)
       servicesClosed = false
       ;({ channels, chat, queue, panelAuth } = services)
       metrics = new Metrics()
@@ -670,21 +676,30 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
   const credentialField = { ...string, maxLength: credentialLimit }
   const credential = optional({ enabled: boolean, secret: credentialField }, ['secret'])
   const basicCredential = optional({ ...credential.properties, username: credentialField }, ['secret', 'username'])
+  function resetHeader(reply: FastifyReply) {
+    const id = storage.resetId
+    if (id) reply.header(id.startsWith('storage:') ? 'X-Storage-Clear' : 'X-Factory-Reset', id)
+  }
   app.get('/auth/methods', { schema: hidden }, async (req, reply) => {
-    if (storage.resetId) reply.header('X-Factory-Reset', storage.resetId)
+    resetHeader(reply)
     return { methods: panelAuth.methods(), ...(hasSignedOutCookie(req) ? { signedOut: true } : {}) }
   })
-  app.post<{ Body: { apiToken: string } }>(factoryResetPath, {
-    schema: { ...hidden, body: object({ apiToken: credentialField }) }, onRequest: requirePanel
-  }, async (req, reply) => {
-    await requirePanel(req)
-    if (!panelAuth.restAuthorized(req.body.apiToken)) throw new ApiError(403, 'Chave de API ausente ou inválida.')
-    if (resetting) throw new ApiError(409, 'Desconexão em curso.')
-    resetting = resetInstallation()
-    try { await resetting }
-    finally { resetting = undefined }
-    return reply.header('Set-Cookie', panelCookie(req)).header('X-Factory-Reset', storage.resetId!).code(204).send()
-  })
+  for (const path of [factoryResetPath, clearStoragePath]) {
+    app.post<{ Body: { apiToken: string } }>(path, {
+      schema: { ...hidden, body: object({ apiToken: credentialField }) }, onRequest: requirePanel
+    }, async (req, reply) => {
+      await requirePanel(req)
+      if (!panelAuth.restAuthorized(req.body.apiToken)) throw new ApiError(403, 'Chave de API ausente ou inválida.')
+      if (resetting) throw new ApiError(409, 'Desconexão em curso.')
+      const mode = path === factoryResetPath ? 'factory' : 'storage'
+      resetting = resetInstallation(mode)
+      try { await resetting }
+      finally { resetting = undefined }
+      if (mode === 'factory') reply.header('Set-Cookie', panelCookie(req))
+      resetHeader(reply)
+      return reply.code(204).send()
+    })
+  }
   app.post('/auth/session', { schema: hidden }, async (req, reply) => {
     const signedOut = hasSignedOutCookie(req)
     const session = await panelAuth.login(req.headers, signedOut)
@@ -701,6 +716,13 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       reply.header('X-API-Token-Access', saveApiToken ? 'write' : 'read')
     }
     return panelAuth.status()
+  })
+  const usage = new StorageUsage({
+    channels: storage.channels, chat: storage.chat, session: wa.dbPath, cache: config.imageCacheDirectory
+  })
+  app.get('/auth/storage', { schema: hidden, onRequest: requirePanel }, async () => {
+    try { return await usage.measure() }
+    catch { throw new ApiError(503, 'Armazenamento indisponível.') }
   })
   app.get('/auth/api-token', { schema: hidden, onRequest: requirePanel }, async req => ({
     apiToken: panelAuth.revealApiToken(req.headers.authorization)
@@ -1387,7 +1409,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     }), async () => chat.status())
     protectedApp.post('/api/chat/activate', chatRoute({
       summary: 'Ativar a importação do histórico',
-      description: 'Na primeira ativação, pode reconectar a conta para importar o histórico. Consulte GET /api/chat/status para acompanhar a sincronização.',
+      description: 'Na primeira ativação, pode reconectar a conta para importar o histórico. Sem mensagens locais, pode voltar a pedir conversas recentes ao telemóvel a cada 30 segundos. Consulte GET /api/chat/status para acompanhar a sincronização.',
       response: chatResponses(object({ enabled: boolean, already: boolean, reconnecting: boolean }))
     }), async () => {
       const { owner, sessionId } = wa.account()
@@ -1508,15 +1530,18 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         const receipts = await readChat(owner, () => chat.receipts(owner, req.params.jid, req.params.id))
         return reply.header('Cache-Control', 'no-store').send(receipts)
       })
-    protectedApp.post<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>(
+    protectedApp.post<{ Params: { jid: string }, Querystring: { group?: string, chat?: string, message?: string } }>(
       '/api/chat/conversations/:jid/open', chatRoute({
         summary: 'Abrir uma conversa individual a partir de um perfil',
-        description: 'Use o JID de um contacto conhecido ou indique a conversa e a mensagem para abrir o perfil de uma menção.',
-        params: chatParams, querystring: chatMention,
+        description: 'Use o JID de um contacto conhecido. Para um membro de um grupo, indique group. Para uma menção, indique chat e message.',
+        params: chatParams, querystring: optional({ ...chatMentionQuery, group: chatMemberGroup }, ['chat', 'message', 'group']),
         response: { ...chatResponses(chatSchema('ChatConversation')), 404: chatNotFound }
       }), async req => {
         const { owner, sessionId } = wa.account()
-        return chat.openContact(owner, sessionId, req.params.jid, mentionSource(req.query))
+        const { group } = req.query
+        const mention = mentionSource(req.query)
+        if (group !== undefined && (typeof group !== 'string' || !group || mention)) throw new ApiError(400, 'Pedido inválido.')
+        return chat.openContact(owner, sessionId, req.params.jid, group ? { group } : mention)
       })
     protectedApp.delete<{ Params: { jid: string } }>('/api/chat/conversations/:jid', chatRoute({
       summary: 'Excluir uma conversa e o seu histórico local',
@@ -1559,7 +1584,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       summary: 'Obter a foto de perfil',
       params: chatParams,
       querystring: optional({ ...chatMentionQuery, size: { ...string, enum: ['full'], description: 'Use full para o tamanho completo. Omita para obter a pré-visualização.' },
-        group: { ...chatJid, description: 'JID do grupo para verificar a pertença do contacto. Para uma menção, use chat e message.' }
+        group: chatMemberGroup
       }, ['size', 'group', 'chat', 'message']),
       response: { ...chatResponses({ description: 'Imagem do perfil.', content: binaryContent('image/jpeg', 'image/png', 'image/webp') }), 404: chatNotFound }
     }), async (req, reply) => {
