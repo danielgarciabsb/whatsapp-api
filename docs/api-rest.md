@@ -8,7 +8,7 @@ A API gere uma conta WhatsApp por instância. Para enviar a uma pessoa ou grupo,
 
 O endereço local por omissão é `http://127.0.0.1:3000`. Use `X-API-Key: <API_TOKEN>` nas operações REST autenticadas, incluindo a leitura do histórico, a exclusão e a desconexão. Mantenha o token fora dos URLs.
 
-O painel consulta `GET /auth/methods` e cria a sessão em `POST /auth/session`. Com Basic Auth ativo, as páginas pedem a autenticação nativa do navegador, e o pedido de sessão inclui uma confirmação temporária de uso único dessa autenticação. Se for escolhida Chave de API, o pedido inclui `X-API-Key`. O painel usa `Authorization: Panel` nos pedidos autenticados, incluindo multimédia, SSE e Swagger. As credenciais de entrega do webhook são aplicadas nos pedidos enviados ao recetor. [Guia de acesso ao painel](sistema.md#acesso-ao-painel)
+A chave da API autentica o cliente REST. O [painel](sistema.md#acesso-ao-painel) usa uma sessão própria. As [credenciais do webhook](webhook-whatsapp.md#autenticar-o-post) autenticam os pedidos que a aplicação envia ao recetor.
 
 Execute este bloco em Bash na raiz do projeto com o serviço iniciado e o ficheiro local de confiança gerado por `npm run setup`. A função passa o cabeçalho ao curl pela entrada padrão. Os exemplos seguintes usam a mesma sessão de terminal.
 
@@ -26,7 +26,9 @@ wa_api "$base/api/status"
 {"status":"connected","paired":true,"qrAvailable":false,"sessionId":"efa0fce8-df45-4e16-b90d-4c439511099d"}
 ```
 
-Guarde o `sessionId` ao escolher os destinatários. Envie esse valor no cabeçalho opcional `X-WhatsApp-Session` nas consultas e nos envios da conta. O identificador é opaco, mantém-se numa reconexão transitória e muda ao trocar de conta ou associar novamente o dispositivo. Pode ser `null` quando não há sessão ativa. Se o servidor responder com HTTP 409 e `X-Session-Changed: 1`, descarte os dados da sessão anterior e volte a escolher os destinatários.
+Para confirmar a conta antes de enviar, guarde o `sessionId` ao escolher os destinatários e passe-o em `X-WhatsApp-Session`. Este cabeçalho só é obrigatório para alterar a [fila do webhook](#fila-do-webhook).
+
+O identificador mantém-se durante uma reconexão temporária e muda ao trocar de conta ou voltar a associar o dispositivo. Sem sessão ativa, pode ser `null`. Se receber `409` com `X-Session-Changed: 1`, consulte o estado e volte a escolher os destinatários.
 
 Para importar no Postman, selecione [openapi.json](openapi.json), defina o endereço base da instância e configure API Key com o nome `X-API-Key`, o valor de `API_TOKEN` e o envio no cabeçalho. A cópia no projeto reflete a versão documentada. Para obter a especificação da instância em execução, use `wa_api "$base/docs/json"`. O Swagger em `/docs#swagger` executa pedidos reais.
 
@@ -34,90 +36,26 @@ Nos campos de texto Unicode, o `pattern` do OpenAPI permite uma verificação pr
 
 ## Operações
 
-Todos os caminhos são relativos ao endereço base. O código indicado é o da resposta de sucesso. As operações de contactos, grupos, mensagens, canais e placeholders exigem `status: connected`.
+Consulte a [lista completa de endpoints](../README.md#endpoints-da-api) para ver métodos, autenticação e códigos de sucesso. Antes de enviar, confirme `status: connected` em `GET /api/status`.
 
-| Método | Caminho | HTTP | Resultado |
-| --- | --- | --- | --- |
-| GET | `/api/status` | 200 | Estado da ligação, associação e disponibilidade do QR |
-| GET | `/api/qrcode` | 200 | Imagem PNG em data URL ou valor nulo |
-| GET | `/api/blocks` | 200 | Listar os bloqueios da conta |
-| PUT | `/api/blocks` | 200 | Bloquear ou desbloquear um destinatário |
-| PUT | `/api/blocks/batch` | 200 | Bloquear ou desbloquear vários destinatários de uma vez |
-| GET | `/api/favorites` | 200 | Lista de pares `type` e `id` da conta ligada |
-| PUT | `/api/favorites` | 200 | Definir o estado de favorito e devolver o estado gravado |
-| GET | `/api/contacts` | 200 | Contactos sincronizados com nome e número |
-| GET | `/api/groups` | 200 | Grupos com permissão de envio indicada por `canSend` |
-| GET | `/api/templates` | 200 | Lista de mensagens predefinidas da conta |
-| POST | `/api/templates` | 201 | Mensagem predefinida criada |
-| GET, PUT, DELETE | `/api/templates/{id}` | 200 | Consultar, alterar ou excluir o modelo |
-| POST | `/api/templates/{id}/duplicate` | 201 | Duplicar uma mensagem predefinida |
-| GET | `/api/placeholders` | 200 | Catálogo de campos automáticos e personalizados |
-| POST | `/api/placeholders` | 201 | Placeholder personalizado criado |
-| GET, PUT, DELETE | `/api/placeholders/{id}` | 200 | Consultar, alterar ou excluir o placeholder personalizado |
-| POST | `/api/messages/preview` | 200 | Pré-visualização sem envio |
-| GET | `/api/messages/receipt` | 200 | Recibo da conta pela `Idempotency-Key` obrigatória |
-| POST | `/api/messages/send` | 202 | Identificador da mensagem submetida |
-| POST | `/api/messages/async` | 202 | Recibo com `sendId`, `status` e `total` |
-| GET | `/api/messages/async/{sendId}` | 200 | Estado, resultado e datas de um envio direto |
-| GET | `/api/queue` | 200 | Ocupação, capacidade e estado da fila e do circuito |
-| GET | `/metrics` | 200 | Métricas Prometheus em texto |
-| GET | `/health/live` | 200 | Processo operacional, sem token |
-| GET | `/health/ready` | 200 | Servidor inicializado com as bases SQLite da fila, da sessão e das conversas graváveis, sem token |
-| POST | `/api/messages/batch/preview` | 200 | Destinos únicos e versão da seleção |
-| POST | `/api/messages/batch` | 202 | Enfileira o envio aos destinos revistos |
-| GET | `/api/messages/batch/{sendId}` | 200 | Progresso e resultado por destino |
-| GET | `/api/channels` | 200 | Resumos dos canais da conta, por atualização mais recente |
-| POST | `/api/channels` | 201 | Canal criado com a lista de destinatários |
-| GET | `/api/channels/{id}` | 200 | Canal com destinatários |
-| PUT | `/api/channels/{id}` | 200 | Canal após substituição do nome e da lista |
-| DELETE | `/api/channels/{id}` | 200 | Confirmação de exclusão do canal e histórico |
-| POST | `/api/channels/{id}/send` | 202 | Envio aceite para processamento |
-| GET | `/api/channels/{id}/sends` | 200 | Histórico do mais recente para o mais antigo |
-| GET | `/api/channels/{id}/sends/{sendId}` | 200 | Envio com resultados por destinatário |
-| GET | `/api/history` | 200 | Envios de pessoas, grupos e canais da conta ligada |
-| GET | `/api/history/summary` | 200 | Resultados no período, agendamentos pendentes e progresso da conta ligada |
-| GET | `/api/history/availability` | 200 | Indica em `canClear` se a conta tem registos que podem ser excluídos |
-| GET | `/api/history/{sendId}/schedule` | 200 | Abrir o conteúdo e a revisão de um agendamento pendente |
-| PUT | `/api/history/{sendId}/schedule` | 200 | Atualizar o agendamento sem alterar o ID ou os destinatários |
-| GET | `/api/history/{sendId}/images/{position}` | 200 | Imagem do cache de reenvio em data URL |
-| DELETE | `/api/history` | 200 | Excluir todos os registos terminados da conta ligada |
-| DELETE | `/api/history/{sendId}` | 200 | Cancelar um agendamento pendente ou excluir um registo terminado e os seus resultados locais |
-| POST | `/api/logout` | 200 | Resultado do pedido de desconexão remota |
+| Objetivo | Guia |
+| --- | --- |
+| Enviar a uma pessoa ou grupo | [Texto](#submeter-uma-mensagem) · [Imagens](#imagens-e-legendas) · [Modelos](#mensagens-predefinidas-e-placeholders) |
+| Enviar a vários destinos | [Seleção múltipla](#seleção-múltipla) · [Canais](#canais) · [Bloqueios](#bloqueios-de-destinatários) |
+| Gerir a fila | [Agendamento](#agendamento) · [Controlos](#controlos-de-envio) · [Histórico](#histórico-de-envios) |
+| Recuperar o resultado de um pedido | [Idempotência](#envio-assíncrono-e-idempotência) · [Erros e limites](#erros-e-limites) |
+| Ler e responder a mensagens | [Conversas](#conversas) · [Eventos SSE](#eventos-em-tempo-real) · [Webhook](webhook-whatsapp.md) |
 
 Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` para pesquisar por nome, número ou identificador. A pesquisa ignora acentos e aceita números formatados. Nos contactos, pode pesquisar o prefixo internacional com `+` ou `00`.
 
 ## Conversas
 
-As operações de Conversas exigem a chave de API e aceitam o cabeçalho `X-WhatsApp-Session`, obrigatório para alterar a fila do webhook. Use o `sessionId` devolvido por `GET /api/chat/status` para confirmar a conta. Se receber HTTP 409 com `X-Session-Changed: 1`, volte a consultar o estado antes de repetir a operação. Use os identificadores `jid` e `id` devolvidos pela API e codifique-os quando os inserir no URL.
+Use o `sessionId` de `GET /api/chat/status` para confirmar a conta. Codifique os identificadores `jid` e `id` ao inseri-los no URL. Consulte os [endpoints de Conversas](../README.md#conversas) e do [webhook](../README.md#webhook).
 
-| Método | Caminho | HTTP | Resultado |
-| --- | --- | --- | --- |
-| GET | `/api/chat/status` | 200 | Ligação e estado da importação do histórico |
-| POST | `/api/chat/activate` | 200 | Ativa a importação e pode reconectar a conta na primeira chamada |
-| GET | `/api/chat/webhook` | 200 | Consulta a configuração do webhook, a fila e a última tentativa |
-| PUT | `/api/chat/webhook` | 200 | Guarda o estado, o URL e as credenciais e cabeçalhos do webhook da conta |
-| GET | `/api/chat/webhook/queue` | 200 | Lista as entregas pendentes da conta, com paginação |
-| DELETE | `/api/chat/webhook/queue` | 200 | Limpa a fila da conta, incluindo pedidos em curso |
-| DELETE | `/api/chat/webhook/queue/{id}` | 200 | Cancela uma entrega pendente |
-| PUT | `/api/chat/webhook/queue/{id}/retry` | 200 | Antecipa a próxima tentativa de uma entrega |
-| GET | `/api/chat/conversations` | 200 | Lista de conversas ativas e arquivadas, com pesquisa opcional por `q` e idioma do nome genérico de grupo em `locale` |
-| POST | `/api/chat/conversations` | 201 | Cria ou abre a conversa de `to`, um número internacional sem `+` ou um ID de grupo |
-| POST | `/api/chat/conversations/{jid}/open` | 200 | Abre uma conversa individual a partir de um perfil, da lista de membros ou de uma menção |
-| GET | `/api/chat/conversations/{jid}/messages` | 200 | Histórico com paginação por cursor e filtros opcionais |
-| POST | `/api/chat/conversations/{jid}/messages` | 201 | Envia texto ou imagem com citação opcional |
-| GET | `/api/chat/conversations/{jid}/messages/{id}/receipts` | 200 | Estado e recibos disponíveis de entrega, leitura e reprodução |
-| POST | `/api/chat/conversations/{jid}/messages/{id}/actions` | 200 | Reage, marca como favorita, encaminha ou apaga uma mensagem |
-| POST | `/api/chat/conversations/{jid}/read` | 200 | Marca até 500 mensagens como lidas e devolve `read` e `unread` |
-| PUT | `/api/chat/conversations/{jid}/archive` | 200 | Define o estado de arquivo com o booleano `archived` |
-| DELETE | `/api/chat/conversations/{jid}` | 200 | Apaga a conversa e os dados locais associados, preservando a conversa no WhatsApp |
-| GET | `/api/chat/conversations/{jid}/block` | 200 | Consulta o bloqueio de um contacto no WhatsApp |
-| PUT | `/api/chat/conversations/{jid}/block` | 200 | Define o bloqueio com o booleano `blocked` |
-| GET | `/api/chat/conversations/{jid}/profile` | 200 | Perfil e, para grupos, membros quando disponíveis |
-| GET | `/api/chat/conversations/{jid}/avatar` | 200 | Foto em JPEG, PNG ou WebP. Use `size=full` para o tamanho completo |
-| POST | `/api/chat/conversations/{jid}/presence` | 204 | Subscreve os eventos de presença de uma conversa |
-| POST | `/api/chat/conversations/{jid}/typing` | 200 | Indica o início ou fim da digitação com o booleano `typing` |
-| GET | `/api/chat/media` | 200 | Bytes do ficheiro identificado por `jid` e `id`. Use `thumbnail=1` para uma miniatura JPEG de uma imagem |
-| GET | `/api/chat/events` | 200 | Fluxo SSE de eventos em tempo real |
+- Para pesquisar conversas ativas e arquivadas, use `GET /api/chat/conversations?q=texto`. O parâmetro `locale` define o idioma do nome genérico dos grupos.
+- Para abrir uma conversa, envie `POST /api/chat/conversations` com `to` igual ao número internacional sem `+` ou ao ID do grupo.
+- Nas rotas de uma conversa, use os booleanos `archived` para arquivar, `blocked` para bloquear e `typing` para indicar que está a escrever. A operação `read` marca até 500 mensagens e devolve `read` e `unread`.
+- Use `size=full` para obter o avatar completo e `thumbnail=1` em `GET /api/chat/media` para obter a miniatura JPEG de uma imagem.
 
 Se a conta ligada ainda não tiver mensagens locais após a limpeza do armazenamento, a aplicação pede ao telemóvel até 100 conversas recentes com até 10 mensagens por conversa. Pode repetir o pedido com `POST /api/chat/activate` após 30 segundos. O campo `already` refere-se à ativação do histórico. A disponibilidade das conversas depende da resposta do telemóvel. A exclusão manual de conversas impede a recuperação automática.
 

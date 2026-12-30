@@ -58,6 +58,16 @@ Se usava uma chave personalizada do painel ou Bearer Token, use agora o valor de
 | [Documentação](http://localhost:3000/docs) | Cabeçalho do painel | Pesquisar o guia do sistema ou executar pedidos autenticados no Swagger. |
 | [Conversas](http://localhost:3000/chat) | Cabeçalho do painel | Receber mensagens, consultar conversas e responder diretamente. A primeira abertura ativa o histórico e reconecta uma vez. |
 
+### Conversas
+
+A primeira abertura ativa a importação do histórico e pode reconectar a conta. As respostas seguem diretamente para o WhatsApp, fora da fila e dos limites de campanhas. Os envios do painel também aparecem na conversa correspondente.
+
+Em **Conversas**, a pesquisa inclui contactos sem histórico. Se ainda não houver mensagens locais, a agenda também aparece na barra lateral. Escolher um contacto abre a conversa sem enviar mensagens. Após **Limpar dados**, a primeira abertura de **Conversas** pede as conversas recentes ao telemóvel. Se o histórico continuar vazio, mantenha o telemóvel ligado à Internet e use **Atualizar conversas** após 30 segundos. A lista e as mensagens disponíveis dependem do que o WhatsApp reenviar.
+
+Use **Nova conversa** para escolher um contacto, um grupo ou um número internacional. Pode citar uma mensagem ou enviar texto e uma imagem com legenda. O painel marca as mensagens como lidas quando a conversa está aberta e o separador está visível.
+
+Para receber mensagens na sua integração com o painel fechado, configure o [webhook](webhook-whatsapp.md) em **Configurações → Conversas**.
+
 ### Pessoas e grupos
 
 - Em **Pessoas**, **Grupos** e **Canais**, toque na estrela para adicionar ou remover um favorito. Em cada lista, os favoritos sobem para o topo por ordem alfabética. Os restantes mantêm a ordem original. Em **Nova mensagem**, os favoritos aparecem primeiro, por ordem alfabética e com o ícone de cada tipo, mesmo durante a pesquisa. Para ver alterações feitas noutro dispositivo, volte a carregar o painel da mesma conta e instância.
@@ -65,8 +75,6 @@ Se usava uma chave personalizada do painel ou Bearer Token, use agora o valor de
 - Em **Grupos**, pesquise pelo nome e selecione **Enviar mensagem** junto a **Copiar ID**. Confirme o nome e o ID na janela. Se as permissões mudarem, atualize a lista de grupos.
 
 A lista mostra os contactos sincronizados pelo WhatsApp com nome e número disponíveis. Pode ser parcial. O painel atualiza a lista automaticamente enquanto o separador **Pessoas** estiver ativo. Use **Atualizar contactos** para consultar a cópia local de imediato.
-
-Em **Conversas**, a pesquisa inclui contactos sem histórico. Se ainda não houver mensagens locais, a agenda também aparece na barra lateral. Escolher um contacto abre a conversa sem enviar mensagens. Após **Limpar dados**, a primeira abertura de **Conversas** pede as conversas recentes ao telemóvel. Se o histórico continuar vazio, mantenha o telemóvel ligado à Internet e use **Atualizar conversas** após 30 segundos. A lista e as mensagens disponíveis dependem do que o WhatsApp reenviar.
 
 A aplicação pede a sincronização dos contactos ao ligar, sem descarregar o histórico de conversas. Guarda os nomes, números e identificadores em `data/session.sqlite` por conta. Ao reabrir uma sessão com a agenda local vazia, por exemplo após **Limpar dados**, pede de novo a lista completa ao WhatsApp. Quando já existem contactos guardados, pede apenas as alterações. **Desconectar** apaga os contactos locais juntamente com a sessão. **Sair** preserva esses dados.
 
@@ -182,6 +190,14 @@ Use **Reenviar** num envio terminado para abrir o compositor preenchido, sem env
 
 O ficheiro `data/channels.sqlite` mantém o texto, o destino e o resultado dos novos envios diretos, incluindo falhas. Os envios anteriores para pessoas e grupos não foram guardados. O histórico de canais existente continua disponível. O cache de reenvio guarda até 50 imagens em `data/image-cache` (ou em `IMAGE_CACHE_DIR`) e elimina as mais antigas primeiro (`IMAGE_CACHE_LIMIT`). Desconectar a conta preserva o histórico e o cache locais.
 
+### Idioma da aplicação e das mensagens
+
+O painel escolhe o idioma do navegador na primeira visita. Altere o idioma da interface em Configurações. A escolha fica em `localStorage` e mantém a sessão e os rascunhos. A região usada para interpretar números nacionais continua a ser a do navegador.
+
+O editor usa sempre o idioma definido em Configurações para preencher datas, horas e saudações. Por exemplo, com inglês e uma mensagem enviada às 14h, `{greeting}, {primeironome}!` produz `Good afternoon, João!`. O texto livre, os nomes e os valores personalizados permanecem iguais. A fila guarda o idioma escolhido ao agendar.
+
+Os idiomas disponíveis são `pt-PT`, `pt-BR`, `en`, `es`, `fr`, `de`, `it`, `nl`, `zh` (chinês simplificado), `hi` (hindi), `ar` (árabe), `bn` (bengali), `ru` (russo), `id` (indonésio) e `ur` (urdu). As traduções são locais. Para acrescentar um idioma, copie `public/locales/pt-PT.json` para um ficheiro com o código BCP 47, traduza os valores e indique `label` e `dir` (`ltr` ou `rtl`). Preserve as chaves, as variáveis e os identificadores em `fields`. Um nome automático deve identificar o mesmo campo em todos os idiomas que o utilizam. Pode acrescentar palavras-chave de emojis em `public/emoji/<código>.json` (dados Unicode CLDR, licença nessa pasta). Reinicie o servidor e execute `npm test`, `npm run test:panel` e `npm run test:chat`. As traduções em falta usam português de Portugal.
+
 ## Arquitetura
 
 ```mermaid
@@ -265,6 +281,14 @@ O servidor suspende a fila, cancela tarefas pendentes e aguarda os pedidos em cu
 A autenticação do painel, a chave da API e a associação ao WhatsApp são preservadas. O servidor reabre a ligação sem pedir a desvinculação do dispositivo. O painel atualiza a medição quando a limpeza termina. As bases de dados recriadas e os dados de autenticação continuam a ocupar espaço. O WhatsApp pode voltar a sincronizar contactos e mensagens.
 
 Se a limpeza for interrompida, reinicie a aplicação com o mesmo volume. A presença do marcador `.storage-clear` permite retomar a limpeza antes de abrir as filas, mantendo a autenticação. A **Reposição de fábrica** é uma operação separada que também remove a associação e o acesso personalizado ao painel.
+
+### Reposição de fábrica
+
+Em **Configurações → Reposição de fábrica**, escolha **Repor definições de fábrica**. Leia o aviso, selecione **Continuar** e introduza o `API_TOKEN` da instalação. Pode cancelar até escolher **Apagar tudo e repor**. A opção funciona mesmo com o WhatsApp desligado.
+
+A reposição é permanente. Apaga a sessão local, conversas, contactos, multimédia, canais, favoritos, modelos, histórico, agendamentos, webhooks, credenciais do painel e definições personalizadas. As mensagens no telemóvel permanecem intactas. Se o WhatsApp estiver desligado, verifique os dispositivos associados no telemóvel.
+
+O servidor preserva o `.env` e as definições de infraestrutura. Se a reposição for interrompida, a limpeza é retomada no arranque antes de ativar as filas. O painel limpa as preferências deste navegador e volta ao primeiro acesso. Os outros navegadores limpam as preferências quando voltarem a abrir a aplicação. Entre com o `API_TOKEN` original e leia o novo QR para associar a conta.
 
 ## Configuração
 
@@ -363,4 +387,8 @@ O [guia Kubernetes](../k8s/README.md) explica a criação do Secret, instalaçã
 
 ## Desenvolvimento e validação
 
-Consulte os [comandos de desenvolvimento e validação](../README.md#desenvolvimento-e-validação) para iniciar o servidor de desenvolvimento, executar os testes e validar com uma conta de teste.
+- `npm run dev` executa o TypeScript com recarregamento automático.
+- `npm test` compila e executa testes com Fastify, sockets simulados e SQLite temporário. Os testes não contactam destinatários.
+- `npm run test:load` usa Fastify com pedidos simulados, SQLite temporário em disco e WhatsApp simulado. Mede o p95 de admissão de 100 pedidos e testa uma rajada de 1.000, duas instâncias, encerramento abrupto, expiração e indisponibilidade. O ensaio continuado acompanha a memória, as operações pendentes e a drenagem de 40 rondas de 75 envios. Para prolongá-lo, execute `LOAD_ROUNDS=300 npm run test:load` em Bash. Os ensaios de carga usam quotas próprias.
+- Instale o Chromium com `npx playwright install chromium`. Execute `npm run test:panel` para o painel e `npm run test:chat` para Conversas. Ambos usam um servidor local isolado e simulam o WhatsApp em janelas de computador e telemóvel.
+- Para validar com uma conta de teste, leia o QR, consulte os grupos, reinicie o mesmo serviço e confirme que volta a ligar sem novo QR. Envie uma mensagem individual e outra para um grupo com autorização prévia. Confirme a receção nos dispositivos de teste. Por fim, desconecte a conta e verifique se aparece um novo QR.
