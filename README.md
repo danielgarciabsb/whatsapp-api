@@ -41,7 +41,7 @@ Uma chave ausente ou inválida devolve `401`. Uma resposta `200` com `status: di
 
 ## Endpoints da API
 
-As tabelas cobrem as 84 operações da [especificação OpenAPI](docs/openapi.json) e a rota `GET /docs/json` para descarregá-la. **HTTP** indica a resposta de sucesso. Substitua `{id}`, `{sendId}`, `{position}` e `{jid}` pelos valores da API, codificados para URL.
+As tabelas cobrem as 87 operações da [especificação OpenAPI](docs/openapi.json) e a rota `GET /docs/json` para descarregá-la. **HTTP** indica a resposta de sucesso. Substitua `{id}`, `{sendId}`, `{position}` e `{jid}` pelos valores da API, codificados para URL.
 
 | Autenticação | Cabeçalhos para clientes REST |
 | --- | --- |
@@ -184,6 +184,9 @@ Use o `jid` da conversa e o `id` da mensagem. Consulte os [exemplos de mensagens
 | GET | [`/api/chat/conversations/{jid}/block`](docs/referencia-http.md#get-api-chat-conversations-jid-block) | Chave | 200 | Consultar o bloqueio de um contacto no WhatsApp |
 | PUT | [`/api/chat/conversations/{jid}/block`](docs/referencia-http.md#put-api-chat-conversations-jid-block) | Chave | 200 | Bloquear ou desbloquear um contacto no WhatsApp |
 | PUT | [`/api/chat/conversations/{jid}/archive`](docs/referencia-http.md#put-api-chat-conversations-jid-archive) | Chave | 200 | Arquivar ou desarquivar uma conversa |
+| PUT | [`/api/chat/conversations/{jid}/pin`](docs/referencia-http.md#put-api-chat-conversations-jid-pin) | Chave | 200 | Fixar ou desafixar uma conversa |
+| PUT | [`/api/chat/conversations/{jid}/unread`](docs/referencia-http.md#put-api-chat-conversations-jid-unread) | Chave | 200 | Marcar uma conversa como não lida ou lida |
+| DELETE | [`/api/chat/conversations/{jid}/messages`](docs/referencia-http.md#delete-api-chat-conversations-jid-messages) | Chave | 200 | Limpar o histórico local de uma conversa |
 | DELETE | [`/api/chat/conversations/{jid}`](docs/referencia-http.md#delete-api-chat-conversations-jid) | Chave | 200 | Excluir uma conversa e o seu histórico local |
 
 ### Webhook

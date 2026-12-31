@@ -124,8 +124,8 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.equal((await app.inject('/data/session.sqlite')).statusCode, 404)
   assert.equal((await get('/docs')).statusCode, 200)
   const spec = (await get('/docs/json')).json()
-  assert.equal(Object.keys(spec.paths).length, 64)
-  assert.equal(Object.values(spec.paths).flatMap(Object.keys).length, 84)
+  assert.equal(Object.keys(spec.paths).length, 66)
+  assert.equal(Object.values(spec.paths).flatMap(Object.keys).length, 87)
   assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
   for (const path of ['/health/live', '/health/ready']) assert.deepEqual(spec.paths[path].get.security, [])
   assert.deepEqual(spec.security, [{ apiKeyAuth: [] }])
@@ -3673,7 +3673,7 @@ test('OpenAPI • todas as operações documentadas exigem autenticação salvo 
       if (probe) assert.deepEqual(response.json(), { ok: true })
     }
   }
-  assert.equal(index, 84)
+  assert.equal(index, 87)
   assert.deepEqual(sent, [])
 })
 

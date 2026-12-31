@@ -14,6 +14,7 @@ import { ApiError, maxMediaBytes } from './whatsapp.ts'
 import { instanceLock, mediaKey, retryBusy, transaction, openPrivateDatabase } from './storage.ts'
 import { readCachedFile, writePrivateFileAtomically } from './atomic-file.ts'
 import { isStorageError } from './resilience.ts'
+import type { Favorite } from './channels.ts'
 import type { WhatsApp } from './whatsapp.ts'
 import { decodeImage, rasterFormat, type SendImage } from './images.ts'
 import { phoneOf } from './contacts.ts'
@@ -49,7 +50,7 @@ export type ChatMessage = {
 
 export type ChatConversation = {
   jid: string, kind: ChatKind, name: string, lastAt: number, lastText: string,
-  lastType: MessageType, lastFromMe: boolean, unread: number, archived: boolean, fallbackName?: true
+  lastType: MessageType, lastFromMe: boolean, unread: number, manualUnread: boolean, pinnedAt: number, archived: boolean, fallbackName?: true
 }
 
 const jidPattern = /^[0-9-]+@(?:s\.whatsapp\.net|lid|g\.us)$/
@@ -308,7 +309,7 @@ export class ChatService {
   private viewOnceClaims = new Set<string>()
   private activeSends = new Map<string, number>()
   private readBatches = new Map<string, Promise<{ read: number, unread: number }>>()
-  private archiving = new Set<string>()
+  private changingChats = new Set<string>()
   private historyUnread = new Map<string, Map<string, HistoryUnread>>()
   private groupMembers = new Map<string, { at: number, members: string[][] }>()
 
@@ -323,7 +324,7 @@ export class ChatService {
           owner TEXT NOT NULL, jid TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, name_is_fallback INTEGER,
           last_at INTEGER NOT NULL DEFAULT 0, last_text TEXT NOT NULL DEFAULT '',
           last_type TEXT NOT NULL DEFAULT 'text', last_from_me INTEGER NOT NULL DEFAULT 0,
-          unread INTEGER NOT NULL DEFAULT 0, archived INTEGER, PRIMARY KEY(owner, jid)
+          unread INTEGER NOT NULL DEFAULT 0, archived INTEGER, pinned_at INTEGER, manual_unread INTEGER, PRIMARY KEY(owner, jid)
         );
         CREATE TABLE IF NOT EXISTS chat_messages (
           owner TEXT NOT NULL, chat_jid TEXT NOT NULL, id TEXT NOT NULL,
@@ -373,11 +374,14 @@ export class ChatService {
       if (!conversationColumns.some(column => column.name === 'name_is_fallback')) {
         this.db.exec('ALTER TABLE chat_conversations ADD COLUMN name_is_fallback INTEGER')
       }
-      if (!conversationColumns.some(column => column.name === 'archived')) {
-        this.db.exec('ALTER TABLE chat_conversations ADD COLUMN archived INTEGER')
+      for (const column of ['archived', 'pinned_at', 'manual_unread']) {
+        if (!conversationColumns.some(info => info.name === column)) {
+          this.db.exec(`ALTER TABLE chat_conversations ADD COLUMN ${column} INTEGER`)
+        }
       }
-      this.db.exec(`CREATE INDEX IF NOT EXISTS chat_conversations_archive
-        ON chat_conversations(owner, COALESCE(archived,0), last_at DESC);
+      this.db.exec(`CREATE INDEX IF NOT EXISTS chat_conversations_order
+        ON chat_conversations(owner, COALESCE(archived,0), COALESCE(pinned_at,0) DESC, last_at DESC);
+        DROP INDEX IF EXISTS chat_conversations_archive;
         DROP INDEX IF EXISTS chat_conversations_owner;`)
       const messageColumns = this.db.prepare('PRAGMA table_info(chat_messages)').all() as Row[]
       if (!messageColumns.some(column => column.name === 'is_read')) {
@@ -548,6 +552,10 @@ export class ChatService {
     return () => { this.listeners.delete(listener) }
   }
 
+  favoriteChanged(recipient: Favorite) {
+    this.emit({ type: 'favorite', recipient })
+  }
+
   blocksChanged() {
     this.emit({ type: 'blocks' })
   }
@@ -695,8 +703,10 @@ export class ChatService {
         const oldName = old.name && old.name !== displayFallbackName(oldJid) ? old.name : null
         const name = currentName || oldName || displayFallbackName(newJid)
         this.db.prepare(`UPDATE chat_conversations SET name=?, last_at=?, last_text=?, last_type=?, last_from_me=?,
-          archived=COALESCE(archived,?) WHERE owner=? AND jid=?`)
-          .run(name, newer.last_at, newer.last_text, newer.last_type, newer.last_from_me, old.archived, owner, newJid)
+          archived=COALESCE(archived,?), pinned_at=COALESCE(pinned_at,?), manual_unread=COALESCE(manual_unread,?)
+          WHERE owner=? AND jid=?`)
+          .run(name, newer.last_at, newer.last_text, newer.last_type, newer.last_from_me,
+            old.archived, old.pinned_at, old.manual_unread, owner, newJid)
         this.db.prepare('DELETE FROM chat_conversations WHERE owner=? AND jid=?').run(owner, oldJid)
       }
     }
@@ -772,7 +782,7 @@ export class ChatService {
       WHERE owner=:owner AND chat_jid IN (:oldJid,:newJid) AND id IN (${known})
       RETURNING chat_jid,id,media_status`).all(parameters)
     if (removed.length && before) this.db.prepare(`DELETE FROM chat_conversations
-      WHERE owner=:owner AND jid IN (:oldJid,:newJid) AND last_at<:before
+      WHERE owner=:owner AND jid IN (:oldJid,:newJid) AND last_at>0 AND last_at<:before
         AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE owner=:owner AND chat_jid=chat_conversations.jid)`)
       .run({ ...parameters, before })
     for (const row of removed) {
@@ -1123,6 +1133,21 @@ export class ChatService {
     if (!updated.changes && archived) this.ensureConversation(owner, jid, undefined, true)
   }
 
+  private syncConversationState(owner: string, jid: string, chat: Row, onDemand = false) {
+    if (Object.hasOwn(chat, 'archived')) this.syncArchive(owner, jid, chat.archived, onDemand)
+    // O histórico usa segundos e markedAsUnread. As alterações em direto usam
+    // milissegundos, null para desafixar e unreadCount=-1 para a marca manual.
+    const pin = Object.hasOwn(chat, 'pinned') && chat.pinned !== undefined
+      ? timestampOf({ messageTimestamp: chat.pinned }, 0) : undefined
+    const manual = typeof chat.markedAsUnread === 'boolean' ? chat.markedAsUnread
+      : chat.unreadCount === -1 ? true : undefined
+    if (pin || manual) this.ensureConversation(owner, jid)
+    if (pin !== undefined) this.db.prepare(`UPDATE chat_conversations SET pinned_at=?
+      WHERE owner=? AND jid=? AND (pinned_at IS NULL OR NOT ?)`).run(pin, owner, jid, Number(onDemand))
+    if (manual !== undefined) this.db.prepare(`UPDATE chat_conversations SET manual_unread=?
+      WHERE owner=? AND jid=? AND (manual_unread IS NULL OR NOT ?)`).run(Number(manual), owner, jid, Number(onDemand))
+  }
+
   private messageTarget(owner: string, jid: string, id: string) {
     return this.db.prepare('SELECT from_me,sender FROM chat_messages WHERE owner=? AND chat_jid=? AND id=?')
       .get(owner, jid, id) as { from_me: number, sender: string | null } | undefined
@@ -1218,7 +1243,7 @@ export class ChatService {
           const jid = this.resolveJid(owner, chat.id)
           if (ignoredJid(jid)) continue
           if (!touched.has(jid)) this.ensureConversation(owner, jid, chat.conversationTimestamp)
-          if (Object.hasOwn(chat, 'archived')) this.syncArchive(owner, jid, chat.archived, onDemand)
+          this.syncConversationState(owner, jid, chat, onDemand)
           const name = chat.name || chat.subject
           if (name) this.setConversationName(owner, jid, name, jid.endsWith('@g.us'))
           const total = Number(chat.unreadCount)
@@ -1369,10 +1394,12 @@ export class ChatService {
         const jid = this.resolveJid(owner, chat.id)
         if (ignoredJid(jid)) continue
         if (event === 'chats.upsert') this.ensureConversation(owner, jid, chat.conversationTimestamp)
-        if (Object.hasOwn(chat, 'archived')) this.syncArchive(owner, jid, chat.archived)
+        this.syncConversationState(owner, jid, chat)
         if (chat.name || chat.subject) this.setConversationName(owner, jid, chat.name || chat.subject, jid.endsWith('@g.us'))
         if (event === 'chats.update' && chat.unreadCount === 0) {
           // Baileys envia zero quando outro dispositivo marca a conversa como lida.
+          // Um zero no histórico, por si só, não invalida a marca manual.
+          if (!chat.markedAsUnread) this.db.prepare('UPDATE chat_conversations SET manual_unread=0 WHERE owner=? AND jid=?').run(owner, jid)
           this.db.prepare(`UPDATE chat_messages SET is_read=1 WHERE owner=? AND chat_jid=? AND ${unreadMessages}`).run(owner, jid)
           const history = this.historyUnread.get(owner)
           const read = [...(history?.keys() ?? [])].filter(address => this.resolveJid(owner, address) === jid)
@@ -1688,10 +1715,10 @@ export class ChatService {
     return phoneOf(this.resolveJid(owner, jid)) || this.wa.chatSavedContact(owner, jid)?.phone
   }
 
-  private async sendPhones(owner: string, jids: string[]) {
+  private async sendPhones(owner: string, jids: string[], includeFavorites = false) {
     const phones = new Map<string, string>()
     const lids = [...new Set(jids.map(normalizeJid).filter(jid => jid.endsWith('@lid')))]
-    if (!lids.length || !this.blockTargets(owner).hasPeople) return phones
+    if (!lids.length || (!includeFavorites && !this.blockTargets(owner).hasPeople)) return phones
     const unresolved = lids.filter(jid => !this.savedPhone(owner, jid))
     if (unresolved.length) {
       const mappings = await this.wa.chatPhoneMappings(owner, unresolved).catch(() => [])
@@ -1724,10 +1751,12 @@ export class ChatService {
   }
 
   private async withSendAvailability(owner: string, conversations: ChatConversation[]) {
-    const phones = await this.sendPhones(owner, conversations.map(conversation => conversation.jid))
+    const phones = await this.sendPhones(owner, conversations.map(conversation => conversation.jid), true)
     const targets = this.blockTargets(owner)
     return conversations.map(conversation => ({
-      ...conversation, canSend: !this.sendRestriction(owner, conversation.jid, targets, phones)
+      ...conversation,
+      favoriteId: conversation.kind === 'group' ? conversation.jid : this.savedPhone(owner, conversation.jid) || phones.get(conversation.jid),
+      canSend: !this.sendRestriction(owner, conversation.jid, targets, phones)
     }))
   }
 
@@ -1742,7 +1771,8 @@ export class ChatService {
     return {
       jid, kind: row.kind as ChatKind, name,
       lastAt: Number(row.last_at), lastText: display ?? String(row.last_text ?? ''), lastType: row.last_type as MessageType,
-      lastFromMe: !!row.last_from_me, unread: Number(row.local_unread), archived: row.archived === 1,
+      lastFromMe: !!row.last_from_me, unread: Number(row.local_unread), manualUnread: row.manual_unread === 1,
+      pinnedAt: Number(row.pinned_at ?? 0), archived: row.archived === 1,
       ...(fallbackName ? { fallbackName: true } : {})
     }
   }
@@ -1752,7 +1782,7 @@ export class ChatService {
     const term = normalize(query.trim())
     const limit = 500
     const base = conversationsWithUnread + ' WHERE c.owner=? AND COALESCE(c.archived,0)=?'
-    const order = ' ORDER BY c.last_at DESC,c.rowid LIMIT ?'
+    const order = ' ORDER BY COALESCE(c.pinned_at,0) DESC,c.last_at DESC,c.rowid LIMIT ?'
     const first = this.db.prepare(base + order)
     const describe = async (rows: Row[]) => {
       const previews = rows.map(row => this.conversationPreview(row) ?? null)
@@ -1761,21 +1791,21 @@ export class ChatService {
     }
     const active = first.all(owner, 0, limit)
     const archived = first.all(owner, 1, limit)
-    const byActivity = (a: ChatConversation, b: ChatConversation) => b.lastAt - a.lastAt
+    const byActivity = (a: ChatConversation, b: ChatConversation) => b.pinnedAt - a.pinnedAt || b.lastAt - a.lastAt
     if (!term) return this.withSendAvailability(owner, (await describe([...active, ...archived])).sort(byActivity))
 
     const matches = (item: ChatConversation) => {
       const name = groupLabel && item.fallbackName ? groupLabel + ' ' + item.jid.split('@')[0] : item.name
       return normalize(name + ' ' + item.jid + ' ' + item.lastText).includes(term)
     }
-    const next = this.db.prepare(base + ` AND c.last_at<=? AND (c.last_at<? OR c.rowid>?)${order}`)
+    const next = this.db.prepare(base + ` AND (COALESCE(c.pinned_at,0),c.last_at,-c.rowid) < (?,?,?)${order}`)
     const search = async (rows: Row[], archived: number) => {
       const found = new Map<string, ChatConversation>()
       while (rows.length) {
         for (const item of (await describe(rows)).filter(matches)) found.set(item.jid, item)
         if (found.size >= limit || rows.length < limit) break
         const last = rows[rows.length - 1]
-        rows = next.all(owner, archived, last.last_at, last.last_at, last.search_rowid, limit)
+        rows = next.all(owner, archived, last.pinned_at ?? 0, last.last_at, -Number(last.search_rowid), limit)
       }
       return [...found.values()].slice(0, limit)
     }
@@ -1949,60 +1979,109 @@ export class ChatService {
     return row.n
   }
 
-  async archiveConversation(owner: string, sessionId: string, jidValue: string, archived: boolean) {
+  private chatRange(owner: string, jid: string, archive = false) {
+    const rows = this.db.prepare(`SELECT wa_key,chat_jid,id,from_me,sender,timestamp FROM chat_messages
+      WHERE owner=? AND chat_jid=? ORDER BY timestamp DESC,id DESC`).iterate(owner, jid)
+    const lastMessages = []
+    let address = jid
+    // O Baileys espera as mensagens mais recentes até à última recebida, por ordem inversa.
+    for (const row of rows) {
+      const key = this.messageActionKey(row)
+      const messageTimestamp = Math.floor(Number(row.timestamp) / 1000)
+      if (!key.id || !key.remoteJid || !messageTimestamp || messageTimestamp <= 0 ||
+          (jid.endsWith('@g.us') && !key.fromMe && !key.participant)) {
+        throw new ApiError(409, 'A mensagem mais recente ainda não está disponível. Sincronize o histórico e tente novamente.')
+      }
+      if (!lastMessages.length) address = normalizeJid(key.remoteJid)
+      if (this.resolveJid(owner, key.remoteJid) !== jid) throw new ApiError(409, 'A conversa mudou. Atualize e tente novamente.')
+      lastMessages.push({ key, messageTimestamp })
+      if (!key.fromMe) break
+    }
+    if (archive && !lastMessages.length && !this.db.prepare(
+      'SELECT 1 FROM chat_local_deletions WHERE owner=? AND jid=?').get(owner, jid)) {
+      throw new ApiError(409, 'A mensagem mais recente ainda não está disponível. Sincronize o histórico e tente novamente.')
+    }
+    return { address, lastMessages }
+  }
+
+  async changeConversation(owner: string, sessionId: string, jidValue: string, field: 'archived' | 'pinned' | 'unread', value: boolean) {
     this.assertSession(owner, sessionId)
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
-    const conversation = this.db.prepare('SELECT archived FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid)
-    if (!conversation) throw new ApiError(404, 'Conversa indisponível.')
-    const operation = owner + '\n' + jid
-    if (this.archiving.has(operation)) throw new ApiError(409, 'Já existe uma alteração de arquivo em curso.')
-    if (conversation.archived === Number(archived)) return { jid, archived }
-    const last = this.db.prepare(`SELECT * FROM chat_messages WHERE owner=? AND chat_jid=?
-      ORDER BY timestamp DESC, id DESC LIMIT 1`).get(owner, jid) as Row | undefined
-    const key = last && this.messageActionKey(last)
-    const messageTimestamp = last && Math.floor(last.timestamp / 1000)
-    if (!key?.id || !key.remoteJid || !messageTimestamp || messageTimestamp <= 0 ||
-        (jid.endsWith('@g.us') && !key.fromMe && !key.participant)) {
-      throw new ApiError(409, 'A mensagem mais recente ainda não está disponível. Sincronize o histórico e tente novamente.')
+    const row = this.db.prepare('SELECT archived,pinned_at,manual_unread FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid)
+    if (!row) throw new ApiError(404, 'Conversa indisponível.')
+    const operation = sessionId + '\n' + jid
+    if (this.changingChats.has(operation) || (field === 'unread' && this.readBatches.has(operation))) {
+      throw new ApiError(409, 'Já existe uma alteração da conversa em curso.')
     }
-    const address = normalizeJid(key.remoteJid)
-    if (this.resolveJid(owner, address) !== jid) throw new ApiError(409, 'A conversa mudou. Atualize e tente novamente.')
-    this.archiving.add(operation)
+    this.changingChats.add(operation)
     try {
-      await this.confirmedSession(owner, sessionId, () =>
-        this.wa.modifyChat(address, { archive: archived, lastMessages: [{ key, messageTimestamp }] }))
-      const canonical = await this.persist(owner, sessionId, () => {
-        const canonical = this.resolveJid(owner, jid)
-        this.db.prepare('UPDATE chat_conversations SET archived=? WHERE owner=? AND jid=?').run(Number(archived), owner, canonical)
-        return canonical
+      if (field === 'unread' && !value) {
+        let result = await this.markRead(owner, sessionId, jid, true)
+        while (result.read && result.unread) result = await this.markRead(owner, sessionId, jid)
+        return { jid: this.resolveJid(owner, jid), unread: result.unread, manualUnread: false }
+      }
+      if (field === 'pinned' && !!row.pinned_at === value) return { jid, pinned: value, pinnedAt: row.pinned_at ?? 0 }
+      if (field === 'archived' && row.archived === Number(value)) return { jid, archived: value }
+      if (field === 'unread' && row.manual_unread) return { jid, unread: this.unreadCount(owner, jid), manualUnread: true }
+      await this.confirmedSession(owner, sessionId, () => {
+        if (field === 'pinned') return this.wa.modifyChat(jid, { pin: value })
+        const { address, lastMessages } = this.chatRange(owner, jid, field === 'archived')
+        return this.wa.modifyChat(address, field === 'archived'
+          ? { archive: value, lastMessages } : { markRead: false, lastMessages })
       })
-      this.emit({ type: 'conversation', jid: canonical })
-      return { jid: canonical, archived }
-    } finally { this.archiving.delete(operation) }
+      const result = await this.persist(owner, sessionId, () => {
+        const canonical = this.resolveJid(owner, jid)
+        let state
+        if (field === 'pinned') {
+          // Distinguir duas fixações concluídas no mesmo milissegundo.
+          const pin = this.db.prepare(`UPDATE chat_conversations SET pinned_at=CASE WHEN ? THEN
+            MAX(?, (SELECT COALESCE(MAX(pinned_at),0)+1 FROM chat_conversations WHERE owner=?)) ELSE 0 END
+            WHERE owner=? AND jid=? RETURNING pinned_at`).get(Number(value), Date.now(), owner, owner, canonical)
+          if (!pin) throw new ApiError(404, 'Conversa indisponível.')
+          state = { pinned: value, pinnedAt: pin.pinned_at }
+        } else {
+          const column = field === 'archived' ? 'archived' : 'manual_unread'
+          if (!this.db.prepare(`UPDATE chat_conversations SET ${column}=? WHERE owner=? AND jid=?`).run(Number(value), owner, canonical).changes) {
+            throw new ApiError(404, 'Conversa indisponível.')
+          }
+          state = field === 'archived' ? { archived: value } : { unread: this.unreadCount(owner, canonical), manualUnread: true }
+        }
+        return { jid: canonical, ...state }
+      })
+      this.emit({ type: 'conversation', jid: result.jid })
+      return result
+    } finally { this.changingChats.delete(operation) }
   }
 
-  async markRead(owner: string, sessionId: string, jidValue: string) {
+  async markRead(owner: string, sessionId: string, jidValue: string, explicit = false) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     const key = sessionId + '\n' + jid
     const active = this.readBatches.get(key)
     if (active) return active
-    const batch = this.readBatch(owner, sessionId, jid)
+    const batch = this.readBatch(owner, sessionId, jid, explicit)
     this.readBatches.set(key, batch)
     try { return await batch } finally { this.readBatches.delete(key) }
   }
 
-  private async readBatch(owner: string, sessionId: string, jid: string) {
+  private async readBatch(owner: string, sessionId: string, jid: string, explicit: boolean) {
     this.assertSession(owner, sessionId)
     const rows = this.db.prepare(`SELECT wa_key,chat_jid,id,from_me,sender FROM chat_messages WHERE owner=? AND chat_jid=? AND ${unreadMessages}
       ORDER BY timestamp DESC,id DESC LIMIT 500`).all(owner, jid) as Row[]
-    if (!rows.length) return { read: 0, unread: 0 }
+    const manual = this.db.prepare('SELECT manual_unread FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid)?.manual_unread
+    if (!rows.length && !manual) return { read: 0, unread: 0 }
     await this.confirmedSession(owner, sessionId, async () => {
-      await this.wa.readChat?.(rows.map(row => this.messageActionKey(row)))
+      if (manual || explicit) {
+        const { address, lastMessages } = this.chatRange(owner, jid)
+        await this.wa.modifyChat(address, { markRead: true, lastMessages })
+        this.assertSession(owner, sessionId)
+      }
+      if (rows.length) await this.wa.readChat?.(rows.map(row => this.messageActionKey(row)))
     })
     const { read, canonical } = await this.persist(owner, sessionId, () => this.transaction(() => {
       const canonical = this.resolveJid(owner, jid)
+      if (manual) this.db.prepare('UPDATE chat_conversations SET manual_unread=0 WHERE owner=? AND jid=?').run(owner, canonical)
       const mark = this.db.prepare(`UPDATE chat_messages SET is_read=1
         WHERE owner=? AND chat_jid=? AND id=? AND ${unreadMessages}`)
       let changed = 0
@@ -2010,7 +2089,7 @@ export class ChatService {
       return { read: changed, canonical }
     }))
     this.assertSession(owner, sessionId)
-    if (read) this.emit({ type: 'conversation', jid: canonical })
+    if (read || manual) this.emit({ type: 'conversation', jid: canonical })
     return { read, unread: this.unreadCount(owner, canonical) }
   }
 
@@ -2541,12 +2620,16 @@ export class ChatService {
     return pending
   }
 
-  deleteConversation(owner: string, jidValue: string) {
+  deleteConversation(owner: string, jidValue: string, keepConversation = false) {
     const jid = this.resolveJid(owner, jidValue)
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     if (this.activeSends.has(owner)) throw new ApiError(409, 'Aguarde a conclusão dos envios antes de limpar as conversas.')
     const messages = this.transaction(() => {
-      if (!this.db.prepare('DELETE FROM chat_conversations WHERE owner=? AND jid=?').run(owner, jid).changes) return null
+      if (keepConversation) {
+        const cleared = this.db.prepare(`UPDATE chat_conversations SET last_at=0,last_text='',last_type='text',
+          last_from_me=0,unread=0,manual_unread=0 WHERE owner=? AND jid=?`).run(owner, jid)
+        if (!cleared.changes) throw new ApiError(404, 'Conversa indisponível.')
+      } else if (!this.db.prepare('DELETE FROM chat_conversations WHERE owner=? AND jid=?').run(owner, jid).changes) return null
       const rows = this.db.prepare('SELECT id FROM chat_messages WHERE owner=? AND chat_jid=?').all(owner, jid)
       this.db.prepare(`INSERT OR IGNORE INTO chat_local_deleted_messages
         SELECT owner,chat_jid,id FROM chat_messages WHERE owner=? AND chat_jid=?`).run(owner, jid)
@@ -2563,7 +2646,7 @@ export class ChatService {
     for (const address of history?.keys() ?? []) {
       if (this.resolveJid(owner, address) === jid) history?.delete(address)
     }
-    this.emit({ type: 'conversation-deleted', jid })
+    this.emit({ type: keepConversation ? 'conversation-cleared' : 'conversation-deleted', jid })
     return { jid }
   }
 

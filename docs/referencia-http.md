@@ -1881,7 +1881,7 @@ X-API-Key: TOKEN_DE_EXEMPLO
 
 ### GET /api/chat/conversations
 
-Listar e pesquisar conversas. Resposta de sucesso `200`.
+Listar e pesquisar conversas. Resposta de sucesso `200`. A lista inclui até 500 conversas ativas e 500 arquivadas. Em cada lista, as fixadas aparecem primeiro por ordem decrescente de `pinnedAt`. As restantes têm `pinnedAt=0` e seguem a ordem da última mensagem.
 
 ```http
 GET /api/chat/conversations?q=Equipa HTTP/1.1
@@ -1894,7 +1894,7 @@ X-API-Key: TOKEN_DE_EXEMPLO
 | Nome | Local | Tipo | Obrigatório | Descrição |
 | --- | --- | --- | --- | --- |
 | `X-API-Key` | Cabeçalho | texto | Sim | Valor de API_TOKEN configurado na instância. |
-| `q` | Query | texto | Não | Pesquise por nome ou identificador. São usados até 200 caracteres. |
+| `q` | Query | texto | Não | Pesquise por nome, identificador ou pré-visualização. São usados até 200 caracteres. |
 | `locale` | Query | texto | Não | Idioma do nome genérico dos grupos, por exemplo pt-PT. |
 | `X-WhatsApp-Session` | Cabeçalho | texto | Não | sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409. |
 
@@ -2130,7 +2130,7 @@ Content-Length: 19
 
 ### POST /api/chat/conversations/{jid}/read
 
-Marcar mensagens recebidas como lidas. Resposta de sucesso `200`.
+Marcar mensagens recebidas como lidas. Resposta de sucesso `200`. Remove a marca manual e lê até 500 mensagens. Repita enquanto `unread` for superior a zero.
 
 ```http
 POST /api/chat/conversations/351912345678%40s.whatsapp.net/read HTTP/1.1
@@ -2391,6 +2391,88 @@ Content-Length: 17
 | Campo | Tipo | Obrigatório | Descrição |
 | --- | --- | --- | --- |
 | `archived` | booleano | Sim | Define se a conversa fica arquivada. |
+
+<a id="put-api-chat-conversations-jid-pin"></a>
+
+### PUT /api/chat/conversations/{jid}/pin
+
+Fixar ou desafixar uma conversa. Resposta de sucesso `200`. Sincroniza com o WhatsApp e devolve `jid`, `pinned` e `pinnedAt` em milissegundos. Ao desafixar, `pinnedAt` passa a zero.
+
+```http
+PUT /api/chat/conversations/351912345678%40s.whatsapp.net/pin HTTP/1.1
+Host: localhost:3000
+X-API-Key: TOKEN_DE_EXEMPLO
+Content-Type: application/json
+Content-Length: 15
+
+{"pinned":true}
+```
+
+**Parâmetros do pedido**
+
+| Nome | Local | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- | --- |
+| `X-API-Key` | Cabeçalho | texto | Sim | Valor de API_TOKEN configurado na instância. |
+| `Content-Type` | Cabeçalho | texto | Sim | Use `application/json` quando enviar o corpo. |
+| `jid` | Caminho | texto | Sim | Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us. |
+| `X-WhatsApp-Session` | Cabeçalho | texto | Não | sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409. |
+
+**Campos do corpo**
+
+| Campo | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `pinned` | booleano | Sim | Use `true` para fixar e `false` para desafixar. |
+
+<a id="put-api-chat-conversations-jid-unread"></a>
+
+### PUT /api/chat/conversations/{jid}/unread
+
+Marcar uma conversa como não lida ou lida. Resposta de sucesso `200`. Devolve `jid`, a marca manual `manualUnread` e o número de mensagens por ler em `unread`. A marca preserva os recibos anteriores. A alteração sincroniza com o WhatsApp.
+
+```http
+PUT /api/chat/conversations/351912345678%40s.whatsapp.net/unread HTTP/1.1
+Host: localhost:3000
+X-API-Key: TOKEN_DE_EXEMPLO
+Content-Type: application/json
+Content-Length: 15
+
+{"unread":true}
+```
+
+**Parâmetros do pedido**
+
+| Nome | Local | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- | --- |
+| `X-API-Key` | Cabeçalho | texto | Sim | Valor de API_TOKEN configurado na instância. |
+| `Content-Type` | Cabeçalho | texto | Sim | Use `application/json` quando enviar o corpo. |
+| `jid` | Caminho | texto | Sim | Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us. |
+| `X-WhatsApp-Session` | Cabeçalho | texto | Não | sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409. |
+
+**Campos do corpo**
+
+| Campo | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `unread` | booleano | Sim | Use `true` para marcar como não lida e `false` para retirar a marca e ler as mensagens pendentes. |
+
+<a id="delete-api-chat-conversations-jid-messages"></a>
+
+### DELETE /api/chat/conversations/{jid}/messages
+
+Limpar o histórico local de uma conversa. A resposta `200` devolve `jid`. Remove mensagens, recibos, anexos locais e entregas pendentes do webhook. Preserva a conversa, a fixação, o arquivo, o favorito e o histórico no telemóvel. Aguarde o fim dos envios em curso.
+
+```http
+DELETE /api/chat/conversations/351912345678%40s.whatsapp.net/messages HTTP/1.1
+Host: localhost:3000
+X-API-Key: TOKEN_DE_EXEMPLO
+```
+
+**Parâmetros do pedido**
+
+| Nome | Local | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- | --- |
+| `X-API-Key` | Cabeçalho | texto | Sim | Valor de API_TOKEN configurado na instância. |
+| `jid` | Caminho | texto | Sim | Identificador WhatsApp de GET /api/chat/conversations, por exemplo 351912345678@s.whatsapp.net ou 12345@g.us. |
+| `X-WhatsApp-Session` | Cabeçalho | texto | Não | sessionId de /api/status. Se indicado, a sessão tem de coincidir ou o pedido falha com 409. |
 
 <a id="delete-api-chat-conversations-jid"></a>
 

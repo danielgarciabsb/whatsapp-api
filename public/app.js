@@ -649,7 +649,7 @@ async function render() {
     $('#status').hidden = false
     document.title = tr('conversations') + ' — WhatsApp API'
     if (!window.WhatsAppChat) return showNotice(new Error(tr('couldNotReachTheServer')))
-    window.WhatsAppChat.open({ navigate, autoLoadMedia: $('#chat-auto-load-media').checked })
+    window.WhatsAppChat.open({ navigate, chatFavorites, autoLoadMedia: $('#chat-auto-load-media').checked })
     return
   }
   $('#chat-view').hidden = true
@@ -1329,6 +1329,7 @@ function initSelectAll() {
 const favoriteKey = (type, id) => type + ':' + id
 let favorites = new Set()
 let favoritesReady = false
+let loadingFavorites
 const savingFavorites = new Set()
 
 function iconFor(symbol) {
@@ -1371,7 +1372,8 @@ function refreshDirectories(type) {
 }
 
 async function loadFavorites() {
-  const current = favorites
+  if (loadingFavorites === favorites) return
+  const current = loadingFavorites = favorites
   const errorBox = $('#favorite-error')
   errorBox.hidden = true
   try {
@@ -1379,6 +1381,7 @@ async function loadFavorites() {
     if (current !== favorites) return
     for (const { type, id } of data) favorites.add(favoriteKey(type, id))
     favoritesReady = true
+    window.WhatsAppChat?.refreshFavorites()
     if (favorites.size) refreshDirectories()
     else {
       document.querySelectorAll('.favorite').forEach(syncFavorite)
@@ -1390,10 +1393,37 @@ async function loadFavorites() {
     const retry = element('button', tr('reloadFavorites'), 'plain')
     retry.onclick = loadFavorites
     errorBox.append(retry)
+  } finally {
+    if (loadingFavorites === current) loadingFavorites = null
   }
 }
 
-async function toggleFavorite(type, id) {
+const chatFavorites = {
+  load(id) {
+    // A rota /chat consulta a sua própria sessão e suspende o poll do painel.
+    changeSession(id)
+    if (!favoritesReady) void loadFavorites()
+  },
+  get(session, type, id) {
+    if (!id || session !== sessionId || !favoritesReady) return null
+    const key = favoriteKey(type, id)
+    return {
+      active: favorites.has(key),
+      saving: savingFavorites.has(key),
+      toggle: () => session === sessionId && toggleFavorite(type, id, true)
+    }
+  },
+  update(session, { type, id, favorite }) {
+    const key = favoriteKey(type, id)
+    if (session !== sessionId || savingFavorites.has(key) || favorites.has(key) === favorite) return
+    if (favorite) favorites.add(key)
+    else favorites.delete(key)
+    refreshDirectories(type)
+    window.WhatsAppChat.refreshFavorites()
+  }
+}
+
+async function toggleFavorite(type, id, fromChat = false) {
   const key = favoriteKey(type, id)
   if (!favoritesReady || savingFavorites.has(key)) return
   const current = favorites
@@ -1418,10 +1448,12 @@ async function toggleFavorite(type, id) {
     if (favorite) favorites.delete(key)
     else favorites.add(key)
     refreshDirectories(type)
+    if (fromChat) throw error
     showError($('#favorite-error'), error)
   } finally {
     if (current === favorites) {
       savingFavorites.delete(key)
+      window.WhatsAppChat?.refreshFavorites()
       const button = document.querySelector('.favorite[data-key="' + CSS.escape(key) + '"]')
       if (button) {
         syncFavorite(button)

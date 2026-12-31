@@ -1636,7 +1636,7 @@ test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia 
   const chatOperations = page.locator('#swagger .opblock-tag-section').filter({
     has: page.locator('.opblock-tag[data-tag="Conversas"]')
   })
-  assert.equal(await chatOperations.locator('.opblock').count(), 26)
+  assert.equal(await chatOperations.locator('.opblock').count(), 29)
   const events = chatOperations.locator('.opblock').filter({
     has: page.locator('[data-path="/api/chat/events"]')
   })

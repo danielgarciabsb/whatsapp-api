@@ -159,7 +159,10 @@ test('Conversas • a prévia segue a ordem das mensagens e corrige dados antigo
   try {
     db.prepare('UPDATE chat_conversations SET last_at=?,last_text=? WHERE owner=? AND jid=?')
       .run(opened.json().lastAt, 'Prévia desatualizada', wa.account().owner, phoneJid)
-    db.exec('PRAGMA user_version=2')
+    db.exec(`DROP INDEX chat_conversations_order;
+      ALTER TABLE chat_conversations DROP COLUMN pinned_at;
+      ALTER TABLE chat_conversations DROP COLUMN manual_unread;
+      PRAGMA user_version=2`)
   } finally { db.close() }
   await restart()
   assert.deepEqual(await get(), preview)
@@ -192,6 +195,97 @@ test('arquivo reflete o histórico e as atualizações do WhatsApp e usa a últi
   assert.deepEqual((await setArchived(false)).json(), { jid: groupId, archived: false })
   assert.equal((await list()).find(item => item.jid === groupId).archived, false)
   assert.equal((await setArchived('false')).statusCode, 400)
+})
+
+test('Conversas • sincroniza fixações e marcas manuais sem repetir recibos, mesmo após reiniciar', async t => {
+  const { request, sockets, tick, modified, read, restart, wa } = await setup(t)
+  const socket = sockets[0]
+  const root = '/api/chat/conversations'
+  const path = jid => root + '/' + encodeURIComponent(jid)
+  const put = (jid, action, payload) => request(path(jid) + '/' + action, { method: 'PUT', payload })
+  const list = async () => (await request(root)).json()
+  const key = { remoteJid: groupId, participant: phoneJid, id: 'group', fromMe: false }
+  socket.ev.emit('messaging-history.set', {
+    chats: [{ id: phoneJid, pinned: 1700000000, markedAsUnread: true, unreadCount: 0 }],
+    messages: [message(), message({ key, messageTimestamp: 1700000001 })]
+  })
+  await tick()
+  const [first] = await list()
+  assert.equal(first.pinnedAt, 1700000000000)
+  assert.equal(first.manualUnread, true)
+  assert.equal(first.unread, 0)
+  assert.equal(first.favoriteId, phone)
+  socket.ev.emit('chats.update', [{ id: phoneJid, pinned: null, unreadCount: 0 }])
+  await tick()
+  assert.equal((await list())[0].manualUnread, false)
+  assert.equal((await list())[0].pinnedAt, 0)
+  const pin = async jid => (await put(jid, 'pin', { pinned: true })).json().pinnedAt
+  const firstPin = await pin(phoneJid)
+  const secondPin = await pin(groupId)
+  assert.ok(secondPin > firstPin && firstPin > 0)
+  assert.deepEqual(modified[1], { jid: groupId, modification: { pin: true } })
+  assert.deepEqual((await put(groupId, 'unread', { unread: true })).json(), { jid: groupId, unread: 0, manualUnread: true })
+  assert.deepEqual(modified.at(-1), { jid: groupId, modification: { markRead: false,
+    lastMessages: [{ key, messageTimestamp: 1700000001 }] } })
+  socket.ev.emit('messaging-history.set', { syncType: proto.HistorySync.HistorySyncType.ON_DEMAND,
+    chats: [{ id: groupId, pinned: 0, markedAsUnread: false }] })
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [message({ key: { id: 'newer' } })] })
+  await tick()
+  await restart()
+  assert.deepEqual((await list()).map(c => [c.jid, c.pinnedAt, c.manualUnread, c.unread]),
+    [[groupId, secondPin, true, 0], [phoneJid, firstPin, false, 1]])
+  assert.deepEqual((await request(path(groupId) + '/read', { method: 'POST' })).json(), { read: 0, unread: 0 })
+  assert.equal(modified.at(-1).modification.markRead, true)
+  assert.deepEqual(read, [])
+  socket.ev.emit('chats.update', [{ id: groupId, pinned: null, unreadCount: -1 }])
+  await tick()
+  assert.equal((await list())[1].manualUnread, true)
+  assert.equal((await list())[1].pinnedAt, 0)
+  socket.chatModify = async () => { throw new Error('offline') }
+  assert.equal((await put(groupId, 'pin', { pinned: true })).statusCode, 502)
+  assert.equal((await put(groupId, 'unread', { unread: false })).statusCode, 502)
+  assert.equal((await list())[1].manualUnread, true)
+  assert.equal((await list())[1].pinnedAt, 0)
+  const session = wa.account().sessionId
+  await wa.logout()
+  sockets.at(-1).open({ id: '222222222@s.whatsapp.net' })
+  sockets.at(-1).ev.emit('chats.upsert', [{ id: phoneJid }, { id: groupId }])
+  await tick()
+  assert.ok((await list()).every(item => !item.pinnedAt && !item.manualUnread))
+  assert.equal((await request(path(groupId) + '/messages', { method: 'DELETE', session })).statusCode, 409)
+  assert.equal((await list()).length, 2)
+})
+
+test('Conversas • limpar remove o histórico e os anexos locais, conserva a conversa e aceita novas mensagens', async t => {
+  const { request, sockets, tick, modified, dir, restart } = await setup(t)
+  const socket = sockets[0]
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid) + '/messages'
+  const media = '/api/chat/media?' + new URLSearchParams({ jid: phoneJid, id: 'photo' })
+  const photo = message({ key: { id: 'photo' }, message: { imageMessage: { caption: 'Antiga', mimetype: 'image/png' } } })
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [photo] })
+  socket.ev.emit('chats.update', [{ id: phoneJid, archived: true, pinned: 1700000000000, unreadCount: -1 }])
+  await tick()
+  assert.equal((await request(media)).statusCode, 200)
+  assert.equal(readdirSync(join(dir, 'chat-media')).length, 1)
+  await request('/api/favorites', { method: 'PUT', payload: { type: 'person', id: phone, favorite: true } })
+  assert.deepEqual((await request(path, { method: 'DELETE' })).json(), { jid: phoneJid })
+  assert.deepEqual(readdirSync(join(dir, 'chat-media')), [])
+  assert.equal((await request(media)).statusCode, 404)
+  assert.deepEqual(modified, [])
+  await restart()
+  socket.ev.emit('messaging-history.set', { messages: [photo], chats: [{ id: phoneJid }] })
+  await tick()
+  assert.deepEqual((await request('/api/favorites')).json(), [{ type: 'person', id: phone }])
+  const { conversation, messages } = (await request(path)).json()
+  assert.deepEqual(messages, [])
+  assert.equal(conversation.archived, true)
+  assert.equal(conversation.pinnedAt, 1700000000000)
+  assert.equal(conversation.lastText, '')
+  assert.equal(conversation.unread, 0)
+  assert.equal(conversation.manualUnread, false)
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [photo, message({ key: { id: 'new' } })] })
+  await tick()
+  assert.deepEqual((await request(path)).json().messages.map(m => m.id), ['new'])
 })
 
 test('bloqueio nativo reconhece telefone e LID, preserva o histórico e valida a sessão', async t => {
@@ -325,7 +419,7 @@ test('mensagens de grupo só ficam azuis quando todos os outros participantes le
   assert.equal('allRead' in directRead, false)
 })
 
-test('OpenAPI publica as 26 operações de Conversas com autenticação por chave de API', async t => {
+test('OpenAPI publica as 29 operações de Conversas com autenticação por chave de API', async t => {
   const { app, request, wa, url } = await setup(t)
   const spec = (await request('/docs/json')).json()
   const conversations = '/api/chat/conversations'
@@ -339,13 +433,15 @@ test('OpenAPI publica as 26 operações de Conversas com autenticação por chav
     '/api/chat/activate': ['post'],
     [conversations]: ['get', 'post'],
     [chat]: ['delete'],
-    [chat + '/messages']: ['get', 'post'],
+    [chat + '/messages']: ['get', 'delete', 'post'],
     [chat + '/messages/{id}/actions']: ['post'],
     [chat + '/messages/{id}/receipts']: ['get'],
     [chat + '/read']: ['post'],
     [chat + '/typing']: ['post'],
     [chat + '/open']: ['post'],
     [chat + '/archive']: ['put'],
+    [chat + '/pin']: ['put'],
+    [chat + '/unread']: ['put'],
     [chat + '/block']: ['get', 'put'],
     [chat + '/profile']: ['get'],
     [chat + '/presence']: ['post'],
@@ -3144,8 +3240,16 @@ test('Conversas • a listagem indexa ativas e arquivadas, incluindo registos le
   const search = await request('/api/chat/conversations?q=contacto+unico')
   assert.equal(search.statusCode, 200, search.body)
   assert.deepEqual(search.json().map(({ jid }) => jid), [jid(550), jid(0)])
+  db.prepare('UPDATE chat_conversations SET pinned_at=100 WHERE owner=? AND jid IN (?,?)')
+    .run(owner, jid(1), jid(551))
+  for (const suffix of ['', '?q=contacto']) {
+    const pinned = (await request('/api/chat/conversations' + suffix)).json()
+    assert.equal(pinned.length, 1000)
+    assert.deepEqual(pinned.slice(0, 2).map(row => row.jid), [jid(551), jid(1)])
+  }
+  assert.deepEqual((await request('/api/chat/conversations?q=unico')).json().map(row => row.jid), [jid(550), jid(0)])
   const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM chat_conversations
-    WHERE owner=? AND COALESCE(archived,0)=? ORDER BY last_at DESC LIMIT 500`)
+    WHERE owner=? AND COALESCE(archived,0)=? ORDER BY COALESCE(pinned_at,0) DESC,last_at DESC,rowid LIMIT 500`)
   for (const archived of [0, 1]) {
     const details = plan.all(owner, archived).map(row => row.detail).join(' ')
     assert.match(details, /owner=\? AND <expr>=\?/, details)
@@ -3621,6 +3725,8 @@ test('Conversas • rejeita campos extra em bloqueio, arquivo e nova conversa', 
   for (const [url, method, payload] of [
     [conversation + '/block', 'PUT', { blocked: true, extra: true }],
     [conversation + '/archive', 'PUT', { archived: true, extra: true }],
+    [conversation + '/pin', 'PUT', { pinned: 'false' }],
+    [conversation + '/unread', 'PUT', { unread: false, extra: true }],
     ['/api/chat/conversations', 'POST', { to: phone, extra: true }],
     ['/api/chat/conversations', 'POST', { to: 351912345678 }]
   ]) {

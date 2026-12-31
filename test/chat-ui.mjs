@@ -52,9 +52,9 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
       async presenceSubscribe() {},
       async downloadMediaMessage({ message }) { return Readable.from([message.audioMessage?.mimetype === 'audio/wav' ? wav : png]) },
       update(data) { this.ev.emit('connection.update', data) },
-      open() {
-        options.auth.creds.me = me
-        this.ev.emit('creds.update', { me })
+      open(account = me) {
+        options.auth.creds.me = account
+        this.ev.emit('creds.update', { me: account })
         this.update({ connection: 'open' })
       }
     }
@@ -108,7 +108,7 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
       pushName: extra.pushName ?? 'Maria', status: 4
     }]
   })
-  return { page, url, token, sockets, sent, modified, reads, receive, openChat, errors }
+  return { page, url, token, sockets, sent, modified, reads, receive, openChat, errors, wa }
 }
 
 test('Conversas • lista vazia mostra contactos, permite repetir a sincronização e abrir sem enviar', async t => {
@@ -2555,5 +2555,148 @@ test('Conversas • o navegador conserva documentos SVG como ficheiros binários
   await link.waitFor()
   assert.equal(await link.getAttribute('download'), 'teste.svg')
   assert.equal(await link.evaluate(node => window.mediaTypes.get(node.href)), 'application/octet-stream')
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • menu lateral por teclado e botão direito, fixação, leitura e limpeza local', async t => {
+  const { page, token, openChat, receive, reads, modified, sockets, errors } = await setup(t)
+  await openChat()
+  receive('Primeira mensagem', 'menu-1')
+  const row = page.locator('.chat-conversation-row').filter({ hasText: 'Maria' })
+  const item = row.locator('.chat-conversation-item')
+  const trigger = row.locator('.chat-list-toggle')
+  const menu = page.locator('#chat-list-menu')
+  const action = name => menu.getByRole('button', { name, exact: true })
+  await item.focus()
+  await page.keyboard.press('Tab')
+  await trigger.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await menu.locator('button').allTextContents(), [
+    'Arquivar conversa', 'Fixar conversa', 'Marcar como lida', 'Adicionar aos favoritos', 'Limpar conversa'
+  ])
+  assert.equal(await menu.locator('hr + button').textContent(), 'Limpar conversa')
+  await page.keyboard.press('Escape')
+  await trigger.and(page.locator(':focus')).waitFor()
+  await item.click({ button: 'right' })
+  await menu.waitFor()
+  await page.locator('.chat-search input').click()
+  await menu.waitFor({ state: 'hidden' })
+  assert.equal(await item.getAttribute('aria-current'), 'false')
+  assert.deepEqual(reads, [])
+  await item.hover()
+  await trigger.click()
+  await action('Fixar conversa').click()
+  await row.locator('.chat-indicators .chat-menu-icon').waitFor()
+  receive('Mais recente', 'menu-2', { key: { remoteJid: '351922345678@s.whatsapp.net' }, pushName: 'Ana' })
+  await page.locator('.chat-conversation-item').nth(1).filter({ hasText: 'Ana' }).waitFor()
+  await page.reload()
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
+  await row.locator('.chat-indicators .chat-menu-icon').waitFor()
+  assert.match(await page.locator('.chat-conversation-item').first().textContent(), /Maria/)
+  await item.click({ button: 'right' })
+  await action('Marcar como lida').click()
+  await row.locator('.chat-unread').waitFor({ state: 'detached' })
+  assert.equal(await item.getAttribute('aria-current'), 'false')
+  assert.equal(reads.length, 1)
+  await item.click()
+  await page.locator('[data-id="menu-1"]').waitFor()
+  await item.click({ button: 'right' })
+  await action('Marcar como não lida').click()
+  const dot = row.locator('.chat-unread:empty')
+  await dot.waitFor()
+  const refreshed = page.waitForResponse(r => r.url().includes('/messages?'))
+  sockets.at(-1).ev.emit('chats.update', [{ id: phoneJid, name: 'Maria' }])
+  await refreshed
+  await dot.waitFor()
+  await item.click()
+  await dot.waitFor({ state: 'detached' })
+  assert.equal(reads.length, 1)
+  await item.click({ button: 'right' })
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/favorites') && r.ok())
+  await action('Adicionar aos favoritos').click()
+  await saved
+  const dialog = page.locator('.chat-clear-dialog')
+  for (const button of ['Cancelar', 'Limpar conversa']) {
+    await item.click({ button: 'right' })
+    await action('Remover dos favoritos').waitFor()
+    await action('Limpar conversa').click()
+    assert.equal(await dialog.locator('bdi').textContent(), 'Maria')
+    await dialog.getByRole('button', { name: button }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    if (button === 'Cancelar') await page.locator('[data-id="menu-1"]').waitFor()
+  }
+  await page.locator('.chat-history-empty').waitFor()
+  assert.equal(await row.locator('.chat-conversation-preview').textContent(), '')
+  await item.click({ button: 'right' })
+  const removed = page.waitForResponse(r => r.url().endsWith('/api/favorites') && r.ok())
+  await action('Remover dos favoritos').click()
+  assert.deepEqual((await removed).request().postDataJSON(), { type: 'person', id: phone, favorite: false })
+  await item.click({ button: 'right' })
+  await action('Adicionar aos favoritos').waitFor()
+  await action('Desafixar conversa').click()
+  await row.locator('.chat-indicators .chat-menu-icon').waitFor({ state: 'detached' })
+  assert.deepEqual(modified.map(({ modification }) => modification.pin ?? modification.markRead), [true, true, false, true, false])
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • menu lateral de grupo no telemóvel em tema escuro, arquivo e falha de sincronização', async t => {
+  const { page, openChat, receive, reads, sockets, errors, url, token } = await setup(t, { mobile: true })
+  await openChat()
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  const remoteJid = '120363012345678901@g.us'
+  receive('Grupo de teste', 'menu-group', { key: { remoteJid, participant: phoneJid } })
+  const trigger = page.locator('.chat-list-toggle')
+  const menu = page.locator('#chat-list-menu')
+  await trigger.tap()
+  const box = await menu.boundingBox()
+  assert.ok(box.x >= 0 && box.x + box.width <= 360 && box.y >= 0 && box.y + box.height <= 720)
+  const response = await page.request.put(url + '/api/favorites', {
+    headers: { 'x-api-key': token }, data: { type: 'group', id: remoteJid, favorite: true }
+  })
+  assert.ok(response.ok())
+  await menu.getByText('Remover dos favoritos').waitFor()
+  await menu.getByText('Arquivar conversa', { exact: true }).tap()
+  await page.locator('.chat-archive-entry').tap()
+  await trigger.tap()
+  await menu.getByText('Desarquivar conversa').tap()
+  await page.locator('.chat-archive-back').tap()
+  sockets.at(-1).chatModify = async () => { throw new Error('offline') }
+  await trigger.tap()
+  await menu.getByText('Fixar conversa').tap()
+  await page.locator('.chat-list-notice').waitFor()
+  await trigger.tap()
+  await menu.getByText('Fixar conversa').waitFor()
+  assert.equal(await page.locator('.chat-conversation-item').getAttribute('aria-current'), 'false')
+  assert.deepEqual(reads, [])
+  assert.deepEqual(errors, [])
+})
+
+test('Conversas • trocar de conta fecha a confirmação da barra lateral sem apagar mensagens', async t => {
+  const { page, openChat, receive, wa, sockets, errors } = await setup(t)
+  await openChat()
+  receive('Primeira conta', 'first-account')
+  const item = page.locator('.chat-conversation-item')
+  await item.click({ button: 'right' })
+  await page.locator('#chat-list-menu').getByText('Limpar conversa').click()
+  const dialog = page.locator('.chat-clear-dialog')
+  await dialog.waitFor()
+  async function switchAccount(account) {
+    await wa.logout()
+    const before = sockets.length
+    sockets.at(-1).open(account)
+    // A ligação inicial é substituída para ativar a sincronização do histórico.
+    for (let i = 0; i < 600 && sockets.length === before; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.ok(sockets.length > before)
+    sockets.at(-1).open(account)
+    sockets.at(-1).ev.emit('messaging-history.status', { status: 'complete', syncType: 3 })
+  }
+  await switchAccount({ id: '222222222@s.whatsapp.net' })
+  await dialog.waitFor({ state: 'hidden' })
+  receive('Segunda conta', 'second-account')
+  await item.filter({ hasText: 'Segunda conta' }).waitFor()
+  assert.equal(await item.count(), 1)
+  await switchAccount(me)
+  await item.filter({ hasText: 'Primeira conta' }).waitFor()
   assert.deepEqual(errors, [])
 })

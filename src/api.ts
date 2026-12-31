@@ -124,9 +124,12 @@ const chatMessageType = { ...string, enum: ['text', 'image', 'video', 'audio', '
 const chatConversation = optional({
   jid: chatJid, kind: { ...string, enum: ['person', 'group'] }, name: string,
   lastAt: timestamp, lastText: string, lastType: chatMessageType, lastFromMe: boolean,
-  unread: integer, archived: boolean, fallbackName: boolean,
+  unread: { ...integer, description: 'Mensagens por ler, sem contar a marca manual.' },
+  manualUnread: boolean, pinnedAt: { ...timestamp, description: 'Instante da fixação em milissegundos ou zero se não estiver fixada.' },
+  favoriteId: { ...string, description: 'Telefone ou identificador de grupo para /api/favorites, quando disponível.' },
+  archived: boolean, fallbackName: boolean,
   canSend: { ...boolean, description: 'Indica se os bloqueios locais permitem o envio para a conversa.' }
-}, ['fallbackName'])
+}, ['fallbackName', 'favoriteId'])
 const chatMessage = optional({
   id: chatId, chatJid, fromMe: boolean, sender: nullableString, senderName: nullableString,
   timestamp, type: chatMessageType, text: string, displayText: nullableString,
@@ -951,7 +954,11 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       tags: ['Favoritos'], summary: 'Adicionar ou remover um favorito da conta', headers: sessionHeaders,
       body: { ...favoriteState, oneOf: recipientVariants },
       response: responses(favoriteState)
-    } }, async req => write(req, () => channels.setFavorite(req.body)))
+    } }, async req => write(req, () => {
+      const recipient = channels.setFavorite(req.body)
+      chat.favoriteChanged(recipient)
+      return recipient
+    }))
 
     const base = '/api/channels'
     const item = base + '/:id'
@@ -1347,7 +1354,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       if (!owner) throw new ApiError(503, 'Conta indisponível.')
       return owner
     }
-    const webhookSession = () => {
+    const localChatSession = () => {
       const owner = chatOwner()
       const { sessionId } = wa.getStatus()
       if (!sessionId) throw new ApiError(503, 'Sessão indisponível.')
@@ -1371,7 +1378,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     protectedApp.get(webhookPath, chatRoute({
       summary: 'Consultar o webhook das mensagens recebidas',
       response: webhookResponses
-    }), async (_, reply) => reply.header('Cache-Control', 'no-store').send(chat.webhook.get(webhookSession().owner)))
+    }), async (_, reply) => reply.header('Cache-Control', 'no-store').send(chat.webhook.get(localChatSession().owner)))
     protectedApp.put<{ Body: WebhookSettings }>(webhookPath, {
       ...chatRoute({
         summary: 'Guardar o webhook das mensagens recebidas',
@@ -1382,7 +1389,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       }),
       schema: { ...hidden, body: webhookSettings }
     }, async (req, reply) => {
-      const current = webhookSession()
+      const current = localChatSession()
       const { url: rawUrl, enabled, delivery } = req.body
       const url = await chat.webhook.validate(current.owner, { url: rawUrl, enabled })
       const result = await retryBusy(() => {
@@ -1398,7 +1405,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     const writeWebhookQueue = <T>(req: FastifyRequest, write: (owner: string) => T) => {
       const expected = req.headers['x-whatsapp-session']
       if (typeof expected !== 'string' || !expected) throw new ApiError(400, 'Indique o cabeçalho X-WhatsApp-Session.')
-      const current = webhookSession()
+      const current = localChatSession()
       return retryBusy(() => {
         requireCurrentAccess(req)
         confirmChatSession({ owner: current.owner, sessionId: expected })
@@ -1420,7 +1427,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         throw new ApiError(400, 'Limite inválido. Escolha um inteiro entre 1 e 100.')
       }
       if (after !== undefined && (typeof after !== 'string' || after.length > 80)) throw new ApiError(400, 'Cursor inválido.')
-      return chat.webhook.listQueue(webhookSession().owner, size, after)
+      return chat.webhook.listQueue(localChatSession().owner, size, after)
     })
     const queueIdParams = object({ id: webhookEventId })
     const queueCancelled = object({ cancelled: { ...integer, minimum: 0 } })
@@ -1460,9 +1467,9 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     })
     protectedApp.get<{ Querystring: { q?: string, locale?: string } }>('/api/chat/conversations', chatRoute({
       summary: 'Listar e pesquisar conversas',
-      description: 'Devolve até 500 conversas ativas e 500 arquivadas, por atividade mais recente. Sem uma conta conhecida, devolve uma lista vazia.',
+      description: 'Devolve até 500 conversas ativas e 500 arquivadas. As fixadas aparecem primeiro, por ordem de fixação mais recente, seguidas das restantes por atividade mais recente. Sem uma conta conhecida, devolve uma lista vazia.',
       querystring: optional({
-        q: { ...string, description: 'Pesquise por nome ou identificador. São usados até 200 caracteres.' },
+        q: { ...string, description: 'Pesquise por nome, identificador ou pré-visualização. São usados até 200 caracteres.' },
         locale: { ...string, description: 'Idioma do nome genérico dos grupos, por exemplo pt-PT.' }
       }, ['q', 'locale']),
       response: chatResponses(arrayOf(chatSchema('ChatConversation')))
@@ -1546,20 +1553,29 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       const { owner, sessionId } = wa.account()
       return chat.contactBlock(owner, sessionId, req.params.jid, () => requireCurrentAccess(req), req.body.blocked)
     })
-    protectedApp.put<{ Params: { jid: string }, Body: { archived?: unknown } }>(
-      '/api/chat/conversations/:jid/archive', {
-        ...chatRoute({
-          summary: 'Arquivar ou desarquivar uma conversa',
-          description: 'Para alterar o arquivo, é necessária a mensagem mais recente da conversa. Sincronize o histórico se estiver indisponível.',
-          params: chatParams, body: object({ archived: boolean }),
-          response: { ...chatResponses(object({ jid: chatJid, archived: boolean })), 404: chatNotFound }
-        }),
-        schema: { ...hidden, body: object({ archived: boolean }) }
-      }, async req => {
-        if (typeof req.body?.archived !== 'boolean') throw new ApiError(400, 'Indique o estado de arquivo da conversa.')
-        const { owner, sessionId } = wa.account()
-        return chat.archiveConversation(owner, sessionId, req.params.jid, req.body.archived)
-      })
+    for (const [path, field, summary, description, response] of [
+      ['archive', 'archived', 'Arquivar ou desarquivar uma conversa',
+        'Sincronize o histórico se a mensagem mais recente estiver indisponível.', { archived: boolean }],
+      ['pin', 'pinned', 'Fixar ou desafixar uma conversa',
+        'Sincroniza a fixação com o WhatsApp. pinnedAt é zero ao desafixar.', { pinned: boolean, pinnedAt: timestamp }],
+      ['unread', 'unread', 'Marcar uma conversa como não lida ou lida',
+        'true guarda uma marca manual sem alterar recibos anteriores. false remove a marca e lê as mensagens pendentes. Sincroniza com o WhatsApp.',
+        { manualUnread: boolean, unread: integer }]
+    ] as const) {
+      const body = object({ [field]: boolean })
+      protectedApp.put<{ Params: { jid: string }, Body: Record<string, unknown> }>(
+        '/api/chat/conversations/:jid/' + path, {
+          ...chatRoute({ summary, description, params: chatParams, body,
+            response: { ...chatResponses(object({ jid: chatJid, ...response })), 404: chatNotFound }
+          }),
+          schema: { ...hidden, body }
+        }, async req => {
+          const value = req.body?.[field]
+          if (typeof value !== 'boolean') throw new ApiError(400, 'Pedido inválido. Verifique o formato e os limites em /docs.')
+          const { owner, sessionId } = wa.account()
+          return chat.changeConversation(owner, sessionId, req.params.jid, field, value)
+        })
+    }
     protectedApp.get<{ Params: { jid: string, id: string } }>(
       '/api/chat/conversations/:jid/messages/:id/receipts', chatRoute({
         summary: 'Consultar recibos de entrega, leitura e reprodução',
@@ -1586,24 +1602,23 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
         if (group !== undefined && (typeof group !== 'string' || !group || mention)) throw new ApiError(400, 'Pedido inválido.')
         return chat.openContact(owner, sessionId, req.params.jid, () => requireCurrentAccess(req), group ? { group } : mention)
       })
-    protectedApp.delete<{ Params: { jid: string } }>('/api/chat/conversations/:jid', chatRoute({
-      summary: 'Excluir uma conversa e o seu histórico local',
-      description: 'Remove a conversa, mensagens, recibos e multimédia locais. A conversa no WhatsApp é preservada. Aguarde o fim dos envios em curso.',
-      params: chatParams, response: chatResponses(object({ jid: chatJid }))
-    }), async req => {
-      const owner = chatOwner()
-      const { sessionId } = wa.getStatus()
-      if (!sessionId) throw new ApiError(503, 'Sessão indisponível.')
-      return retryBusy(() => {
-        requireCurrentAccess(req)
-        if (wa.getStatus().sessionId !== sessionId || chat.owner() !== owner) {
-          const error = new ApiError(409, 'A sessão mudou.')
-          error.sessionChanged = true
-          throw error
-        }
-        return chat.deleteConversation(owner, req.params.jid)
+    for (const keepConversation of [false, true]) {
+      const path = '/api/chat/conversations/:jid' + (keepConversation ? '/messages' : '')
+      protectedApp.delete<{ Params: { jid: string } }>(path, chatRoute({
+        summary: keepConversation ? 'Limpar o histórico local de uma conversa' : 'Excluir uma conversa e o seu histórico local',
+        description: keepConversation
+          ? 'Remove mensagens, recibos e anexos locais. Preserva a conversa, a fixação, o arquivo, o favorito e o histórico no telemóvel.'
+          : 'Remove a conversa, mensagens, recibos e multimédia locais. A conversa no WhatsApp é preservada. Aguarde o fim dos envios em curso.',
+        params: chatParams, response: { ...chatResponses(object({ jid: chatJid })), ...(keepConversation && { 404: chatNotFound }) }
+      }), async req => {
+        const session = localChatSession()
+        return retryBusy(() => {
+          requireCurrentAccess(req)
+          confirmChatSession(session)
+          return chat.deleteConversation(session.owner, req.params.jid, keepConversation)
+        })
       })
-    })
+    }
     protectedApp.get<{ Params: { jid: string }, Querystring: { chat?: string, message?: string } }>('/api/chat/conversations/:jid/profile', chatRoute({
       summary: 'Consultar o perfil de um contacto ou grupo',
       description: 'Devolve informações de contacto e, num grupo, os membros quando disponíveis. Use chat e message para consultar o perfil de uma menção.',
@@ -1671,7 +1686,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       })
     protectedApp.post<{ Params: { jid: string } }>('/api/chat/conversations/:jid/read', chatRoute({
       summary: 'Marcar mensagens recebidas como lidas',
-      description: 'Marca até 500 mensagens por pedido. Repita enquanto unread for superior a zero para ler as restantes.',
+      description: 'Remove a marca manual de não lida e marca até 500 mensagens por pedido. Repita enquanto unread for superior a zero para ler as restantes.',
       params: chatParams, response: chatResponses(object({ read: { type: 'integer' }, unread: { type: 'integer' } }))
     }), async req => {
       const { owner, sessionId } = wa.account()
@@ -1719,7 +1734,7 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     })
     protectedApp.get('/api/chat/events', { ...chatRoute({
       summary: 'Receber eventos em tempo real (SSE)',
-      description: 'Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf \'X-API-Key: %s\\n\' "$API_TOKEN" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```',
+      description: 'Abre um fluxo SSE autenticado. Cada linha `data:` contém JSON com o campo `type`. `conversation` indica alterações à lista. `favorite` inclui o estado do favorito em `recipient`. `conversation-cleared` inclui `jid` e indica que o histórico local foi limpo. `conversation-deleted` indica que a conversa foi removida. O servidor envia comentários de manutenção a cada 15 segundos. Após uma reconexão, volte a consultar GET /api/chat/status e GET /api/chat/conversations e atualize o histórico da conversa aberta via REST. O fluxo não repete eventos perdidos.\n\n```bash\nprintf \'X-API-Key: %s\\n\' "$API_TOKEN" | curl -N -H @- http://127.0.0.1:3000/api/chat/events\n```',
       response: {
         ...chatResponses({ description: 'Fluxo SSE de ligação, histórico, mensagens, conversas e presença.',
           content: { 'text/event-stream': { schema: string, example: ': connected\n\ndata: {"type":"connection","online":true}\n\n' } } }),

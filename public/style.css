@@ -839,6 +839,12 @@ html:has(#composer[data-fullpage][open]) { overflow: hidden }
 #swagger .swagger-ui .info .title { font-size: 24px }
 #swagger .swagger-ui .info p { margin: var(--space-2) 0 }
 #swagger .swagger-ui .scheme-container { padding: var(--space-2) var(--space-3); margin-bottom: var(--space-3) }
+@media (max-width: 480px) {
+  #swagger .swagger-ui .info { margin-block: var(--space-2) }
+  #swagger .swagger-ui .info .title { margin-block: 0; font-size: 20px }
+  #swagger .swagger-ui .info p { margin-block: var(--space-1); line-height: 1.35 }
+  #swagger .swagger-ui .scheme-container { margin-bottom: var(--space-1) }
+}
 #swagger .swagger-ui .opblock-tag { padding: var(--space-2); font-size: 19px }
 #swagger .swagger-ui .opblock { margin-bottom: var(--space-2) }
 #swagger .swagger-ui .opblock-summary-control { min-width: 0; min-height: var(--control) }

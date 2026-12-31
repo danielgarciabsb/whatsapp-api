@@ -136,6 +136,7 @@
   let photoDialog, viewOnceDialog, viewOnceTarget, profileFields, profileShortcuts, profileHistoryDialog
   let profileChatButton, profileChatStatus, deleteConversationDialog, blockContactDialog
   let conversationMenu, conversationMenuButton, conversationMenuState
+  let listMenu, listMenuState, listNotice, clearDialog, clearRequest, chatFavorites
   let messageDataPanel, messageDataTarget
   let photoTrigger
   let profileRequest, profileData, profileHistoryRequest
@@ -360,6 +361,7 @@
           <button type="button" class="chat-archive-entry" hidden>
             <svg aria-hidden="true"><use href="#archive-chat"/></svg><span></span><span class="chat-archive-count"></span>
           </button>
+          <p class="chat-list-notice" role="alert"></p>
           <div class="chat-list"></div>
         </aside>
         <section class="chat-conversation">
@@ -451,6 +453,17 @@
           </div>
         </section>
         <div class="chat-message-menu chat-conversation-menu" id="chat-conversation-menu" role="group" popover="manual"></div>
+        <div class="chat-message-menu chat-conversation-menu chat-list-menu" id="chat-list-menu" role="group" popover="manual"></div>
+        <dialog class="chat-message-dialog chat-clear-dialog" aria-labelledby="chat-clear-title" aria-describedby="chat-clear-help">
+          <h2 id="chat-clear-title"></h2>
+          <bdi></bdi>
+          <p id="chat-clear-help"></p>
+          <p class="chat-message-dialog-status is-error" role="status"></p>
+          <div class="chat-message-dialog-actions">
+            <button type="button" class="chat-message-dialog-close" autofocus></button>
+            <button type="button" class="chat-message-confirm is-danger"></button>
+          </div>
+        </dialog>
         <dialog class="chat-photo-dialog">
           <button type="button" class="chat-photo-close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#x"/></svg></button>
           <img alt="">
@@ -536,9 +549,21 @@
     conversationMenuButton = conversationHead.querySelector('.chat-conversation-menu-toggle')
     conversationMenu = root.querySelector('#chat-conversation-menu')
     conversationMenuButton.onclick = toggleConversationMenu
-    conversationMenu.addEventListener('keydown', event => {
+    listMenu = root.querySelector('#chat-list-menu')
+    listNotice = root.querySelector('.chat-list-notice')
+    clearDialog = root.querySelector('.chat-clear-dialog')
+    clearDialog.querySelector('.chat-message-dialog-close').onclick = () => clearDialog.close()
+    clearDialog.addEventListener('close', () => {
+      if (clearDialog.open) return
+      clearDialog.querySelector('.chat-message-confirm').onclick = null
+      clearDialog.querySelector('bdi').textContent = ''
+      clearRequest = null
+    })
+    closeDialogOnBackdropClick(clearDialog)
+    listEl.addEventListener('scroll', () => closeListMenu())
+    for (const menu of [listMenu, conversationMenu]) menu.addEventListener('keydown', event => {
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-      const buttons = [...conversationMenu.querySelectorAll('button:not([hidden])')]
+      const buttons = [...menu.querySelectorAll('button:not([hidden]):enabled')]
       const index = buttons.indexOf(document.activeElement)
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
         : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
@@ -758,6 +783,11 @@
     conversationMenuButton.title = t('conversationActions')
     conversationMenuButton.setAttribute('aria-label', conversationMenuButton.title)
     conversationMenu.setAttribute('aria-label', conversationMenuButton.title)
+    listMenu.setAttribute('aria-label', t('listMenu'))
+    clearDialog.querySelector('h2').textContent = t('clearConversation')
+    clearDialog.querySelector('#chat-clear-help').textContent = t('clearConversationPrompt')
+    clearDialog.querySelector('.chat-message-confirm').textContent = t('clearConversation')
+    clearDialog.querySelector('.chat-message-dialog-close').textContent = tr('cancel')
     messageDataPanel.querySelector('h2').textContent = t('messageData')
     messageDataPanel.querySelector('button').setAttribute('aria-label', t('close'))
     deleteConversationDialog.querySelector('h2').textContent = t('deleteConversation')
@@ -938,6 +968,7 @@
     }
     waStatus = status.status
     online = status.status === 'connected'
+    if (online && sessionId && (!wasOnline || changed)) chatFavorites.load(sessionId)
     if (wasOnline && !online) {
       clearRemotePresence()
       if (currentJid) renderConversationHeader()
@@ -1020,6 +1051,7 @@
       if (load.seq !== listSeq || !opened) return
       listError = null
       conversations = Array.isArray(data) ? data : []
+      sortConversations()
       const selected = conversations.find(conv => conv.jid === currentJid)
       if (selected) updateCurrentConversation(selected)
       renderList()
@@ -1043,17 +1075,30 @@
     name.dir = preview.dir = 'auto'
     main.append(name, preview)
     const side = el('span', 'chat-conversation-side')
-    side.append(el('span', 'chat-conversation-time'))
+    side.append(el('span', 'chat-conversation-time'), el('span', 'chat-indicators'))
     item.append(el('span', 'chat-avatar'), main, side)
     item.onclick = () => {
       const current = conversations.find(conv => conv.jid === jid)
       if (current) void selectConversation(current)
     }
-    return item
+    const row = el('div', 'chat-conversation-row')
+    row.dataset.jid = jid
+    const trigger = actionButton('', () => openListMenu(trigger, jid), 'chat-icon-button chat-list-toggle')
+    trigger.setAttribute('aria-controls', 'chat-list-menu')
+    trigger.setAttribute('aria-expanded', 'false')
+    trigger.append(menuIcon('chevron-down'))
+    row.oncontextmenu = event => {
+      event.preventDefault()
+      openListMenu(trigger, jid, { x: event.clientX, y: event.clientY })
+    }
+    row.append(item, trigger)
+    return row
   }
 
-  function updateConversationItem(item, conv) {
+  function updateConversationItem(row, conv) {
+    const item = row.firstElementChild
     const title = conversationName(conv)
+    row.lastElementChild.setAttribute('aria-label', t('listMenu') + ' · ' + title)
     const updateText = (node, text) => {
       if (node.textContent !== text) node.textContent = text
     }
@@ -1062,11 +1107,18 @@
     updateText(item.querySelector('.chat-conversation-name'), title)
     updateText(item.querySelector('.chat-conversation-preview'), previewText(conv))
     updateText(item.querySelector('.chat-conversation-time'), conv.lastAt ? formatTime(conv.lastAt) : '')
+    const indicators = item.querySelector('.chat-indicators')
+    const pin = indicators.querySelector('.chat-menu-icon')
+    if (conv.pinnedAt && !pin) indicators.prepend(menuIcon('chat-pin'))
+    else if (!conv.pinnedAt) pin?.remove()
     const badge = item.querySelector('.chat-unread')
-    if (conv.unread > 0) {
-      const count = conv.unread > 999 ? '999+' : String(conv.unread)
-      if (badge) updateText(badge, count)
-      else item.querySelector('.chat-conversation-side').append(el('span', 'chat-unread', count))
+    if (conv.unread > 0 || conv.manualUnread) {
+      const count = conv.unread > 999 ? '999+' : conv.unread ? String(conv.unread) : ''
+      const marker = badge || el('span', 'chat-unread')
+      updateText(marker, count)
+      marker.setAttribute('role', 'img')
+      marker.setAttribute('aria-label', count || t('unreadLabel'))
+      if (!badge) indicators.append(marker)
     } else badge?.remove()
   }
 
@@ -1083,7 +1135,7 @@
     archiveBack.hidden = !showingArchived
     root.querySelector('#chat-heading').textContent = showingArchived ? t('archivedChats') : tr('conversations')
     const visible = conversations.filter(conv => (conv.archived === true) === showingArchived)
-    const items = new Map([...listEl.querySelectorAll('.chat-conversation-item')].map(item => [item.dataset.jid, item]))
+    const items = new Map([...listEl.querySelectorAll('.chat-conversation-row')].map(item => [item.dataset.jid, item]))
     let position = listEl.firstElementChild
     for (const conv of visible) {
       const item = items.get(conv.jid) || createConversationItem(conv.jid)
@@ -1096,6 +1148,7 @@
       avatarObserver.unobserve(item.querySelector('.chat-avatar'))
       item.remove()
     }
+    renderListMenu()
     if (!visible.length) {
       const text = online ? (listError || t(showingArchived ? 'emptyArchive' : root._chatStatus?.syncing ? 'syncing' : 'emptyList')) : t('offline')
       const empty = el('p', 'chat-list-empty' + (online && listError ? ' is-error' : ''), text)
@@ -1336,6 +1389,7 @@
     subscribePresence()
     const focused = document.activeElement
     await loadMessages(jid)
+    if (currentHistory(jid, seq) && historyState === 'ready' && currentConversation?.manualUnread) void markRead(true)
     if (currentHistory(jid, seq) && shell.dataset.mobileView === 'chat' && profileEl.hidden &&
         !messageDataTarget && !conversationMenuState && !messageSelection &&
         document.activeElement === focused && focused !== profileToggle) {
@@ -1499,7 +1553,13 @@
     sortConversations()
     renderList()
   }
-  function sortConversations() { conversations.sort((a, b) => b.lastAt - a.lastAt) }
+  function sortConversations() {
+    conversations.sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0) || b.lastAt - a.lastAt)
+    if (conversations.length > 500) {
+      let active = 0, archived = 0
+      conversations = conversations.filter(conv => conv.archived ? ++archived <= 500 : ++active <= 500)
+    }
+  }
 
   function updateCurrentConversation(conversation) {
     const previous = currentConversation
@@ -1655,7 +1715,173 @@
     }
   }
 
+  function closeListMenu(restoreFocus = false) {
+    if (!listMenuState) return
+    const { trigger } = listMenuState
+    listMenuState = null
+    trigger.setAttribute('aria-expanded', 'false')
+    listMenu.hidePopover()
+    if (restoreFocus) trigger.focus({ preventScroll: true })
+  }
+
+  function positionListMenu() {
+    if (!listMenuState) return
+    const { trigger, point } = listMenuState
+    const anchor = trigger.getBoundingClientRect()
+    const rtl = trigger.matches(':dir(rtl)')
+    const x = point ? point.x : rtl ? anchor.left : anchor.right
+    const y = point ? point.y : anchor.bottom
+    const width = listMenu.offsetWidth, height = listMenu.offsetHeight
+    const left = point ? (rtl ? x - width : x) : (rtl ? x : x - width)
+    const top = y + height + 8 <= innerHeight ? y + 4 : (point ? y : anchor.top) - height - 4
+    listMenu.style.left = Math.max(6, Math.min(left, innerWidth - width - 6)) + 'px'
+    listMenu.style.top = Math.max(6, Math.min(top, innerHeight - height - 6)) + 'px'
+  }
+
+  function openListMenu(trigger, jid, point) {
+    if (!sessionId) return
+    if (listMenuState?.trigger === trigger && !point) return closeListMenu(true)
+    closeListMenu()
+    closeConversationMenu()
+    closeMessageMenu()
+    chatFavorites.load(sessionId)
+    listNotice.textContent = ''
+    listMenuState = { trigger, jid, point, session: sessionId, context: generation }
+    trigger.setAttribute('aria-expanded', 'true')
+    renderListMenu()
+    if (!listMenuState) return
+    listMenu.showPopover()
+    positionListMenu()
+    listMenu.firstElementChild.focus({ preventScroll: true })
+  }
+
+  function renderListMenu() {
+    const state = listMenuState
+    if (!state) return
+    const conv = conversations.find(item => item.jid === state.jid)
+    if (!conv || !state.trigger.isConnected || state.session !== sessionId) return closeListMenu()
+    const favorite = chatFavorites.get(sessionId, conv.kind, conv.favoriteId)
+    const unread = conv.manualUnread || conv.unread > 0
+    const signature = JSON.stringify([i18n.locale, conversationName(conv), conv.archived, conv.pinnedAt,
+      unread, conv.favoriteId, favorite?.active, favorite?.saving])
+    if (state.signature === signature) return positionListMenu()
+    state.signature = signature
+    const action = (label, icon, path, body) => {
+      const button = actionButton(label, () => {
+        closeListMenu(true)
+        void runListAction(state, path, body)
+      })
+      button.prepend(menuIcon(icon))
+      return button
+    }
+    const archive = action(t(conv.archived ? 'unarchiveConversation' : 'archiveConversation'),
+      conv.archived ? 'unarchive-chat' : 'archive-chat', 'archive', { archived: !conv.archived })
+    const pin = action(t(conv.pinnedAt ? 'unpinConversation' : 'pinConversation'),
+      conv.pinnedAt ? 'chat-unpin' : 'chat-pin', 'pin', { pinned: !conv.pinnedAt })
+    const read = action(t(unread ? 'markRead' : 'markUnread'), unread ? 'chat-read' : 'chat-unread', 'unread', { unread: !unread })
+    const star = action(tr(favorite?.active ? 'removeFromFavorites' : 'addToFavorites'), 'star', 'favorite', favorite)
+    star.disabled = !favorite || favorite.saving
+    if (!conv.favoriteId) star.title = t('favoriteNeedsPhone')
+    star.classList.toggle('is-favorite', !!favorite?.active)
+    const clear = actionButton(t('clearConversation'), () => {
+      closeListMenu(true)
+      clearDialog.querySelector('bdi').textContent = conversationName(conv)
+      clearDialog.querySelector('[role=status]').textContent = ''
+      const confirm = clearDialog.querySelector('.chat-message-confirm')
+      confirm.disabled = false
+      confirm.onclick = () => void runListAction(state, 'messages')
+      clearDialog.showModal()
+    }, 'is-danger')
+    clear.prepend(menuIcon('trash'))
+    const focused = [...listMenu.children].indexOf(document.activeElement)
+    listMenu.replaceChildren(archive, pin, read, star, el('hr'), clear)
+    if (focused >= 0) listMenu.children[focused].focus({ preventScroll: true })
+    positionListMenu()
+  }
+
+  async function runListAction(state, path, body) {
+    const active = () => opened && generation === state.context && sessionId === state.session
+    if (!active()) return
+    const clearing = path === 'messages'
+    const confirm = clearDialog.querySelector('.chat-message-confirm')
+    if (clearing) {
+      clearRequest = state
+      confirm.disabled = true
+    }
+    try {
+      if (path === 'favorite') return await body.toggle()
+      const result = await request('/api/chat/conversations/' + encodeURIComponent(state.jid) + '/' + path,
+        clearing ? { method: 'DELETE' } : { method: 'PUT', body })
+      if (!active()) return
+      if (clearing) {
+        if (clearRequest === state) clearDialog.close()
+        if (!state.cleared) clearLocalHistory(result.jid, state.jid)
+        return
+      }
+      applyConversationChange(state.jid, result)
+    } catch (error) {
+      if (!active()) return
+      const notice = clearRequest === state && clearDialog.open ? clearDialog.querySelector('[role=status]') : listNotice
+      notice.textContent = error.message || t('actionFailed')
+      if (clearRequest === state) confirm.disabled = false
+    } finally {
+      if (clearRequest === state) clearRequest = null
+    }
+  }
+
+  function applyConversationChange(previousJid, { jid, ...changes }) {
+    listSeq++
+    const matches = id => id === previousJid || id === jid
+    conversations = conversations.map(conv => matches(conv.jid) ? { ...conv, ...changes } : conv)
+    if (matches(currentJid) || matches(currentConversation?.jid)) {
+      updateCurrentConversation({ ...currentConversation, ...changes })
+    }
+    sortConversations()
+    renderList()
+    void loadConversations()
+  }
+
+  function clearLocalHistory(jid, previousJid = jid) {
+    listSeq++
+    const matches = id => id === jid || id === previousJid
+    for (const id of [jid, previousJid]) {
+      const draft = blockedDrafts.get(id)
+      if (draft) draft.quote = null
+    }
+    const cleared = { lastAt: 0, lastText: '', lastType: 'text', lastFromMe: false, manualUnread: false, unread: 0 }
+    conversations = conversations.map(item => matches(item.jid) ? { ...item, ...cleared } : item)
+    sortConversations()
+    if (matches(currentJid) || matches(currentConversation?.jid)) {
+      stopTyping()
+      resetMessageActions()
+      setProfileOpen(false)
+      clearQuote()
+      expandedMessages.clear()
+      clearMedia()
+      resetHistory()
+      historyState = 'ready'
+      updateCurrentConversation({ ...currentConversation, ...cleared })
+      renderConversation()
+      void loadMessages(currentJid)
+    } else {
+      purgeConversationMedia(jid)
+      if (previousJid !== jid) purgeConversationMedia(previousJid)
+    }
+    renderList()
+    void loadConversations()
+  }
+
   function dismissConversationMenu(event) {
+    if (listMenuState) {
+      if (event.type === 'keydown') {
+        if (event.key === 'Escape' && !event.isComposing) {
+          event.preventDefault()
+          closeListMenu(true)
+        } else if (event.key === 'Tab') closeListMenu(true)
+      } else if (!listMenu.contains(event.target) && !listMenuState.trigger.contains(event.target)) {
+        closeListMenu()
+      }
+    }
     if (!conversationMenuState || blockContactDialog.open) return
     if (event.type === 'keydown') {
       if (event.key !== 'Escape' || event.isComposing) return
@@ -1667,6 +1893,7 @@
   }
 
   function positionConversationMenu() {
+    positionListMenu()
     if (!conversationMenuState) return
     const anchor = conversationMenuButton.getBoundingClientRect()
     const width = conversationMenu.offsetWidth
@@ -1735,16 +1962,10 @@
     const sameSession = () => opened && generation === state.context && sessionId === state.session
     try {
       const path = '/api/chat/conversations/' + encodeURIComponent(state.jid) + '/archive'
-      const { jid, archived } = await request(path, { method: 'PUT', body: { archived: !currentConversation?.archived } })
+      const result = await request(path, { method: 'PUT', body: { archived: !currentConversation?.archived } })
       if (!sameSession()) return
-      listSeq++
-      conversations = conversations.map(conv => conv.jid === jid || conv.jid === state.jid ? { ...conv, archived } : conv)
-      if (currentJid === state.jid || currentJid === jid) {
-        updateCurrentConversation({ ...currentConversation, archived })
-        if (conversationMenuState === state) closeConversationMenu(true)
-      }
-      renderList()
-      void loadConversations()
+      applyConversationChange(state.jid, result)
+      if (conversationMenuState === state) closeConversationMenu(true)
     } catch (error) {
       if (sameSession() && currentJid === state.jid) {
         if (conversationMenuState === state) closeConversationMenu(true)
@@ -2142,6 +2363,10 @@
     conversationHead.hidden = profileToggle.disabled = !currentJid
     if (!currentJid) {
       deleteConversationDialog.close()
+      clearDialog.close()
+      clearRequest = null
+      closeListMenu()
+      listNotice.textContent = ''
       resetMessageActions()
       expandedMessages.clear()
       setProfileOpen(false)
@@ -3493,23 +3718,26 @@
     }
   }
 
-  async function markRead() {
+  async function markRead(opening = false) {
     const jid = currentJid, seq = messageSeq, session = sessionId
     const sameConversation = () => currentHistory(jid, seq) && sessionId === session
     const canRead = () => sameConversation() && online && session && conversationVisible()
-    if (!canRead() || reading?.seq === seq || currentConversation?.unread === 0) return
+    if (!canRead() || reading?.seq === seq) return
+    if (currentConversation?.manualUnread ? !opening : currentConversation?.unread === 0) return
     const batch = { seq }
     reading = batch
     try {
       do {
         const { read, unread } = await request('/api/chat/conversations/' + encodeURIComponent(jid) + '/read', { method: 'POST', body: {} })
         if (!sameConversation()) return
-        if (currentConversation) currentConversation.unread = unread
+        if (currentConversation) Object.assign(currentConversation, { unread, manualUnread: false })
         const found = conversations.find(item => item.jid === jid)
-        if (found) { found.unread = unread; renderList() }
+        if (found) { Object.assign(found, { unread, manualUnread: false }); renderList() }
         if (!read || !unread) return
       } while (canRead())
-    } catch {} finally {
+    } catch (error) {
+      if (opening && sameConversation()) messageFeedback(error.message || t('actionFailed'), true)
+    } finally {
       if (reading === batch) reading = undefined
     }
   }
@@ -3547,6 +3775,15 @@
   }
 
   function scheduleEventRefresh(event) {
+    if (event?.type === 'favorite') {
+      chatFavorites.update(sessionId, event.recipient)
+      return
+    }
+    if (event?.type === 'conversation-cleared') {
+      if (clearRequest?.jid === event.jid) clearRequest.cleared = true
+      clearLocalHistory(event.jid)
+      return
+    }
     if (event?.type === 'conversation-deleted') {
       forgetConversation(event.jid)
       return
@@ -3684,6 +3921,7 @@
   async function open(options) {
     if (opened) { if (options.navigate) navigate = options.navigate; return }
     navigate = options.navigate || (() => {})
+    chatFavorites = options.chatFavorites
     autoLoadMedia = options.autoLoadMedia === true
     opened = true
     const currentGeneration = ++generation
@@ -3708,6 +3946,8 @@
     emoticonReplacement = null
     continueStream = false
     generation++; listSeq++
+    closeListMenu()
+    clearDialog.close()
     clearTimeout(eventTimer); clearTimeout(searchTimer); clearTimeout(typingTimer); clearTimeout(pollTimer)
     clearTimeout(activationRetryTimer)
     eventTimer = null
@@ -3734,5 +3974,5 @@
     const header = document.querySelector('#status'); if (header) { header.classList.remove('connected'); header.textContent = '' }
   }
 
-  window.WhatsAppChat = { open, close, createAvatarLoader, clearDrafts: () => blockedDrafts.clear() }
+  window.WhatsAppChat = { open, close, refreshFavorites: renderListMenu, createAvatarLoader, clearDrafts: () => blockedDrafts.clear() }
 })()

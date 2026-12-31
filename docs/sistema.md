@@ -66,6 +66,14 @@ Em **Conversas**, a pesquisa inclui contactos sem histórico. Se ainda não houv
 
 Use **Nova conversa** para escolher um contacto, um grupo ou um número internacional. Pode citar uma mensagem ou enviar texto e uma imagem com legenda. O painel marca as mensagens como lidas quando a conversa está aberta e o separador está visível.
 
+Na barra lateral, passe o rato sobre uma conversa ou use **Tab** para mostrar a seta. No telemóvel, a seta está sempre visível. Selecione a seta ou clique com o botão direito na conversa para abrir o menu sem a marcar como lida. Pode fechá-lo com **Esc** ou clicando fora.
+
+- **Arquivar conversa** move a conversa para **Arquivadas**, onde pode desarquivá-la.
+- **Fixar conversa** mantém a conversa no topo, com um alfinete. A última conversa fixada aparece primeiro.
+- **Marcar como não lida** mostra um ponto verde até voltar a abrir a conversa ou escolher **Marcar como lida**. Os recibos anteriores mantêm-se. O arquivo, a fixação e a leitura sincronizam com o WhatsApp.
+- **Adicionar aos favoritos** usa os mesmos favoritos de **Pessoas**, **Grupos** e **Nova mensagem**. Para um contacto individual, o número precisa de estar disponível.
+- **Limpar conversa** pede confirmação e remove o histórico e os anexos locais. A conversa permanece na lista com a fixação e o favorito. O histórico no telemóvel mantém-se.
+
 Para receber mensagens na sua integração com o painel fechado, configure o [webhook](webhook-whatsapp.md) em **Configurações → Conversas**.
 
 ### Pessoas e grupos

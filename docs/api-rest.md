@@ -54,9 +54,13 @@ Use `?q=texto` em `GET /api/contacts`, `GET /api/groups` e `GET /api/channels` p
 
 Use o `sessionId` de `GET /api/chat/status` para confirmar a conta. Codifique os identificadores `jid` e `id` ao inseri-los no URL. Consulte os [endpoints de Conversas](../README.md#conversas) e do [webhook](../README.md#webhook).
 
-- Para pesquisar conversas ativas e arquivadas, use `GET /api/chat/conversations?q=texto`. O parâmetro `locale` define o idioma do nome genérico dos grupos.
+- Para pesquisar conversas ativas e arquivadas, use `GET /api/chat/conversations?q=texto`. O parâmetro `locale` define o idioma do nome genérico dos grupos. Cada lista inclui até 500 resultados. As conversas fixadas aparecem primeiro, por ordem decrescente de `pinnedAt` (milissegundos). As restantes têm `pinnedAt=0` e seguem a ordem da última mensagem.
 - Para abrir uma conversa, envie `POST /api/chat/conversations` com `to` igual ao número internacional sem `+` ou ao ID do grupo.
-- Nas rotas de uma conversa, use os booleanos `archived` para arquivar, `blocked` para bloquear e `typing` para indicar que está a escrever. A operação `read` marca até 500 mensagens e devolve `read` e `unread`.
+- Nas rotas de uma conversa, use os booleanos `archived` para arquivar, `blocked` para bloquear e `typing` para indicar que está a escrever. A operação `read` retira a marca manual, lê até 500 mensagens e devolve `read` e `unread`.
+- Para fixar uma conversa, envie `{"pinned":true}` a `PUT /api/chat/conversations/{jid}/pin`. Envie `false` no mesmo campo para desafixar.
+- Para marcar uma conversa como não lida, envie `{"unread":true}` a `PUT /api/chat/conversations/{jid}/unread`. A marca `manualUnread` é independente do número de mensagens por ler (`unread`) e preserva os recibos anteriores. Envie `{"unread":false}` para remover a marca e ler as mensagens pendentes. A fixação e a leitura sincronizam com o WhatsApp.
+- Para alterar os favoritos do painel, use `PUT /api/favorites` com `type` igual a `kind`, `id` igual a `favoriteId` e o booleano `favorite`. Em conversas individuais, o número precisa de estar disponível.
+- Para limpar apenas o histórico local, use `DELETE /api/chat/conversations/{jid}/messages`. Remove mensagens, recibos, anexos locais e entregas pendentes do webhook dessa conversa. Preserva a conversa, a fixação, o arquivo, o favorito e o histórico no telemóvel. A operação `DELETE /api/chat/conversations/{jid}` remove também a conversa da lista.
 - Use `size=full` para obter o avatar completo e `thumbnail=1` em `GET /api/chat/media` para obter a miniatura JPEG de uma imagem.
 
 Se a conta ligada ainda não tiver mensagens locais após a limpeza do armazenamento, a aplicação pede ao telemóvel até 100 conversas recentes com até 10 mensagens por conversa. Pode repetir o pedido com `POST /api/chat/activate` após 30 segundos. O campo `already` refere-se à ativação do histórico. A disponibilidade das conversas depende da resposta do telemóvel. A exclusão manual de conversas impede a recuperação automática.
@@ -109,6 +113,8 @@ Fotos, vídeos e mensagens de voz de visualização única podem ser abertos uma
 printf 'X-API-Key: %s\n' "$API_TOKEN" |
   curl -N --silent --show-error --fail-with-body --header @- "$base/api/chat/events"
 ```
+
+Ao receber `conversation`, atualize a lista para refletir alterações de arquivo, fixação ou leitura. O evento `favorite` contém `recipient` com os campos `type`, `id` e `favorite` do destinatário alterado. O evento `conversation-cleared` identifica em `jid` a conversa cujo histórico local foi limpo. Descarte as mensagens em cache e volte a consultar o histórico se estiver aberto. O evento `conversation-deleted` indica a remoção da conversa da lista.
 
 Para receber presença, chame `POST /api/chat/conversations/{jid}/presence` com o fluxo aberto. Após reconectar, consulte novamente `GET /api/chat/status` e `GET /api/chat/conversations`. Se houver uma conversa aberta, atualize as suas mensagens via REST e volte a subscrever a presença. O fluxo não repete eventos perdidos.
 
