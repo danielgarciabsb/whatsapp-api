@@ -34,16 +34,15 @@ export class MessageLibrary {
 
   snapshot(message: string, timeZone?: string, recipients: string[] = [], locale?: string) {
     const { owner } = this.wa.account()
-    const rows = this.db.prepare('SELECT name,content,revision FROM custom_placeholders WHERE owner=?')
-      .all(owner).map(row => ({ name: String(row.name), content: String(row.content), revision: String(row.revision) }))
-    const custom = new Map(rows.map(row => [row.name, row]))
-    const data = snapshot(message, timeZone, recipients, key => custom.get(key)?.content, locale)
+    const find = this.db.prepare('SELECT content,revision FROM custom_placeholders WHERE owner=? AND name=?')
     const revisions: Record<string, string> = {}
-    for (const key of references(message)) {
-      if (canonicalFields.includes(key)) continue
-      const row = custom.get(key)
-      if (row) revisions[key] = row.revision
-    }
+    // snapshot consulta cada referência distinta uma única vez.
+    const data = snapshot(message, timeZone, recipients, key => {
+      const row = find.get(owner, key)
+      if (!row) return undefined
+      revisions[key] = String(row.revision)
+      return String(row.content)
+    }, locale)
     return { ...data, revisions }
   }
 
