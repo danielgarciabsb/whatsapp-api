@@ -161,10 +161,14 @@ function ignoredJid(jid: string) {
     isJidNewsletter(jid) || jid === '0@s.whatsapp.net' || jid.endsWith('@call')
 }
 
+// Limite de milissegundos representáveis por Date e Intl.DateTimeFormat.
+const maxDateMs = 8_640_000_000_000_000
+
 function timestampOf(message: Pick<WAMessage, 'messageTimestamp'>, fallback = Date.now()) {
   const raw = message.messageTimestamp as any
   const value = typeof raw === 'number' ? raw : typeof raw?.toNumber === 'function' ? raw.toNumber() : Number(raw)
-  return Number.isFinite(value) && value > 0 ? (value < 1e12 ? value * 1000 : value) : fallback
+  const ms = Math.trunc(value < 1e12 ? value * 1000 : value)
+  return ms > 0 && ms <= maxDateMs ? ms : fallback
 }
 
 function mediaOf(type: MessageType, content: any) {
@@ -309,7 +313,7 @@ export class ChatService {
   private viewOnceClaims = new Set<string>()
   private activeSends = new Map<string, number>()
   private readBatches = new Map<string, Promise<{ read: number, unread: number }>>()
-  private changingChats = new Set<string>()
+  private changingChats = new Map<string, 'archived' | 'pinned' | 'unread'>()
   private historyUnread = new Map<string, Map<string, HistoryUnread>>()
   private groupMembers = new Map<string, { at: number, members: string[][] }>()
 
@@ -495,6 +499,17 @@ export class ChatService {
       this.db.exec(`UPDATE chat_messages SET media_status='view_once_opened'
         WHERE media_status='view_once' AND raw IS NULL;
         PRAGMA user_version=5`)
+    }
+    if (version.user_version < 6) {
+      // Bases anteriores podiam guardar instantes que o navegador não consegue apresentar.
+      const affected = this.db.prepare(`SELECT DISTINCT owner,chat_jid AS jid FROM chat_messages WHERE timestamp>?
+        UNION SELECT owner,jid FROM chat_conversations WHERE last_at>?`).all(maxDateMs, maxDateMs)
+      if (affected.length) {
+        this.db.prepare('UPDATE chat_messages SET timestamp=? WHERE timestamp>?').run(Date.now(), maxDateMs)
+        for (const { owner, jid } of affected) this.refreshConversationPreview(String(owner), String(jid))
+      }
+      this.db.prepare('UPDATE chat_conversations SET pinned_at=0 WHERE pinned_at>?').run(maxDateMs)
+      this.db.exec('PRAGMA user_version=6')
     }
   }
 
@@ -2014,12 +2029,18 @@ export class ChatService {
     if (this.changingChats.has(operation) || (field === 'unread' && this.readBatches.has(operation))) {
       throw new ApiError(409, 'Já existe uma alteração da conversa em curso.')
     }
-    this.changingChats.add(operation)
+    this.changingChats.set(operation, field)
     try {
       if (field === 'unread' && !value) {
-        let result = await this.markRead(owner, sessionId, jid, true)
-        while (result.read && result.unread) result = await this.markRead(owner, sessionId, jid)
-        return { jid: this.resolveJid(owner, jid), unread: result.unread, manualUnread: false }
+        // Congelar apenas os IDs. Mensagens novas podem chegar entre recibos,
+        // inclusive com timestamp anterior ao do pedido.
+        const ids = this.db.prepare(`SELECT id FROM chat_messages WHERE owner=? AND chat_jid=? AND ${unreadMessages}
+          ORDER BY timestamp DESC,id DESC`).all(owner, jid).map(row => String(row.id))
+        for (let offset = 0; offset === 0 || offset < ids.length; offset += 500) {
+          await this.readBatch(owner, sessionId, this.resolveJid(owner, jid), offset === 0, ids.slice(offset, offset + 500))
+        }
+        const canonical = this.resolveJid(owner, jid)
+        return { jid: canonical, unread: this.unreadCount(owner, canonical), manualUnread: false }
       }
       if (field === 'pinned' && !!row.pinned_at === value) return { jid, pinned: value, pinnedAt: row.pinned_at ?? 0 }
       if (field === 'archived' && row.archived === Number(value)) return { jid, archived: value }
@@ -2054,23 +2075,27 @@ export class ChatService {
     } finally { this.changingChats.delete(operation) }
   }
 
-  async markRead(owner: string, sessionId: string, jidValue: string, explicit = false) {
+  async markRead(owner: string, sessionId: string, jidValue: string) {
     const jid = this.resolveJid(owner, normalizeJid(jidValue))
     if (!jidPattern.test(jid)) throw new ApiError(400, 'Conversa inválida.')
     const key = sessionId + '\n' + jid
+    if (this.changingChats.get(key) === 'unread') throw new ApiError(409, 'Já existe uma alteração da conversa em curso.')
     const active = this.readBatches.get(key)
     if (active) return active
-    const batch = this.readBatch(owner, sessionId, jid, explicit)
+    const batch = this.readBatch(owner, sessionId, jid, false).then(read => ({
+      read, unread: this.unreadCount(owner, this.resolveJid(owner, jid))
+    }))
     this.readBatches.set(key, batch)
     try { return await batch } finally { this.readBatches.delete(key) }
   }
 
-  private async readBatch(owner: string, sessionId: string, jid: string, explicit: boolean) {
+  private async readBatch(owner: string, sessionId: string, jid: string, explicit: boolean, ids?: string[]) {
     this.assertSession(owner, sessionId)
     const rows = this.db.prepare(`SELECT wa_key,chat_jid,id,from_me,sender FROM chat_messages WHERE owner=? AND chat_jid=? AND ${unreadMessages}
-      ORDER BY timestamp DESC,id DESC LIMIT 500`).all(owner, jid) as Row[]
+      ${ids ? 'AND id IN (SELECT value FROM json_each(?))' : ''}
+      ORDER BY timestamp DESC,id DESC LIMIT 500`).all(owner, jid, ...(ids ? [JSON.stringify(ids)] : [])) as Row[]
     const manual = this.db.prepare('SELECT manual_unread FROM chat_conversations WHERE owner=? AND jid=?').get(owner, jid)?.manual_unread
-    if (!rows.length && !manual) return { read: 0, unread: 0 }
+    if (!rows.length && !manual) return 0
     await this.confirmedSession(owner, sessionId, async () => {
       if (manual || explicit) {
         const { address, lastMessages } = this.chatRange(owner, jid)
@@ -2090,7 +2115,7 @@ export class ChatService {
     }))
     this.assertSession(owner, sessionId)
     if (read || manual) this.emit({ type: 'conversation', jid: canonical })
-    return { read, unread: this.unreadCount(owner, canonical) }
+    return read
   }
 
   async typing(owner: string, jidValue: string, value: boolean, sessionId?: string) {

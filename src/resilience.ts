@@ -35,16 +35,26 @@ export function bounded<T>(work: () => Promise<T>, ms: number, signal: AbortSign
 
 export function retryAfterDelay(hint: string | number | undefined, now = Date.now()) {
   if (hint == null) return 0
-  const wait = Number.isFinite(Number(hint)) ? Number(hint) * 1000 : Date.parse(String(hint)) - now
-  return Math.max(0, wait || 0)
+  const value = String(hint).trim()
+  if (/^[0-9]+$/.test(value)) {
+    const ms = Number(value) * 1000
+    return Number.isSafeInteger(now + ms) ? ms : 0
+  }
+  // Date.parse também aceita entradas que não são datas HTTP, como "1.2".
+  if (!/^(?:[a-z]{3,9}, .+ GMT|[a-z]{3} [a-z]{3} [ 0-9]\d \d\d:\d\d:\d\d \d{4})$/i.test(value)) return 0
+  const deadline = Date.parse(value)
+  return deadline > now ? deadline - now : 0
 }
 
+type ResponseHeaders = Headers | Record<string, string>
+
 function classify(error: unknown) {
-  const e = error as { statusCode?: number, output?: { statusCode?: number, headers?: Record<string, string> },
-    response?: { status?: number, headers?: Record<string, string> }, retryAfter?: number }
+  const e = error as { statusCode?: number, output?: { statusCode?: number, headers?: ResponseHeaders },
+    response?: { status?: number, headers?: ResponseHeaders }, retryAfter?: number }
   const code = e?.statusCode ?? e?.output?.statusCode ?? e?.response?.status
   const headers = e?.output?.headers ?? e?.response?.headers
-  const hint = e?.retryAfter ?? headers?.['retry-after'] ?? headers?.['Retry-After']
+  const hint = e?.retryAfter ?? (headers instanceof Headers ? headers.get('retry-after') ?? undefined
+    : Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === 'retry-after')?.[1])
   return { transient: !code || code >= 500 || code === 408 || code === 429, wait: retryAfterDelay(hint) }
 }
 

@@ -7,26 +7,34 @@
     if (text !== undefined && text !== null) node.textContent = text
     return node
   }
-  function formatTime(ts, withDate = false) {
-    const date = new Date(ts)
-    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
-    try {
-      if (withDate) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date)
-      const now = new Date()
-      if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date)
-      return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' }).format(date)
-    } catch { return date.toLocaleTimeString() }
+  // Partilhar os formatadores entre linhas e reconstruí-los ao abrir ou mudar de idioma.
+  let dates
+  function configureDates() {
+    const timeZone = panelTime.zone()
+    const format = options => new Intl.DateTimeFormat(i18n.locale, { timeZone, ...options }).format
+    dates = {
+      day: new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' }).format,
+      year: format({ year: 'numeric' }),
+      clock: format({ hour: '2-digit', minute: '2-digit' }),
+      message: format({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+      short: format({ day: '2-digit', month: '2-digit' }),
+      today: format({ weekday: 'long', day: 'numeric', month: 'long' }),
+      recent: format({ weekday: 'short', day: 'numeric', month: 'short' }),
+      older: format({ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+      full: format({ dateStyle: 'medium', timeStyle: 'short' })
+    }
+  }
+  function formatTime(ts, message = false) {
+    if (message) return dates.message(ts)
+    return dates.day(ts) === dates.day(Date.now()) ? dates.clock(ts) : dates.short(ts)
   }
   function dayLabel(ts) {
-    const date = new Date(ts)
-    const now = new Date()
-    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
-    if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(date)
-    return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' }).format(date)
+    const now = Date.now()
+    if (dates.day(ts) === dates.day(now)) return dates.today(ts)
+    return dates.year(ts) === dates.year(now) ? dates.recent(ts) : dates.older(ts)
   }
   function formatDateTime(timestamp) {
-    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
-    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
+    return dates.full(timestamp)
   }
   function mediaLabel(type) { return t(type) || t('document') }
   function isViewOnce(message) {
@@ -152,8 +160,8 @@
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let listLoad
   let directory, openingContact
-  let latestPageStart = null, latestLoad, olderLoad, reading
-  let historyState = 'idle', switchTimer, pendingHeadPhoto
+  let latestPageStart = null, latestLoad, olderLoad, reading, openingRead = false
+  let historyState = 'idle', latestReady = false, historyError, switchTimer, pendingHeadPhoto
   let oldestPage, historyImported = false, historyUpdates = false
   let sending = null, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
   let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null, remotePresenceKnown = false
@@ -1388,8 +1396,8 @@
     } else renderConversation()
     subscribePresence()
     const focused = document.activeElement
+    openingRead = true
     await loadMessages(jid)
-    if (currentHistory(jid, seq) && historyState === 'ready' && currentConversation?.manualUnread) void markRead(true)
     if (currentHistory(jid, seq) && shell.dataset.mobileView === 'chat' && profileEl.hidden &&
         !messageDataTarget && !conversationMenuState && !messageSelection &&
         document.activeElement === focused && focused !== profileToggle) {
@@ -1403,6 +1411,9 @@
     typing = false
     pendingHeadPhoto = null
     historyState = 'idle'
+    latestReady = false
+    openingRead = false
+    historyError = undefined
     messages = []; nextCursor = null; latestPageStart = null; messageSeq++
     sending = null
     oldestPage = undefined; historyImported = false; historyUpdates = false
@@ -1483,7 +1494,7 @@
     }
     const load = { seq, again: false }
     if (before) olderLoad = load
-    else latestLoad = load
+    else { latestLoad = load; latestReady = false }
     const refreshLoaded = !before && historyUpdates
     if (refreshLoaded) historyUpdates = false
     try {
@@ -1521,7 +1532,17 @@
       if (!before && data.conversation && (!searchEl.value.trim() || conversations.some(conv => conv.jid === data.conversation.jid))) {
         mergeConversation(data.conversation)
       }
-      if (!before) void markRead()
+      if (!before) {
+        latestReady = true
+        void markRead()
+      }
+      if (historyError?.older === !!before) {
+        if (hintEl.textContent === historyError.message) {
+          hintEl.textContent = ''
+          hintEl.classList.remove('is-error')
+        }
+        historyError = undefined
+      }
     } catch (error) {
       if (refreshLoaded && currentHistory(jid, seq)) historyUpdates = true
       if (currentHistory(jid, seq) && historyState === 'loading') {
@@ -1529,6 +1550,7 @@
         renderConversation()
       }
       if (currentHistory(jid, seq) && error.status !== 409 && error.status !== 401) {
+        historyError = { older: !!before, message: error.message }
         hintEl.textContent = error.message; hintEl.classList.add('is-error')
       }
     } finally {
@@ -2341,6 +2363,7 @@
       void loadProfile((participant || currentConversation).jid)
       profileClose.focus({ preventScroll: true })
     } else {
+      if (restoreFocus) void markRead()
       setAvatar(profileAvatar, '')
       profileName.textContent = ''
       profileDetail.textContent = ''
@@ -2432,7 +2455,7 @@
     let previousDay = ''
     let previousSender = null
     for (const message of visibleMessages) {
-      const day = new Date(message.timestamp).toDateString()
+      const day = dates.day(message.timestamp)
       if (day !== previousDay) {
         fragment.append(el('div', 'chat-day', dayLabel(message.timestamp)))
         previousDay = day
@@ -2853,7 +2876,10 @@
     controller?.abort()
     messageDataTarget = null
     messageDataPanel.hidden = true
-    if (restoreFocus) (messageTrigger(message.id) || historyEl).focus({ preventScroll: true })
+    if (restoreFocus) {
+      (messageTrigger(message.id) || historyEl).focus({ preventScroll: true })
+      void markRead()
+    }
   }
 
   function openMessageData(message) {
@@ -3718,11 +3744,15 @@
     }
   }
 
-  async function markRead(opening = false) {
+  async function markRead() {
     const jid = currentJid, seq = messageSeq, session = sessionId
     const sameConversation = () => currentHistory(jid, seq) && sessionId === session
-    const canRead = () => sameConversation() && online && session && conversationVisible()
+    const canRead = () => sameConversation() && latestReady && online && session && conversationVisible()
     if (!canRead() || reading?.seq === seq) return
+    // Consumir a abertura apenas quando o histórico estiver visível. Uma atualização
+    // posterior deve preservar uma marca manual feita na conversa já aberta.
+    const opening = openingRead && currentConversation?.manualUnread
+    openingRead = false
     if (currentConversation?.manualUnread ? !opening : currentConversation?.unread === 0) return
     const batch = { seq }
     reading = batch
@@ -3766,6 +3796,7 @@
   }
   function onLocale() {
     if (!opened) return
+    configureDates()
     updateTexts(); renderList(); renderConversation()
     blockContactDialog.close()
     closeConversationMenu(true)
@@ -3928,6 +3959,7 @@
     root = document.querySelector('#chat-view')
     if (!root) return
     root._chatStatus = null
+    configureDates()
     build()
     updateTexts()
     renderConversation()

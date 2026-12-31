@@ -4114,3 +4114,72 @@ test('Conversas • apenas uma leitura autorizada na origem pode consumir multim
   assert.equal((await request(url, { headers: { 'sec-fetch-site': 'same-origin' } })).statusCode, 200)
   assert.equal((await request(url)).statusCode, 404)
 })
+
+test('leitura explícita em lotes conserva as mensagens recebidas durante o pedido', async t => {
+  const { sockets: [socket], request, tick, modified } = await setup(t)
+  const receive = messages => socket.ev.emit('messages.upsert', { type: 'notify', messages })
+  receive(Array.from({ length: 501 }, (_, i) => message({ key: { id: 'initial-' + i } })))
+  await tick()
+  const batches = []
+  socket.readMessages = async keys => {
+    batches.push(keys)
+    if (batches.length === 1) {
+      receive([message({ key: { id: 'arrival' }, messageTimestamp: 1700000000 })])
+      await tick()
+    }
+  }
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const result = await request(path + '/unread', { method: 'PUT', payload: { unread: false } })
+  assert.deepEqual(result.json(), { jid: phoneJid, unread: 1, manualUnread: false })
+  assert.deepEqual(batches.map(keys => keys.length), [500, 1])
+  assert.equal(modified.length, 1)
+  assert.deepEqual((await request(path + '/read', { method: 'POST' })).json(), { read: 1, unread: 0 })
+  assert.equal(batches.at(-1)[0].id, 'arrival')
+})
+
+test('leitura automática não concorre com uma marca manual pendente', async t => {
+  const { sockets: [socket], request, tick, read } = await setup(t)
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [message()] })
+  await tick()
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  socket.chatModify = async () => { started.resolve(); await release.promise }
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const pending = Promise.resolve(request(path + '/unread', { method: 'PUT', payload: { unread: true } }))
+  await started.promise
+  try {
+    assert.equal((await request(path + '/read', { method: 'POST' })).statusCode, 409)
+  } finally { release.resolve(); await pending }
+  assert.deepEqual(read, [])
+  assert.equal((await pending).json().unread, 1)
+})
+
+test('Conversas • datas fora do intervalo de Date não inutilizam o histórico nem as fixações', async t => {
+  const { sockets: [socket], request, tick, restart, dir } = await setup(t)
+  const before = Date.now()
+  socket.ev.emit('messaging-history.set', {
+    chats: [{ id: phoneJid, pinned: Number.MAX_SAFE_INTEGER }],
+    messages: [message({ messageTimestamp: Number.MAX_SAFE_INTEGER })]
+  })
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const { messages, conversation } = (await request(path + '/messages')).json()
+  assert.equal(conversation.pinnedAt, 0)
+  assert.ok(messages[0].timestamp >= before && messages[0].timestamp <= Date.now())
+  assert.equal(conversation.lastAt, messages[0].timestamp)
+  const pin = await request(path + '/pin', { method: 'PUT', payload: { pinned: true } })
+  assert.ok(pin.json().pinnedAt >= before && pin.json().pinnedAt <= Date.now())
+
+  const legacy = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    legacy.exec(`PRAGMA user_version=5;
+      UPDATE chat_messages SET timestamp=9007199254740991;
+      UPDATE chat_conversations SET last_at=9007199254740991,pinned_at=9007199254740991`)
+  } finally { legacy.close() }
+  await restart()
+  const recovered = (await request(path + '/messages')).json()
+  assert.equal(recovered.conversation.pinnedAt, 0)
+  assert.equal(recovered.conversation.lastAt, recovered.messages[0].timestamp)
+  assert.ok(recovered.messages[0].timestamp >= before && recovered.messages[0].timestamp <= Date.now())
+  assert.equal(recovered.messages[0].text, 'Olá')
+})

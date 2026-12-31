@@ -19,7 +19,7 @@ const png = await sharp({ create: { width: 2, height: 2, channels: 3, background
 const wav = Buffer.alloc(80044, 128)
 Buffer.from('52494646a438010057415645666d74201000000001000100401f0000401f0000010008006461746180380100', 'hex').copy(wav)
 
-async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
+async function setup(t, { mobile = false, path = '/', locale = 'pt-PT', timeZone } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'whatsapp-chat-ui-'))
   const sockets = []
   const sent = []
@@ -80,6 +80,7 @@ async function setup(t, { mobile = false, path = '/', locale = 'pt-PT' } = {}) {
     ...(mobile ? { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true }
       : { viewport: { width: 1280, height: 800 } }), locale
   })
+  if (timeZone) await page.addInitScript(zone => localStorage.setItem('whatsapp.timeZone', zone), timeZone)
   page.setDefaultTimeout(10000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -2699,4 +2700,65 @@ test('Conversas • trocar de conta fecha a confirmação da barra lateral sem a
   await switchAccount(me)
   await item.filter({ hasText: 'Primeira conta' }).waitFor()
   assert.deepEqual(errors, [])
+})
+
+test('Conversas • recuperar visibilidade com histórico indisponível não confirma leitura', async t => {
+  const { page, openChat, receive, reads } = await setup(t)
+  await openChat()
+  receive('Ainda por ler', 'unseen')
+  const history = '**/api/chat/conversations/*/messages?*'
+  await page.route(history, route => route.fulfill({ status: 503, json: { error: 'Indisponível' } }))
+  const item = page.locator('.chat-conversation-item')
+  await item.click()
+  await page.locator('.chat-composer-hint.is-error').waitFor()
+  const status = page.waitForResponse(r => r.url().endsWith('/api/chat/status'))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await status
+  assert.deepEqual(reads, [])
+  await page.unroute(history)
+  await item.click()
+  await page.locator('[data-id="unseen"]').waitFor()
+  assert.equal(await page.locator('.chat-composer-hint.is-error').count(), 0)
+  await page.locator('.chat-unread').waitFor({ state: 'detached' })
+  assert.equal(reads.length, 1)
+})
+
+test('Conversas • agrupa por dia e apresenta horas no fuso escolhido no painel', async t => {
+  const { page, openChat, sockets } = await setup(t, { timeZone: 'America/Sao_Paulo' })
+  await openChat()
+  sockets.at(-1).ev.emit('messages.upsert', { type: 'notify', messages: [0, 1].map(i => ({
+    key: { remoteJid: phoneJid, id: 'midnight-' + i, fromMe: false },
+    message: { conversation: 'Hora ' + i },
+    messageTimestamp: Date.UTC(2025, 0, 16, 2, 59 + i) / 1000
+  })) })
+  await page.locator('.chat-conversation-item').click()
+  await page.locator('[data-id="midnight-1"]').waitFor()
+  assert.deepEqual(await page.locator('.chat-message time').allTextContents(), ['23:59', '00:00'])
+  assert.equal(await page.locator('.chat-day').count(), 2)
+})
+
+test('Conversas • só remove a marca manual quando a conversa aberta fica visível', async t => {
+  const { page, openChat, receive, modified, reads } = await setup(t)
+  await openChat()
+  receive('Abertura em segundo plano', 'background')
+  const item = page.locator('.chat-conversation-item')
+  await item.click({ button: 'right' })
+  const menu = page.locator('#chat-list-menu')
+  await menu.getByText('Marcar como lida').click()
+  const badge = page.locator('.chat-unread')
+  await badge.waitFor({ state: 'detached' })
+  await item.click({ button: 'right' })
+  await menu.getByText('Marcar como não lida').click()
+  await badge.waitFor()
+  await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }))
+  await item.click()
+  await page.locator('[data-id="background"]').waitFor()
+  assert.equal(modified.at(-1).modification.markRead, false)
+  await page.evaluate(() => {
+    delete document.visibilityState
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await badge.waitFor({ state: 'detached', timeout: 3500 })
+  assert.equal(modified.at(-1).modification.markRead, true)
+  assert.equal(reads.length, 1)
 })

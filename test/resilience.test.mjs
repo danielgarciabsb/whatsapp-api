@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { settings } from '../dist/config.js'
-import { ApiError, Gateway } from '../dist/resilience.js'
+import { ApiError, Gateway, retryAfterDelay } from '../dist/resilience.js'
 
 test('circuito • erro local numa sondagem não o deixa suspenso para sempre', async t => {
   const gateway = new Gateway({ ...settings(), threshold: 1, cooldown: 15, timeout: 100, retries: 0 }, () => {})
@@ -38,4 +38,25 @@ test('circuito • normaliza erros externos crus por tipo e preserva ApiError e 
   await sleep(20)
   const storage = Object.assign(new Error('storage-secret'), { code: 'ERR_SQLITE_ERROR' })
   await assert.rejects(gateway.call(account, 'send', async () => { throw storage }), error => error === storage)
+})
+
+test('Retry-After • ignora valores malformados e prazos não representáveis', () => {
+  const now = Date.UTC(2026, 0, 1)
+  for (const invalid of ['1e308', '0x10', '9'.repeat(30), '2030-01-01', '1.2', -1, Infinity]) {
+    assert.equal(retryAfterDelay(invalid, now), 0, String(invalid))
+  }
+  assert.equal(retryAfterDelay(' 120 ', now), 120000)
+  assert.equal(retryAfterDelay(new Date(now + 60000).toUTCString(), now), 60000)
+  assert.equal(retryAfterDelay(new Date(now - 60000).toUTCString(), now), 0)
+})
+
+test('Retry-After • o circuito reconhece Headers e nomes de cabeçalho sem distinguir maiúsculas', async () => {
+  for (const headers of [new Headers({ 'retry-after': '30' }), { 'RETRY-AFTER': '30' }]) {
+    const gateway = new Gateway({ ...settings(), threshold: 5, retries: 0 }, () => {})
+    const account = { owner: 'A', signal: new AbortController().signal }
+    await assert.rejects(gateway.call(account, 'read', async () => {
+      throw { response: { status: 429, headers } }
+    }), error => error.statusCode === 503 && error.retryAfter === 30)
+    assert.equal(gateway.state, 'open')
+  }
 })
