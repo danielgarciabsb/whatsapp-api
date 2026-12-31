@@ -7,26 +7,34 @@
     if (text !== undefined && text !== null) node.textContent = text
     return node
   }
-  function formatTime(ts, withDate = false) {
-    const date = new Date(ts)
-    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
-    try {
-      if (withDate) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date)
-      const now = new Date()
-      if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date)
-      return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' }).format(date)
-    } catch { return date.toLocaleTimeString() }
+  // Partilhar os formatadores entre linhas e reconstruí-los ao abrir ou mudar de idioma.
+  let dates
+  function configureDates() {
+    const timeZone = panelTime.zone()
+    const format = options => new Intl.DateTimeFormat(i18n.locale, { timeZone, ...options }).format
+    dates = {
+      day: new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' }).format,
+      year: format({ year: 'numeric' }),
+      clock: format({ hour: '2-digit', minute: '2-digit' }),
+      message: format({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+      short: format({ day: '2-digit', month: '2-digit' }),
+      today: format({ weekday: 'long', day: 'numeric', month: 'long' }),
+      recent: format({ weekday: 'short', day: 'numeric', month: 'short' }),
+      older: format({ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+      full: format({ dateStyle: 'medium', timeStyle: 'short' })
+    }
+  }
+  function formatTime(ts, message = false) {
+    if (message) return dates.message(ts)
+    return dates.day(ts) === dates.day(Date.now()) ? dates.clock(ts) : dates.short(ts)
   }
   function dayLabel(ts) {
-    const date = new Date(ts)
-    const now = new Date()
-    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
-    if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(date)
-    return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' }).format(date)
+    const now = Date.now()
+    if (dates.day(ts) === dates.day(now)) return dates.today(ts)
+    return dates.year(ts) === dates.year(now) ? dates.recent(ts) : dates.older(ts)
   }
   function formatDateTime(timestamp) {
-    const locale = typeof i18n !== 'undefined' ? i18n.locale : 'pt-PT'
-    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
+    return dates.full(timestamp)
   }
   function mediaLabel(type) { return t(type) || t('document') }
   function isViewOnce(message) {
@@ -2445,7 +2453,7 @@
     let previousDay = ''
     let previousSender = null
     for (const message of visibleMessages) {
-      const day = new Date(message.timestamp).toDateString()
+      const day = dates.day(message.timestamp)
       if (day !== previousDay) {
         fragment.append(el('div', 'chat-day', dayLabel(message.timestamp)))
         previousDay = day
@@ -3779,6 +3787,7 @@
   }
   function onLocale() {
     if (!opened) return
+    configureDates()
     updateTexts(); renderList(); renderConversation()
     blockContactDialog.close()
     closeConversationMenu(true)
@@ -3941,6 +3950,7 @@
     root = document.querySelector('#chat-view')
     if (!root) return
     root._chatStatus = null
+    configureDates()
     build()
     updateTexts()
     renderConversation()
