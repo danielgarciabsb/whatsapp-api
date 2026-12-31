@@ -696,6 +696,7 @@
     "discardDraft": "Descartar borrador",
     "disconnectInterruptsPendingSends": "Desconectar interrumpe los envíos pendientes y los mensajes programados de esta cuenta.",
     "checkResultsForSendsAlreadyStarted": "Consulte Resultados para revisar los envíos que ya habían comenzado.",
+    "swaggerReadOnly": "Solo lectura. Para ejecutar solicitudes, inicia sesión y abre la documentación desde el panel.",
     "swaggerWarning": "Estas operaciones usan la cuenta activa de WhatsApp: enviar mensajes y desconectar tienen efecto real. Confirmar un envío no prueba la entrega; consulte Resultados.",
     "theRevisionsChangedReviewTheData": "El canal cambió. Revise los datos e intente guardar de nuevo.",
     "valueTooLong": "El valor puede tener hasta {max} caracteres.",

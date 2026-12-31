@@ -27,7 +27,7 @@ No cabeçalho, use a lua para ativar o tema escuro ou o sol para voltar ao tema 
 
 ## Acesso ao painel
 
-Em **Configurações → Acesso ao painel**, escolha os métodos de acesso. Com **Basic Auth** ativo, o navegador pede essas credenciais na janela nativa, mesmo ao abrir diretamente Configurações, Conversas ou Documentação.
+Em **Configurações → Acesso ao painel**, escolha os métodos de acesso. Com **Basic Auth** ativo, o navegador pede essas credenciais na janela nativa, mesmo ao abrir diretamente Configurações ou Conversas. A [documentação](http://localhost:3000/docs) é pública. Para executar pedidos no Swagger, abra a documentação a partir do painel autenticado.
 
 Com apenas **Basic Auth** ativo, o painel abre após a janela nativa. Se também ativar **Chave de API**, escolha o método no formulário. A opção **Basic Auth** usa a autenticação já validada pelo navegador. Os métodos alternativos pedem as respetivas credenciais.
 

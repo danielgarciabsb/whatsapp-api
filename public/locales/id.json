@@ -696,6 +696,7 @@
     "discardDraft": "Buang draf",
     "disconnectInterruptsPendingSends": "Memutus koneksi menghentikan pengiriman tertunda dan pesan terjadwal akun ini.",
     "checkResultsForSendsAlreadyStarted": "Periksa Hasil untuk meninjau pengiriman yang sudah dimulai.",
+    "swaggerReadOnly": "Hanya baca. Untuk menjalankan permintaan, masuk dan buka dokumentasi dari dasbor.",
     "swaggerWarning": "Operasi ini memakai akun WhatsApp aktif: mengirim pesan dan memutus koneksi berdampak nyata. Mengonfirmasi pengiriman tidak membuktikan penerimaan; periksa Hasil.",
     "theRevisionsChangedReviewTheData": "Kanal berubah. Tinjau data lalu coba simpan lagi.",
     "valueTooLong": "Nilai dapat memuat hingga {max} karakter.",

@@ -503,11 +503,9 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     if (usesPanelAuth(req)) throw invalidPanelSession()
     throw new ApiError(401, 'Chave de API ausente ou inválida.')
   }
-  const allowsDocsLogin = (req: FastifyRequest) => req.routeOptions.url === '/docs' &&
-    (panelAuth.isOpen() || panelAuth.requiresBasicGate() || hasSignedOutCookie(req))
   const isBasicAttempt = (req: FastifyRequest) => panelAuth.requiresBasicGate() && !hasSignedOutCookie(req) &&
     (req.method === 'GET' || req.method === 'HEAD') && /^Basic /i.test(req.headers.authorization ?? '') &&
-    (req.routeOptions.url === '/docs' || panelPages.includes(req.routeOptions.url ?? ''))
+    panelPages.includes(req.routeOptions.url ?? '')
   await app.register(rateLimit, {
     global: false, max: req => config[isBasicAttempt(req) ? 'panelLogin' : quota(req)], timeWindow: '1 minute',
     keyGenerator: req => {
@@ -703,6 +701,12 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
     app.get(url, { schema: hidden }, serveLogin)
   }
 
+  app.get('/docs', { schema: hidden }, async (_, reply) => reply.type(html).send(login))
+  app.get('/docs/translations', { schema: hidden }, async () =>
+    Object.fromEntries(locales.map(locale => [locale, catalogs[locale].guide])))
+  app.get('/docs/guide', { schema: hidden }, async (_, reply) => reply.type(html).send(guide))
+  app.get('/docs/json', { schema: hidden }, async () => app.swagger())
+
   const requirePanel = async (request: FastifyRequest) => {
     if (!getPanelSession(request)) throw invalidPanelSession()
   }
@@ -783,7 +787,6 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
 
   await app.register(async protectedApp => {
     protectedApp.addHook('onRequest', async (request, reply) => {
-      if (allowsDocsLogin(request) && !usesPanelAuth(request)) return
       const access = currentAccess(request)
       if (access) {
         accessByRequest.set(request, access)
@@ -791,13 +794,10 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       }
       if (usesPanelAuth(request)) throw invalidPanelSession()
       reply.code(401)
-      if (request.routeOptions.url === '/docs' && request.headers.accept?.includes('text/html')) {
-        return reply.type(html).send(login)
-      }
       return reply.send(failureDetails('Chave de API ausente ou inválida.'))
     })
     protectedApp.addHook('preHandler', async (req, reply) => {
-      if (usesPanelAuth(req) || !allowsDocsLogin(req)) requireCurrentAccess(req)
+      requireCurrentAccess(req)
       const expected = req.headers['x-whatsapp-session']
       if (expected !== undefined && expected !== wa.getStatus().sessionId) {
         reply.header('X-Session-Changed', '1')
@@ -811,11 +811,6 @@ async function configureApp(wa: WhatsApp, token: string, storage: Installation,
       return payload
     })
     protectedApp.get('/panel', { schema: hidden }, async (_, reply) => reply.type(html).send(panel))
-    protectedApp.get('/docs', { schema: hidden }, serveLogin)
-    protectedApp.get('/docs/translations', { schema: hidden }, async () =>
-      Object.fromEntries(locales.map(locale => [locale, catalogs[locale].guide])))
-    protectedApp.get('/docs/guide', { schema: hidden }, async (_, reply) => reply.type(html).send(guide))
-    protectedApp.get('/docs/json', { schema: hidden }, async () => app.swagger())
     protectedApp.get('/metrics', { schema: { summary: 'Métricas Prometheus',
       response: { 200: { content: { 'text/plain': { schema: string } } }, default: failure } } }, async (_, reply) =>
       reply.type('text/plain; version=0.0.4; charset=utf-8').send(metrics.render(queue)))

@@ -696,6 +696,7 @@
     "discardDraft": "丢弃草稿",
     "disconnectInterruptsPendingSends": "断开连接会中断此账户的待处理发送和定时消息。",
     "checkResultsForSendsAlreadyStarted": "查看结果以检查已开始的发送。",
+    "swaggerReadOnly": "仅供查阅。如需执行请求，请登录后从控制面板打开文档。",
     "swaggerWarning": "这些操作使用当前活跃的 WhatsApp 账户：发送消息和断开连接会产生实际影响。确认提交并不证明已送达；请查看结果。",
     "theRevisionsChangedReviewTheData": "频道已更改。请检查数据并重试保存。",
     "valueTooLong": "值最多可包含 {max} 个字符。",

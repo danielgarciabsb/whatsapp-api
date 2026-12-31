@@ -696,6 +696,7 @@
     "discardDraft": "Elimina bozza",
     "disconnectInterruptsPendingSends": "La disconnessione interrompe gli invii in sospeso e i messaggi programmati di questo account.",
     "checkResultsForSendsAlreadyStarted": "Controlla i risultati per verificare gli invii già avviati.",
+    "swaggerReadOnly": "Sola lettura. Per eseguire le richieste, accedi e apri la documentazione dal pannello.",
     "swaggerWarning": "Queste operazioni usano l’account WhatsApp attivo: inviare messaggi e disconnettersi hanno effetto reale. Confermare un invio non prova la consegna; controlla i risultati.",
     "theRevisionsChangedReviewTheData": "Il canale è cambiato. Controlla i dati e riprova a salvare.",
     "valueTooLong": "Il valore può contenere fino a {max} caratteri.",

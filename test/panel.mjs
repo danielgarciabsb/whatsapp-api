@@ -602,7 +602,7 @@ test('configurações • acesso direto, autenticação e regresso ao painel ap�
   assert.ok(await page.isHidden('#logout'))
 })
 
-test('acesso ao painel • responde ao Basic nativo antes de entrar em Configurações, Conversas e Swagger', async t => {
+test('acesso ao painel • responde ao Basic nativo antes de entrar em Configurações e Conversas e usa a sessão no Swagger', async t => {
   const username = 'utilizador-exemplo-ç'
   const password = 'senha-exemplo-painel:ñ'
   const { page, wa, token } = await setup(t, true, { uiAuthRecovery: false, queries: 250 }, 'pt-PT', 'people', { username, password })
@@ -675,14 +675,8 @@ test('acesso ao painel • responde ao Basic nativo antes de entrar em Configura
   await page.click('#access button[type=submit]')
   await page.waitForSelector('#new-message:enabled')
 
-  await page.click('#exit')
-  await page.waitForSelector('#login-method')
-  await page.goto(base + '/docs#swagger')
-  await page.waitForSelector('#login-method')
-  assert.equal(await page.inputValue('#login-method'), '')
-  await page.selectOption('#login-method', 'apiToken')
-  await page.fill('#token', token)
-  await page.click('#access button[type=submit]')
+  await page.click('#docs-link')
+  await page.click('#api-tab')
   const status = page.locator('#swagger .opblock').filter({ has: page.locator('[data-path="/api/status"]') })
   await status.locator('button.opblock-summary-control').click()
   await status.getByRole('button', { name: 'Try it out' }).click()
@@ -759,7 +753,8 @@ test('acesso ao painel • pede credenciais no formulário após sair, mesmo com
   const popup = page.waitForEvent('popup')
   await page.evaluate(() => { window.open('/docs', '_blank') })
   const anotherTab = await popup
-  await anotherTab.waitForSelector('#login-username:visible')
+  await anotherTab.waitForSelector('#guide-search')
+  assert.ok(await anotherTab.isHidden('#login'))
   assert.ok(await page.isHidden('#panel'))
   assert.equal(newLogins, 0)
   await page.click('#access button[type=submit]')
@@ -1488,7 +1483,7 @@ test('tema • segue o sistema e guarda a escolha no painel, documentação e ac
   await page.waitForSelector('#swagger .opblock')
   assert.equal(await theme(), 'dark')
   await page.reload()
-  await page.waitForSelector('#token')
+  await page.waitForSelector('#swagger .opblock')
   assert.equal(await theme(), 'dark')
   await page.click('#theme-toggle')
   assert.equal(await theme(), 'light')
@@ -1613,6 +1608,28 @@ test('Seleção múltipla • selecionar todos respeita filtros e permissões', 
   assert.ok(!await page.isChecked('#channels-select-all'))
 })
 
+test('Documentação • abre pelo ecrã de entrada após sair, sem criar sessão', async t => {
+  const { page } = await setup(t)
+  await page.click('#exit')
+  await page.waitForSelector('#login-method')
+  const privateRequests = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/^\/(api\/|auth\/|panel$)/.test(path)) privateRequests.push(path)
+  })
+  await page.click('#docs-link')
+  await page.waitForSelector('#guide-search')
+  assert.ok(await page.isHidden('#login'))
+  await page.click('#api-tab')
+  await page.waitForSelector('#swagger .opblock')
+  await page.locator('#swagger .opblock-summary-control').filter({ has: page.locator('[data-path="/api/status"]') }).click()
+  assert.equal(await page.locator('#swagger .try-out, #swagger .authorize, #swagger .authorization__btn').count(), 0)
+  assert.deepEqual(privateRequests, [])
+  await page.click('#back')
+  await page.waitForSelector('#login-method')
+  assert.ok(await page.isHidden('#panel'))
+})
+
 test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia pelo endereço', async t => {
   const { page, token } = await setup(t)
   await page.click('#docs-link')
@@ -1647,16 +1664,15 @@ test('Documentação • alterna entre Swagger e guia, pesquisa e reabre o guia 
   await page.click('#system-tab')
   assert.equal(new URL(page.url()).hash, '#sistema')
   await page.reload()
-  await page.waitForSelector('#token')
-  assert.ok(await page.isHidden('#system-docs'))
-  await page.fill('#token', token)
-  await page.click('#access button[type=submit]')
   await page.waitForSelector('#guide-search')
   await page.setViewportSize({ width: 320, height: 640 })
   await page.click('#theme-toggle')
   await page.locator('#system-docs details').evaluateAll(nodes => nodes.forEach(node => { node.open = true }))
   await checkWidth(page)
+  assert.ok(await page.isHidden('#login'))
   await page.click('#back')
+  await page.fill('#token', token)
+  await page.click('#access button[type=submit]')
   await page.waitForSelector('#new-message:enabled')
 })
 
@@ -3412,15 +3428,13 @@ test('O teclado percorre membros disponíveis sem contar grupos bloqueados', asy
 })
 
 test('Aviso em RTL antes das operações do Swagger por ligação e por separador', async t => {
-  const { page, token } = await setup(t, true, {}, 'ar')
+  const { page } = await setup(t, true, {}, 'ar')
   await page.setViewportSize({ width: 320, height: 640 })
   await page.goto(new URL('/docs#swagger', page.url()).href)
-  await page.fill('#token', token)
-  await page.click('#access button[type=submit]')
   const warning = page.locator('#swagger-warning')
   await page.waitForSelector('#swagger .opblock-summary')
   assert.ok(await warning.isVisible())
-  assert.equal(await warning.textContent(), await page.evaluate(() => tr('swaggerWarning')))
+  assert.equal(await warning.textContent(), await page.evaluate(() => tr('swaggerReadOnly')))
   assert.equal(await warning.evaluate(el => getComputedStyle(el).direction), 'rtl')
   await page.click('#system-tab')
   await page.waitForSelector('#system-docs [data-guide="topic6"]')

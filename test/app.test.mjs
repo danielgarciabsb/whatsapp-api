@@ -112,7 +112,7 @@ test('configuração • rejeita inteiros vazios ou não decimais e preserva os 
 test('token obrigatório antes da validação e da leitura de dados protegidos', async t => {
   const { app, get } = await setup(t)
   await assert.rejects(() => buildApp({}, ''), /API_TOKEN/)
-  for (const url of ['/panel', '/docs', '/docs/guide', '/docs/json', '/api/qrcode', '/api/status',
+  for (const url of ['/panel', '/api/qrcode', '/api/status',
     '/metrics', '/api/blocks', '/api/favorites', '/api/queue', '/api/messages/async/id', '/api/channels', '/api/channels/id/send', '/api/groups', '/api/contacts', '/api/messages/send', '/api/history/id/images/0', '/api/logout']) {
     const method = url.endsWith('logout') || url.endsWith('send') ? 'POST' : 'GET'
     for (const invalid of [{}, { 'x-api-key': 'x'.repeat(64) }, { authorization: 'Bearer ' + token }]) {
@@ -132,6 +132,30 @@ test('token obrigatório antes da validação e da leitura de dados protegidos',
   assert.deepEqual(spec.security, [{ apiKeyAuth: [] }])
   assert.deepEqual(spec.components.securitySchemes, { apiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' } })
   assert.ok(!JSON.stringify(spec).includes(token))
+})
+
+test('documentação pública • não cria sessão nem concede acesso às operações protegidas', async t => {
+  const { app, sent } = await setup(t, { queries: 200, admin: 100, ipSends: 100 })
+  for (const url of ['/docs', '/docs/guide', '/docs/translations', '/docs/json']) {
+    const response = await app.inject(url)
+    assert.equal(response.statusCode, 200, url)
+    assert.equal(response.headers['set-cookie'], undefined)
+    assert.equal(response.headers['cache-control'], 'no-store')
+    assert.equal(response.headers['x-frame-options'], 'DENY')
+    assert.ok(!response.body.includes(token))
+    assert.doesNotMatch(response.body, /name="panel-entry"/)
+  }
+  const spec = (await app.inject('/docs/json')).json()
+  assert.deepEqual(spec, JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8')))
+  for (const [path, operations] of Object.entries(spec.paths)) {
+    if (['/health/live', '/health/ready'].includes(path)) continue
+    for (const method of Object.keys(operations)) {
+      const url = path.replace(/\{[^}]+\}/g, '1')
+      const response = await app.inject({ method: method.toUpperCase(), url })
+      assert.equal(response.statusCode, 401, method + ' ' + path)
+    }
+  }
+  assert.deepEqual(sent, [])
 })
 
 test('acesso ao painel • primeiro acesso, métodos, revogação, persistência e recuperação', async t => {
@@ -387,13 +411,17 @@ test('acesso ao painel • o desafio Basic precede o formulário e protege a tro
     payload: { apiKey: { enabled: true }, basic }
   })
   assert.equal(setupResult.statusCode, 200)
-  for (const url of ['/', '/settings', '/settings/webhook-queue', '/compose', '/templates', '/placeholders', '/chat', '/docs']) {
+  for (const url of ['/', '/settings', '/settings/webhook-queue', '/compose', '/templates', '/placeholders', '/chat']) {
     const response = await app.inject({ url, headers: { accept: 'text/html' } })
     assert.equal(response.statusCode, 401, url)
     assert.equal(response.headers['www-authenticate'], 'Basic realm="WhatsApp API", charset="UTF-8"')
     assert.doesNotMatch(response.body, /id="access"/)
   }
-  assert.equal((await get('/docs')).statusCode, 401)
+  for (const url of ['/docs', '/docs/guide', '/docs/translations', '/docs/json']) {
+    const response = await app.inject(url)
+    assert.equal(response.statusCode, 200, url)
+    assert.equal(response.headers['www-authenticate'], undefined)
+  }
   assert.equal((await get('/docs/json')).statusCode, 200)
   assert.equal((await get('/api/status')).statusCode, 200)
   assert.equal((await app.inject('/health/live')).statusCode, 200)
@@ -403,7 +431,7 @@ test('acesso ao painel • o desafio Basic precede o formulário e protege a tro
   assert.match(wrong.headers['www-authenticate'], /^Basic /)
   assert.doesNotMatch(wrong.body, /id="access"/)
   const correctBasic = { authorization: 'Basic ' + Buffer.from(basic.username + ':' + basic.secret).toString('base64') }
-  const page = await app.inject({ url: '/docs', headers: correctBasic })
+  const page = await app.inject({ url: '/', headers: correctBasic })
   assert.equal(page.statusCode, 200)
   assert.equal(page.headers['cache-control'], 'no-store')
   assert.match(page.body, /id="access"/)

@@ -696,6 +696,7 @@
     "discardDraft": "Concept verwijderen",
     "disconnectInterruptsPendingSends": "Verbreken onderbreekt openstaande verzendingen en geplande berichten van dit account.",
     "checkResultsForSendsAlreadyStarted": "Bekijk resultaten om verzendingen te controleren die al waren begonnen.",
+    "swaggerReadOnly": "Alleen lezen. Meld je aan en open de documentatie vanuit het dashboard om verzoeken uit te voeren.",
     "swaggerWarning": "Deze bewerkingen gebruiken het actieve WhatsApp-account: berichten verzenden en verbreken hebben echt effect. Een inzending bevestigen bewijst geen aflevering; bekijk resultaten.",
     "theRevisionsChangedReviewTheData": "Het kanaal is gewijzigd. Controleer de gegevens en probeer opnieuw op te slaan.",
     "valueTooLong": "De waarde mag maximaal {max} tekens bevatten.",

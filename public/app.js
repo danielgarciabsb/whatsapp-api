@@ -64,6 +64,7 @@ function applyPhoneLocale() {
   phoneCountry = locale.country
   $('#manual').placeholder = tr('examplePrefix') + locale.example
 }
+const publicDocs = location.pathname === '/docs'
 let token = ''
 const entryMeta = $('meta[name=panel-entry]')
 const panelEntry = entryMeta?.content
@@ -268,7 +269,8 @@ async function request(path, method = 'GET', payload, lookupKey) {
     writePendingKey(submission.key)
     headers['Idempotency-Key'] = submission.key
   }
-  const response = await panelFetch(path, {
+  const sendRequest = path.startsWith('/docs/') ? fetch : panelFetch
+  const response = await sendRequest(path, {
     method, headers, body: JSON.stringify(payload),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000)
   })
@@ -385,13 +387,12 @@ async function askConfirmation(title, description, action, requiresConnection = 
 
 function loginView() {
   $('#signed-out').hidden = !needsSignIn
-  const docs = location.pathname === '/docs'
   const queue = location.pathname === webhookQueuePage
   const settings = location.pathname === '/settings' || queue
   const chat = location.pathname === '/chat'
-  $('#access h1').textContent = chat ? tr('conversations') : docs ? tr('documentation')
+  $('#access h1').textContent = chat ? tr('conversations')
     : queue ? tr('chatWebhookQueueTitle') : settings ? tr('settings') : tr('accessTheDashboard')
-  $('#access .primary span').textContent = docs ? tr('openDocumentation') : settings ? tr('openSettings') : tr('signIn')
+  $('#access .primary span').textContent = settings ? tr('openSettings') : tr('signIn')
   const select = $('#login-method')
   const previous = select.value
   const options = loginMethods.map(method => new Option(
@@ -560,6 +561,7 @@ $('#notice').addEventListener('close', () => {
 
 function navigate(path, state = null) {
   if (location.pathname === path) return
+  if (!token) return location.assign(path)
   history.pushState(state, '', path)
   void render()
 }
@@ -601,6 +603,13 @@ function isTemplatePage() {
 }
 
 async function render() {
+  if (publicDocs) {
+    document.title = tr('documentationWhatsappApi')
+    $('#login').hidden = $('#docs-link').hidden = true
+    $('#docs').hidden = false
+    $('#api-docs .screen-description').hidden = true
+    return openDocumentation()
+  }
   // A edição em página inteira mantém a biblioteca e o formulário em memória.
   const templatePage = isTemplatePage()
   const composer = $('#composer')
@@ -699,10 +708,14 @@ async function render() {
     void poll(current)
     return
   }
+  openDocumentation()
+  void poll(current)
+}
+
+function openDocumentation() {
   const tab = location.hash === '#swagger' ? $('#api-tab') : $('#system-tab')
   selectTab(tab)
   showDocumentation(tab)
-  void poll(current)
 }
 
 function selectTab(tab) {
@@ -797,7 +810,7 @@ async function loadGuide() {
 }
 
 async function loadSwagger() {
-  $('#swagger-warning').textContent = tr('swaggerWarning')
+  $('#swagger-warning').textContent = tr(publicDocs ? 'swaggerReadOnly' : 'swaggerWarning')
   if (swaggerLoading || $('#swagger .swagger-ui')) return
   swaggerLoading = true
   try {
@@ -817,10 +830,14 @@ async function loadSwagger() {
     const spec = await (await request('/docs/json')).json()
     window.SwaggerUIBundle({
       dom_id: '#swagger', spec, validatorUrl: null, queryConfigEnabled: false,
+      ...(publicDocs ? {
+        supportedSubmitMethods: [],
+        plugins: [() => ({ components: { authorizeBtn: () => null, authorizeOperationBtn: () => null } })]
+      } : {}),
       requestInterceptor: req => {
         const url = new URL(req.url, location.href)
         if (url.origin === location.origin && (url.pathname.startsWith('/api/') || url.pathname === '/metrics')) {
-          req.headers.Authorization = 'Panel ' + token
+          if (token) req.headers.Authorization = 'Panel ' + token
           req.redirect = 'error'
         }
         return req
@@ -1334,7 +1351,7 @@ let loadingFavorites
 const savingFavorites = new Set()
 
 function iconFor(symbol) {
-  const icon = $('#composer-close svg').cloneNode(true)
+  const icon = $('#send-link svg').cloneNode(true)
   icon.querySelector('use').setAttribute('href', '#' + symbol)
   return icon
 }
@@ -2113,7 +2130,7 @@ function renderPickedTargets() {
       detailNode.append(kind === 'person' ? phoneLabel(detail) : detail)
       chip.append(detailNode)
     }
-    chip.append($('#composer-close svg').cloneNode(true))
+    chip.append($('#send-link svg').cloneNode(true))
     chip.onclick = () => {
       pickedTargets.delete(item.id)
       syncPickedTargets()
@@ -7121,6 +7138,7 @@ async function showReports(channel, sendId, { notifyOnSuccess = false } = {}) {
   await refresh()
 }
 document.addEventListener('DOMContentLoaded', async () => {
+  if (publicDocs) return render()
   try {
     const response = await fetch('/auth/methods', { signal: AbortSignal.timeout(10000) })
     if (!response.ok) throw new Error(tr('couldNotReachTheServer'))
@@ -7148,6 +7166,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 // Refresh visible data in place. Navigation would reset dialogs, filters and drafts.
 document.addEventListener('localechange', () => {
+  if (publicDocs) return render()
   if (!$('#login').hidden) return loginView()
   favoriteNames = new Intl.Collator(i18n.locale, { sensitivity: 'base' })
   recipientOrder = new Intl.Collator(i18n.locale, { sensitivity: 'base', numeric: true })

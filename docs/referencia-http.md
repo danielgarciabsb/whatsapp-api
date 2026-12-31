@@ -114,14 +114,9 @@ Obter o OpenAPI da instância em execução. Resposta de sucesso `200`.
 ```http
 GET /docs/json HTTP/1.1
 Host: localhost:3000
-X-API-Key: TOKEN_DE_EXEMPLO
 ```
 
-**Parâmetros do pedido**
-
-| Nome | Local | Tipo | Obrigatório | Descrição |
-| --- | --- | --- | --- | --- |
-| `X-API-Key` | Cabeçalho | texto | Sim | Valor de API_TOKEN configurado na instância. |
+Esta rota é pública e dispensa autenticação.
 
 ## Destinatários
 

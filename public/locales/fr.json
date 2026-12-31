@@ -696,6 +696,7 @@
     "discardDraft": "Supprimer le brouillon",
     "disconnectInterruptsPendingSends": "La déconnexion interrompt les envois en attente et les messages programmés de ce compte.",
     "checkResultsForSendsAlreadyStarted": "Consultez les résultats pour vérifier les envois déjà commencés.",
+    "swaggerReadOnly": "Lecture seule. Pour exécuter des requêtes, connectez-vous et ouvrez la documentation depuis le tableau de bord.",
     "swaggerWarning": "Ces opérations utilisent le compte WhatsApp actif : envoyer des messages et se déconnecter ont un effet réel. Confirmer un envoi ne prouve pas la livraison ; consultez les résultats.",
     "theRevisionsChangedReviewTheData": "Le canal a changé. Vérifiez les données et réessayez d’enregistrer.",
     "valueTooLong": "La valeur peut contenir jusqu’à {max} caractères.",

@@ -696,6 +696,7 @@
     "discardDraft": "Discard draft",
     "disconnectInterruptsPendingSends": "Disconnecting interrupts this account’s pending sends and scheduled messages.",
     "checkResultsForSendsAlreadyStarted": "Check Results to review sends that had already started.",
+    "swaggerReadOnly": "Read only. To run requests, sign in and open the documentation from the dashboard.",
     "swaggerWarning": "These operations use the active WhatsApp account: sending messages and disconnecting have real effect. Confirming a submission does not prove delivery; check Results.",
     "theRevisionsChangedReviewTheData": "The channel changed. Review the data and try saving again.",
     "valueTooLong": "The value can have up to {max} characters.",

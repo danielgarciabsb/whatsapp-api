@@ -696,6 +696,7 @@
     "discardDraft": "Entwurf verwerfen",
     "disconnectInterruptsPendingSends": "Beim Trennen werden ausstehende Sendungen und geplante Nachrichten dieses Kontos unterbrochen.",
     "checkResultsForSendsAlreadyStarted": "Prüfen Sie die Ergebnisse für Sendungen, die bereits begonnen hatten.",
+    "swaggerReadOnly": "Nur Lesezugriff. Um Anfragen auszuführen, öffnen Sie die Dokumentation nach der Anmeldung im Dashboard.",
     "swaggerWarning": "Diese Vorgänge nutzen das aktive WhatsApp-Konto: Nachrichten senden und trennen wirkt wirklich. Eine bestätigte Übermittlung beweist keine Zustellung; prüfen Sie die Ergebnisse.",
     "theRevisionsChangedReviewTheData": "Der Kanal wurde geändert. Prüfen Sie die Daten und versuchen Sie erneut zu speichern.",
     "valueTooLong": "Der Wert darf höchstens {max} Zeichen enthalten.",

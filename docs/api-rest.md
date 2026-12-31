@@ -30,7 +30,7 @@ Para confirmar a conta antes de enviar, guarde o `sessionId` ao escolher os dest
 
 O identificador mantém-se durante uma reconexão temporária e muda ao trocar de conta ou voltar a associar o dispositivo. Sem sessão ativa, pode ser `null`. Se receber `409` com `X-Session-Changed: 1`, consulte o estado e volte a escolher os destinatários.
 
-Para importar no Postman, selecione [openapi.json](openapi.json), defina o endereço base da instância e configure API Key com o nome `X-API-Key`, o valor de `API_TOKEN` e o envio no cabeçalho. A cópia no projeto reflete a versão documentada. Para obter a especificação da instância em execução, use `wa_api "$base/docs/json"`. O Swagger em `/docs#swagger` executa pedidos reais.
+Para importar no Postman, selecione [openapi.json](openapi.json), defina o endereço base da instância e configure API Key com o nome `X-API-Key`, o valor de `API_TOKEN` e o envio no cabeçalho. A cópia no projeto reflete a versão documentada. Para obter a especificação da instância em execução, use `curl "$base/docs/json"`. O guia e o Swagger em `/docs` são públicos. O Swagger público permite apenas a consulta. Para executar pedidos, abra a documentação a partir do painel autenticado. Os pedidos são reais.
 
 Nos campos de texto Unicode, o `pattern` do OpenAPI permite uma verificação preliminar em ferramentas sem suporte para propriedades Unicode. A extensão `x-pattern-unicode` contém a expressão completa usada pelo servidor com a opção `u` do JavaScript. Por exemplo, uma mensagem composta apenas por caracteres invisíveis será recusada pelo servidor.
 

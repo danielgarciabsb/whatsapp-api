@@ -19,7 +19,7 @@ npm start
 
 1. Abra o [painel local](http://localhost:3000) e entre com o `API_TOKEN` de `.env`. O comando `setup` gera uma chave aleatória na primeira instalação e preserva um ficheiro existente.
 2. No WhatsApp do telemóvel, escolha **Dispositivos associados → Associar um dispositivo** e leia o QR Code do painel.
-3. Aguarde **Conectado** antes de enviar mensagens. O [Swagger local](http://localhost:3000/docs#swagger) executa pedidos reais.
+3. Aguarde **Conectado** antes de enviar mensagens. O [Swagger local](http://localhost:3000/docs#swagger) é público para consulta. Quando aberto pelo painel autenticado, permite executar pedidos reais.
 
 Mantenha `.env`, os dados de sessão em `data/` e o QR Code privados.
 
@@ -63,7 +63,7 @@ Os [métodos de acesso ao painel](docs/sistema.md#acesso-ao-painel) são indepen
 | GET | [`/api/status`](docs/referencia-http.md#get-api-status) | Chave | 200 | Consultar ligação, sessão e disponibilidade do QR Code |
 | GET | [`/api/qrcode`](docs/referencia-http.md#get-api-qrcode) | Chave | 200 | Obter o QR Code como data URL PNG ou `null` |
 | POST | [`/api/logout`](docs/referencia-http.md#post-api-logout) | Chave | 200 | Apagar a sessão local do WhatsApp e iniciar nova associação |
-| GET | [`/docs/json`](docs/referencia-http.md#get-docs-json) | Chave | 200 | Obter o OpenAPI da instância em execução |
+| GET | [`/docs/json`](docs/referencia-http.md#get-docs-json) | Pública | 200 | Obter o OpenAPI da instância em execução |
 
 ### Destinatários
 
