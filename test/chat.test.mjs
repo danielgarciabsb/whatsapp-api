@@ -4114,3 +4114,42 @@ test('Conversas • apenas uma leitura autorizada na origem pode consumir multim
   assert.equal((await request(url, { headers: { 'sec-fetch-site': 'same-origin' } })).statusCode, 200)
   assert.equal((await request(url)).statusCode, 404)
 })
+
+test('leitura explícita em lotes conserva as mensagens recebidas durante o pedido', async t => {
+  const { sockets: [socket], request, tick, modified } = await setup(t)
+  const receive = messages => socket.ev.emit('messages.upsert', { type: 'notify', messages })
+  receive(Array.from({ length: 501 }, (_, i) => message({ key: { id: 'initial-' + i } })))
+  await tick()
+  const batches = []
+  socket.readMessages = async keys => {
+    batches.push(keys)
+    if (batches.length === 1) {
+      receive([message({ key: { id: 'arrival' }, messageTimestamp: 1700000000 })])
+      await tick()
+    }
+  }
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const result = await request(path + '/unread', { method: 'PUT', payload: { unread: false } })
+  assert.deepEqual(result.json(), { jid: phoneJid, unread: 1, manualUnread: false })
+  assert.deepEqual(batches.map(keys => keys.length), [500, 1])
+  assert.equal(modified.length, 1)
+  assert.deepEqual((await request(path + '/read', { method: 'POST' })).json(), { read: 1, unread: 0 })
+  assert.equal(batches.at(-1)[0].id, 'arrival')
+})
+
+test('leitura automática não concorre com uma marca manual pendente', async t => {
+  const { sockets: [socket], request, tick, read } = await setup(t)
+  socket.ev.emit('messages.upsert', { type: 'notify', messages: [message()] })
+  await tick()
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  socket.chatModify = async () => { started.resolve(); await release.promise }
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const pending = Promise.resolve(request(path + '/unread', { method: 'PUT', payload: { unread: true } }))
+  await started.promise
+  try {
+    assert.equal((await request(path + '/read', { method: 'POST' })).statusCode, 409)
+  } finally { release.resolve(); await pending }
+  assert.deepEqual(read, [])
+  assert.equal((await pending).json().unread, 1)
+})

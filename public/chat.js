@@ -153,7 +153,7 @@
   let listLoad
   let directory, openingContact
   let latestPageStart = null, latestLoad, olderLoad, reading
-  let historyState = 'idle', switchTimer, pendingHeadPhoto
+  let historyState = 'idle', latestReady = false, historyError, switchTimer, pendingHeadPhoto
   let oldestPage, historyImported = false, historyUpdates = false
   let sending = null, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
   let remoteActivity = null, remoteActivityTimer = null, remoteOnline = false, remoteLastSeen = null, remotePresenceKnown = false
@@ -1403,6 +1403,8 @@
     typing = false
     pendingHeadPhoto = null
     historyState = 'idle'
+    latestReady = false
+    historyError = undefined
     messages = []; nextCursor = null; latestPageStart = null; messageSeq++
     sending = null
     oldestPage = undefined; historyImported = false; historyUpdates = false
@@ -1483,7 +1485,7 @@
     }
     const load = { seq, again: false }
     if (before) olderLoad = load
-    else latestLoad = load
+    else { latestLoad = load; latestReady = false }
     const refreshLoaded = !before && historyUpdates
     if (refreshLoaded) historyUpdates = false
     try {
@@ -1521,7 +1523,17 @@
       if (!before && data.conversation && (!searchEl.value.trim() || conversations.some(conv => conv.jid === data.conversation.jid))) {
         mergeConversation(data.conversation)
       }
-      if (!before) void markRead()
+      if (!before) {
+        latestReady = true
+        void markRead()
+      }
+      if (historyError?.older === !!before) {
+        if (hintEl.textContent === historyError.message) {
+          hintEl.textContent = ''
+          hintEl.classList.remove('is-error')
+        }
+        historyError = undefined
+      }
     } catch (error) {
       if (refreshLoaded && currentHistory(jid, seq)) historyUpdates = true
       if (currentHistory(jid, seq) && historyState === 'loading') {
@@ -1529,6 +1541,7 @@
         renderConversation()
       }
       if (currentHistory(jid, seq) && error.status !== 409 && error.status !== 401) {
+        historyError = { older: !!before, message: error.message }
         hintEl.textContent = error.message; hintEl.classList.add('is-error')
       }
     } finally {
@@ -3721,7 +3734,7 @@
   async function markRead(opening = false) {
     const jid = currentJid, seq = messageSeq, session = sessionId
     const sameConversation = () => currentHistory(jid, seq) && sessionId === session
-    const canRead = () => sameConversation() && online && session && conversationVisible()
+    const canRead = () => sameConversation() && latestReady && online && session && conversationVisible()
     if (!canRead() || reading?.seq === seq) return
     if (currentConversation?.manualUnread ? !opening : currentConversation?.unread === 0) return
     const batch = { seq }

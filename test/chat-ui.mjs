@@ -2700,3 +2700,24 @@ test('Conversas • trocar de conta fecha a confirmação da barra lateral sem a
   await item.filter({ hasText: 'Primeira conta' }).waitFor()
   assert.deepEqual(errors, [])
 })
+
+test('Conversas • recuperar visibilidade com histórico indisponível não confirma leitura', async t => {
+  const { page, openChat, receive, reads } = await setup(t)
+  await openChat()
+  receive('Ainda por ler', 'unseen')
+  const history = '**/api/chat/conversations/*/messages?*'
+  await page.route(history, route => route.fulfill({ status: 503, json: { error: 'Indisponível' } }))
+  const item = page.locator('.chat-conversation-item')
+  await item.click()
+  await page.locator('.chat-composer-hint.is-error').waitFor()
+  const status = page.waitForResponse(r => r.url().endsWith('/api/chat/status'))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await status
+  assert.deepEqual(reads, [])
+  await page.unroute(history)
+  await item.click()
+  await page.locator('[data-id="unseen"]').waitFor()
+  assert.equal(await page.locator('.chat-composer-hint.is-error').count(), 0)
+  await page.locator('.chat-unread').waitFor({ state: 'detached' })
+  assert.equal(reads.length, 1)
+})
