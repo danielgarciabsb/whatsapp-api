@@ -161,10 +161,14 @@ function ignoredJid(jid: string) {
     isJidNewsletter(jid) || jid === '0@s.whatsapp.net' || jid.endsWith('@call')
 }
 
+// Limite de milissegundos representáveis por Date e Intl.DateTimeFormat.
+const maxDateMs = 8_640_000_000_000_000
+
 function timestampOf(message: Pick<WAMessage, 'messageTimestamp'>, fallback = Date.now()) {
   const raw = message.messageTimestamp as any
   const value = typeof raw === 'number' ? raw : typeof raw?.toNumber === 'function' ? raw.toNumber() : Number(raw)
-  return Number.isFinite(value) && value > 0 ? (value < 1e12 ? value * 1000 : value) : fallback
+  const ms = Math.trunc(value < 1e12 ? value * 1000 : value)
+  return ms > 0 && ms <= maxDateMs ? ms : fallback
 }
 
 function mediaOf(type: MessageType, content: any) {
@@ -495,6 +499,17 @@ export class ChatService {
       this.db.exec(`UPDATE chat_messages SET media_status='view_once_opened'
         WHERE media_status='view_once' AND raw IS NULL;
         PRAGMA user_version=5`)
+    }
+    if (version.user_version < 6) {
+      // Bases anteriores podiam guardar instantes que o navegador não consegue apresentar.
+      const affected = this.db.prepare(`SELECT DISTINCT owner,chat_jid AS jid FROM chat_messages WHERE timestamp>?
+        UNION SELECT owner,jid FROM chat_conversations WHERE last_at>?`).all(maxDateMs, maxDateMs)
+      if (affected.length) {
+        this.db.prepare('UPDATE chat_messages SET timestamp=? WHERE timestamp>?').run(Date.now(), maxDateMs)
+        for (const { owner, jid } of affected) this.refreshConversationPreview(String(owner), String(jid))
+      }
+      this.db.prepare('UPDATE chat_conversations SET pinned_at=0 WHERE pinned_at>?').run(maxDateMs)
+      this.db.exec('PRAGMA user_version=6')
     }
   }
 

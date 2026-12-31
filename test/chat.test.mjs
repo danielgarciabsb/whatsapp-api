@@ -4153,3 +4153,33 @@ test('leitura automática não concorre com uma marca manual pendente', async t 
   assert.deepEqual(read, [])
   assert.equal((await pending).json().unread, 1)
 })
+
+test('Conversas • datas fora do intervalo de Date não inutilizam o histórico nem as fixações', async t => {
+  const { sockets: [socket], request, tick, restart, dir } = await setup(t)
+  const before = Date.now()
+  socket.ev.emit('messaging-history.set', {
+    chats: [{ id: phoneJid, pinned: Number.MAX_SAFE_INTEGER }],
+    messages: [message({ messageTimestamp: Number.MAX_SAFE_INTEGER })]
+  })
+  await tick()
+  const path = '/api/chat/conversations/' + encodeURIComponent(phoneJid)
+  const { messages, conversation } = (await request(path + '/messages')).json()
+  assert.equal(conversation.pinnedAt, 0)
+  assert.ok(messages[0].timestamp >= before && messages[0].timestamp <= Date.now())
+  assert.equal(conversation.lastAt, messages[0].timestamp)
+  const pin = await request(path + '/pin', { method: 'PUT', payload: { pinned: true } })
+  assert.ok(pin.json().pinnedAt >= before && pin.json().pinnedAt <= Date.now())
+
+  const legacy = new DatabaseSync(join(dir, 'chat.sqlite'))
+  try {
+    legacy.exec(`PRAGMA user_version=5;
+      UPDATE chat_messages SET timestamp=9007199254740991;
+      UPDATE chat_conversations SET last_at=9007199254740991,pinned_at=9007199254740991`)
+  } finally { legacy.close() }
+  await restart()
+  const recovered = (await request(path + '/messages')).json()
+  assert.equal(recovered.conversation.pinnedAt, 0)
+  assert.equal(recovered.conversation.lastAt, recovered.messages[0].timestamp)
+  assert.ok(recovered.messages[0].timestamp >= before && recovered.messages[0].timestamp <= Date.now())
+  assert.equal(recovered.messages[0].text, 'Olá')
+})
