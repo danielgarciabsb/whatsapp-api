@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 // O rascunho guarda as regras por dia. Só os instantes confirmados saem para a API.
 ;(() => {
   const yearsAhead = 10

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { lstat, opendir, realpath, statfs } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, parse, sep } from 'node:path'

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { restricted } from './send-controls.ts'
 import type { SendImage } from './images.ts'
 import { EventEmitter } from 'node:events'

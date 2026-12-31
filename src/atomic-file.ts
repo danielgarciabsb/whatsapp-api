@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 

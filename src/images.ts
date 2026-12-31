@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import sharp from 'sharp'
 import { ApiError } from './resilience.ts'
 

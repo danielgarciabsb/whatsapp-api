@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 i18n.bind(document.body)
 const $ = selector => document.querySelector(selector)
 const phoneLibrary = () => globalThis.libphonenumber

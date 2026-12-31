@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 const placeholderPath = () => '/api/placeholders?locale=' + encodeURIComponent(i18n.locale)
 // Biblioteca da conta ativa. Os dados e rascunhos só vivem nesta sessão do painel.
 let libraryData

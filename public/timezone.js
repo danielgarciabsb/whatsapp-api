@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 // A preferência pertence ao painel. As janelas de envio têm fusos independentes.
 const panelTime = (() => {
   const temporalAPI = () => window.Temporal ?? window.temporal.Temporal

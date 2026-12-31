@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { randomUUID } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { addAbortListener } from 'node:events'

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { randomBytes } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 

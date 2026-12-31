@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Settings } from './config.ts'
 import type { WhatsApp } from './whatsapp.ts'

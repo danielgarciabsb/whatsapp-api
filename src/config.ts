@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 function integer(key: string, fallback: number, min = 1) {
   const raw = process.env[key]
   if (raw !== undefined && !/^[0-9]+$/.test(raw)) throw new Error(`${key} inválido.`)

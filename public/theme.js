@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 // Aplicar a preferência antes da primeira pintura, incluindo no formulário de acesso.
 {
   const system = matchMedia('(prefers-color-scheme: dark)')

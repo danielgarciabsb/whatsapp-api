@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { readFileSync, readdirSync } from 'node:fs'
 
 type Catalog = {

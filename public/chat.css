@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 https://github.com/danielgarciabsb */
 body:has(#chat-view:not([hidden])) {
   --chat-gutter: clamp(12px, 1.4vw, 20px);
   display: grid;

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 (() => {
   'use strict'
   const t = i18n.chatText

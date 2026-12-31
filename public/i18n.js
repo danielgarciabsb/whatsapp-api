@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 // Only bind text from the application's HTML templates, before any user data is inserted.
 const i18n = (() => {
   const catalogs = window.catalogs

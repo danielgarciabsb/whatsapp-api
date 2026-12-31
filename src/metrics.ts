@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import type { SendQueue } from './queue.ts'
 
 export class Metrics {

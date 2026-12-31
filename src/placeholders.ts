@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
 import { ApiError } from './resilience.ts'
 import { catalog, catalogs, fallback } from './i18n.ts'

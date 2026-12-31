@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { DatabaseSync } from 'node:sqlite'
 import { deflateSync } from 'node:zlib'
 import test from 'node:test'

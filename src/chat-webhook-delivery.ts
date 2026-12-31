@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, linkSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { validateHeaderName, validateHeaderValue } from 'node:http'

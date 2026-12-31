@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import type { DatabaseSync } from 'node:sqlite'
 import { ApiError } from './resilience.ts'
 

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { existsSync, mkdirSync } from 'node:fs'
 import { saveApiTokenFile, type SaveApiToken } from './api-token-file.ts'
 import { buildApp } from './api.ts'

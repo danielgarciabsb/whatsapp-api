@@ -1,3 +1,4 @@
+// Copyright (c) 2026 https://github.com/danielgarciabsb
 import { blockedError, type Recipient } from './blocks.ts'
 import { instanceLock, transaction, openPrivateDatabase } from './storage.ts'
 import { messageKey } from './library.ts'
