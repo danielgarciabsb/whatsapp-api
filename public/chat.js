@@ -160,7 +160,7 @@
   let listSeq = 0, messageSeq = 0, eventTimer = null, searchTimer = null, convLoadedFor = null
   let listLoad
   let directory, openingContact
-  let latestPageStart = null, latestLoad, olderLoad, reading
+  let latestPageStart = null, latestLoad, olderLoad, reading, openingRead = false
   let historyState = 'idle', latestReady = false, historyError, switchTimer, pendingHeadPhoto
   let oldestPage, historyImported = false, historyUpdates = false
   let sending = null, blockedKey = null, attemptKey = null, quoteTarget = null, typing = false, typingTimer = null
@@ -1396,8 +1396,8 @@
     } else renderConversation()
     subscribePresence()
     const focused = document.activeElement
+    openingRead = true
     await loadMessages(jid)
-    if (currentHistory(jid, seq) && historyState === 'ready' && currentConversation?.manualUnread) void markRead(true)
     if (currentHistory(jid, seq) && shell.dataset.mobileView === 'chat' && profileEl.hidden &&
         !messageDataTarget && !conversationMenuState && !messageSelection &&
         document.activeElement === focused && focused !== profileToggle) {
@@ -1412,6 +1412,7 @@
     pendingHeadPhoto = null
     historyState = 'idle'
     latestReady = false
+    openingRead = false
     historyError = undefined
     messages = []; nextCursor = null; latestPageStart = null; messageSeq++
     sending = null
@@ -2362,6 +2363,7 @@
       void loadProfile((participant || currentConversation).jid)
       profileClose.focus({ preventScroll: true })
     } else {
+      if (restoreFocus) void markRead()
       setAvatar(profileAvatar, '')
       profileName.textContent = ''
       profileDetail.textContent = ''
@@ -2874,7 +2876,10 @@
     controller?.abort()
     messageDataTarget = null
     messageDataPanel.hidden = true
-    if (restoreFocus) (messageTrigger(message.id) || historyEl).focus({ preventScroll: true })
+    if (restoreFocus) {
+      (messageTrigger(message.id) || historyEl).focus({ preventScroll: true })
+      void markRead()
+    }
   }
 
   function openMessageData(message) {
@@ -3739,11 +3744,15 @@
     }
   }
 
-  async function markRead(opening = false) {
+  async function markRead() {
     const jid = currentJid, seq = messageSeq, session = sessionId
     const sameConversation = () => currentHistory(jid, seq) && sessionId === session
     const canRead = () => sameConversation() && latestReady && online && session && conversationVisible()
     if (!canRead() || reading?.seq === seq) return
+    // Consumir a abertura apenas quando o histórico estiver visível. Uma atualização
+    // posterior deve preservar uma marca manual feita na conversa já aberta.
+    const opening = openingRead && currentConversation?.manualUnread
+    openingRead = false
     if (currentConversation?.manualUnread ? !opening : currentConversation?.unread === 0) return
     const batch = { seq }
     reading = batch
